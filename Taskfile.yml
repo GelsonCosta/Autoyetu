@@ -1,0 +1,125 @@
+# https://taskfile.dev
+
+version: "3"
+
+vars:
+  APP_NAME: autoyetu-api
+  MAIN_PKG: ./cmd/api
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list-all
+
+  # ═══════════════════════════════════════════════════════════════
+  #  Backend (Go)
+  # ═══════════════════════════════════════════════════════════════
+
+  be:run:
+    desc: Run the API server
+    dir: backend
+    cmds:
+      - go run {{.MAIN_PKG}}
+
+  be:build:
+    desc: Build the API binary
+    dir: backend
+    cmds:
+      - go build -o ./bin/{{.APP_NAME}}.exe {{.MAIN_PKG}}
+    generates:
+      - ./bin/{{.APP_NAME}}.exe
+
+  be:fmt:
+    desc: Format all Go source files
+    dir: backend
+    cmds:
+      - go fmt ./...
+
+  be:vet:
+    desc: Run go vet on all packages
+    dir: backend
+    cmds:
+      - go vet ./...
+
+  be:lint:
+    desc: Run golangci-lint (must be installed)
+    dir: backend
+    cmds:
+      - golangci-lint run ./...
+
+  be:test:
+    desc: Run all tests
+    dir: backend
+    cmds:
+      - go test ./... -v
+
+  be:test:cover:
+    desc: Run tests with coverage report
+    dir: backend
+    cmds:
+      - go test ./... -coverprofile=coverage.out
+      - go tool cover -html=coverage.out -o coverage.html
+    generates:
+      - coverage.out
+      - coverage.html
+
+  be:tidy:
+    desc: Tidy and verify module dependencies
+    dir: backend
+    cmds:
+      - go mod tidy
+      - go mod verify
+
+  be:clean:
+    desc: Remove build artifacts
+    dir: backend
+    cmds:
+      - cmd: rd /s /q bin 2>nul
+        ignore_error: true
+      - cmd: del /q coverage.out coverage.html 2>nul
+        ignore_error: true
+
+  # ═══════════════════════════════════════════════════════════════
+  #  Frontend (Next.js + Bun)
+  # ═══════════════════════════════════════════════════════════════
+
+  fe:dev:
+    desc: Start the Next.js dev server
+    dir: frontend
+    cmds:
+      - bun run dev
+
+  fe:build:
+    desc: Build the Next.js production bundle
+    dir: frontend
+    cmds:
+      - bun run build
+
+  fe:start:
+    desc: Start the Next.js production server
+    dir: frontend
+    cmds:
+      - bun run start
+
+  fe:lint:
+    desc: Run ESLint on the frontend
+    dir: frontend
+    cmds:
+      - bun run lint
+
+  fe:install:
+    desc: Install frontend dependencies
+    dir: frontend
+    cmds:
+      - bun install
+
+  # ═══════════════════════════════════════════════════════════════
+  #  Full-Stack
+  # ═══════════════════════════════════════════════════════════════
+
+  dev:
+    desc: Run backend and frontend in parallel
+    deps:
+      - be:run
+      - fe:dev
