@@ -1,0 +1,18 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: autoyetu-db
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: autoyetu
+    ports:
+      - "5433:5432"
+    volumes:
+      - autoyetu_pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  autoyetu_pgdata:

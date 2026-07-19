@@ -115,6 +115,25 @@ tasks:
       - bun install
 
   # ═══════════════════════════════════════════════════════════════
+  #  Database / Infrastructure (Docker)
+  # ═══════════════════════════════════════════════════════════════
+
+  db:up:
+    desc: Start the PostgreSQL database container
+    cmds:
+      - docker compose up -d postgres
+
+  db:down:
+    desc: Stop and remove the database container
+    cmds:
+      - docker compose down
+
+  db:logs:
+    desc: View database logs
+    cmds:
+      - docker compose logs -f postgres
+
+  # ═══════════════════════════════════════════════════════════════
   #  Full-Stack
   # ═══════════════════════════════════════════════════════════════
 
