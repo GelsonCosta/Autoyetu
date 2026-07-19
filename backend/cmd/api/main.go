@@ -47,7 +47,7 @@ func run() error {
 	slog.Info("database migrations applied successfully")
 
 	// Setup Router
-	r := router.Setup()
+	r := router.Setup(db, cfg)
 
 	// Setup and Start Server
 	srv := server.New(cfg, r)

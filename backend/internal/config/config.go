@@ -10,9 +10,10 @@ import (
 
 // Config holds the application configuration
 type Config struct {
-	Env      string
-	Port     int
-	Database DatabaseConfig
+	Env       string
+	Port      int
+	JWTSecret string
+	Database  DatabaseConfig
 }
 
 // DatabaseConfig holds database specific configurations
@@ -34,8 +35,9 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
-		Env:  getEnv("APP_ENV", "development"),
-		Port: port,
+		Env:       getEnv("APP_ENV", "development"),
+		Port:      port,
+		JWTSecret: getEnv("JWT_SECRET", "super_secret_key_change_me"),
 		Database: DatabaseConfig{
 			URL: getEnv("DATABASE_URL", ""),
 		},

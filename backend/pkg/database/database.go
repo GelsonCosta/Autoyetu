@@ -61,3 +61,29 @@ func (db *DB) Migrate(migrationsPath string) error {
 
 	return nil
 }
+
+// MigrateDown rolls back all database migrations.
+func (db *DB) MigrateDown(migrationsPath string) error {
+	driver, err := postgres.WithInstance(db.DB, &postgres.Config{})
+	if err != nil {
+		return fmt.Errorf("could not create database driver for migrations: %w", err)
+	}
+
+	d, err := iofs.New(os.DirFS(migrationsPath), ".")
+	if err != nil {
+		return fmt.Errorf("could not create iofs driver: %w", err)
+	}
+
+	m, err := migrate.NewWithInstance(
+		"iofs", d,
+		"postgres", driver)
+	if err != nil {
+		return fmt.Errorf("could not create migrate instance: %w", err)
+	}
+
+	if err := m.Down(); err != nil && err != migrate.ErrNoChange {
+		return fmt.Errorf("could not run down migrations: %w", err)
+	}
+
+	return nil
+}
