@@ -93,7 +93,7 @@ func (r *userRepository) FindAll(ctx context.Context, search string, offset, lim
 	}
 	defer rows.Close()
 
-	var users []model.User
+	users := []model.User{}
 	for rows.Next() {
 		var u model.User
 		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.Role, &u.CreatedAt, &u.UpdatedAt); err != nil {

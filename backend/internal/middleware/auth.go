@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gelsoncosta/autoyetu/pkg/jwt"
+	jwt5 "github.com/golang-jwt/jwt/v5"
 )
 
 type contextKey string
@@ -45,7 +46,7 @@ func RequireAuth(secret string) func(http.Handler) http.Handler {
 func RequireRole(role string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			claims, ok := r.Context().Value(ClaimsKey).(map[string]interface{})
+			claims, ok := r.Context().Value(ClaimsKey).(jwt5.MapClaims)
 			if !ok {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return

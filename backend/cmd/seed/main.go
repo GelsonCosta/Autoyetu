@@ -39,31 +39,72 @@ func run() error {
 	userRepo := repository.NewUserRepository(db.DB)
 
 	adminEmail := "admin@autoyetu.com"
+	adminExists := true
 	_, err = userRepo.FindByEmail(ctx, adminEmail)
-	if err == nil {
-		slog.Info("admin user already exists")
-		return nil
-	}
-	if err != repository.ErrUserNotFound {
-		return err
-	}
-
-	hash, err := password.Hash("admin123")
 	if err != nil {
-		return err
+		if err == repository.ErrUserNotFound {
+			adminExists = false
+		} else {
+			return err
+		}
 	}
 
-	admin := &model.User{
-		Name:         "Administrator",
-		Email:        adminEmail,
-		PasswordHash: hash,
-		Role:         "admin",
+	if !adminExists {
+		hash, err := password.Hash("admin123")
+		if err != nil {
+			return err
+		}
+
+		admin := &model.User{
+			Name:         "Administrator",
+			Email:        adminEmail,
+			PasswordHash: hash,
+			Role:         "admin",
+		}
+
+		if err := userRepo.Create(ctx, admin); err != nil {
+			return err
+		}
+		slog.Info("admin user seeded successfully", "email", admin.Email, "password", "admin123")
+	} else {
+		slog.Info("admin user already exists")
 	}
 
-	if err := userRepo.Create(ctx, admin); err != nil {
-		return err
+	// Seed 20 fake users
+	fakeUsersCount := 0
+	for i := 1; i <= 20; i++ {
+		email := fmt.Sprintf("user%d@autoyetu.com", i)
+		_, err := userRepo.FindByEmail(ctx, email)
+		if err == nil {
+			continue // already exists
+		}
+		if err != repository.ErrUserNotFound {
+			return err
+		}
+
+		userHash, err := password.Hash("password123")
+		if err != nil {
+			return err
+		}
+
+		u := &model.User{
+			Name:         fmt.Sprintf("Utilizador Teste %d", i),
+			Email:        email,
+			PasswordHash: userHash,
+			Role:         "user",
+		}
+
+		if err := userRepo.Create(ctx, u); err != nil {
+			return err
+		}
+		fakeUsersCount++
 	}
 
-	slog.Info("admin user seeded successfully", "email", admin.Email, "password", "admin123")
+	if fakeUsersCount > 0 {
+		slog.Info("seeded fake users", "count", fakeUsersCount)
+	} else {
+		slog.Info("fake users already exist")
+	}
+
 	return nil
 }

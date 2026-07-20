@@ -9,10 +9,12 @@ import (
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
 	"github.com/gelsoncosta/autoyetu/internal/handler"
+	inngestInternal "github.com/gelsoncosta/autoyetu/internal/inngest"
 	customMiddleware "github.com/gelsoncosta/autoyetu/internal/middleware"
 	"github.com/gelsoncosta/autoyetu/internal/repository"
 	"github.com/gelsoncosta/autoyetu/internal/service"
 	"github.com/gelsoncosta/autoyetu/pkg/database"
+	"github.com/inngest/inngestgo"
 )
 
 // Setup creates and configures the chi router.
@@ -50,9 +52,28 @@ func Setup(db *database.DB, cfg *config.Config) *chi.Mux {
 		_, _ = w.Write([]byte("OK"))
 	})
 
+	// Inngest endpoint
+	r.Mount("/api/inngest", inngestInternal.Handler())
+
 	// API routes group
 	r.Route("/api/v1", func(r chi.Router) {
 		
+		// Inngest test trigger
+		r.Get("/inngest/test", func(w http.ResponseWriter, r *http.Request) {
+			_, err := inngestInternal.Client.Send(r.Context(), inngestgo.Event{
+				Name: "test/hello.world",
+				Data: map[string]any{
+					"message": "Hello from Inngest Test Route!",
+				},
+			})
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"success","message":"Event 'test/hello.world' sent to Inngest"}`))
+		})
+
 		// Public routes
 		r.Route("/auth", func(r chi.Router) {
 			r.Post("/register", authHdl.Register)
