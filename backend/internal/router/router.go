@@ -39,12 +39,15 @@ func Setup(db *database.DB, cfg *config.Config) *chi.Mux {
 
 	// Dependency Injection Setup
 	userRepo := repository.NewUserRepository(db.DB)
+	workflowRepo := repository.NewWorkflowRepository(db.DB)
 	
 	authSvc := service.NewAuthService(userRepo, cfg.JWTSecret)
 	userSvc := service.NewUserService(userRepo)
+	workflowSvc := service.NewWorkflowService(workflowRepo)
 	
 	authHdl := handler.NewAuthHandler(authSvc)
 	userHdl := handler.NewUserHandler(userSvc)
+	workflowHdl := handler.NewWorkflowHandler(workflowSvc)
 
 	// Basic health check route
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +81,19 @@ func Setup(db *database.DB, cfg *config.Config) *chi.Mux {
 		r.Route("/auth", func(r chi.Router) {
 			r.Post("/register", authHdl.Register)
 			r.Post("/login", authHdl.Login)
+		})
+
+		// Protected User routes (authenticated users can manage their workflows)
+		r.Group(func(r chi.Router) {
+			r.Use(customMiddleware.RequireAuth(cfg.JWTSecret))
+
+			r.Route("/workflows", func(r chi.Router) {
+				r.Post("/", workflowHdl.CreateWorkflow)
+				r.Get("/", workflowHdl.ListWorkflows)
+				r.Get("/{id}", workflowHdl.GetWorkflow)
+				r.Put("/{id}", workflowHdl.UpdateWorkflow)
+				r.Delete("/{id}", workflowHdl.DeleteWorkflow)
+			})
 		})
 
 		// Protected Admin routes

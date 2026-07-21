@@ -1,0 +1,46 @@
+"use server";
+
+import { fetchApi } from "@/lib/api";
+import { revalidatePath } from "next/cache";
+import { CreateWorkflowInput, UpdateWorkflowInput } from "../types/workflow.types";
+
+export async function createWorkflowAction(data: CreateWorkflowInput) {
+  try {
+    const res = await fetchApi("/workflows", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+
+    revalidatePath("/workflows");
+    return { success: true, data: res };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function updateWorkflowAction(id: string, data: UpdateWorkflowInput) {
+  try {
+    const res = await fetchApi(`/workflows/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+
+    revalidatePath("/workflows");
+    return { success: true, data: res };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function deleteWorkflowAction(id: string) {
+  try {
+    await fetchApi(`/workflows/${id}`, {
+      method: "DELETE",
+    });
+
+    revalidatePath("/workflows");
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}

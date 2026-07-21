@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { LayoutDashboard, Users, LogOut } from "lucide-react"
+import { LayoutDashboard, Users, Workflow as WorkflowIcon, LogOut } from "lucide-react"
 
 import {
   Sidebar,
@@ -48,6 +48,12 @@ export function AppSidebar({ userRole, ...props }: AppSidebarProps) {
                 <SidebarMenuButton render={<Link href="/dashboard" />} isActive={pathname === "/dashboard"}>
                   <LayoutDashboard />
                   <span>Visão Geral</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton render={<Link href="/workflows" />} isActive={pathname?.startsWith("/workflows")}>
+                  <WorkflowIcon />
+                  <span>Workflows</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               {userRole === "admin" && (
