@@ -16,6 +16,8 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarRail,
+  SidebarTrigger,
 } from "@/components/ui/sidebar"
 import { logoutAction } from "@/features/auth/actions/auth.actions"
 import Image from "next/image"
@@ -33,11 +35,12 @@ export function AppSidebar({ userRole, ...props }: AppSidebarProps) {
   };
 
   return (
-    <Sidebar {...props}>
-      <SidebarHeader className="border-b px-4 py-5 flex items-center justify-center">
-        <Link href="/dashboard" className="flex items-center justify-center transition-opacity hover:opacity-90 w-full">
-          <Image src="/logo.png" alt="Autoyetu" width={140} height={42} className="h-auto max-h-10 w-auto object-contain" priority />
+    <Sidebar collapsible="icon" {...props}>
+      <SidebarHeader className="flex-row items-center justify-between border-b px-3 py-4 group-data-[collapsible=icon]:justify-center">
+        <Link href="/dashboard" className="flex items-center transition-opacity hover:opacity-90 group-data-[collapsible=icon]:hidden">
+          <Image src="/logo.png" alt="Autoyetu" width={130} height={38} className="h-auto max-h-9 w-auto object-contain" priority />
         </Link>
+        <SidebarTrigger className="hidden md:flex shrink-0" />
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
@@ -45,20 +48,20 @@ export function AppSidebar({ userRole, ...props }: AppSidebarProps) {
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/dashboard" />} isActive={pathname === "/dashboard"}>
+                <SidebarMenuButton render={<Link href="/dashboard" />} isActive={pathname === "/dashboard"} tooltip="Visão Geral">
                   <LayoutDashboard />
                   <span>Visão Geral</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/workflows" />} isActive={pathname?.startsWith("/workflows")}>
+                <SidebarMenuButton render={<Link href="/workflows" />} isActive={pathname?.startsWith("/workflows")} tooltip="Workflows">
                   <WorkflowIcon />
                   <span>Workflows</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               {userRole === "admin" && (
                 <SidebarMenuItem>
-                  <SidebarMenuButton render={<Link href="/users" />} isActive={pathname?.startsWith("/users")}>
+                  <SidebarMenuButton render={<Link href="/users" />} isActive={pathname?.startsWith("/users")} tooltip="Utilizadores">
                     <Users />
                     <span>Utilizadores</span>
                   </SidebarMenuButton>
@@ -68,16 +71,17 @@ export function AppSidebar({ userRole, ...props }: AppSidebarProps) {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="border-t p-4">
+      <SidebarFooter className="border-t p-3">
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton onClick={handleLogout} className="text-destructive hover:text-destructive hover:bg-destructive/10">
+            <SidebarMenuButton onClick={handleLogout} tooltip="Terminar Sessão" className="text-destructive hover:text-destructive hover:bg-destructive/10">
               <LogOut />
               <span>Terminar Sessão</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarFooter>
+      <SidebarRail />
     </Sidebar>
   )
 }

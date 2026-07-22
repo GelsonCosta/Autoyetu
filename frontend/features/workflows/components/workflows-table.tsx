@@ -26,6 +26,7 @@ import { deleteWorkflowAction } from "../actions/workflow.actions";
 import { Workflow, WorkflowListResponse } from "../types/workflow.types";
 import { PaginationControls } from "@/features/users/components/pagination-controls";
 import { SearchInput } from "@/features/users/components/search-input";
+import { useRouter } from "next/navigation";
 import { WorkflowDialog } from "./workflow-dialog";
 
 interface WorkflowsTableProps {
@@ -33,6 +34,7 @@ interface WorkflowsTableProps {
 }
 
 export function WorkflowsTable({ data }: WorkflowsTableProps) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [workflowToDelete, setWorkflowToDelete] = useState<string | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -110,9 +112,10 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
               data.workflows.map((wf) => (
                 <TableRow
                   key={wf.id}
+                  onClick={() => router.push(`/workflows/${wf.id}`)}
                   className={`${
                     isPending ? "opacity-50 pointer-events-none" : ""
-                  } hover:bg-muted/50 transition-colors`}
+                  } hover:bg-muted/50 transition-colors cursor-pointer`}
                 >
                   <TableCell className="py-4 px-6 font-mono text-xs text-muted-foreground">
                     {wf.id}
@@ -123,12 +126,15 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
                   <TableCell className="py-4 px-6 text-muted-foreground text-sm">
                     {formatDate(wf.created_at)}
                   </TableCell>
-                  <TableCell className="text-right py-4 px-6">
+                  <TableCell className="text-right py-4 px-6" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center justify-end gap-1">
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => handleOpenEdit(wf)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenEdit(wf);
+                        }}
                         disabled={isPending}
                         className="h-9 w-9 rounded-lg hover:bg-accent hover:text-accent-foreground"
                       >
@@ -138,7 +144,10 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => setWorkflowToDelete(wf.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setWorkflowToDelete(wf.id);
+                        }}
                         disabled={isPending}
                         className="h-9 w-9 rounded-lg hover:bg-destructive/10 hover:text-destructive"
                       >

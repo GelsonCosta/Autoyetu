@@ -44,3 +44,9 @@ export async function deleteWorkflowAction(id: string) {
     return { success: false, error: error.message };
   }
 }
+
+export async function getWorkflowAction(id: string) {
+  return await fetchApi(`/workflows/${id}`, {
+    cache: "no-store",
+  });
+}
