@@ -3,11 +3,13 @@ package model
 import "time"
 
 type Workflow struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	UserID    int       `json:"user_id"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	UserID      int          `json:"user_id"`
+	Nodes       []Node       `json:"nodes,omitempty"`
+	Connections []Connection `json:"connections,omitempty"`
+	CreatedAt   time.Time    `json:"created_at"`
+	UpdatedAt   time.Time    `json:"updated_at"`
 }
 
 type WorkflowListResponse struct {
