@@ -1,4 +1,15 @@
-export type NodeType = "INITIAL";
+export enum NodeType {
+  INITIAL = "INITIAL",
+  MANUAL_TRIGGER = "MANUAL_TRIGGER",
+  GOOGLE_FORM_TRIGGER = "GOOGLE_FORM_TRIGGER",
+  STRIPE_TRIGGER = "STRIPE_TRIGGER",
+  HTTP_REQUEST = "HTTP_REQUEST",
+  GEMINI = "GEMINI",
+  OPENAI = "OPENAI",
+  ANTHROPIC = "ANTHROPIC",
+  DISCORD = "DISCORD",
+  SLACK = "SLACK",
+}
 
 export interface Position {
   x: number;

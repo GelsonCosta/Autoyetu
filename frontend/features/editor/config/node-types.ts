@@ -1,6 +1,11 @@
 import { Node, Edge, NodeTypes } from "@xyflow/react";
-import { WorkflowNode, WorkflowConnection } from "@/features/workflows/types/workflow.types";
+import {
+  WorkflowNode,
+  WorkflowConnection,
+} from "@/features/workflows/types/workflow.types";
 import { InitialNode } from "../components/nodes/initial-node";
+import { HttpRequestNode } from "@/features/executions/components/http-request/node";
+import { ManualTriggerNode } from "@/features/executions/components/manual-trigger/node";
 
 /**
  * Registry mapping DB NodeTypes to React Flow Node Components.
@@ -10,6 +15,8 @@ import { InitialNode } from "../components/nodes/initial-node";
  */
 export const nodeComponents: Record<string, React.ComponentType<any>> = {
   INITIAL: InitialNode,
+  HTTP_REQUEST: HttpRequestNode,
+  MANUAL_TRIGGER: ManualTriggerNode,
 };
 
 export const nodeTypes: NodeTypes = nodeComponents;
@@ -30,7 +37,9 @@ export function mapWorkflowNodeToReactFlowNode(n: WorkflowNode): Node {
 /**
  * Converts an array of DB WorkflowNodes into React Flow Nodes.
  */
-export function mapWorkflowNodesToReactFlowNodes(nodes?: WorkflowNode[]): Node[] {
+export function mapWorkflowNodesToReactFlowNodes(
+  nodes?: WorkflowNode[],
+): Node[] {
   if (!nodes || nodes.length === 0) {
     return [
       {
@@ -47,7 +56,9 @@ export function mapWorkflowNodesToReactFlowNodes(nodes?: WorkflowNode[]): Node[]
 /**
  * Converts an array of DB WorkflowConnections into React Flow Edges.
  */
-export function mapWorkflowConnectionsToReactFlowEdges(connections?: WorkflowConnection[]): Edge[] {
+export function mapWorkflowConnectionsToReactFlowEdges(
+  connections?: WorkflowConnection[],
+): Edge[] {
   if (!connections || connections.length === 0) return [];
   return connections.map((c) => ({
     id: c.id,
