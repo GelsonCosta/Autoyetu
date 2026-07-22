@@ -2,10 +2,11 @@ import { Node, Edge, NodeTypes } from "@xyflow/react";
 import {
   WorkflowNode,
   WorkflowConnection,
+  NodeType,
 } from "@/features/workflows/types/workflow.types";
 import { InitialNode } from "../components/nodes/initial-node";
 import { HttpRequestNode } from "@/features/executions/components/http-request/node";
-import { ManualTriggerNode } from "@/features/executions/components/manual-trigger/node";
+import { ManualTriggerNode } from "@/features/triggers/components/manual-trigger/node";
 
 /**
  * Registry mapping DB NodeTypes to React Flow Node Components.
@@ -20,6 +21,16 @@ export const nodeComponents: Record<string, React.ComponentType<any>> = {
 };
 
 export const nodeTypes: NodeTypes = nodeComponents;
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function ensureUUID(id?: string): string {
+  if (id && UUID_REGEX.test(id)) {
+    return id;
+  }
+  return crypto.randomUUID();
+}
 
 /**
  * Converts a DB WorkflowNode into a React Flow Node object.
@@ -43,7 +54,7 @@ export function mapWorkflowNodesToReactFlowNodes(
   if (!nodes || nodes.length === 0) {
     return [
       {
-        id: "n1",
+        id: crypto.randomUUID(),
         position: { x: 0, y: 0 },
         data: { label: "Initial Node" },
         type: "INITIAL",
@@ -66,5 +77,47 @@ export function mapWorkflowConnectionsToReactFlowEdges(
     target: c.to_node_id,
     sourceHandle: c.from_output,
     targetHandle: c.to_input,
+  }));
+}
+
+/**
+ * Converts React Flow Nodes back into DB WorkflowNodes for saving to backend.
+ */
+export function mapReactFlowNodesToDBNodes(
+  nodes: Node[],
+  workflowId: string,
+): WorkflowNode[] {
+  return nodes.map((n) => ({
+    id: ensureUUID(n.id),
+    workflow_id: workflowId,
+    name:
+      (n.data?.label as string) ||
+      (n.data?.name as string) ||
+      (n.type as string) ||
+      "Node",
+    type: (n.type as NodeType) || NodeType.INITIAL,
+    position: { x: n.position.x, y: n.position.y },
+    data: n.data || {},
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  }));
+}
+
+/**
+ * Converts React Flow Edges back into DB WorkflowConnections for saving to backend.
+ */
+export function mapReactFlowEdgesToDBConnections(
+  edges: Edge[],
+  workflowId: string,
+): WorkflowConnection[] {
+  return edges.map((e) => ({
+    id: ensureUUID(e.id),
+    workflow_id: workflowId,
+    from_node_id: e.source,
+    to_node_id: e.target,
+    from_output: e.sourceHandle || "main",
+    to_input: e.targetHandle || "main",
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
   }));
 }

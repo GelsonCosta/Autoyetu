@@ -22,5 +22,7 @@ type CreateWorkflowRequest struct {
 }
 
 type UpdateWorkflowRequest struct {
-	Name string `json:"name" validate:"required,min=2,max=255"`
+	Name        *string      `json:"name,omitempty" validate:"omitempty,min=1,max=255"`
+	Nodes       *[]Node      `json:"nodes,omitempty"`
+	Connections *[]Connection `json:"connections,omitempty"`
 }

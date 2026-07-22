@@ -3,10 +3,10 @@
 import "@xyflow/react/dist/style.css";
 import { useSuspenseWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { Loader2Icon, AlertCircleIcon } from "lucide-react";
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useEffect } from "react";
+import { useAtom, useSetAtom } from "jotai";
+import { editorAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import {
-  type Node,
-  type Edge,
   type NodeChange,
   type EdgeChange,
   type Connection,
@@ -19,7 +19,6 @@ import {
   BackgroundVariant,
   MiniMap,
   Panel,
-  Position,
 } from "@xyflow/react";
 import {
   nodeTypes,
@@ -48,33 +47,36 @@ export const EditorError = () => {
 
 export const Editor = ({ workflowId }: { workflowId: string }) => {
   const { data: workflow } = useSuspenseWorkflow(workflowId);
-
-  const [nodes, setNodes] = useState<Node[]>(() =>
-    mapWorkflowNodesToReactFlowNodes(workflow?.nodes),
-  );
-  const [edges, setEdges] = useState<Edge[]>(() =>
-    mapWorkflowConnectionsToReactFlowEdges(workflow?.connections),
-  );
+  const setEditor = useSetAtom(editorAtom);
+  const [nodes, setNodes] = useAtom(nodesAtom);
+  const [edges, setEdges] = useAtom(edgesAtom);
 
   useEffect(() => {
     setNodes(mapWorkflowNodesToReactFlowNodes(workflow?.nodes));
     setEdges(mapWorkflowConnectionsToReactFlowEdges(workflow?.connections));
-  }, [workflow?.nodes, workflow?.connections]);
+  }, [workflow?.nodes, workflow?.connections, setNodes, setEdges]);
+
+  const onInit = useCallback(
+    (instance: any) => {
+      setEditor(instance);
+    },
+    [setEditor],
+  );
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) =>
       setNodes((nodesSnapshot) => applyNodeChanges(changes, nodesSnapshot)),
-    [],
+    [setNodes],
   );
   const onEdgesChange = useCallback(
     (changes: EdgeChange[]) =>
       setEdges((edgesSnapshot) => applyEdgeChanges(changes, edgesSnapshot)),
-    [],
+    [setEdges],
   );
   const onConnect = useCallback(
     (params: Connection) =>
       setEdges((edgesSnapshot) => addEdge(params, edgesSnapshot)),
-    [],
+    [setEdges],
   );
 
   return (
@@ -83,10 +85,16 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        onInit={onInit}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         fitView
+        snapGrid={[10, 10]}
+        snapToGrid
+        panOnDrag={false}
+        selectionOnDrag
+        panOnScroll
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />

@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { SaveIcon } from "lucide-react";
+import { SaveIcon, Loader2Icon } from "lucide-react";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -18,39 +18,52 @@ import {
   useUpdateWorkflowName,
 } from "@/features/workflows/hooks/use-workflows";
 import { useAtomValue } from "jotai";
-import { editorAtom } from "../store/atoms";
+import { editorAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import { Workflow } from "@/features/workflows/types/workflow.types";
 
 export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
   const editor = useAtomValue(editorAtom);
+  const nodes = useAtomValue(nodesAtom);
+  const edges = useAtomValue(edgesAtom);
   const saveWorkflow = useUpdateWorkflow();
 
   const handleSave = () => {
-    if (!editor) {
-      return;
-    }
-
-    const nodes = editor.getNodes();
-    const edges = editor.getEdges();
+    const currentNodes = editor?.getNodes() || nodes;
+    const currentEdges = editor?.getEdges() || edges;
 
     saveWorkflow.mutate({
       id: workflowId,
-      nodes,
-      edges,
+      nodes: currentNodes,
+      edges: currentEdges,
     });
   };
 
   return (
     <div className="ml-auto">
-      <Button size="sm" onClick={handleSave} disabled={saveWorkflow.isPending}>
-        <SaveIcon className="size-4" />
+      <Button
+        size="sm"
+        onClick={handleSave}
+        disabled={saveWorkflow.isPending}
+        className="cursor-pointer"
+      >
+        {saveWorkflow.isPending ? (
+          <Loader2Icon className="size-4 animate-spin" />
+        ) : (
+          <SaveIcon className="size-4" />
+        )}
         Save
       </Button>
     </div>
   );
 };
 
-export const EditorNameInput = ({ workflowId, initialData }: { workflowId: string; initialData?: Workflow }) => {
+export const EditorNameInput = ({
+  workflowId,
+  initialData,
+}: {
+  workflowId: string;
+  initialData?: Workflow;
+}) => {
   const { data: workflow } = useSuspenseWorkflow(workflowId, initialData);
   const updateWorkflow = useUpdateWorkflowName();
 
@@ -123,7 +136,13 @@ export const EditorNameInput = ({ workflowId, initialData }: { workflowId: strin
   );
 };
 
-export const EditorBreadcrumbs = ({ workflowId, initialData }: { workflowId: string; initialData?: Workflow }) => {
+export const EditorBreadcrumbs = ({
+  workflowId,
+  initialData,
+}: {
+  workflowId: string;
+  initialData?: Workflow;
+}) => {
   return (
     <Breadcrumb>
       <BreadcrumbList>
@@ -139,7 +158,13 @@ export const EditorBreadcrumbs = ({ workflowId, initialData }: { workflowId: str
   );
 };
 
-export const EditorHeader = ({ workflowId, initialData }: { workflowId: string; initialData?: Workflow }) => {
+export const EditorHeader = ({
+  workflowId,
+  initialData,
+}: {
+  workflowId: string;
+  initialData?: Workflow;
+}) => {
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4 bg-background">
       <div className="flex flex-row items-center justify-between gap-x-4 w-full">

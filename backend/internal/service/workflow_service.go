@@ -74,12 +74,21 @@ func (s *workflowService) UpdateWorkflow(ctx context.Context, id string, userID 
 		return nil, err
 	}
 
-	w.Name = req.Name
+	if req.Name != nil {
+		w.Name = *req.Name
+	}
+	if req.Nodes != nil {
+		w.Nodes = *req.Nodes
+	}
+	if req.Connections != nil {
+		w.Connections = *req.Connections
+	}
+
 	if err := s.repo.Update(ctx, w); err != nil {
 		return nil, err
 	}
 
-	return w, nil
+	return s.repo.GetByID(ctx, id, userID)
 }
 
 func (s *workflowService) DeleteWorkflow(ctx context.Context, id string, userID int) error {
