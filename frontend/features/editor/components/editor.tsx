@@ -3,7 +3,7 @@
 import "@xyflow/react/dist/style.css";
 import { useSuspenseWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { Loader2Icon, AlertCircleIcon } from "lucide-react";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useAtom, useSetAtom } from "jotai";
 import { editorAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import {
@@ -26,6 +26,8 @@ import {
   mapWorkflowConnectionsToReactFlowEdges,
 } from "@/features/editor/config/node-types";
 import { AddNodeButton } from "./add-new-node";
+import { NodeType } from "@/features/workflows/types/workflow.types";
+import { ExecuteWorkflowButton } from "./execute-workflow-button";
 
 export const EditorLoading = () => {
   return (
@@ -78,7 +80,9 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
       setEdges((edgesSnapshot) => addEdge(params, edgesSnapshot)),
     [setEdges],
   );
-
+  const hasManualTrigger = useMemo(() => {
+    return nodes.some((node) => node.type === NodeType.MANUAL_TRIGGER);
+  }, [nodes]);
   return (
     <div className="w-full h-full flex-1 relative bg-slate-50/80 dark:bg-slate-950/80">
       <ReactFlow
@@ -103,6 +107,11 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         <Panel position="top-right">
           <AddNodeButton />
         </Panel>
+        {hasManualTrigger && (
+          <Panel position="bottom-center">
+            <ExecuteWorkflowButton workflowId={workflowId} />
+          </Panel>
+        )}
       </ReactFlow>
     </div>
   );

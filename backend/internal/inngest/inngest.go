@@ -8,10 +8,7 @@ import (
 	"github.com/inngest/inngestgo"
 )
 
-var Client, _ = inngestgo.NewClient(inngestgo.ClientOpts{
-	AppID: "autoyetu",
-	Dev:   inngestgo.Ptr(true),
-})
+
 
 func HelloWorldHandler(ctx context.Context, input inngestgo.Input[any]) (any, error) {
 	slog.Info("Inngest: Hello World function executed!", "event", input.Event.Name)
