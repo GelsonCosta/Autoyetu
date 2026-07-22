@@ -3,7 +3,7 @@
 import "@xyflow/react/dist/style.css";
 import { useSuspenseWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { Loader2Icon, AlertCircleIcon } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useState, useEffect } from "react";
 import {
   type Node,
   type Edge,
@@ -18,7 +18,15 @@ import {
   Controls,
   BackgroundVariant,
   MiniMap,
+  Panel,
+  Position,
 } from "@xyflow/react";
+import {
+  nodeTypes,
+  mapWorkflowNodesToReactFlowNodes,
+  mapWorkflowConnectionsToReactFlowEdges,
+} from "@/features/editor/config/node-types";
+import { AddNodeButton } from "./add-new-node";
 
 export const EditorLoading = () => {
   return (
@@ -38,48 +46,35 @@ export const EditorError = () => {
   );
 };
 
-const initialNodes: Node[] = [
-  {
-    id: "n1",
-    position: { x: 250, y: 100 },
-    data: { label: "Node 1" },
-    type: "default",
-  },
-  {
-    id: "n2",
-    position: { x: 250, y: 250 },
-    data: { label: "Node 2" },
-    type: "default",
-  },
-];
-
-const initialEdges: Edge[] = [
-  {
-    id: "e1-2",
-    source: "n1",
-    target: "n2",
-  },
-];
-
 export const Editor = ({ workflowId }: { workflowId: string }) => {
   const { data: workflow } = useSuspenseWorkflow(workflowId);
-  const [nodes, setNodes] = useState<Node[]>(initialNodes);
-  const [edges, setEdges] = useState<Edge[]>(initialEdges);
+
+  const [nodes, setNodes] = useState<Node[]>(() =>
+    mapWorkflowNodesToReactFlowNodes(workflow?.nodes),
+  );
+  const [edges, setEdges] = useState<Edge[]>(() =>
+    mapWorkflowConnectionsToReactFlowEdges(workflow?.connections),
+  );
+
+  useEffect(() => {
+    setNodes(mapWorkflowNodesToReactFlowNodes(workflow?.nodes));
+    setEdges(mapWorkflowConnectionsToReactFlowEdges(workflow?.connections));
+  }, [workflow?.nodes, workflow?.connections]);
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) =>
       setNodes((nodesSnapshot) => applyNodeChanges(changes, nodesSnapshot)),
-    []
+    [],
   );
   const onEdgesChange = useCallback(
     (changes: EdgeChange[]) =>
       setEdges((edgesSnapshot) => applyEdgeChanges(changes, edgesSnapshot)),
-    []
+    [],
   );
   const onConnect = useCallback(
     (params: Connection) =>
       setEdges((edgesSnapshot) => addEdge(params, edgesSnapshot)),
-    []
+    [],
   );
 
   return (
@@ -87,6 +82,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
       <ReactFlow
         nodes={nodes}
         edges={edges}
+        nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
@@ -96,6 +92,9 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <Controls />
         <MiniMap />
+        <Panel position="top-right">
+          <AddNodeButton />
+        </Panel>
       </ReactFlow>
     </div>
   );

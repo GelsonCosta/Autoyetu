@@ -1,7 +1,42 @@
+export type NodeType = "INITIAL";
+
+export interface Position {
+  x: number;
+  y: number;
+}
+
+export interface WorkflowConnection {
+  id: string;
+  workflow_id: string;
+  from_node_id: string;
+  from_node?: WorkflowNode;
+  to_node_id: string;
+  to_node?: WorkflowNode;
+  from_output: string;
+  to_input: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowNode {
+  id: string;
+  workflow_id: string;
+  name: string;
+  type: NodeType;
+  position: Position;
+  data: Record<string, any>;
+  output_connections?: WorkflowConnection[];
+  input_connections?: WorkflowConnection[];
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Workflow {
   id: string;
   name: string;
   user_id: number;
+  nodes?: WorkflowNode[];
+  connections?: WorkflowConnection[];
   created_at: string;
   updated_at: string;
 }
