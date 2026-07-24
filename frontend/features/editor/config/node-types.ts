@@ -37,9 +37,11 @@ function ensureUUID(id?: string): string {
  */
 export function mapWorkflowNodeToReactFlowNode(n: WorkflowNode): Node {
   const nodeType = n.type || "INITIAL";
+  const posX = n.position_x ?? n.position?.x ?? 0;
+  const posY = n.position_y ?? n.position?.y ?? 0;
   return {
     id: n.id,
-    position: { x: n.position?.x ?? 0, y: n.position?.y ?? 0 },
+    position: { x: posX, y: posY },
     data: { label: n.name || n.type, ...n.data },
     type: nodeType,
   };
@@ -96,6 +98,8 @@ export function mapReactFlowNodesToDBNodes(
       (n.type as string) ||
       "Node",
     type: (n.type as NodeType) || NodeType.INITIAL,
+    position_x: n.position.x,
+    position_y: n.position.y,
     position: { x: n.position.x, y: n.position.y },
     data: n.data || {},
     created_at: new Date().toISOString(),

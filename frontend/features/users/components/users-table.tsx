@@ -2,7 +2,7 @@
 
 import { useTransition, useState } from "react";
 import { toast } from "sonner";
-import { Trash2 } from "lucide-react";
+import { Trash2, Edit } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -22,10 +22,21 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { deleteUserAction } from "../actions/user.actions";
-import { UserListResponse } from "../types/user.types";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { deleteUserAction, updateUserAction } from "../actions/user.actions";
+import { User, UserListResponse } from "../types/user.types";
 import { PaginationControls } from "./pagination-controls";
 import { SearchInput } from "./search-input";
+import { CreateUserModal } from "./create-user-modal";
 
 interface UsersTableProps {
   data: UserListResponse | null;
@@ -34,6 +45,12 @@ interface UsersTableProps {
 export function UsersTable({ data }: UsersTableProps) {
   const [isPending, startTransition] = useTransition();
   const [userToDelete, setUserToDelete] = useState<number | null>(null);
+
+  const [userToEdit, setUserToEdit] = useState<User | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPassword, setEditPassword] = useState("");
+  const [editRole, setEditRole] = useState("user");
 
   const handleDelete = (id: number) => {
     startTransition(async () => {
@@ -46,10 +63,47 @@ export function UsersTable({ data }: UsersTableProps) {
     });
   };
 
+  const handleOpenEdit = (user: User) => {
+    setUserToEdit(user);
+    setEditName(user.name);
+    setEditEmail(user.email);
+    setEditPassword("");
+    setEditRole(user.role);
+  };
+
+  const handleSaveEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userToEdit) return;
+
+    startTransition(async () => {
+      const updateData: { name?: string; email?: string; password?: string; role?: string } = {
+        name: editName,
+        email: editEmail,
+        role: editRole,
+      };
+      if (editPassword.trim()) {
+        updateData.password = editPassword;
+      }
+
+      const res = await updateUserAction(userToEdit.id, updateData);
+      if (res.success) {
+        toast.success("Utilizador atualizado com sucesso");
+        setUserToEdit(null);
+      } else {
+        toast.error(res.error || "Erro ao atualizar utilizador");
+      }
+    });
+  };
+
+  const page = data?.page || data?.pagination?.current_page || 1;
+  const totalPages = data?.totalPages || data?.pagination?.total_pages || 1;
+  const total = data?.total !== undefined ? data.total : (data?.pagination?.total_items || 0);
+
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center gap-4">
+      <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-4">
         <SearchInput placeholder="Pesquisar por nome ou email..." />
+        <CreateUserModal />
       </div>
 
       <div className="border rounded-xl bg-card shadow-xs overflow-hidden">
@@ -79,23 +133,35 @@ export function UsersTable({ data }: UsersTableProps) {
                   <TableCell className="py-4 px-6">
                     <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
                       user.role === "admin" 
-                        ? "bg-primary/10 text-primary" 
+                        ? "bg-primary/10 text-primary border border-primary/20" 
                         : "bg-muted text-muted-foreground"
                     }`}>
                       {user.role === "admin" ? "Administrador" : "Utilizador"}
                     </span>
                   </TableCell>
                   <TableCell className="text-right py-4 px-6">
-                    <Button 
-                      variant="ghost" 
-                      size="icon"
-                      onClick={() => setUserToDelete(user.id)}
-                      disabled={isPending || user.role === "admin"}
-                      className={`h-9 w-9 rounded-lg hover:bg-destructive/10 hover:text-destructive ${user.role === "admin" ? "invisible" : ""}`}
-                    >
-                      <Trash2 className="w-4.5 h-4.5" />
-                      <span className="sr-only">Eliminar</span>
-                    </Button>
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleOpenEdit(user)}
+                        disabled={isPending}
+                        className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground"
+                      >
+                        <Edit className="w-4 h-4" />
+                        <span className="sr-only">Editar</span>
+                      </Button>
+                      <Button 
+                        variant="ghost" 
+                        size="icon"
+                        onClick={() => setUserToDelete(user.id)}
+                        disabled={isPending || user.role === "admin"}
+                        className={`h-8 w-8 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive ${user.role === "admin" ? "invisible" : ""}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span className="sr-only">Eliminar</span>
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))
@@ -104,12 +170,76 @@ export function UsersTable({ data }: UsersTableProps) {
         </Table>
       </div>
       
-      {data && data.pagination && (
-        <div className="pt-2 border-t border-border/40 mt-4">
-          <PaginationControls pagination={data.pagination} />
-        </div>
-      )}
+      <div className="pt-2 border-t border-border/40 mt-4">
+        <PaginationControls page={page} totalPages={totalPages} total={total} pagination={data?.pagination} />
+      </div>
 
+      {/* Modal de Editar Utilizador */}
+      <Dialog open={userToEdit !== null} onOpenChange={(open) => !open && setUserToEdit(null)}>
+        <DialogContent className="sm:max-w-[425px]">
+          <form onSubmit={handleSaveEdit}>
+            <DialogHeader>
+              <DialogTitle>Editar Utilizador</DialogTitle>
+              <DialogDescription>
+                Atualize as informações do utilizador #{userToEdit?.id}.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4 py-4">
+              <div className="grid gap-2">
+                <Label htmlFor="editName">Nome Completo</Label>
+                <Input
+                  id="editName"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="editEmail">Endereço de E-mail</Label>
+                <Input
+                  id="editEmail"
+                  type="email"
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="editPassword">Nova Palavra-passe (opcional)</Label>
+                <Input
+                  id="editPassword"
+                  type="password"
+                  placeholder="Deixar em branco para não alterar"
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="editRole">Cargo / Role</Label>
+                <select
+                  id="editRole"
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value)}
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <option value="user">Utilizador Normal (user)</option>
+                  <option value="admin">Administrador (admin)</option>
+                </select>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setUserToEdit(null)}>
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={isPending}>
+                {isPending ? "A guardar..." : "Guardar Alterações"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog de Confirmação de Eliminação */}
       <AlertDialog open={userToDelete !== null} onOpenChange={(open) => !open && setUserToDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

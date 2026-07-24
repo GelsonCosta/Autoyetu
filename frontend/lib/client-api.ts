@@ -21,6 +21,7 @@ export async function clientFetchApi(endpoint: string, options: RequestInit = {}
         try {
           const json = JSON.parse(text);
           if (json.error) msg = json.error;
+          else if (json.message) msg = json.message;
           else msg = text;
         } catch {
           msg = text;

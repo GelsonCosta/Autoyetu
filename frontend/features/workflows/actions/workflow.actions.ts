@@ -18,7 +18,7 @@ export async function createWorkflowAction(data: CreateWorkflowInput) {
   }
 }
 
-export async function updateWorkflowAction(id: string, data: UpdateWorkflowInput) {
+export async function updateWorkflowAction(id: string, data: Record<string, any>) {
   try {
     const res = await fetchApi(`/workflows/${id}`, {
       method: "PUT",
@@ -40,6 +40,19 @@ export async function deleteWorkflowAction(id: string) {
 
     revalidatePath("/workflows");
     return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function executeWorkflowAction(id: string) {
+  try {
+    const res = await fetchApi(`/workflows/${id}/execute`, {
+      method: "POST",
+    });
+
+    revalidatePath("/executions");
+    return { success: true, data: res };
   } catch (error: any) {
     return { success: false, error: error.message };
   }

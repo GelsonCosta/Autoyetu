@@ -12,10 +12,19 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import Link from "next/link";
+import { getSessionRole } from "@/lib/session";
+import { redirect } from "next/navigation";
+
+export const dynamic = "force-dynamic";
 
 export default async function UsersPage(props: {
   searchParams?: Promise<{ page?: string; limit?: string; search?: string }>;
 }) {
+  const role = await getSessionRole();
+  if (role !== "admin") {
+    redirect("/dashboard");
+  }
+
   const searchParams = await props.searchParams;
   const page = searchParams?.page || "1";
   const limit = searchParams?.limit || "10";
@@ -45,7 +54,7 @@ export default async function UsersPage(props: {
 async function UserTableFetcher({ page, limit, search }: { page: string; limit: string; search: string }) {
   let data: UserListResponse | null = null;
   try {
-    data = await fetchApi(`/users?page=${page}&limit=${limit}&search=${search}`, {
+    data = await fetchApi(`/admin/users?page=${page}&limit=${limit}&search=${encodeURIComponent(search)}`, {
       cache: "no-store"
     });
   } catch (error) {

@@ -48,6 +48,46 @@ type Node struct {
 	UpdatedAt    time.Time   `json:"updated_at"`
 }
 
+// Custom UnmarshalJSON para suportar tanto position_x/position_y quanto objeto position {x, y}
+func (n *Node) UnmarshalJSON(data []byte) error {
+	type Alias Node
+	aux := &struct {
+		Position *struct {
+			X float64 `json:"x"`
+			Y float64 `json:"y"`
+		} `json:"position"`
+		*Alias
+	}{
+		Alias: (*Alias)(n),
+	}
+
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+
+	if aux.Position != nil {
+		n.PositionX = aux.Position.X
+		n.PositionY = aux.Position.Y
+	}
+
+	return nil
+}
+
+// Custom MarshalJSON para serializar tanto position_x/position_y quanto objeto position {x, y}
+func (n Node) MarshalJSON() ([]byte, error) {
+	type Alias Node
+	return json.Marshal(&struct {
+		Alias
+		Position map[string]float64 `json:"position"`
+	}{
+		Alias: Alias(n),
+		Position: map[string]float64{
+			"x": n.PositionX,
+			"y": n.PositionY,
+		},
+	})
+}
+
 // Connection - Conexão entre dois nodes
 type Connection struct {
 	ID         string    `json:"id" gorm:"type:uuid;primaryKey"`

@@ -8,6 +8,7 @@ import {
   mapReactFlowNodesToDBNodes,
   mapReactFlowEdgesToDBConnections,
 } from "@/features/editor/config/node-types";
+import { executeWorkflowAction, updateWorkflowAction } from "../actions/workflow.actions";
 import { toast } from "sonner";
 
 export function useSuspenseWorkflow(workflowId: string, initialData?: Workflow) {
@@ -29,11 +30,11 @@ export function useUpdateWorkflowName() {
 
   return useMutation({
     mutationFn: async ({ id, name }: { id: string; name: string }) => {
-      const res = await clientFetchApi(`/workflows/${id}`, {
-        method: "PUT",
-        body: JSON.stringify({ name }),
-      });
-      return res as Workflow;
+      const res = await updateWorkflowAction(id, { name });
+      if (!res.success) {
+        throw new Error(res.error || "Erro ao atualizar nome do workflow");
+      }
+      return res.data as Workflow;
     },
     onSuccess: (data, variables) => {
       toast.success("Nome do workflow atualizado!");
@@ -69,11 +70,11 @@ export function useUpdateWorkflow() {
       if (dbNodes !== undefined) payload.nodes = dbNodes;
       if (dbConnections !== undefined) payload.connections = dbConnections;
 
-      const res = await clientFetchApi(`/workflows/${id}`, {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      });
-      return res as Workflow;
+      const res = await updateWorkflowAction(id, payload);
+      if (!res.success) {
+        throw new Error(res.error || "Erro ao salvar o workflow");
+      }
+      return res.data as Workflow;
     },
     onSuccess: (data, variables) => {
       toast.success("Workflow salvo com sucesso!");
@@ -82,6 +83,27 @@ export function useUpdateWorkflow() {
     },
     onError: (err: any) => {
       toast.error(err?.message || "Erro ao salvar o workflow");
+    },
+  });
+}
+
+export function useExecuteWorkflow() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id }: { id: string }) => {
+      const res = await executeWorkflowAction(id);
+      if (!res.success) {
+        throw new Error(res.error || "Erro ao executar workflow");
+      }
+      return res.data;
+    },
+    onSuccess: () => {
+      toast.success("Execução iniciada em segundo plano!");
+      queryClient.invalidateQueries({ queryKey: ["executions"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Erro ao executar workflow");
     },
   });
 }

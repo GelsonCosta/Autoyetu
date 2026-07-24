@@ -16,5 +16,9 @@ export interface Pagination {
 
 export interface UserListResponse {
   users: User[];
-  pagination: Pagination;
+  page?: number;
+  limit?: number;
+  total?: number;
+  totalPages?: number;
+  pagination?: Pagination;
 }

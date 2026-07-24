@@ -20,6 +20,7 @@ import {
 import { useAtomValue } from "jotai";
 import { editorAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import { Workflow } from "@/features/workflows/types/workflow.types";
+import { ExecuteWorkflowButton } from "./execute-workflow-button";
 
 export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
   const editor = useAtomValue(editorAtom);
@@ -39,7 +40,8 @@ export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
   };
 
   return (
-    <div className="ml-auto">
+    <div className="ml-auto flex items-center gap-2">
+      <ExecuteWorkflowButton workflowId={workflowId} />
       <Button
         size="sm"
         onClick={handleSave}
@@ -51,7 +53,7 @@ export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
         ) : (
           <SaveIcon className="size-4" />
         )}
-        Save
+        Guardar
       </Button>
     </div>
   );

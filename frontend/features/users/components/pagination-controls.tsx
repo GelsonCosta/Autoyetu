@@ -4,10 +4,21 @@ import { Button } from "@/components/ui/button";
 import { Pagination } from "../types/user.types";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-export function PaginationControls({ pagination }: { pagination: Pagination }) {
+interface PaginationProps {
+  pagination?: Pagination;
+  page?: number;
+  totalPages?: number;
+  total?: number;
+}
+
+export function PaginationControls({ pagination, page, totalPages, total }: PaginationProps) {
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
+
+  const currentPage = page || pagination?.current_page || 1;
+  const maxPages = totalPages || pagination?.total_pages || 1;
+  const totalCount = total !== undefined ? total : (pagination?.total_items || 0);
 
   const handlePageChange = (newPage: number) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -18,22 +29,22 @@ export function PaginationControls({ pagination }: { pagination: Pagination }) {
   return (
     <div className="flex items-center justify-between">
       <div className="text-sm text-muted-foreground">
-        A mostrar página {pagination.current_page} de {pagination.total_pages} ({pagination.total_items} no total)
+        Página {currentPage} de {maxPages} ({totalCount} utilizadores no total)
       </div>
       <div className="flex items-center gap-2">
         <Button
           variant="outline"
           size="sm"
-          onClick={() => handlePageChange(pagination.current_page - 1)}
-          disabled={pagination.current_page <= 1}
+          onClick={() => handlePageChange(currentPage - 1)}
+          disabled={currentPage <= 1}
         >
           Anterior
         </Button>
         <Button
           variant="outline"
           size="sm"
-          onClick={() => handlePageChange(pagination.current_page + 1)}
-          disabled={pagination.current_page >= pagination.total_pages}
+          onClick={() => handlePageChange(currentPage + 1)}
+          disabled={currentPage >= maxPages}
         >
           Próxima
         </Button>

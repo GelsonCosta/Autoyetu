@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api";
 
 export async function fetchApi(endpoint: string, options: RequestInit = {}) {
   const cookieStore = await cookies();
@@ -21,19 +21,25 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
   });
 
   if (!response.ok) {
-    // Attempt to extract error message from API response
-    let errorMessage = `API Error: ${response.status} ${response.statusText}`;
+    let errorMessage = `Erro na API: ${response.status} ${response.statusText}`;
     try {
-      const errorData = await response.text();
-      // If the backend returns plain text error
-      if (errorData) errorMessage = errorData.trim();
+      const text = await response.text();
+      if (text) {
+        try {
+          const json = JSON.parse(text);
+          if (json.error) errorMessage = json.error;
+          else if (json.message) errorMessage = json.message;
+          else errorMessage = text;
+        } catch {
+          errorMessage = text.trim();
+        }
+      }
     } catch {
       // Ignore
     }
     throw new Error(errorMessage);
   }
 
-  // Check if response is empty (like a 204 No Content)
   const text = await response.text();
   if (!text) {
     return null;
@@ -42,6 +48,6 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
   try {
     return JSON.parse(text);
   } catch {
-    return text; // fallback to text if not json
+    return text;
   }
 }

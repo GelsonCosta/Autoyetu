@@ -34,7 +34,9 @@ export interface WorkflowNode {
   workflow_id: string;
   name: string;
   type: NodeType;
-  position: Position;
+  position?: Position;
+  position_x?: number;
+  position_y?: number;
   data: Record<string, any>;
   output_connections?: WorkflowConnection[];
   input_connections?: WorkflowConnection[];

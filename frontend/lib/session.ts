@@ -1,7 +1,8 @@
 import { cookies } from "next/headers";
 
 export interface SessionPayload {
-  sub: number;
+  user_id?: number;
+  sub?: number;
   role: string;
   exp: number;
   iat: number;
@@ -10,6 +11,7 @@ export interface SessionPayload {
 export function decodeJwt(token: string): SessionPayload | null {
   try {
     const base64Url = token.split('.')[1];
+    if (!base64Url) return null;
     const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
     const jsonPayload = decodeURIComponent(
       atob(base64)
@@ -30,4 +32,9 @@ export async function getSessionRole(): Promise<string | null> {
   
   const payload = decodeJwt(token);
   return payload?.role || null;
+}
+
+export async function getSessionToken(): Promise<string | null> {
+  const cookieStore = await cookies();
+  return cookieStore.get("token")?.value || null;
 }
