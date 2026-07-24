@@ -23,3 +23,19 @@ export async function getExecutionLogsAction(id: string) {
     return { success: false, error: error.message, logs: [] };
   }
 }
+
+export async function updateNodeNameAction(
+  executionId: string,
+  nodeId: string,
+  nodeName: string
+) {
+  try {
+    const res = await fetchApi(`/executions/${executionId}/logs/${nodeId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ node_name: nodeName }),
+    });
+    return { success: true, data: res };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}

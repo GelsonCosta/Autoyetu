@@ -7,6 +7,9 @@ import { EditorHeader } from "@/features/editor/components/editor-header";
 import { fetchApi } from "@/lib/api";
 import { Suspense } from "react";
 import { ErrorBoundary } from "react-error-boundary";
+import { NotFound } from "@/components/not-found";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface PageProps {
     params: Promise<{
@@ -17,11 +20,37 @@ interface PageProps {
 const Page = async ({ params }: PageProps) => {
     const { workflowId } = await params;
 
+    if (!UUID_REGEX.test(workflowId)) {
+        return (
+            <div className="flex flex-col h-full w-full flex-1 min-h-0 overflow-hidden p-4">
+                <NotFound
+                    title="ID inválido"
+                    description="O identificador do workflow não é válido."
+                    backHref="/workflows"
+                    backLabel="Voltar aos Workflows"
+                />
+            </div>
+        );
+    }
+
     let initialWorkflow = undefined;
     try {
         initialWorkflow = await fetchApi(`/workflows/${workflowId}`);
     } catch {
         // Initial fetch fallback
+    }
+
+    if (!initialWorkflow) {
+        return (
+            <div className="flex flex-col h-full w-full flex-1 min-h-0 overflow-hidden p-4">
+                <NotFound
+                    title="Workflow não encontrado"
+                    description="O workflow que procura não existe ou foi removido."
+                    backHref="/workflows"
+                    backLabel="Voltar aos Workflows"
+                />
+            </div>
+        );
     }
 
     return (

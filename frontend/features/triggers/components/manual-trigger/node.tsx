@@ -6,6 +6,7 @@ import { ManualTriggerDialog } from "../dialog";
 import { NodeStatus } from "@/components/node-status-indicator";
 
 type ManualTriggerNodeData = {
+  name?: string;
   status?: NodeStatus;
 };
 
@@ -13,7 +14,9 @@ export const ManualTriggerNode = memo((props: NodeProps) => {
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const handleOpenSettings = () => setDialogOpen(true);
-  const nodeStatus = (props.data as ManualTriggerNodeData)?.status || "initial";
+  const nodeData = props.data as ManualTriggerNodeData;
+  const nodeStatus = nodeData?.status || "initial";
+  const nodeName = nodeData?.name || "Manual Trigger";
 
   return (
     <>
@@ -21,7 +24,7 @@ export const ManualTriggerNode = memo((props: NodeProps) => {
       <BaseTriggerNode
         {...props}
         icon={MousePointerIcon}
-        name="When clicking 'Execute workflow'"
+        name={nodeName}
         status={nodeStatus}
         onSettings={handleOpenSettings}
         onDoubleClick={handleOpenSettings}

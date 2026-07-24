@@ -42,7 +42,7 @@ export function mapWorkflowNodeToReactFlowNode(n: WorkflowNode): Node {
   return {
     id: n.id,
     position: { x: posX, y: posY },
-    data: { label: n.name || n.type, ...n.data },
+    data: { label: n.name || n.type, ...n.data, status: "initial" },
     type: nodeType,
   };
 }

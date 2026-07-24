@@ -8,10 +8,12 @@ import { NodeStatus } from "@/components/node-status-indicator";
 import { HttpRequestDialog, HttpRequestFormValues } from "./dialog";
 
 type HttpRequestNodeData = {
+  name?: string;
   variableName?: string;
   endpoint?: string;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: string;
+  credentialId?: string;
   status?: NodeStatus;
 };
 
@@ -41,6 +43,7 @@ export const HttpRequestNode = memo((props: NodeProps<HttpRequestNodeType>) => {
   };
 
   const nodeData = props.data;
+  const nodeName = nodeData?.name || "HTTP Request";
   const description = nodeData?.endpoint
     ? `${nodeData.method || "GET"}: ${nodeData.endpoint}`
     : "Not configured";
@@ -58,7 +61,7 @@ export const HttpRequestNode = memo((props: NodeProps<HttpRequestNodeType>) => {
         {...props}
         id={props.id}
         icon={GlobeIcon}
-        name="HTTP Request"
+        name={nodeName}
         status={nodeStatus}
         description={description}
         onSettings={handleOpenSettings}

@@ -1,5 +1,5 @@
 import { fetchApi } from "@/lib/api";
-import { ExecutionLogsViewer } from "@/features/executions/components/execution-logs-viewer";
+import { ExecutionDetailClient } from "@/features/executions/components/execution-detail-client";
 import { Execution, ExecutionLog } from "@/features/executions/types/execution.types";
 import {
   Breadcrumb,
@@ -10,14 +10,30 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import Link from "next/link";
+import { NotFound } from "@/components/not-found";
 
 export const dynamic = "force-dynamic";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function ExecutionDetailPage(props: {
   params: Promise<{ id: string }>;
 }) {
   const params = await props.params;
   const id = params.id;
+
+  if (!UUID_REGEX.test(id)) {
+    return (
+      <div className="p-4 md:p-8 max-w-6xl mx-auto w-full overflow-y-auto flex-1">
+        <NotFound
+          title="ID inválido"
+          description="O identificador da execução não é válido."
+          backHref="/executions"
+          backLabel="Voltar às Execuções"
+        />
+      </div>
+    );
+  }
 
   let execution: Execution | null = null;
   let logs: ExecutionLog[] = [];
@@ -28,6 +44,19 @@ export default async function ExecutionDetailPage(props: {
     logs = logsRes?.logs || [];
   } catch (error) {
     console.error("Error loading execution logs:", error);
+  }
+
+  if (!execution) {
+    return (
+      <div className="p-4 md:p-8 max-w-6xl mx-auto w-full overflow-y-auto flex-1">
+        <NotFound
+          title="Execução não encontrada"
+          description="A execução que procura não existe ou foi removida."
+          backHref="/executions"
+          backLabel="Voltar às Execuções"
+        />
+      </div>
+    );
   }
 
   return (
@@ -48,7 +77,11 @@ export default async function ExecutionDetailPage(props: {
         </BreadcrumbList>
       </Breadcrumb>
 
-      <ExecutionLogsViewer execution={execution} logs={logs} />
+      <ExecutionDetailClient
+        execution={execution}
+        initialLogs={logs}
+        executionId={id}
+      />
     </div>
   );
 }

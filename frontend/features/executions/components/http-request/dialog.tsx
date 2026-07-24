@@ -27,10 +27,13 @@ import { Textarea } from "@/components/ui/textarea";
 import z from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Controller, useForm } from "react-hook-form";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Credential } from "@/features/credentials/types/credential.types";
+import { listCredentialsAction } from "@/features/credentials/actions/credential.actions";
 
 const formSchema = z.object({
+  name: z.string().optional(),
   variableName: z
     .string()
     .min(1, { message: "Variable name is required" })
@@ -41,6 +44,7 @@ const formSchema = z.object({
   endpoint: z.string().min(1, { message: "Please enter a valid URL" }),
   method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
   body: z.string().optional(),
+  credentialId: z.string().optional(),
 });
 
 export type HttpRequestFormValues = z.infer<typeof formSchema>;
@@ -66,24 +70,47 @@ export const HttpRequestDialog = ({
   onSubmit,
   defaultValues = {},
 }: Props) => {
+  const [credentials, setCredentials] = useState<Credential[]>([]);
+  const [loadingCredentials, setLoadingCredentials] = useState(false);
+
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
+      name: defaultValues.name || "",
       variableName: defaultValues.variableName || "",
       endpoint: defaultValues.endpoint || "",
       method: defaultValues.method || "GET",
       body: defaultValues.body || "",
+      credentialId: defaultValues.credentialId || "",
     },
   });
 
-  // Reset form values when dialog opens with new defaults
+  // Fetch credentials when dialog opens
   useEffect(() => {
     if (open) {
+      setLoadingCredentials(true);
+      listCredentialsAction()
+        .then((result) => {
+          if (result.success) {
+            setCredentials(result.credentials);
+          } else {
+            setCredentials([]);
+          }
+        })
+        .catch(() => {
+          setCredentials([]);
+        })
+        .finally(() => {
+          setLoadingCredentials(false);
+        });
+
       form.reset({
+        name: defaultValues.name || "",
         variableName: defaultValues.variableName || "",
         endpoint: defaultValues.endpoint || "",
         method: defaultValues.method || "GET",
         body: defaultValues.body || "",
+        credentialId: defaultValues.credentialId || "",
       });
     }
   }, [open, defaultValues, form]);
@@ -108,6 +135,25 @@ export const HttpRequestDialog = ({
         </DialogHeader>
         <form onSubmit={form.handleSubmit(handleSubmit)} className="mt-4">
           <FieldGroup>
+            <Controller
+              name="name"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel htmlFor="name">Node Name</FieldLabel>
+                  <Input
+                    {...field}
+                    id="name"
+                    placeholder="e.g. Fetch user data"
+                    aria-invalid={fieldState.invalid}
+                  />
+                  <FieldDescription>
+                    Custom name for this node to identify it in execution logs
+                  </FieldDescription>
+                </Field>
+              )}
+            />
+
             <Controller
               name="variableName"
               control={form.control}
@@ -219,6 +265,51 @@ export const HttpRequestDialog = ({
                 )}
               />
             )}
+
+            <Controller
+              name="credentialId"
+              control={form.control}
+              render={({ field, fieldState }) => (
+                <Field data-invalid={fieldState.invalid}>
+                  <FieldLabel htmlFor="credentialId">
+                    Credential (Optional)
+                  </FieldLabel>
+                  <Select
+                    name={field.name}
+                    value={field.value || ""}
+                    onValueChange={(value) => {
+                      field.onChange(value === "none" ? "" : value);
+                    }}
+                  >
+                    <SelectTrigger
+                      id="credentialId"
+                      aria-invalid={fieldState.invalid}
+                      className="w-full"
+                    >
+                      <SelectValue
+                        placeholder={
+                          loadingCredentials
+                            ? "Loading..."
+                            : "Select a credential"
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None</SelectItem>
+                      {credentials.map((cred) => (
+                        <SelectItem key={cred.id} value={cred.id}>
+                          {cred.name} ({cred.type})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>
+                    Credential to use for authentication (adds Authorization
+                    header)
+                  </FieldDescription>
+                </Field>
+              )}
+            />
           </FieldGroup>
 
           <DialogFooter className="mt-6">

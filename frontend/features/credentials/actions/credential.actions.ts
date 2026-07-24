@@ -3,6 +3,15 @@
 import { fetchApi } from "@/lib/api";
 import { revalidatePath } from "next/cache";
 
+export async function listCredentialsAction() {
+  try {
+    const res = await fetchApi("/credentials", { cache: "no-store" });
+    return { success: true, credentials: (res as any)?.credentials || [] };
+  } catch (error: any) {
+    return { success: false, error: error.message, credentials: [] };
+  }
+}
+
 export async function createCredentialAction(data: { name: string; value: string; type: string }) {
   try {
     const res = await fetchApi("/credentials", {

@@ -1,22 +1,55 @@
 "use client";
 
 import { Execution, ExecutionLog } from "../types/execution.types";
-import { CheckCircle2, XCircle, Clock, PlayCircle, Terminal, FileCode } from "lucide-react";
+import {
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Terminal,
+  FileCode,
+  Loader2,
+  SkipForward,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useState } from "react";
 
 interface ExecutionLogsViewerProps {
   execution: Execution | null;
   logs: ExecutionLog[];
 }
 
-export function ExecutionLogsViewer({ execution, logs }: ExecutionLogsViewerProps) {
+export function ExecutionLogsViewer({
+  execution,
+  logs,
+}: ExecutionLogsViewerProps) {
+  const [expandedErrors, setExpandedErrors] = useState<Set<string>>(new Set());
+
   if (!execution) {
     return (
       <div className="p-8 text-center border rounded-xl bg-card">
-        <p className="text-muted-foreground">Execução não encontrada ou sem permissão de acesso.</p>
+        <p className="text-muted-foreground">
+          Execução não encontrada ou sem permissão de acesso.
+        </p>
       </div>
     );
   }
+
+  const renderStatusIcon = (status: string) => {
+    switch (status) {
+      case "success":
+        return <CheckCircle2 className="w-5 h-5 text-emerald-500" />;
+      case "error":
+        return <XCircle className="w-5 h-5 text-destructive" />;
+      case "running":
+        return <Loader2 className="w-5 h-5 text-blue-500 animate-spin" />;
+      case "skipped":
+        return <SkipForward className="w-5 h-5 text-muted-foreground" />;
+      default:
+        return <Clock className="w-5 h-5 text-muted-foreground" />;
+    }
+  };
 
   const renderStatusBadge = (status: string) => {
     switch (status) {
@@ -44,38 +77,68 @@ export function ExecutionLogsViewer({ execution, logs }: ExecutionLogsViewerProp
     }
   };
 
+  const toggleErrorExpand = (logId: string) => {
+    setExpandedErrors((prev) => {
+      const next = new Set(prev);
+      if (next.has(logId)) {
+        next.delete(logId);
+      } else {
+        next.add(logId);
+      }
+      return next;
+    });
+  };
+
+  // Ordenar por step_order
+  const sortedLogs = [...logs].sort((a, b) => a.step_order - b.step_order);
+
   return (
     <div className="space-y-6">
+      {/* Header Card */}
       <Card className="border shadow-xs">
         <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
           <div>
             <CardTitle className="text-lg font-bold">
-              Execução #{execution.id}
+              Execução #{execution.id.substring(0, 8)}
             </CardTitle>
             <p className="text-sm text-muted-foreground mt-1">
-              Workflow: <span className="font-semibold text-foreground">{execution.workflow?.name || "Desconhecido"}</span>
+              Workflow:{" "}
+              <span className="font-semibold text-foreground">
+                {execution.workflow?.name || "Desconhecido"}
+              </span>
             </p>
           </div>
           <div>{renderStatusBadge(execution.status)}</div>
         </CardHeader>
         <CardContent className="pt-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
           <div>
-            <span className="text-muted-foreground block text-xs">Iniciado em:</span>
-            <span className="font-medium">{new Date(execution.started_at).toLocaleString("pt-PT")}</span>
-          </div>
-          <div>
-            <span className="text-muted-foreground block text-xs">Concluído em:</span>
+            <span className="text-muted-foreground block text-xs">
+              Iniciado em:
+            </span>
             <span className="font-medium">
-              {execution.completed_at ? new Date(execution.completed_at).toLocaleString("pt-PT") : "-"}
+              {new Date(execution.started_at).toLocaleString("pt-PT")}
             </span>
           </div>
           <div>
-            <span className="text-muted-foreground block text-xs">ID do Workflow:</span>
+            <span className="text-muted-foreground block text-xs">
+              Concluído em:
+            </span>
+            <span className="font-medium">
+              {execution.completed_at
+                ? new Date(execution.completed_at).toLocaleString("pt-PT")
+                : "-"}
+            </span>
+          </div>
+          <div>
+            <span className="text-muted-foreground block text-xs">
+              ID do Workflow:
+            </span>
             <span className="font-mono text-xs">{execution.workflow_id}</span>
           </div>
         </CardContent>
       </Card>
 
+      {/* Erro Global */}
       {execution.error && (
         <div className="p-4 border border-destructive/30 bg-destructive/10 rounded-xl text-destructive text-sm space-y-1">
           <span className="font-bold block">Mensagem de Erro:</span>
@@ -83,49 +146,128 @@ export function ExecutionLogsViewer({ execution, logs }: ExecutionLogsViewerProp
         </div>
       )}
 
-      {/* Tabela de Logs */}
+      {/* Timeline de Nodes */}
       <Card className="border shadow-xs">
         <CardHeader className="border-b pb-3 flex flex-row items-center gap-2">
           <Terminal className="w-5 h-5 text-primary" />
-          <CardTitle className="text-base font-bold">Logs de Passo a Passo</CardTitle>
+          <CardTitle className="text-base font-bold">
+            Timeline de Execução
+          </CardTitle>
+          <span className="text-xs text-muted-foreground ml-auto">
+            {sortedLogs.length} passo{sortedLogs.length !== 1 ? "s" : ""}
+          </span>
         </CardHeader>
-        <CardContent className="p-0">
-          {!logs || logs.length === 0 ? (
+        <CardContent className="p-6">
+          {sortedLogs.length === 0 ? (
             <div className="p-8 text-center text-sm text-muted-foreground">
-              Nenhum log individual capturado para esta execução.
+              Nenhum log capturado para esta execução.
             </div>
           ) : (
-            <div className="divide-y font-mono text-xs">
-              {logs.map((logItem) => (
-                <div key={logItem.id} className="p-4 hover:bg-muted/40 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      logItem.level === "ERROR" ? "bg-destructive text-destructive-foreground" : "bg-primary/10 text-primary"
-                    }`}>
-                      {logItem.level}
-                    </span>
-                    <span className="text-muted-foreground">[{logItem.node_type || "NODE"}]</span>
-                    <span className="font-sans font-medium text-sm text-foreground">{logItem.message}</span>
-                  </div>
-                  <div className="text-muted-foreground text-[11px] shrink-0">
-                    {new Date(logItem.created_at).toLocaleTimeString("pt-PT")}
-                  </div>
-                </div>
-              ))}
+            <div className="relative">
+              {/* Linha vertical da timeline */}
+              <div className="absolute left-6 top-0 bottom-0 w-0.5 bg-border" />
+
+              <div className="space-y-6">
+                {sortedLogs.map((logItem) => {
+                  const isExpanded = expandedErrors.has(logItem.id);
+
+                  return (
+                    <div key={logItem.id} className="relative pl-14">
+                      {/* Indicador na timeline */}
+                      <div className="absolute left-4 top-1 z-10">
+                        {renderStatusIcon(logItem.status)}
+                      </div>
+
+                      {/* Conteudo do step */}
+                      <div className="border rounded-lg p-4 bg-card hover:bg-accent/50 transition-colors">
+                        {/* Header do step */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-1 min-w-0">
+                            <span className="text-xs font-mono text-muted-foreground">
+                              #{logItem.step_order + 1}
+                            </span>
+                            <span className="font-semibold text-sm truncate">
+                              {logItem.node_name || logItem.node_type}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {logItem.duration_ms !== undefined &&
+                              logItem.duration_ms > 0 && (
+                                <span className="text-xs text-muted-foreground">
+                                  {logItem.duration_ms}ms
+                                </span>
+                              )}
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                logItem.status === "error"
+                                  ? "bg-destructive text-destructive-foreground"
+                                  : logItem.status === "success"
+                                    ? "bg-emerald-500/20 text-emerald-600"
+                                    : logItem.status === "running"
+                                      ? "bg-blue-500/20 text-blue-600"
+                                      : "bg-muted text-muted-foreground"
+                              }`}
+                            >
+                              {logItem.status.toUpperCase()}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Mensagem */}
+                        <p className="text-sm text-muted-foreground mt-2">
+                          {logItem.message}
+                        </p>
+
+                        {/* Detalhes do erro */}
+                        {logItem.status === "error" && logItem.error_message && (
+                          <div className="mt-3">
+                            <button
+                              onClick={() => toggleErrorExpand(logItem.id)}
+                              className="flex items-center gap-1 text-xs text-destructive hover:text-destructive/80 transition-colors"
+                            >
+                              {isExpanded ? (
+                                <ChevronUp className="w-3 h-3" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3" />
+                              )}
+                              Ver detalhes do erro
+                            </button>
+                            {isExpanded && (
+                              <div className="mt-2 p-3 bg-destructive/5 border border-destructive/20 rounded text-xs font-mono text-destructive overflow-x-auto">
+                                {logItem.error_message}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Timestamp */}
+                        <div className="mt-2 text-[11px] text-muted-foreground">
+                          {new Date(logItem.created_at).toLocaleString("pt-PT")}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </CardContent>
       </Card>
 
-      {/* Output Payload JSON */}
+      {/* Output JSON */}
       {execution.output && (
         <Card className="border shadow-xs">
           <CardHeader className="border-b pb-3 flex flex-row items-center gap-2">
             <FileCode className="w-5 h-5 text-primary" />
-            <CardTitle className="text-base font-bold">Output Resultante (JSON)</CardTitle>
+            <CardTitle className="text-base font-bold">
+              Output Resultante (JSON)
+            </CardTitle>
           </CardHeader>
           <CardContent className="p-4 bg-muted/30 font-mono text-xs overflow-x-auto">
-            <pre className="text-foreground">{JSON.stringify(execution.output, null, 2)}</pre>
+            <pre className="text-foreground">
+              {JSON.stringify(execution.output, null, 2)}
+            </pre>
           </CardContent>
         </Card>
       )}

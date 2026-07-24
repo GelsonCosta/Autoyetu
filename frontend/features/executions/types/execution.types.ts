@@ -20,9 +20,17 @@ export interface ExecutionLog {
   execution_id: string;
   node_id: string;
   node_type: string;
-  level: "INFO" | "WARN" | "ERROR" | "DEBUG";
+  node_name: string;
+  step_order: number;
+  status: "pending" | "running" | "success" | "error" | "skipped";
+  level: "INFO" | "WARN" | "ERROR" | "SUCCESS";
   message: string;
+  duration_ms?: number;
   details?: any;
+  retry_count?: number;
+  error_message?: string;
+  started_at?: string;
+  completed_at?: string;
   created_at: string;
 }
 

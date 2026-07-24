@@ -145,11 +145,20 @@ func (h *WorkflowHandler) Delete(c *gin.Context) {
 	userID := c.GetUint("userID")
 	id := c.Param("id")
 
-	result := h.db.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Workflow{})
-	if result.RowsAffected == 0 {
+	var workflow model.Workflow
+	if err := h.db.Where("id = ? AND user_id = ?", id, userID).First(&workflow).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
 		return
 	}
+
+	// Apagar logs das execuções
+	h.db.Where("execution_id IN (SELECT id FROM executions WHERE workflow_id = ?)", id).Delete(&model.ExecutionLog{})
+	// Apagar execuções
+	h.db.Where("workflow_id = ?", id).Delete(&model.Execution{})
+	// Apagar schedules
+	h.db.Where("workflow_id = ?", id).Delete(&model.ScheduledWorkflow{})
+	// Apagar workflow (nodes e connections são apagados via CASCADE)
+	h.db.Delete(&workflow)
 
 	c.JSON(http.StatusOK, gin.H{"message": "workflow eliminado"})
 }

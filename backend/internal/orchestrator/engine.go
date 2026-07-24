@@ -10,6 +10,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -43,6 +44,60 @@ func NewEngine(db *gorm.DB) *Engine {
 
 func (e *Engine) Register(nodeType string, executor Executor) {
 	e.executors[nodeType] = executor
+}
+
+// writeLog cria um ExecutionLog registado na BD
+func (e *Engine) writeLog(execID string, node NodeData, stepOrder int, status, level, message string, startedAt time.Time) *model.ExecutionLog {
+	if e.db == nil || execID == "" {
+		return nil
+	}
+
+	// Extrair nome do node dos dados (definido pelo user no editor)
+	nodeName := ""
+	if name, ok := node.Data["name"]; ok {
+		if nameStr, ok := name.(string); ok {
+			nodeName = nameStr
+		}
+	}
+
+	logEntry := model.ExecutionLog{
+		ID:          uuid.New().String(),
+		ExecutionID: execID,
+		NodeID:      node.ID,
+		NodeType:    node.Type,
+		NodeName:    nodeName,
+		StepOrder:   stepOrder,
+		Status:      status,
+		Level:       level,
+		Message:     message,
+		StartedAt:   startedAt,
+		CreatedAt:   time.Now(),
+	}
+	e.db.Create(&logEntry)
+	return &logEntry
+}
+
+// updateLog atualiza um ExecutionLog existente na BD
+func (e *Engine) updateLog(logID string, status, level, message string, durationMs int64, details any, errorMessage string) {
+	if e.db == nil || logID == "" {
+		return
+	}
+	now := time.Now()
+	updates := map[string]any{
+		"status":       status,
+		"level":        level,
+		"message":      message,
+		"duration_ms":  durationMs,
+		"completed_at": &now,
+	}
+	if errorMessage != "" {
+		updates["error_message"] = errorMessage
+	}
+	if details != nil {
+		detailsJSON, _ := json.Marshal(details)
+		updates["details"] = datatypes.JSON(detailsJSON)
+	}
+	e.db.Model(&model.ExecutionLog{}).Where("id = ?", logID).Updates(updates)
 }
 
 func (e *Engine) Execute(
@@ -80,14 +135,22 @@ func (e *Engine) Execute(
 
 	wfContext := make(WorkflowContext)
 	idempotencyMgr := NewIdempotencyManager(e.db)
+	stepOrder := 0
 
 	// 4. Run nodes sequentially
 	for _, node := range sorted {
+		startedAt := time.Now()
+
 		// A. Check Redis step state cache / Idempotency
 		if execID != "" {
 			cachedRedisState, _ := redis.GetStepState(ctx, execID, node.ID)
 			if cachedRedisState != nil && cachedRedisState.Status == "success" {
 				log.Printf("Idempotência (Redis): node %s já executado, reutilizando output", node.ID)
+				logEntry := e.writeLog(execID, node, stepOrder, "skipped", "info", "Node já executado (cache Redis), reutilizando output", startedAt)
+				if logEntry != nil {
+					e.updateLog(logEntry.ID, "skipped", "info", "Reutilizado de cache Redis", time.Since(startedAt).Milliseconds(), cachedRedisState.Output, "")
+				}
+				stepOrder++
 				for k, v := range cachedRedisState.Output {
 					wfContext[k] = v
 				}
@@ -99,6 +162,11 @@ func (e *Engine) Execute(
 				log.Printf("Idempotência (DB): node %s já executado, reutilizando output", node.ID)
 				var cachedOutput map[string]any
 				if err := json.Unmarshal(cachedDBState.Output, &cachedOutput); err == nil {
+					logEntry := e.writeLog(execID, node, stepOrder, "skipped", "info", "Node já executado (cache BD), reutilizando output", startedAt)
+					if logEntry != nil {
+						e.updateLog(logEntry.ID, "skipped", "info", "Reutilizado de cache BD", time.Since(startedAt).Milliseconds(), cachedOutput, "")
+					}
+					stepOrder++
 					for k, v := range cachedOutput {
 						wfContext[k] = v
 					}
@@ -110,6 +178,11 @@ func (e *Engine) Execute(
 		executorFn, ok := e.executors[node.Type]
 		if !ok {
 			log.Printf("Aviso: sem executor para tipo %s, ignorando node %s", node.Type, node.ID)
+			logEntry := e.writeLog(execID, node, stepOrder, "skipped", "warn", fmt.Sprintf("Sem executor para tipo %s, ignorando", node.Type), startedAt)
+			if logEntry != nil {
+				e.updateLog(logEntry.ID, "skipped", "warn", "Node ignorado (tipo sem executor)", time.Since(startedAt).Milliseconds(), nil, "")
+			}
+			stepOrder++
 			continue
 		}
 
@@ -121,6 +194,9 @@ func (e *Engine) Execute(
 				Status: "loading",
 			})
 		}
+
+		// Criar log de inicio
+		logEntry := e.writeLog(execID, node, stepOrder, "running", "info", fmt.Sprintf("A executar node %s", node.Type), startedAt)
 
 		log.Printf("Executando node %s (tipo: %s)", node.ID, node.Type)
 
@@ -153,6 +229,22 @@ func (e *Engine) Execute(
 				})
 			}
 
+			// Atualizar log com erro
+			if logEntry != nil {
+				e.updateLog(logEntry.ID, "error", "error", fmt.Sprintf("Falha: %s", err.Error()), duration, nil, err.Error())
+			}
+
+			// Enviar log de erro via WebSocket
+			if sseHub != nil && logEntry != nil {
+				sseHub.BroadcastToUser(userID, realtime.Event{
+					Type:     "execution-log",
+					NodeID:   node.ID,
+					Status:   "error",
+					Message:  err.Error(),
+					Step:     fmt.Sprintf("%d", stepOrder),
+				})
+			}
+
 			if execID != "" {
 				_ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, node.Data, nil, "error", err.Error())
 			}
@@ -179,15 +271,32 @@ func (e *Engine) Execute(
 			wfContext[k] = v
 		}
 
+		// Atualizar log com sucesso
+		if logEntry != nil {
+			e.updateLog(logEntry.ID, "success", "success", fmt.Sprintf("Node %s executado com sucesso", node.Type), duration, newContext, "")
+		}
+
 		if sseHub != nil {
 			sseHub.BroadcastToUser(userID, realtime.Event{
 				Type:   "node-status",
 				NodeID: node.ID,
 				Status: "success",
 			})
+
+			// Enviar log de sucesso via WebSocket
+			if logEntry != nil {
+				sseHub.BroadcastToUser(userID, realtime.Event{
+					Type:     "execution-log",
+					NodeID:   node.ID,
+					Status:   "success",
+					Message:  fmt.Sprintf("Executado em %dms", duration),
+					Step:     fmt.Sprintf("%d", stepOrder),
+				})
+			}
 		}
 
 		log.Printf("Node %s executado com sucesso em %dms", node.ID, duration)
+		stepOrder++
 	}
 
 	// 5. Finalize execution status in DB & Redis

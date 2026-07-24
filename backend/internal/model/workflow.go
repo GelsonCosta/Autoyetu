@@ -26,7 +26,7 @@ type Workflow struct {
 	ID          string       `json:"id" gorm:"type:uuid;primaryKey"`
 	Name        string       `json:"name" gorm:"size:255;not null"`
 	UserID      uint         `json:"user_id" gorm:"not null"`
-	User        User         `json:"user,omitempty" gorm:"foreignKey:UserID"`
+	User        User         `json:"user,omitempty" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
 	Nodes       []Node       `json:"nodes" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
 	Connections []Connection `json:"connections" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
 	CreatedAt   time.Time    `json:"created_at"`
@@ -43,7 +43,7 @@ type Node struct {
 	PositionY    float64     `json:"position_y"`
 	Data         JSON        `json:"data" gorm:"type:jsonb"` // Config do node (endpoint, method, etc)
 	CredentialID *string     `json:"credential_id" gorm:"type:uuid"`
-	Credential   *Credential `json:"credential,omitempty" gorm:"foreignKey:CredentialID"`
+	Credential   *Credential `json:"credential,omitempty" gorm:"foreignKey:CredentialID;constraint:OnDelete:SET NULL"`
 	CreatedAt    time.Time   `json:"created_at"`
 	UpdatedAt    time.Time   `json:"updated_at"`
 }

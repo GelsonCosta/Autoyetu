@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
@@ -46,6 +47,9 @@ func main() {
 		log.Fatalf("Falha ao executar AutoMigrate: %v", err)
 	}
 	log.Println("Migrações de banco de dados concluídas com sucesso")
+
+	// Dropar constraints antigas sem CASCADE e recriar via AutoMigrate
+	dropOldConstraints(db)
 
 	if err := encryption.Init(cfg.EncryptionKey); err != nil {
 		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
@@ -162,6 +166,7 @@ func main() {
 		auth.GET("/executions", executionHandler.List)
 		auth.GET("/executions/:id", executionHandler.Get)
 		auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
+		auth.PATCH("/executions/:id/logs/:nodeId", logHandler.UpdateNodeName)
 
 		// Agendamentos
 		auth.GET("/schedules", scheduleHandler.ListSchedules)
@@ -174,4 +179,51 @@ func main() {
 	if err := r.Run(":" + cfg.Port); err != nil {
 		log.Fatalf("Erro ao iniciar servidor HTTP: %v", err)
 	}
+}
+
+// dropOldConstraints remove constraints antigas que não têm CASCADE.
+// O AutoMigrate não atualiza constraints existentes, então precisamos
+// dropar as antigas para que sejam recriadas com CASCADE.
+func dropOldConstraints(db *gorm.DB) {
+	constraints := []struct {
+		Table  string
+		Name   string
+	}{
+		{"workflows", "fk_executions_workflow"},
+		{"nodes", "fk_nodes_workflow"},
+		{"connections", "fk_connections_workflow"},
+		{"credentials", "fk_credentials_user"},
+		{"execution_logs", "fk_execution_logs_execution"},
+		{"scheduled_workflows", "fk_scheduled_workflows_workflow"},
+	}
+
+	for _, c := range constraints {
+		sql := fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", c.Table, c.Name)
+		if err := db.Exec(sql).Error; err != nil {
+			log.Printf("Aviso: não foi possível dropar constraint %s: %v", c.Name, err)
+		} else {
+			log.Printf("Constraint %s removida (será recriada com CASCADE)", c.Name)
+		}
+	}
+
+	// Recriar constraints com CASCADE
+	recreateConstraints := []struct {
+		SQL string
+	}{
+		{`ALTER TABLE executions ADD CONSTRAINT fk_executions_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
+		{`ALTER TABLE execution_logs ADD CONSTRAINT fk_execution_logs_execution FOREIGN KEY (execution_id) REFERENCES executions(id) ON DELETE CASCADE`},
+		{`ALTER TABLE nodes ADD CONSTRAINT fk_nodes_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
+		{`ALTER TABLE connections ADD CONSTRAINT fk_connections_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
+		{`ALTER TABLE credentials ADD CONSTRAINT fk_credentials_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`},
+		{`ALTER TABLE scheduled_workflows ADD CONSTRAINT fk_scheduled_workflows_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
+		{`ALTER TABLE nodes ADD CONSTRAINT fk_nodes_credential FOREIGN KEY (credential_id) REFERENCES credentials(id) ON DELETE SET NULL`},
+	}
+
+	for _, c := range recreateConstraints {
+		if err := db.Exec(c.SQL).Error; err != nil {
+			log.Printf("Aviso: constraint já existe ou erro: %v", err)
+		}
+	}
+
+	log.Println("Constraints atualizadas com CASCADE")
 }

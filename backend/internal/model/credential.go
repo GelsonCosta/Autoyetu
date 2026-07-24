@@ -8,7 +8,7 @@ type Credential struct {
 	Value     string    `json:"value" gorm:"type:text;not null"` // Encriptado
 	Type      string    `json:"type" gorm:"size:50;not null"`    // OPENAI, ANTHROPIC, GEMINI, BEARER, etc
 	UserID    uint      `json:"user_id" gorm:"not null"`
-	User      User      `json:"user,omitempty" gorm:"foreignKey:UserID"`
+	User      User      `json:"user,omitempty" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
