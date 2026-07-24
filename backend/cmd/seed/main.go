@@ -1,110 +1,89 @@
 package main
 
 import (
-	"context"
 	"fmt"
-	"log/slog"
-	"os"
+	"log"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
 	"github.com/gelsoncosta/autoyetu/internal/model"
-	"github.com/gelsoncosta/autoyetu/internal/repository"
-	"github.com/gelsoncosta/autoyetu/pkg/database"
-	"github.com/gelsoncosta/autoyetu/pkg/logger"
 	"github.com/gelsoncosta/autoyetu/pkg/password"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "seed error: %v\n", err)
-		os.Exit(1)
-	}
-}
+	cfg := config.Load()
+	log.Printf("Conectando ao banco de dados para execução do seed em: %s", cfg.DatabaseURL)
 
-func run() error {
-	cfg, err := config.Load()
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{})
 	if err != nil {
-		return err
+		log.Fatalf("Erro ao conectar ao banco de dados: %v", err)
 	}
 
-	logger.Setup(cfg.Env)
-	ctx := context.Background()
-
-	db, err := database.New(ctx, cfg.Database.URL)
-	if err != nil {
-		return err
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		log.Fatalf("Erro ao executar AutoMigrate de Utilizadores: %v", err)
 	}
-	defer db.Close()
 
-	userRepo := repository.NewUserRepository(db.DB)
-
+	// 1. Criar Utilizador Administrador
 	adminEmail := "admin@autoyetu.com"
-	adminExists := true
-	_, err = userRepo.FindByEmail(ctx, adminEmail)
+	adminPass := "admin123"
+	adminHash, err := password.Hash(adminPass)
 	if err != nil {
-		if err == repository.ErrUserNotFound {
-			adminExists = false
-		} else {
-			return err
-		}
+		log.Fatalf("Erro ao gerar hash de senha do admin: %v", err)
 	}
 
-	if !adminExists {
-		hash, err := password.Hash("admin123")
-		if err != nil {
-			return err
-		}
+	adminUser := model.User{
+		Name:         "Administrador do Sistema",
+		Email:        adminEmail,
+		PasswordHash: adminHash,
+		Role:         "admin",
+	}
 
-		admin := &model.User{
-			Name:         "Administrator",
-			Email:        adminEmail,
-			PasswordHash: hash,
-			Role:         "admin",
+	var existingAdmin model.User
+	if err := db.Where("email = ?", adminEmail).First(&existingAdmin).Error; err == gorm.ErrRecordNotFound {
+		if err := db.Create(&adminUser).Error; err != nil {
+			log.Fatalf("Erro ao criar utilizador Admin: %v", err)
 		}
-
-		if err := userRepo.Create(ctx, admin); err != nil {
-			return err
-		}
-		slog.Info("admin user seeded successfully", "email", admin.Email, "password", "admin123")
+		log.Printf(" [1/21] Admin criado com sucesso: %s (Role: admin)", adminEmail)
 	} else {
-		slog.Info("admin user already exists")
+		existingAdmin.Name = adminUser.Name
+		existingAdmin.Role = "admin"
+		existingAdmin.PasswordHash = adminHash
+		db.Save(&existingAdmin)
+		log.Printf(" [1/21] Admin atualizado com sucesso: %s (Role: admin)", adminEmail)
 	}
 
-	// Seed 20 fake users
-	fakeUsersCount := 0
+	// 2. Criar 20 Utilizadores Normais
+	log.Println("Semeando 20 utilizadores normais...")
 	for i := 1; i <= 20; i++ {
 		email := fmt.Sprintf("user%d@autoyetu.com", i)
-		_, err := userRepo.FindByEmail(ctx, email)
-		if err == nil {
-			continue // already exists
-		}
-		if err != repository.ErrUserNotFound {
-			return err
-		}
-
-		userHash, err := password.Hash("password123")
+		pass := "password123"
+		userHash, err := password.Hash(pass)
 		if err != nil {
-			return err
+			log.Fatalf("Erro ao gerar hash para utilizador %d: %v", i, err)
 		}
 
-		u := &model.User{
+		user := model.User{
 			Name:         fmt.Sprintf("Utilizador Teste %d", i),
 			Email:        email,
 			PasswordHash: userHash,
 			Role:         "user",
 		}
 
-		if err := userRepo.Create(ctx, u); err != nil {
-			return err
+		var existingUser model.User
+		if err := db.Where("email = ?", email).First(&existingUser).Error; err == gorm.ErrRecordNotFound {
+			if err := db.Create(&user).Error; err != nil {
+				log.Fatalf("Erro ao criar utilizador %s: %v", email, err)
+			}
+			log.Printf(" [%d/21] Utilizador criado com sucesso: %s (Role: user)", i+1, email)
+		} else {
+			existingUser.Name = user.Name
+			existingUser.Role = "user"
+			existingUser.PasswordHash = userHash
+			db.Save(&existingUser)
+			log.Printf(" [%d/21] Utilizador atualizado com sucesso: %s (Role: user)", i+1, email)
 		}
-		fakeUsersCount++
 	}
 
-	if fakeUsersCount > 0 {
-		slog.Info("seeded fake users", "count", fakeUsersCount)
-	} else {
-		slog.Info("fake users already exist")
-	}
-
-	return nil
+	log.Println("Seeding concluído com sucesso! 21 utilizadores (1 Admin + 20 Normais) disponíveis na base de dados.")
 }

@@ -2,54 +2,176 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"log/slog"
-	"os"
+	"log"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
-	"github.com/gelsoncosta/autoyetu/internal/router"
-	"github.com/gelsoncosta/autoyetu/internal/server"
-	"github.com/gelsoncosta/autoyetu/pkg/database"
-	"github.com/gelsoncosta/autoyetu/pkg/logger"
+	"github.com/gelsoncosta/autoyetu/internal/handler"
+	"github.com/gelsoncosta/autoyetu/internal/logger"
+	"github.com/gelsoncosta/autoyetu/internal/middleware"
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
+	"github.com/gelsoncosta/autoyetu/internal/realtime"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/internal/scheduler"
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
-}
+	cfg := config.Load()
 
-func run() error {
-	// Load Configuration
-	cfg, err := config.Load()
+	logger.Setup(logger.LogLevelInfo)
+	log.Printf("Autoyetu API iniciando na porta %s", cfg.Port)
+
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{})
 	if err != nil {
-		return fmt.Errorf("could not load configuration: %w", err)
+		log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
 	}
 
-	// Setup Logger
-	logger.Setup(cfg.Env)
-	slog.Info("Autoyetu API initializing...", "env", cfg.Env, "port", cfg.Port)
-
-	// Connect to Database
-	ctx := context.Background()
-	db, err := database.New(ctx, cfg.Database.URL)
+	err = db.AutoMigrate(
+		&model.User{},
+		&model.Workflow{},
+		&model.Node{},
+		&model.Connection{},
+		&model.Credential{},
+		&model.Execution{},
+		&model.ExecutionLog{},
+		&model.ScheduledWorkflow{},
+		&orchestrator.StepResult{},
+	)
 	if err != nil {
-		return fmt.Errorf("could not connect to database: %w", err)
+		log.Fatalf("Falha ao executar AutoMigrate: %v", err)
 	}
-	defer db.Close()
-	slog.Info("connected to database successfully")
+	log.Println("Migrações de banco de dados concluídas com sucesso")
 
-	// Run Database Migrations
-	if err := db.Migrate("migrations"); err != nil {
-		return fmt.Errorf("could not run database migrations: %w", err)
+	if err := encryption.Init(cfg.EncryptionKey); err != nil {
+		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
 	}
-	slog.Info("database migrations applied successfully")
 
-	// Setup Router
-	r := router.Setup(db, cfg)
+	_ = redis.Init(cfg.RedisURL)
 
-	// Setup and Start Server
-	srv := server.New(cfg, r)
-	return srv.Start()
+	wsHub := realtime.NewHub()
+	go wsHub.Run()
+
+	registry := executors.NewRegistry()
+	engine := orchestrator.NewEngine(db)
+	for nodeType, execFn := range registry.All() {
+		engine.Register(nodeType, execFn)
+	}
+
+	pool := orchestrator.NewWorkerPool(10, 100)
+	pool.Start()
+	defer pool.Stop()
+
+	integrity := orchestrator.NewIntegrityChecker(db)
+	integrity.RepairOrphanedExecutions(context.Background())
+
+	recovery := orchestrator.NewRecoveryAgent(db, pool)
+	recovery.Start()
+	defer recovery.Stop()
+	recovery.RecoverStuckExecutions()
+
+	sched := scheduler.NewScheduler(db, func(ctx context.Context, workflowID string) error {
+		var wf model.Workflow
+		if err := db.Preload("Nodes").Preload("Connections").First(&wf, "id = ?", workflowID).Error; err != nil {
+			return err
+		}
+		var nodes []orchestrator.NodeData
+		for _, n := range wf.Nodes {
+			nodes = append(nodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
+		}
+		var conns []orchestrator.ConnectionData
+		for _, c := range wf.Connections {
+			conns = append(conns, orchestrator.ConnectionData{FromNodeID: c.FromNodeID, ToNodeID: c.ToNodeID})
+		}
+		_, err := engine.Execute(ctx, workflowID, "", nodes, conns, wf.UserID, wsHub)
+		return err
+	})
+	sched.Start()
+	defer sched.Stop()
+
+	r := gin.Default()
+
+	r.Use(func(c *gin.Context) {
+		c.Header("Access-Control-Allow-Origin", "*")
+		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		if c.Request.Method == "OPTIONS" {
+			c.AbortWithStatus(204)
+			return
+		}
+		c.Next()
+	})
+
+	authHandler := handler.NewAuthHandler(db, cfg)
+	userHandler := handler.NewUserHandler(db)
+	workflowHandler := handler.NewWorkflowHandler(db)
+	credentialHandler := handler.NewCredentialHandler(db)
+	executionHandler := handler.NewExecutionHandler(db)
+	executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
+	scheduleHandler := handler.NewScheduleHandler(sched)
+	logHandler := handler.NewLogHandler(db)
+	metricsHandler := handler.NewMetricsHandler(db, pool)
+
+	// Rotas Públicas
+	r.POST("/api/auth/register", authHandler.Register)
+	r.POST("/api/auth/login", authHandler.Login)
+
+	// WebSocket Realtime
+	r.GET("/api/ws", func(c *gin.Context) {
+		wsHub.HandleWebSocket(c, cfg.JWTSecret)
+	})
+
+	// Rotas Protegidas por Autenticação (JWT)
+	auth := r.Group("/api")
+	auth.Use(middleware.AuthRequired(cfg.JWTSecret))
+	{
+		// Rotas de Gestão de Utilizadores (Restritas ao ADMIN)
+		adminUsers := auth.Group("/admin/users")
+		adminUsers.Use(middleware.AdminRequired())
+		{
+			adminUsers.POST("", userHandler.Create)
+			adminUsers.GET("", userHandler.List)
+			adminUsers.GET("/:id", userHandler.Get)
+			adminUsers.PUT("/:id", userHandler.Update)
+			adminUsers.DELETE("/:id", userHandler.Delete)
+		}
+
+		// Workflows (Utilizador Normal / Dono do Workflow)
+		auth.POST("/workflows", workflowHandler.Create)
+		auth.GET("/workflows", workflowHandler.List)
+		auth.GET("/workflows/:id", workflowHandler.Get)
+		auth.PUT("/workflows/:id", workflowHandler.Update)
+		auth.DELETE("/workflows/:id", workflowHandler.Delete)
+
+		// Execução de Workflows
+		auth.POST("/workflows/:id/execute", executeHandler.Execute)
+		auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
+
+		// Credenciais
+		auth.POST("/credentials", credentialHandler.Create)
+		auth.GET("/credentials", credentialHandler.List)
+		auth.GET("/credentials/:id", credentialHandler.Get)
+		auth.PUT("/credentials/:id", credentialHandler.Update)
+		auth.DELETE("/credentials/:id", credentialHandler.Delete)
+
+		// Execuções e Logs
+		auth.GET("/executions", executionHandler.List)
+		auth.GET("/executions/:id", executionHandler.Get)
+		auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
+
+		// Agendamentos
+		auth.GET("/schedules", scheduleHandler.ListSchedules)
+		auth.DELETE("/schedules/:id", scheduleHandler.DeleteSchedule)
+
+		// Métricas (Retorna métricas do sistema se Admin, ou métricas próprias se User)
+		auth.GET("/metrics", metricsHandler.GetMetrics)
+	}
+
+	if err := r.Run(":" + cfg.Port); err != nil {
+		log.Fatalf("Erro ao iniciar servidor HTTP: %v", err)
+	}
 }

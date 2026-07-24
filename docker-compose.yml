@@ -14,5 +14,40 @@ services:
       - autoyetu_pgdata:/var/lib/postgresql/data
     restart: unless-stopped
 
+  redis:
+    image: redis:7-alpine
+    container_name: autoyetu-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - autoyetu_redisdata:/data
+    restart: unless-stopped
+
+  # Instâncias exclusivas para execução de testes E2E/Integração
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: autoyetu-db-test
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: autoyetu_test
+    ports:
+      - "5434:5432"
+    volumes:
+      - autoyetu_pgdata_test:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis-test:
+    image: redis:7-alpine
+    container_name: autoyetu-redis-test
+    ports:
+      - "6380:6379"
+    volumes:
+      - autoyetu_redisdata_test:/data
+    restart: unless-stopped
+
 volumes:
   autoyetu_pgdata:
+  autoyetu_redisdata:
+  autoyetu_pgdata_test:
+  autoyetu_redisdata_test:
