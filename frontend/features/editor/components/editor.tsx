@@ -28,6 +28,7 @@ import {
 import { AddNodeButton } from "./add-new-node";
 import { NodeType } from "@/features/workflows/types/workflow.types";
 import { ExecuteWorkflowButton } from "./execute-workflow-button";
+import { useWorkflowWebSocket } from "../hooks/use-workflow-websocket";
 
 export const EditorLoading = () => {
   return (
@@ -52,6 +53,8 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   const setEditor = useSetAtom(editorAtom);
   const [nodes, setNodes] = useAtom(nodesAtom);
   const [edges, setEdges] = useAtom(edgesAtom);
+
+  useWorkflowWebSocket();
 
   useEffect(() => {
     setNodes(mapWorkflowNodesToReactFlowNodes(workflow?.nodes));

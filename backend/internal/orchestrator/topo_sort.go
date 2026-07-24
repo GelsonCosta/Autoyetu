@@ -15,9 +15,80 @@ type ConnectionData struct {
 	ToNodeID   string `json:"to_node_id"`
 }
 
-// TopologicalSort ordena nodes baseado nas connections
-// Retorna a ordem correta de execução
+// isTriggerNode retorna true se o tipo do node é um trigger.
+func isTriggerNode(nodeType string) bool {
+	switch nodeType {
+	case "MANUAL_TRIGGER", "GOOGLE_FORM_TRIGGER", "STRIPE_TRIGGER",
+		"SCHEDULE_TRIGGER", "WEBHOOK_TRIGGER", "EMAIL_TRIGGER":
+		return true
+	}
+	return false
+}
+
+// filterReachableNodes mantém apenas os nodes alcançáveis a partir de nodes trigger.
+// Dois nodes conectados entre si mas desconectados de qualquer trigger
+// são tratados como órfãos e ignorados.
+func filterReachableNodes(nodes []NodeData, connections []ConnectionData) []NodeData {
+	if len(nodes) == 0 || len(connections) == 0 {
+		return nodes
+	}
+
+	adjacency := make(map[string][]string)
+	inDegree := make(map[string]int)
+	nodeSet := make(map[string]bool)
+
+	for _, node := range nodes {
+		nodeSet[node.ID] = true
+		inDegree[node.ID] = 0
+	}
+
+	for _, conn := range connections {
+		if nodeSet[conn.FromNodeID] && nodeSet[conn.ToNodeID] {
+			adjacency[conn.FromNodeID] = append(adjacency[conn.FromNodeID], conn.ToNodeID)
+			inDegree[conn.ToNodeID]++
+		}
+	}
+
+	// BFS a partir apenas de nodes trigger
+	visited := make(map[string]bool)
+	var queue []string
+	for _, node := range nodes {
+		if isTriggerNode(node.Type) {
+			queue = append(queue, node.ID)
+		}
+	}
+
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if visited[current] {
+			continue
+		}
+		visited[current] = true
+		for _, neighbor := range adjacency[current] {
+			if !visited[neighbor] {
+				queue = append(queue, neighbor)
+			}
+		}
+	}
+
+	var filtered []NodeData
+	for _, node := range nodes {
+		if visited[node.ID] {
+			filtered = append(filtered, node)
+		}
+	}
+	return filtered
+}
+
+// TopologicalSort ordena nodes baseado nas connections.
+// Nodes órfãos (sem conexões) são ignorados silenciosamente.
 func TopologicalSort(nodes []NodeData, connections []ConnectionData) ([]NodeData, error) {
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+
+	nodes = filterReachableNodes(nodes, connections)
 	if len(nodes) == 0 {
 		return nil, nil
 	}
@@ -31,8 +102,10 @@ func TopologicalSort(nodes []NodeData, connections []ConnectionData) ([]NodeData
 	}
 
 	for _, conn := range connections {
-		adjacency[conn.FromNodeID] = append(adjacency[conn.FromNodeID], conn.ToNodeID)
-		inDegree[conn.ToNodeID]++
+		if _, ok := adjacency[conn.FromNodeID]; ok {
+			adjacency[conn.FromNodeID] = append(adjacency[conn.FromNodeID], conn.ToNodeID)
+			inDegree[conn.ToNodeID]++
+		}
 	}
 
 	var queue []string
