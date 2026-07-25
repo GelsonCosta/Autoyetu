@@ -1,4 +1,4 @@
-import { Node, Edge, NodeTypes } from "@xyflow/react";
+import { Node, Edge, NodeTypes, type NodeProps } from "@xyflow/react";
 import {
   WorkflowNode,
   WorkflowConnection,
@@ -15,6 +15,7 @@ import { WebhookTriggerNode } from "@/features/triggers/components/webhook-trigg
  * 1. Create the node component in features/editor/components/nodes/
  * 2. Register it below in nodeComponents
  */
+
 export const nodeComponents: Record<string, React.ComponentType<any>> = {
   INITIAL: InitialNode,
   HTTP_REQUEST: HttpRequestNode,

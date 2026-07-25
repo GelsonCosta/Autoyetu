@@ -4,9 +4,10 @@ import "@xyflow/react/dist/style.css";
 import { useSuspenseWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { Loader2Icon, AlertCircleIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo } from "react";
-import { useAtom, useSetAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { editorAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import {
+  type Node,
   type NodeChange,
   type EdgeChange,
   type Connection,
@@ -29,6 +30,9 @@ import { AddNodeButton } from "./add-new-node";
 import { NodeType } from "@/features/workflows/types/workflow.types";
 import { ExecuteWorkflowButton } from "./execute-workflow-button";
 import { useWorkflowWebSocket } from "../hooks/use-workflow-websocket";
+import { useKeyboardShortcuts } from "../hooks/use-keyboard-shortcuts";
+import { WorkflowImportExport } from "./workflow-import-export";
+import { EditorContextMenu } from "./editor-context-menu";
 
 export const EditorLoading = () => {
   return (
@@ -51,10 +55,12 @@ export const EditorError = () => {
 export const Editor = ({ workflowId }: { workflowId: string }) => {
   const { data: workflow } = useSuspenseWorkflow(workflowId);
   const setEditor = useSetAtom(editorAtom);
+  const editor = useAtomValue(editorAtom);
   const [nodes, setNodes] = useAtom(nodesAtom);
   const [edges, setEdges] = useAtom(edgesAtom);
 
   useWorkflowWebSocket();
+  useKeyboardShortcuts(workflowId);
 
   useEffect(() => {
     setNodes(mapWorkflowNodesToReactFlowNodes(workflow?.nodes));
@@ -86,6 +92,27 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   const hasManualTrigger = useMemo(() => {
     return nodes.some((node) => node.type === NodeType.MANUAL_TRIGGER);
   }, [nodes]);
+
+  const onPaneContextMenu = useCallback(
+    (event: MouseEvent | React.MouseEvent) => {
+      const ctxMenu = (window as any).__editorContextMenu;
+      if (ctxMenu) {
+        ctxMenu.handleCanvasContextMenu(event);
+      }
+    },
+    []
+  );
+
+  const onNodeContextMenu = useCallback(
+    (event: MouseEvent | React.MouseEvent, node: Node) => {
+      const ctxMenu = (window as any).__editorContextMenu;
+      if (ctxMenu) {
+        ctxMenu.handleNodeContextMenu(event, node);
+      }
+    },
+    []
+  );
+
   return (
     <div className="w-full h-full flex-1 relative bg-slate-50/80 dark:bg-slate-950/80">
       <ReactFlow
@@ -96,19 +123,27 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onPaneContextMenu={onPaneContextMenu}
+        onNodeContextMenu={onNodeContextMenu}
         fitView
         snapGrid={[10, 10]}
         snapToGrid
-        panOnDrag={false}
-        selectionOnDrag
+        panOnDrag={[0]}
         panOnScroll
+        selectionOnDrag={false}
+        selectionKeyCode="Shift"
+        multiSelectionKeyCode="Shift"
+        deleteKeyCode="Delete"
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <Controls />
         <MiniMap />
         <Panel position="top-right">
-          <AddNodeButton />
+          <div className="flex items-center gap-2">
+            <WorkflowImportExport workflowId={workflowId} />
+            <AddNodeButton />
+          </div>
         </Panel>
         {hasManualTrigger && (
           <Panel position="bottom-center">
@@ -116,6 +151,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
           </Panel>
         )}
       </ReactFlow>
+      <EditorContextMenu />
     </div>
   );
 };

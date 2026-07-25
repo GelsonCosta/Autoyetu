@@ -1,0 +1,300 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useReactFlow, type Node } from "@xyflow/react";
+import { NodeType } from "@/features/workflows/types/workflow.types";
+import {
+  GlobeIcon,
+  WebhookIcon,
+  MousePointerIcon,
+  PencilIcon,
+  TrashIcon,
+  CopyIcon,
+  ClipboardIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+
+type MenuType = "canvas" | "node" | null;
+
+export const EditorContextMenu = () => {
+  const [menuType, setMenuType] = useState<MenuType>(null);
+  const [position, setPosition] = useState({ x: 0, y: 0 });
+  const [selectedNode, setSelectedNode] = useState<Node | null>(null);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [newName, setNewName] = useState("");
+  const menuRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const { getNodes, setNodes, addNodes, deleteElements, screenToFlowPosition } =
+    useReactFlow();
+
+  const handleClose = useCallback(() => {
+    setMenuType(null);
+    setSelectedNode(null);
+    setIsRenaming(false);
+  }, []);
+
+  // Canvas context menu handler
+  const handleCanvasContextMenu = useCallback(
+    (event: MouseEvent | React.MouseEvent) => {
+      event.preventDefault();
+      setPosition({ x: event.clientX, y: event.clientY });
+      setSelectedNode(null);
+      setMenuType("canvas");
+    },
+    []
+  );
+
+  // Node context menu handler
+  const handleNodeContextMenu = useCallback(
+    (event: MouseEvent | React.MouseEvent, node: Node) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setPosition({ x: event.clientX, y: event.clientY });
+      setSelectedNode(node);
+      setMenuType("node");
+    },
+    []
+  );
+
+  // Store handlers in window for Editor to access
+  useEffect(() => {
+    (window as any).__editorContextMenu = {
+      handleCanvasContextMenu,
+      handleNodeContextMenu,
+    };
+    return () => {
+      delete (window as any).__editorContextMenu;
+    };
+  }, [handleCanvasContextMenu, handleNodeContextMenu]);
+
+  // Close on click outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Element)) {
+        handleClose();
+      }
+    };
+
+    if (menuType) {
+      document.addEventListener("mousedown", handleClickOutside);
+      return () => document.removeEventListener("mousedown", handleClickOutside);
+    }
+  }, [menuType, handleClose]);
+
+  // Close on Escape
+  useEffect(() => {
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        handleClose();
+      }
+    };
+
+    if (menuType) {
+      document.addEventListener("keydown", handleEscape);
+      return () => document.removeEventListener("keydown", handleEscape);
+    }
+  }, [menuType, handleClose]);
+
+  // Focus input when renaming
+  useEffect(() => {
+    if (isRenaming && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [isRenaming]);
+
+  // Add node from canvas menu
+  const addNodeToCanvas = useCallback(
+    (type: NodeType) => {
+      const flowPosition = screenToFlowPosition({
+        x: position.x,
+        y: position.y,
+      });
+
+      // Check if adding a trigger when one already exists
+      if (type === NodeType.MANUAL_TRIGGER || type === NodeType.WEBHOOK_TRIGGER) {
+        const hasTrigger = getNodes().some(
+          (n) =>
+            n.type === NodeType.MANUAL_TRIGGER ||
+            n.type === NodeType.WEBHOOK_TRIGGER
+        );
+        if (hasTrigger) {
+          toast.error("Já existe um trigger neste workflow");
+          handleClose();
+          return;
+        }
+      }
+
+      addNodes({
+        id: crypto.randomUUID(),
+        type,
+        position: flowPosition,
+        data: {},
+      });
+
+      handleClose();
+    },
+    [position, screenToFlowPosition, addNodes, getNodes, handleClose]
+  );
+
+  // Node actions
+  const handleRename = useCallback(() => {
+    if (!selectedNode) return;
+    const currentName =
+      (selectedNode.data?.name as string) ||
+      (selectedNode.data?.label as string) ||
+      selectedNode.type ||
+      "";
+    setNewName(currentName);
+    setIsRenaming(true);
+  }, [selectedNode]);
+
+  const confirmRename = useCallback(() => {
+    if (newName.trim() && selectedNode) {
+      setNodes((nodes) =>
+        nodes.map((n) => {
+          if (n.id === selectedNode.id) {
+            return {
+              ...n,
+              data: { ...n.data, name: newName.trim() },
+            };
+          }
+          return n;
+        })
+      );
+      toast.success("Node renomeado");
+    }
+    handleClose();
+  }, [newName, selectedNode, setNodes, handleClose]);
+
+  const handleDelete = useCallback(() => {
+    if (!selectedNode) return;
+    deleteElements({ nodes: [selectedNode] });
+    toast.success("Node removido");
+    handleClose();
+  }, [selectedNode, deleteElements, handleClose]);
+
+  const handleDuplicate = useCallback(() => {
+    if (!selectedNode) return;
+    const newNode = {
+      ...selectedNode,
+      id: crypto.randomUUID(),
+      position: {
+        x: selectedNode.position.x + 50,
+        y: selectedNode.position.y + 50,
+      },
+      data: { ...selectedNode.data },
+      selected: false,
+    };
+    addNodes(newNode);
+    toast.success("Node duplicado");
+    handleClose();
+  }, [selectedNode, addNodes, handleClose]);
+
+  const handleCopy = useCallback(() => {
+    if (!selectedNode) return;
+    navigator.clipboard.writeText(JSON.stringify(selectedNode));
+    toast.success("Node copiado");
+    handleClose();
+  }, [selectedNode, handleClose]);
+
+  // Canvas menu items
+  const canvasMenuItems = [
+    {
+      label: "Manual Trigger",
+      icon: MousePointerIcon,
+      action: () => addNodeToCanvas(NodeType.MANUAL_TRIGGER),
+    },
+    {
+      label: "Webhook Trigger",
+      icon: WebhookIcon,
+      action: () => addNodeToCanvas(NodeType.WEBHOOK_TRIGGER),
+    },
+    {
+      label: "HTTP Request",
+      icon: GlobeIcon,
+      action: () => addNodeToCanvas(NodeType.HTTP_REQUEST),
+    },
+  ];
+
+  if (!menuType) return null;
+
+  return (
+    <div
+      ref={menuRef}
+      className="fixed z-50 min-w-[180px] bg-popover border border-border rounded-lg shadow-lg py-1"
+      style={{ left: position.x, top: position.y }}
+    >
+      {menuType === "canvas" && (
+        <>
+          <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+            Adicionar node
+          </div>
+          {canvasMenuItems.map((item) => (
+            <button
+              key={item.label}
+              onClick={item.action}
+              className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent transition-colors cursor-pointer"
+            >
+              <item.icon className="size-4" />
+              {item.label}
+            </button>
+          ))}
+        </>
+      )}
+
+      {menuType === "node" && selectedNode && (
+        <>
+          {isRenaming ? (
+            <div className="px-3 py-2">
+              <input
+                ref={inputRef}
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") confirmRename();
+                  if (e.key === "Escape") handleClose();
+                }}
+                onBlur={confirmRename}
+                className="w-full px-2 py-1 text-sm border rounded bg-background focus:outline-none focus:ring-2 focus:ring-primary/50"
+              />
+            </div>
+          ) : (
+            <>
+              <button
+                onClick={handleRename}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent transition-colors cursor-pointer"
+              >
+                <PencilIcon className="size-4" />
+                Renomear
+              </button>
+              <button
+                onClick={handleDuplicate}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent transition-colors cursor-pointer"
+              >
+                <ClipboardIcon className="size-4" />
+                Duplicar
+              </button>
+              <button
+                onClick={handleCopy}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent transition-colors cursor-pointer"
+              >
+                <CopyIcon className="size-4" />
+                Copiar
+              </button>
+              <div className="my-1 border-t border-border" />
+              <button
+                onClick={handleDelete}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+              >
+                <TrashIcon className="size-4" />
+                Remover
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
