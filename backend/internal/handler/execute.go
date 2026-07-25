@@ -48,6 +48,30 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 		return
 	}
 
+	// Validar se o trigger está conectado a pelo menos um node
+	var hasTrigger bool
+	for _, node := range workflow.Nodes {
+		if node.Type == "MANUAL_TRIGGER" || node.Type == "WEBHOOK_TRIGGER" {
+			hasTrigger = true
+			// Verificar se tem alguma conexão de saída
+			hasConnection := false
+			for _, conn := range workflow.Connections {
+				if conn.FromNodeID == node.ID {
+					hasConnection = true
+					break
+				}
+			}
+			if !hasConnection {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "o trigger não está conectado a nenhum node"})
+				return
+			}
+		}
+	}
+	if !hasTrigger {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "workflow não tem um trigger configurado"})
+		return
+	}
+
 	execution := model.Execution{
 		ID:         uuid.New().String(),
 		WorkflowID: workflowID,

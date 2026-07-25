@@ -10,7 +10,7 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import { Input } from "@/components/ui/input";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   useSuspenseWorkflow,
@@ -19,7 +19,7 @@ import {
 } from "@/features/workflows/hooks/use-workflows";
 import { useAtomValue } from "jotai";
 import { editorAtom, nodesAtom, edgesAtom } from "../store/atoms";
-import { Workflow } from "@/features/workflows/types/workflow.types";
+import { Workflow, NodeType } from "@/features/workflows/types/workflow.types";
 import { ExecuteWorkflowButton } from "./execute-workflow-button";
 
 export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
@@ -27,6 +27,18 @@ export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
   const nodes = useAtomValue(nodesAtom);
   const edges = useAtomValue(edgesAtom);
   const saveWorkflow = useUpdateWorkflow();
+
+  const hasManualTrigger = useMemo(() => {
+    return nodes.some((node) => node.type === NodeType.MANUAL_TRIGGER);
+  }, [nodes]);
+
+  const isTriggerConnected = useMemo(() => {
+    const triggerNode = nodes.find(
+      (node) => node.type === NodeType.MANUAL_TRIGGER || node.type === NodeType.WEBHOOK_TRIGGER
+    );
+    if (!triggerNode) return false;
+    return edges.some((edge) => edge.source === triggerNode.id);
+  }, [nodes, edges]);
 
   const handleSave = () => {
     const currentNodes = editor?.getNodes() || nodes;
@@ -39,9 +51,25 @@ export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
     });
   };
 
+  const getDisabledReason = () => {
+    if (!hasManualTrigger) {
+      return "Este workflow não tem um trigger manual. Adicione um Manual Trigger para executar.";
+    }
+    if (!isTriggerConnected) {
+      return "O trigger não está conectado a nenhum node. Conecte o trigger a um node para executar.";
+    }
+    return undefined;
+  };
+
+  const isDisabled = !hasManualTrigger || !isTriggerConnected;
+
   return (
     <div className="ml-auto flex items-center gap-2">
-      <ExecuteWorkflowButton workflowId={workflowId} />
+      <ExecuteWorkflowButton
+        workflowId={workflowId}
+        disabled={isDisabled}
+        disabledReason={getDisabledReason()}
+      />
       <Button
         size="sm"
         onClick={handleSave}

@@ -6,20 +6,25 @@ import (
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"gorm.io/gorm"
 )
 
 type RecoveryAgent struct {
 	db       *gorm.DB
+	engine   *Engine
 	pool     *WorkerPool
+	wsHub    *realtime.Hub
 	interval time.Duration
 	stopped  bool
 }
 
-func NewRecoveryAgent(db *gorm.DB, pool *WorkerPool) *RecoveryAgent {
+func NewRecoveryAgent(db *gorm.DB, engine *Engine, pool *WorkerPool, wsHub *realtime.Hub) *RecoveryAgent {
 	return &RecoveryAgent{
 		db:       db,
+		engine:   engine,
 		pool:     pool,
+		wsHub:    wsHub,
 		interval: 30 * time.Second,
 	}
 }
@@ -76,22 +81,62 @@ func (r *RecoveryAgent) recoverExecution(exec model.Execution) {
 		return
 	}
 
-	if r.pool == nil {
-		r.markAsFailed(exec.ID, "Worker pool indisponível")
+	if r.pool == nil || r.engine == nil {
+		r.markAsFailed(exec.ID, "Worker pool ou engine indisponível")
 		return
 	}
 
+	// Carregar workflow com nodes e connections
+	var workflow model.Workflow
+	if err := r.db.
+		Preload("Nodes").
+		Preload("Connections").
+		Where("id = ?", exec.WorkflowID).
+		First(&workflow).Error; err != nil {
+		log.Printf("Recovery: workflow %s não encontrado - %v", exec.WorkflowID, err)
+		r.markAsFailed(exec.ID, "Workflow associado não encontrado")
+		return
+	}
+
+	// Converter para tipos do engine
+	var nodes []NodeData
+	for _, n := range workflow.Nodes {
+		nodes = append(nodes, NodeData{
+			ID:   n.ID,
+			Type: n.Type,
+			Data: map[string]any(n.Data),
+		})
+	}
+
+	var connections []ConnectionData
+	for _, conn := range workflow.Connections {
+		connections = append(connections, ConnectionData{
+			FromNodeID: conn.FromNodeID,
+			ToNodeID:   conn.ToNodeID,
+		})
+	}
+
+	// Submeter job com callback que realmente executa
 	submitted := r.pool.Submit(Job{
 		ExecutionID: exec.ID,
 		WorkflowID:  exec.WorkflowID,
 		UserID:      exec.UserID,
 		Callback: func(ctx context.Context) {
-			// Engine re-executa a execução
+			log.Printf("Recovery: a re-executar workflow %s (execução %s)", exec.WorkflowID, exec.ID)
+
+			// O engine.Execute verifica idempotência e pula steps já executados
+			_, err := r.engine.Execute(ctx, exec.WorkflowID, exec.ID, nodes, connections, exec.UserID, r.wsHub)
+			if err != nil {
+				log.Printf("Recovery: falha ao re-executar %s - %v", exec.ID, err)
+				return
+			}
+
+			log.Printf("Recovery: execução %s concluída com sucesso", exec.ID)
 		},
 	})
 
 	if submitted {
-		log.Printf("Recovery: execução %s re-submetida", exec.ID)
+		log.Printf("Recovery: execução %s re-submetida para processamento", exec.ID)
 	} else {
 		r.markAsFailed(exec.ID, "Fila cheia durante recuperação")
 	}

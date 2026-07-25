@@ -73,7 +73,7 @@ func main() {
 	integrity := orchestrator.NewIntegrityChecker(db)
 	integrity.RepairOrphanedExecutions(context.Background())
 
-	recovery := orchestrator.NewRecoveryAgent(db, pool)
+	recovery := orchestrator.NewRecoveryAgent(db, engine, pool, wsHub)
 	recovery.Start()
 	defer recovery.Stop()
 	recovery.RecoverStuckExecutions()
@@ -123,6 +123,10 @@ func main() {
 	// Rotas Públicas
 	r.POST("/api/auth/register", authHandler.Register)
 	r.POST("/api/auth/login", authHandler.Login)
+
+	// Webhook Trigger (público - sem autenticação)
+	webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
+	r.POST("/api/webhooks/:workflowId", webhookHandler.Trigger)
 
 	// WebSocket Realtime
 	r.GET("/api/ws", func(c *gin.Context) {

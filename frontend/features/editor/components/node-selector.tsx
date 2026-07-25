@@ -1,7 +1,7 @@
 "use client";
 
 import { useReactFlow } from "@xyflow/react";
-import { GlobeIcon, MousePointerIcon } from "lucide-react";
+import { GlobeIcon, MousePointerIcon, WebhookIcon } from "lucide-react";
 import { useCallback } from "react";
 import { toast } from "sonner";
 import {
@@ -29,6 +29,12 @@ const triggerNodes: NodeTypeOption[] = [
     description:
       "Runs the flow on clicking a button. Good for getting started quickly",
     icon: MousePointerIcon,
+  },
+  {
+    type: NodeType.WEBHOOK_TRIGGER,
+    label: "Webhook",
+    description: "Runs the flow when a webhook is received (POST request)",
+    icon: WebhookIcon,
   },
   {
     type: NodeType.GOOGLE_FORM_TRIGGER,
@@ -81,15 +87,15 @@ export function NodeSelector({
 
   const handleNodeSelect = useCallback(
     (selection: NodeTypeOption) => {
-      // Check if trying to add a manual trigger when one already exists
-      if (selection.type === NodeType.MANUAL_TRIGGER) {
+      // Check if trying to add a trigger when one already exists
+      if (selection.type === NodeType.MANUAL_TRIGGER || selection.type === NodeType.WEBHOOK_TRIGGER) {
         const nodes = getNodes();
-        const hasManualTrigger = nodes.some(
-          (node) => node.type === NodeType.MANUAL_TRIGGER,
+        const hasTrigger = nodes.some(
+          (node) => node.type === NodeType.MANUAL_TRIGGER || node.type === NodeType.WEBHOOK_TRIGGER,
         );
 
-        if (hasManualTrigger) {
-          toast.error("Only one manual trigger is allowed per workflow");
+        if (hasTrigger) {
+          toast.error("Only one trigger is allowed per workflow");
           return;
         }
       }

@@ -7,6 +7,7 @@ import {
 import { InitialNode } from "../components/nodes/initial-node";
 import { HttpRequestNode } from "@/features/executions/components/http-request/node";
 import { ManualTriggerNode } from "@/features/triggers/components/manual-trigger/node";
+import { WebhookTriggerNode } from "@/features/triggers/components/webhook-trigger/node";
 
 /**
  * Registry mapping DB NodeTypes to React Flow Node Components.
@@ -18,6 +19,7 @@ export const nodeComponents: Record<string, React.ComponentType<any>> = {
   INITIAL: InitialNode,
   HTTP_REQUEST: HttpRequestNode,
   MANUAL_TRIGGER: ManualTriggerNode,
+  WEBHOOK_TRIGGER: WebhookTriggerNode,
 };
 
 export const nodeTypes: NodeTypes = nodeComponents;
