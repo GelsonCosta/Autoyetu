@@ -39,6 +39,7 @@ type NodeProperty struct {
 	Description    string         `json:"description,omitempty"`    // Help text
 	Placeholder    string         `json:"placeholder,omitempty"`    // Input placeholder
 	Options        []OptionValue  `json:"options,omitempty"`        // For type="options"
+	TypeOptions    map[string]any `json:"typeOptions,omitempty"`    // For field-specific options (e.g. rows for textarea)
 	DisplayOptions *DisplayRule   `json:"displayOptions,omitempty"` // Conditional visibility
 	Properties     []NodeProperty `json:"properties,omitempty"`     // For type="collection" (nested)
 }

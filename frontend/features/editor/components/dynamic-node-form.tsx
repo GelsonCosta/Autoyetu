@@ -186,11 +186,21 @@ function StringField({
           Expr
         </Button>
       </div>
-      <Input
-        value={value ?? property.default ?? ""}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={property.placeholder}
-      />
+      {property.typeOptions?.rows ? (
+        <Textarea
+          value={value ?? property.default ?? ""}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={property.placeholder}
+          rows={property.typeOptions.rows as number}
+          className="font-mono text-xs resize-y"
+        />
+      ) : (
+        <Input
+          value={value ?? property.default ?? ""}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={property.placeholder}
+        />
+      )}
       {property.description && (
         <FieldDescription>{property.description}</FieldDescription>
       )}

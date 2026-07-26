@@ -15,6 +15,8 @@ var (
 		"index": true, "json": true, "len": true, "and": true, "or": true,
 		"not": true, "eq": true, "ne": true, "lt": true, "le": true,
 		"gt": true, "ge": true, "printf": true, "sprintf": true, "get": true,
+		"default": true, "upper": true, "lower": true, "title": true,
+		"trim": true, "split": true, "replace": true,
 	}
 	exprRegex = regexp.MustCompile(`\{\{\s*([^\}]+?)\s*\}\}`)
 )

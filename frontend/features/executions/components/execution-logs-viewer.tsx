@@ -234,7 +234,7 @@ export function ExecutionLogsViewer({
                               Ver detalhes do erro
                             </button>
                             {isExpanded && (
-                              <div className="mt-2 p-3 bg-destructive/5 border border-destructive/20 rounded text-xs font-mono text-destructive overflow-x-auto">
+                              <div className="mt-2 p-3 bg-destructive/5 border border-destructive/20 rounded text-xs font-mono text-destructive overflow-x-auto whitespace-pre-wrap">
                                 {logItem.error_message}
                               </div>
                             )}

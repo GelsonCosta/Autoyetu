@@ -65,6 +65,8 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 
 	// ── Body ─────────────────────────────────────────────────
 	var bodyReader io.Reader
+	var finalRenderedBody string
+
 	sendBody := getBool(data, "sendBody")
 	contentType := getStr(data, "contentType", "json")
 
@@ -75,6 +77,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			if err != nil {
 				return nil, fmt.Errorf("failed to render body template: %w", err)
 			}
+			finalRenderedBody = renderedBody
 
 			switch contentType {
 			case "json":
@@ -100,6 +103,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 		legacyBody := getStr(data, "body", "")
 		if legacyBody != "" {
 			renderedBody, _ := template.Render(legacyBody, params.Context)
+			finalRenderedBody = renderedBody
 			bodyReader = strings.NewReader(renderedBody)
 			contentType = "json"
 		}
@@ -235,7 +239,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 	if resp.StatusCode >= 400 && continueOnFail {
 		httpResponse["error"] = true
 	} else if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("HTTP %d: %s ao chamar URL %s", resp.StatusCode, resp.Status, renderedURL)
+		return nil, fmt.Errorf("HTTP %d: %s ao chamar URL %s\n\n[Body Enviado]:\n%s\n\n[Resposta da API]:\n%s", resp.StatusCode, resp.Status, renderedURL, finalRenderedBody, string(respBody))
 	}
 
 	result := map[string]any{

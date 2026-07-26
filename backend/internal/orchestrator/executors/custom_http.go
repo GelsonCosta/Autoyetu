@@ -27,6 +27,15 @@ func NewCustomHTTPExecutor(executionConfig []byte) orchestrator.Executor {
 			}
 		}
 
+		// Inject the current node's properties into the context under "self"
+		// so that URL and Body templates can reference them (e.g. {{ .self.model }})
+		enrichedContext := make(orchestrator.WorkflowContext)
+		for k, v := range params.Context {
+			enrichedContext[k] = v
+		}
+		enrichedContext["self"] = params.Data
+		params.Context = enrichedContext
+
 		// Defer to the standard robust HTTP request executor
 		return HTTPRequest(ctx, params)
 	}
