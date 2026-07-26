@@ -2,6 +2,10 @@ package executors
 
 import "github.com/gelsoncosta/autoyetu/internal/orchestrator"
 
+// Registry is a lightweight executor-only registry.
+// It is kept for backward compatibility with existing code that uses it.
+// The primary registry is now node_definition.NodeRegistry which stores
+// both descriptors and executors together.
 type Registry struct {
 	executors map[string]orchestrator.Executor
 }
@@ -12,6 +16,7 @@ func NewRegistry() *Registry {
 	}
 	// Register default node executors
 	r.Register("MANUAL_TRIGGER", ManualTrigger)
+	r.Register("WEBHOOK_TRIGGER", WebhookTrigger)
 	r.Register("HTTP_REQUEST", HTTPRequest)
 	return r
 }

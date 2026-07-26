@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/logger"
 	"github.com/gelsoncosta/autoyetu/internal/middleware"
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
@@ -41,6 +43,8 @@ func main() {
 		&model.Execution{},
 		&model.ExecutionLog{},
 		&model.ScheduledWorkflow{},
+		&model.NodeIOData{},
+		&model.CustomNode{},
 		&orchestrator.StepResult{},
 	)
 	if err != nil {
@@ -60,9 +64,31 @@ func main() {
 	wsHub := realtime.NewHub()
 	go wsHub.Run()
 
-	registry := executors.NewRegistry()
+	// Node Registry: single source of truth for node types
+	nodeRegistry := node_definition.NewNodeRegistry()
+	node_definition.RegisterBuiltinNodes(nodeRegistry)
+
+	// Load Custom Nodes from Database
+	var customNodes []model.CustomNode
+	if err := db.Find(&customNodes).Error; err == nil {
+		for _, cn := range customNodes {
+			var desc node_definition.NodeDescriptor
+			b, _ := json.Marshal(cn.Descriptor)
+			_ = json.Unmarshal(b, &desc)
+
+			bConfig, _ := json.Marshal(cn.ExecutionConfig)
+			var exec orchestrator.Executor
+			if cn.Type == model.CustomNodeExpr {
+				exec = executors.NewExprTransformExecutor(bConfig)
+			} else {
+				exec = executors.NewCustomHTTPExecutor(bConfig)
+			}
+			nodeRegistry.RegisterCustom(desc, exec)
+		}
+	}
+
 	engine := orchestrator.NewEngine(db)
-	for nodeType, execFn := range registry.All() {
+	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}
 
@@ -119,6 +145,8 @@ func main() {
 	scheduleHandler := handler.NewScheduleHandler(sched)
 	logHandler := handler.NewLogHandler(db)
 	metricsHandler := handler.NewMetricsHandler(db, pool)
+	nodeTypesHandler := handler.NewNodeTypesHandler(nodeRegistry)
+	customNodeHandler := handler.NewCustomNodeHandler(db, nodeRegistry, engine)
 
 	// Rotas Públicas
 	r.POST("/api/auth/register", authHandler.Register)
@@ -132,6 +160,10 @@ func main() {
 	r.GET("/api/ws", func(c *gin.Context) {
 		wsHub.HandleWebSocket(c, cfg.JWTSecret)
 	})
+
+	// Node Types (public — needed by editor before auth context)
+	r.GET("/api/node-types", nodeTypesHandler.List)
+	r.GET("/api/node-types/:type", nodeTypesHandler.Get)
 
 	// Rotas Protegidas por Autenticação (JWT)
 	auth := r.Group("/api")
@@ -165,6 +197,13 @@ func main() {
 		auth.GET("/credentials/:id", credentialHandler.Get)
 		auth.PUT("/credentials/:id", credentialHandler.Update)
 		auth.DELETE("/credentials/:id", credentialHandler.Delete)
+
+		// Custom Nodes
+		auth.POST("/custom-nodes", customNodeHandler.Create)
+		auth.GET("/custom-nodes", customNodeHandler.List)
+		auth.GET("/custom-nodes/:id", customNodeHandler.Get)
+		auth.PUT("/custom-nodes/:id", customNodeHandler.Update)
+		auth.DELETE("/custom-nodes/:id", customNodeHandler.Delete)
 
 		// Execuções e Logs
 		auth.GET("/executions", executionHandler.List)

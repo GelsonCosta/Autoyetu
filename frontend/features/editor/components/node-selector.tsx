@@ -1,8 +1,7 @@
 "use client";
 
 import { useReactFlow } from "@xyflow/react";
-import { GlobeIcon, MousePointerIcon, WebhookIcon } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import {
   Sheet,
@@ -14,63 +13,39 @@ import {
 } from "@/components/ui/sheet";
 import { NodeType } from "@/features/workflows/types/workflow.types";
 import { Separator } from "@/components/ui/separator";
+import { useNodeDescriptors } from "../hooks/use-node-descriptors";
+import type { NodeDescriptor } from "../types/node-descriptor.types";
+import {
+  GlobeIcon,
+  MousePointerIcon,
+  WebhookIcon,
+  SparklesIcon,
+  MessageCircleIcon,
+  HashIcon,
+  FileTextIcon,
+  type LucideIcon,
+} from "lucide-react";
 
-export type NodeTypeOption = {
-  type: NodeType;
-  label: string;
-  description: string;
-  icon: React.ComponentType<{ className?: string }> | string;
+// Map icon names from descriptors to Lucide icons
+const ICON_MAP: Record<string, LucideIcon> = {
+  globe: GlobeIcon,
+  "mouse-pointer": MousePointerIcon,
+  webhook: WebhookIcon,
+  sparkles: SparklesIcon,
+  "message-circle": MessageCircleIcon,
+  hash: HashIcon,
+  "file-text": FileTextIcon,
 };
 
-const triggerNodes: NodeTypeOption[] = [
-  {
-    type: NodeType.MANUAL_TRIGGER,
-    label: "Trigger manually",
-    description:
-      "Runs the flow on clicking a button. Good for getting started quickly",
-    icon: MousePointerIcon,
-  },
-  {
-    type: NodeType.WEBHOOK_TRIGGER,
-    label: "Webhook",
-    description: "Runs the flow when a webhook is received (POST request)",
-    icon: WebhookIcon,
-  },
-  {
-    type: NodeType.GOOGLE_FORM_TRIGGER,
-    label: "Google Form",
-    description: "Runs the flow when a Google Form is submitted",
-    icon: "/logos/googleform.svg",
-  },
-];
-
-const executionNodes: NodeTypeOption[] = [
-  {
-    type: NodeType.HTTP_REQUEST,
-    label: "HTTP Request",
-    description: "Makes an HTTP request",
-    icon: GlobeIcon,
-  },
-  {
-    type: NodeType.GEMINI,
-    label: "Gemini",
-    description: "Uses Google Gemini to generate text",
-    icon: "/logos/gemini.svg",
-  },
-
-  {
-    type: NodeType.DISCORD,
-    label: "Discord",
-    description: "Send a message to Discord",
-    icon: "/logos/discord.svg",
-  },
-  {
-    type: NodeType.SLACK,
-    label: "Slack",
-    description: "Send a message to Slack",
-    icon: "/logos/slack.svg",
-  },
-];
+function getNodeIcon(
+  descriptor: NodeDescriptor,
+): React.ComponentType<{ className?: string }> | string {
+  const icon = descriptor.icon;
+  // If it starts with "/" it's a path to an SVG
+  if (icon.startsWith("/")) return icon;
+  // Try to find in icon map
+  return ICON_MAP[icon] || GlobeIcon;
+}
 
 interface NodeSelectorProps {
   open: boolean;
@@ -84,16 +59,30 @@ export function NodeSelector({
   children,
 }: NodeSelectorProps) {
   const { setNodes, getNodes, screenToFlowPosition } = useReactFlow();
+  const { data: descriptors } = useNodeDescriptors();
+
+  const triggerDescriptors = useMemo(
+    () => (descriptors ?? []).filter((d) => d.category === "trigger"),
+    [descriptors],
+  );
+  const actionDescriptors = useMemo(
+    () => (descriptors ?? []).filter((d) => d.category === "action"),
+    [descriptors],
+  );
 
   const handleNodeSelect = useCallback(
-    (selection: NodeTypeOption) => {
-      // Check if trying to add a trigger when one already exists
-      if (selection.type === NodeType.MANUAL_TRIGGER || selection.type === NodeType.WEBHOOK_TRIGGER) {
+    (descriptor: NodeDescriptor) => {
+      // Prevent adding a trigger if one already exists
+      if (descriptor.category === "trigger") {
         const nodes = getNodes();
         const hasTrigger = nodes.some(
-          (node) => node.type === NodeType.MANUAL_TRIGGER || node.type === NodeType.WEBHOOK_TRIGGER,
+          (node) =>
+            node.type === NodeType.MANUAL_TRIGGER ||
+            node.type === NodeType.WEBHOOK_TRIGGER ||
+            (descriptors ?? []).some(
+              (d) => d.category === "trigger" && d.type === node.type,
+            ),
         );
-
         if (hasTrigger) {
           toast.error("Only one trigger is allowed per workflow");
           return;
@@ -115,9 +104,9 @@ export function NodeSelector({
 
         const newNode = {
           id: crypto.randomUUID(),
-          data: {},
+          data: { name: descriptor.displayName },
           position: flowPosition,
-          type: selection.type,
+          type: descriptor.type,
         };
 
         if (hasInitialTrigger) {
@@ -129,7 +118,7 @@ export function NodeSelector({
 
       onOpenChange(false);
     },
-    [setNodes, getNodes, onOpenChange, screenToFlowPosition],
+    [setNodes, getNodes, onOpenChange, screenToFlowPosition, descriptors],
   );
 
   return (
@@ -142,74 +131,86 @@ export function NodeSelector({
             A trigger is a step that starts your workflow.
           </SheetDescription>
         </SheetHeader>
-        <div>
-          {triggerNodes.map((nodeType) => {
-            const Icon = nodeType.icon;
 
-            return (
-              <div
-                key={nodeType.type}
-                className="w-full justify-start h-auto py-5 px-4 rounded-none cursor-pointer border-l-2 border-transparent hover:border-l-primary"
-                onClick={() => handleNodeSelect(nodeType)}
-              >
-                <div className="flex items-center gap-6 w-full overflow-hidden">
-                  {typeof Icon === "string" ? (
-                    <img
-                      src={Icon}
-                      alt={nodeType.label}
-                      className="size-5 object-contain rounded-sm"
-                    />
-                  ) : (
-                    <Icon className="size-5" />
-                  )}
-                  <div className="flex flex-col items-start text-left">
-                    <span className="font-medium text-sm">
-                      {nodeType.label}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {nodeType.description}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+        {/* Triggers */}
+        <div>
+          {triggerDescriptors.map((desc) => (
+            <NodeTypeItem
+              key={desc.type}
+              descriptor={desc}
+              onClick={() => handleNodeSelect(desc)}
+            />
+          ))}
         </div>
-        <Separator />
-        <div>
-          {executionNodes.map((nodeType) => {
-            const Icon = nodeType.icon;
 
-            return (
-              <div
-                key={nodeType.type}
-                className="w-full justify-start h-auto py-5 px-4 rounded-none cursor-pointer border-l-2 border-transparent hover:border-l-primary"
-                onClick={() => handleNodeSelect(nodeType)}
-              >
-                <div className="flex items-center gap-6 w-full overflow-hidden">
-                  {typeof Icon === "string" ? (
-                    <img
-                      src={Icon}
-                      alt={nodeType.label}
-                      className="size-5 object-contain rounded-sm"
-                    />
-                  ) : (
-                    <Icon className="size-5" />
-                  )}
-                  <div className="flex flex-col items-start text-left">
-                    <span className="font-medium text-sm">
-                      {nodeType.label}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {nodeType.description}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+        <Separator />
+
+        {/* Actions */}
+        <SheetHeader className="mt-2">
+          <SheetTitle>Actions</SheetTitle>
+          <SheetDescription>
+            Add an action to execute after the trigger.
+          </SheetDescription>
+        </SheetHeader>
+        <div>
+          {actionDescriptors.map((desc) => (
+            <NodeTypeItem
+              key={desc.type}
+              descriptor={desc}
+              onClick={() => handleNodeSelect(desc)}
+            />
+          ))}
         </div>
       </SheetContent>
     </Sheet>
+  );
+}
+
+// ── Single Node Type Item ──────────────────────────────────────
+
+function NodeTypeItem({
+  descriptor,
+  onClick,
+}: {
+  descriptor: NodeDescriptor;
+  onClick: () => void;
+}) {
+  const Icon = getNodeIcon(descriptor);
+  const isComingSoon = descriptor.comingSoon;
+
+  return (
+    <div
+      className={`w-full justify-start h-auto py-5 px-4 rounded-none border-l-2 border-transparent hover:border-l-primary transition-colors ${
+        isComingSoon
+          ? "opacity-50 cursor-not-allowed"
+          : "cursor-pointer"
+      }`}
+      onClick={isComingSoon ? undefined : onClick}
+    >
+      <div className="flex items-center gap-6 w-full overflow-hidden">
+        {typeof Icon === "string" ? (
+          <img
+            src={Icon}
+            alt={descriptor.displayName}
+            className="size-5 object-contain rounded-sm"
+          />
+        ) : (
+          <Icon className="size-5" />
+        )}
+        <div className="flex flex-col items-start text-left">
+          <span className="font-medium text-sm">
+            {descriptor.displayName}
+            {isComingSoon && (
+              <span className="ml-2 text-[10px] font-semibold uppercase bg-muted text-muted-foreground px-1.5 py-0.5 rounded">
+                Soon
+              </span>
+            )}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {descriptor.description}
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -1,0 +1,57 @@
+package node_definition
+
+// NodeDescriptor defines a node type declaratively — its UI, inputs, outputs, and configurable properties.
+// This is the single source of truth for both backend validation and frontend rendering.
+type NodeDescriptor struct {
+	Type        string          `json:"type"`                  // e.g. "HTTP_REQUEST"
+	DisplayName string          `json:"displayName"`           // e.g. "HTTP Request"
+	Description string          `json:"description"`           // Human-readable description
+	Icon        string          `json:"icon"`                  // Lucide icon name or path to SVG
+	Category    string          `json:"category"`              // "trigger" | "action" | "transform"
+	Version     int             `json:"version"`               // Node version for migrations
+	Inputs      []PortDef       `json:"inputs"`                // Input connection ports
+	Outputs     []PortDef       `json:"outputs"`               // Output connection ports
+	Credentials []CredentialRef `json:"credentials,omitempty"` // Accepted credential types
+	Properties  []NodeProperty  `json:"properties"`            // Configurable fields
+	Defaults    map[string]any  `json:"defaults,omitempty"`    // Default data values
+	ComingSoon  bool            `json:"comingSoon,omitempty"`  // Nodes shown but not yet functional
+}
+
+// PortDef defines a connection port on a node.
+type PortDef struct {
+	Name string `json:"name"` // e.g. "main"
+	Type string `json:"type"` // e.g. "main"
+}
+
+// CredentialRef references a credential type the node can use.
+type CredentialRef struct {
+	Name     string `json:"name"`     // e.g. "httpAuth"
+	Required bool   `json:"required"` // Whether credential is mandatory
+}
+
+// NodeProperty defines a single configurable field in the node's settings panel.
+type NodeProperty struct {
+	DisplayName    string         `json:"displayName"`              // Label in UI
+	Name           string         `json:"name"`                     // Key in data map
+	Type           string         `json:"type"`                     // "string"|"number"|"boolean"|"options"|"json"|"keyValuePairs"|"collection"
+	Default        any            `json:"default,omitempty"`        // Default value
+	Required       bool           `json:"required,omitempty"`       // Required field
+	Description    string         `json:"description,omitempty"`    // Help text
+	Placeholder    string         `json:"placeholder,omitempty"`    // Input placeholder
+	Options        []OptionValue  `json:"options,omitempty"`        // For type="options"
+	DisplayOptions *DisplayRule   `json:"displayOptions,omitempty"` // Conditional visibility
+	Properties     []NodeProperty `json:"properties,omitempty"`     // For type="collection" (nested)
+}
+
+// OptionValue represents a selectable option.
+type OptionValue struct {
+	Name        string `json:"name"`                  // Display label
+	Value       any    `json:"value"`                 // Actual value stored
+	Description string `json:"description,omitempty"` // Optional hint
+}
+
+// DisplayRule defines when a property should be shown or hidden based on other property values.
+type DisplayRule struct {
+	Show map[string][]any `json:"show,omitempty"` // Show when: {"method": ["POST","PUT","PATCH"]}
+	Hide map[string][]any `json:"hide,omitempty"` // Hide when
+}

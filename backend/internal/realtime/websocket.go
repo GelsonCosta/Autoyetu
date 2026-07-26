@@ -21,6 +21,7 @@ type Event struct {
 	Retry   int    `json:"retry,omitempty"`
 	Message string `json:"message,omitempty"`
 	Output  any    `json:"output,omitempty"`
+	Data    any    `json:"data,omitempty"`
 }
 
 type Client struct {

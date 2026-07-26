@@ -14,7 +14,7 @@ var (
 		"if": true, "else": true, "end": true, "range": true, "with": true,
 		"index": true, "json": true, "len": true, "and": true, "or": true,
 		"not": true, "eq": true, "ne": true, "lt": true, "le": true,
-		"gt": true, "ge": true, "printf": true, "sprintf": true,
+		"gt": true, "ge": true, "printf": true, "sprintf": true, "get": true,
 	}
 	exprRegex = regexp.MustCompile(`\{\{\s*([^\}]+?)\s*\}\}`)
 )
@@ -28,8 +28,8 @@ func normalizeTemplate(tmpl string) string {
 		}
 		expr := strings.TrimSpace(sub[1])
 
-		// Se a expressão já começa com '.' ou '$', mantemos
-		if strings.HasPrefix(expr, ".") || strings.HasPrefix(expr, "$") {
+		// Se a expressão já começa com '.', '$' ou '(', mantemos
+		if strings.HasPrefix(expr, ".") || strings.HasPrefix(expr, "$") || strings.HasPrefix(expr, "(") {
 			return "{{" + expr + "}}"
 		}
 
@@ -55,11 +55,41 @@ func Render(templateStr string, context map[string]any) (string, error) {
 	}
 
 	normalizedStr := normalizeTemplate(templateStr)
+	normalizedStr = "{{ $node := . }}" + normalizedStr
 
 	funcMap := template.FuncMap{
 		"json": func(v any) string {
 			bytes, _ := json.Marshal(v)
 			return string(bytes)
+		},
+		"upper":   strings.ToUpper,
+		"lower":   strings.ToLower,
+		"title":   strings.Title,
+		"trim":    strings.TrimSpace,
+		"split":   strings.Split,
+		"replace": strings.ReplaceAll,
+		"default": func(defaultValue, value any) any {
+			if value == nil || value == "" {
+				return defaultValue
+			}
+			return value
+		},
+		"get": func(m any, path string) any {
+			parts := strings.Split(path, ".")
+			var current any = m
+			for _, part := range parts {
+				if part == "" {
+					continue
+				}
+				if valMap, ok := current.(map[string]any); ok {
+					current = valMap[part]
+				} else if valMapAny, ok := current.(map[any]any); ok {
+					current = valMapAny[part]
+				} else {
+					return nil
+				}
+			}
+			return current
 		},
 	}
 

@@ -1,16 +1,21 @@
-export enum NodeType {
-  INITIAL = "INITIAL",
-  MANUAL_TRIGGER = "MANUAL_TRIGGER",
-  GOOGLE_FORM_TRIGGER = "GOOGLE_FORM_TRIGGER",
-  STRIPE_TRIGGER = "STRIPE_TRIGGER",
-  WEBHOOK_TRIGGER = "WEBHOOK_TRIGGER",
-  HTTP_REQUEST = "HTTP_REQUEST",
-  GEMINI = "GEMINI",
-  OPENAI = "OPENAI",
-  ANTHROPIC = "ANTHROPIC",
-  DISCORD = "DISCORD",
-  SLACK = "SLACK",
-}
+// NodeType is now a plain string — types are dynamic, loaded from the backend registry.
+// Constants are kept for backward compatibility in code that references specific node types.
+export type NodeType = string;
+
+export const BUILTIN_NODE_TYPES = {
+  INITIAL: "INITIAL",
+  MANUAL_TRIGGER: "MANUAL_TRIGGER",
+  WEBHOOK_TRIGGER: "WEBHOOK_TRIGGER",
+  HTTP_REQUEST: "HTTP_REQUEST",
+  GOOGLE_FORM_TRIGGER: "GOOGLE_FORM_TRIGGER",
+  GEMINI: "GEMINI",
+  DISCORD: "DISCORD",
+  SLACK: "SLACK",
+} as const;
+
+// Re-export as "NodeType" object for backward compat with code using NodeType.MANUAL_TRIGGER etc.
+// eslint-disable-next-line @typescript-eslint/no-redeclare
+export const NodeType = BUILTIN_NODE_TYPES;
 
 export interface Position {
   x: number;

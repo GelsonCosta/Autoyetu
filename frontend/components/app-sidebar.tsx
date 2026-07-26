@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { LayoutDashboard, Users, Workflow as WorkflowIcon, LogOut, KeyRound, PlayCircle } from "lucide-react"
+import { LayoutDashboard, Users, Workflow as WorkflowIcon, LogOut, KeyRound, PlayCircle, Blocks } from "lucide-react"
 
 import {
   Sidebar,
@@ -63,6 +63,12 @@ export function AppSidebar({ userRole, ...props }: AppSidebarProps) {
                 <SidebarMenuButton render={<Link href="/credentials" />} isActive={pathname?.startsWith("/credentials")} tooltip="Credenciais">
                   <KeyRound />
                   <span>Credenciais</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton render={<Link href="/custom-nodes" />} isActive={pathname?.startsWith("/custom-nodes")} tooltip="Custom Nodes">
+                  <Blocks />
+                  <span>Custom Nodes</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>

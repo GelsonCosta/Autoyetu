@@ -1,29 +1,35 @@
-import { Node, Edge, NodeTypes, type NodeProps } from "@xyflow/react";
+import { Node, Edge, NodeTypes } from "@xyflow/react";
 import {
   WorkflowNode,
   WorkflowConnection,
   NodeType,
 } from "@/features/workflows/types/workflow.types";
 import { InitialNode } from "../components/nodes/initial-node";
-import { HttpRequestNode } from "@/features/executions/components/http-request/node";
-import { ManualTriggerNode } from "@/features/triggers/components/manual-trigger/node";
-import { WebhookTriggerNode } from "@/features/triggers/components/webhook-trigger/node";
+import { createGenericNode } from "../components/nodes/generic-node";
+import type { NodeDescriptor } from "../types/node-descriptor.types";
 
 /**
- * Registry mapping DB NodeTypes to React Flow Node Components.
- * To add a new node type:
- * 1. Create the node component in features/editor/components/nodes/
- * 2. Register it below in nodeComponents
+ * buildNodeTypes — Dynamically builds the React Flow nodeTypes map from descriptors.
+ * INITIAL node is always included (it's the placeholder for empty workflows).
+ * All other nodes are created via createGenericNode from their descriptor.
  */
+export function buildNodeTypes(descriptors: NodeDescriptor[]): NodeTypes {
+  const types: Record<string, React.ComponentType<any>> = {
+    INITIAL: InitialNode,
+  };
+  for (const desc of descriptors) {
+    types[desc.type] = createGenericNode(desc);
+  }
+  return types;
+}
 
-export const nodeComponents: Record<string, React.ComponentType<any>> = {
+/**
+ * Default nodeTypes — used as fallback before descriptors are loaded.
+ * Only contains the INITIAL placeholder node.
+ */
+export const defaultNodeTypes: NodeTypes = {
   INITIAL: InitialNode,
-  HTTP_REQUEST: HttpRequestNode,
-  MANUAL_TRIGGER: ManualTriggerNode,
-  WEBHOOK_TRIGGER: WebhookTriggerNode,
 };
-
-export const nodeTypes: NodeTypes = nodeComponents;
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -100,7 +106,7 @@ export function mapReactFlowNodesToDBNodes(
       (n.data?.name as string) ||
       (n.type as string) ||
       "Node",
-    type: (n.type as NodeType) || NodeType.INITIAL,
+    type: (n.type as NodeType) || "INITIAL",
     position_x: n.position.x,
     position_y: n.position.y,
     position: { x: n.position.x, y: n.position.y },

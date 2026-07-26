@@ -22,7 +22,8 @@ import {
   Panel,
 } from "@xyflow/react";
 import {
-  nodeTypes,
+  buildNodeTypes,
+  defaultNodeTypes,
   mapWorkflowNodesToReactFlowNodes,
   mapWorkflowConnectionsToReactFlowEdges,
 } from "@/features/editor/config/node-types";
@@ -33,6 +34,7 @@ import { useWorkflowWebSocket } from "../hooks/use-workflow-websocket";
 import { useKeyboardShortcuts } from "../hooks/use-keyboard-shortcuts";
 import { WorkflowImportExport } from "./workflow-import-export";
 import { EditorContextMenu } from "./editor-context-menu";
+import { useNodeDescriptors } from "../hooks/use-node-descriptors";
 
 export const EditorLoading = () => {
   return (
@@ -54,6 +56,7 @@ export const EditorError = () => {
 
 export const Editor = ({ workflowId }: { workflowId: string }) => {
   const { data: workflow } = useSuspenseWorkflow(workflowId);
+  const { data: descriptors } = useNodeDescriptors();
   const setEditor = useSetAtom(editorAtom);
   const editor = useAtomValue(editorAtom);
   const [nodes, setNodes] = useAtom(nodesAtom);
@@ -61,6 +64,12 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
 
   useWorkflowWebSocket();
   useKeyboardShortcuts(workflowId);
+
+  // Build nodeTypes dynamically from descriptors
+  const nodeTypes = useMemo(() => {
+    if (!descriptors || descriptors.length === 0) return defaultNodeTypes;
+    return buildNodeTypes(descriptors);
+  }, [descriptors]);
 
   useEffect(() => {
     setNodes(mapWorkflowNodesToReactFlowNodes(workflow?.nodes));

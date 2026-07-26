@@ -23,6 +23,7 @@ type ExecutorParams struct {
 	NodeID     string
 	NodeType   string
 	Data       map[string]any
+	InputItems []map[string]any // Input data from predecessor nodes
 	UserID     uint
 	Context    WorkflowContext
 	WorkflowID string
@@ -44,6 +45,10 @@ func NewEngine(db *gorm.DB) *Engine {
 
 func (e *Engine) Register(nodeType string, executor Executor) {
 	e.executors[nodeType] = executor
+}
+
+func (e *Engine) Unregister(nodeType string) {
+	delete(e.executors, nodeType)
 }
 
 // writeLog cria um ExecutionLog registado na BD
@@ -134,6 +139,7 @@ func (e *Engine) Execute(
 	}
 
 	wfContext := make(WorkflowContext)
+	nodeOutputs := make(map[string]map[string]any) // per-node output tracking
 	idempotencyMgr := NewIdempotencyManager(e.db)
 	stepOrder := 0
 
@@ -186,6 +192,9 @@ func (e *Engine) Execute(
 			continue
 		}
 
+		// Collect input data from predecessor nodes
+		inputItems := collectInputItems(node.ID, connections, nodeOutputs)
+
 		// Broadcast "loading" status via WebSocket
 		if sseHub != nil {
 			sseHub.BroadcastToUser(userID, realtime.Event{
@@ -193,6 +202,14 @@ func (e *Engine) Execute(
 				NodeID: node.ID,
 				Status: "loading",
 			})
+			// Broadcast node-input event
+			if len(inputItems) > 0 {
+				sseHub.BroadcastToUser(userID, realtime.Event{
+					Type:   "node-input",
+					NodeID: node.ID,
+					Data:   inputItems,
+				})
+			}
 		}
 
 		// Criar log de inicio
@@ -204,6 +221,7 @@ func (e *Engine) Execute(
 			NodeID:     node.ID,
 			NodeType:   node.Type,
 			Data:       node.Data,
+			InputItems: inputItems,
 			UserID:     userID,
 			Context:    wfContext,
 			WorkflowID: workflowID,
@@ -271,6 +289,12 @@ func (e *Engine) Execute(
 			wfContext[k] = v
 		}
 
+		// Track per-node output
+		nodeOutputs[node.ID] = newContext
+
+		// Persist NodeIOData
+		e.persistNodeIO(execID, node.ID, inputItems, newContext)
+
 		// Atualizar log com sucesso
 		if logEntry != nil {
 			e.updateLog(logEntry.ID, "success", "success", fmt.Sprintf("Node %s executado com sucesso", node.Type), duration, newContext, "")
@@ -281,6 +305,13 @@ func (e *Engine) Execute(
 				Type:   "node-status",
 				NodeID: node.ID,
 				Status: "success",
+			})
+
+			// Broadcast node-output event
+			sseHub.BroadcastToUser(userID, realtime.Event{
+				Type:   "node-output",
+				NodeID: node.ID,
+				Data:   newContext,
 			})
 
 			// Enviar log de sucesso via WebSocket
@@ -375,6 +406,7 @@ func (e *Engine) ExecuteWithInitialContext(
 		wfContext[k] = v
 	}
 
+	nodeOutputs := make(map[string]map[string]any) // per-node output tracking
 	idempotencyMgr := NewIdempotencyManager(e.db)
 	stepOrder := 0
 
@@ -427,6 +459,9 @@ func (e *Engine) ExecuteWithInitialContext(
 			continue
 		}
 
+		// Collect input data from predecessor nodes
+		inputItems := collectInputItems(node.ID, connections, nodeOutputs)
+
 		// Broadcast "loading" status
 		if sseHub != nil {
 			sseHub.BroadcastToUser(userID, realtime.Event{
@@ -434,6 +469,14 @@ func (e *Engine) ExecuteWithInitialContext(
 				NodeID: node.ID,
 				Status: "loading",
 			})
+			// Broadcast node-input event
+			if len(inputItems) > 0 {
+				sseHub.BroadcastToUser(userID, realtime.Event{
+					Type:   "node-input",
+					NodeID: node.ID,
+					Data:   inputItems,
+				})
+			}
 		}
 
 		// Criar log de inicio
@@ -445,6 +488,7 @@ func (e *Engine) ExecuteWithInitialContext(
 			NodeID:     node.ID,
 			NodeType:   node.Type,
 			Data:       node.Data,
+			InputItems: inputItems,
 			UserID:     userID,
 			Context:    wfContext,
 			WorkflowID: workflowID,
@@ -509,6 +553,12 @@ func (e *Engine) ExecuteWithInitialContext(
 			wfContext[k] = v
 		}
 
+		// Track per-node output
+		nodeOutputs[node.ID] = newContext
+
+		// Persist NodeIOData
+		e.persistNodeIO(execID, node.ID, inputItems, newContext)
+
 		if logEntry != nil {
 			e.updateLog(logEntry.ID, "success", "success", fmt.Sprintf("Node %s executado com sucesso", node.Type), duration, newContext, "")
 		}
@@ -518,6 +568,13 @@ func (e *Engine) ExecuteWithInitialContext(
 				Type:   "node-status",
 				NodeID: node.ID,
 				Status: "success",
+			})
+
+			// Broadcast node-output event
+			sseHub.BroadcastToUser(userID, realtime.Event{
+				Type:   "node-output",
+				NodeID: node.ID,
+				Data:   newContext,
 			})
 
 			if logEntry != nil {
@@ -546,4 +603,50 @@ func (e *Engine) ExecuteWithInitialContext(
 	redis.IncrMetric(ctx, "workflows:executed")
 
 	return wfContext, nil
+}
+
+// collectInputItems gathers output data from all predecessor nodes for a given node.
+func collectInputItems(nodeID string, connections []ConnectionData, nodeOutputs map[string]map[string]any) []map[string]any {
+	var inputItems []map[string]any
+	for _, conn := range connections {
+		if conn.ToNodeID == nodeID {
+			if output, ok := nodeOutputs[conn.FromNodeID]; ok {
+				inputItems = append(inputItems, output)
+			}
+		}
+	}
+	return inputItems
+}
+
+// persistNodeIO saves the input/output data for a node execution to the database.
+func (e *Engine) persistNodeIO(execID, nodeID string, inputItems []map[string]any, outputData map[string]any) {
+	if e.db == nil || execID == "" {
+		return
+	}
+
+	ioData := model.NodeIOData{
+		ID:          uuid.New().String(),
+		ExecutionID: execID,
+		NodeID:      nodeID,
+	}
+
+	// Convert inputItems to JSON
+	if len(inputItems) > 0 {
+		inputMap := make(map[string]any)
+		for i, item := range inputItems {
+			inputMap[fmt.Sprintf("input_%d", i)] = item
+		}
+		ioData.InputData = model.JSON(inputMap)
+	}
+
+	// Convert outputData to JSON
+	if outputData != nil {
+		outMap := make(map[string]any)
+		for k, v := range outputData {
+			outMap[k] = v
+		}
+		ioData.OutputData = model.JSON(outMap)
+	}
+
+	e.db.Create(&ioData)
 }

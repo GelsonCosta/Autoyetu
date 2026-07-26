@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useReactFlow, type Node } from "@xyflow/react";
 import { NodeType } from "@/features/workflows/types/workflow.types";
 import {
@@ -11,10 +11,19 @@ import {
   TrashIcon,
   CopyIcon,
   ClipboardIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useNodeDescriptors } from "../hooks/use-node-descriptors";
+import type { NodeDescriptor } from "../types/node-descriptor.types";
 
 type MenuType = "canvas" | "node" | null;
+
+const ICON_MAP: Record<string, LucideIcon> = {
+  globe: GlobeIcon,
+  "mouse-pointer": MousePointerIcon,
+  webhook: WebhookIcon,
+};
 
 export const EditorContextMenu = () => {
   const [menuType, setMenuType] = useState<MenuType>(null);
@@ -26,6 +35,13 @@ export const EditorContextMenu = () => {
   const inputRef = useRef<HTMLInputElement>(null);
   const { getNodes, setNodes, addNodes, deleteElements, screenToFlowPosition } =
     useReactFlow();
+  const { data: descriptors } = useNodeDescriptors();
+
+  // Only show non-comingSoon nodes in context menu
+  const availableDescriptors = useMemo(
+    () => (descriptors ?? []).filter((d) => !d.comingSoon),
+    [descriptors],
+  );
 
   const handleClose = useCallback(() => {
     setMenuType(null);
@@ -33,7 +49,6 @@ export const EditorContextMenu = () => {
     setIsRenaming(false);
   }, []);
 
-  // Canvas context menu handler
   const handleCanvasContextMenu = useCallback(
     (event: MouseEvent | React.MouseEvent) => {
       event.preventDefault();
@@ -44,7 +59,6 @@ export const EditorContextMenu = () => {
     []
   );
 
-  // Node context menu handler
   const handleNodeContextMenu = useCallback(
     (event: MouseEvent | React.MouseEvent, node: Node) => {
       event.preventDefault();
@@ -56,7 +70,6 @@ export const EditorContextMenu = () => {
     []
   );
 
-  // Store handlers in window for Editor to access
   useEffect(() => {
     (window as any).__editorContextMenu = {
       handleCanvasContextMenu,
@@ -67,7 +80,6 @@ export const EditorContextMenu = () => {
     };
   }, [handleCanvasContextMenu, handleNodeContextMenu]);
 
-  // Close on click outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Element)) {
@@ -81,12 +93,9 @@ export const EditorContextMenu = () => {
     }
   }, [menuType, handleClose]);
 
-  // Close on Escape
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        handleClose();
-      }
+      if (e.key === "Escape") handleClose();
     };
 
     if (menuType) {
@@ -95,7 +104,6 @@ export const EditorContextMenu = () => {
     }
   }, [menuType, handleClose]);
 
-  // Focus input when renaming
   useEffect(() => {
     if (isRenaming && inputRef.current) {
       inputRef.current.focus();
@@ -103,20 +111,19 @@ export const EditorContextMenu = () => {
     }
   }, [isRenaming]);
 
-  // Add node from canvas menu
   const addNodeToCanvas = useCallback(
-    (type: NodeType) => {
+    (descriptor: NodeDescriptor) => {
       const flowPosition = screenToFlowPosition({
         x: position.x,
         y: position.y,
       });
 
-      // Check if adding a trigger when one already exists
-      if (type === NodeType.MANUAL_TRIGGER || type === NodeType.WEBHOOK_TRIGGER) {
-        const hasTrigger = getNodes().some(
-          (n) =>
-            n.type === NodeType.MANUAL_TRIGGER ||
-            n.type === NodeType.WEBHOOK_TRIGGER
+      if (descriptor.category === "trigger") {
+        const triggerTypes = (descriptors ?? [])
+          .filter((d) => d.category === "trigger")
+          .map((d) => d.type);
+        const hasTrigger = getNodes().some((n) =>
+          triggerTypes.includes(n.type as string),
         );
         if (hasTrigger) {
           toast.error("Já existe um trigger neste workflow");
@@ -127,14 +134,14 @@ export const EditorContextMenu = () => {
 
       addNodes({
         id: crypto.randomUUID(),
-        type,
+        type: descriptor.type,
         position: flowPosition,
-        data: {},
+        data: { name: descriptor.displayName },
       });
 
       handleClose();
     },
-    [position, screenToFlowPosition, addNodes, getNodes, handleClose]
+    [position, screenToFlowPosition, addNodes, getNodes, descriptors, handleClose]
   );
 
   // Node actions
@@ -154,10 +161,7 @@ export const EditorContextMenu = () => {
       setNodes((nodes) =>
         nodes.map((n) => {
           if (n.id === selectedNode.id) {
-            return {
-              ...n,
-              data: { ...n.data, name: newName.trim() },
-            };
+            return { ...n, data: { ...n.data, name: newName.trim() } };
           }
           return n;
         })
@@ -198,25 +202,6 @@ export const EditorContextMenu = () => {
     handleClose();
   }, [selectedNode, handleClose]);
 
-  // Canvas menu items
-  const canvasMenuItems = [
-    {
-      label: "Manual Trigger",
-      icon: MousePointerIcon,
-      action: () => addNodeToCanvas(NodeType.MANUAL_TRIGGER),
-    },
-    {
-      label: "Webhook Trigger",
-      icon: WebhookIcon,
-      action: () => addNodeToCanvas(NodeType.WEBHOOK_TRIGGER),
-    },
-    {
-      label: "HTTP Request",
-      icon: GlobeIcon,
-      action: () => addNodeToCanvas(NodeType.HTTP_REQUEST),
-    },
-  ];
-
   if (!menuType) return null;
 
   return (
@@ -230,16 +215,24 @@ export const EditorContextMenu = () => {
           <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
             Adicionar node
           </div>
-          {canvasMenuItems.map((item) => (
-            <button
-              key={item.label}
-              onClick={item.action}
-              className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent transition-colors cursor-pointer"
-            >
-              <item.icon className="size-4" />
-              {item.label}
-            </button>
-          ))}
+          {availableDescriptors.map((desc) => {
+            const IconComp = ICON_MAP[desc.icon] || GlobeIcon;
+            const isImgIcon = desc.icon.startsWith("/");
+            return (
+              <button
+                key={desc.type}
+                onClick={() => addNodeToCanvas(desc)}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent transition-colors cursor-pointer"
+              >
+                {isImgIcon ? (
+                  <img src={desc.icon} alt={desc.displayName} className="size-4" />
+                ) : (
+                  <IconComp className="size-4" />
+                )}
+                {desc.displayName}
+              </button>
+            );
+          })}
         </>
       )}
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useCallback } from "react";
 import { useAtom } from "jotai";
-import { nodesAtom, edgesAtom } from "../store/atoms";
+import { nodesAtom, edgesAtom, nodeIODataAtom } from "../store/atoms";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { getWsToken } from "@/features/auth/actions/get-ws-token";
 
@@ -17,11 +17,13 @@ interface WsEvent {
   retry?: number;
   message?: string;
   output?: unknown;
+  data?: unknown;
 }
 
 export function useWorkflowWebSocket() {
   const [, setNodes] = useAtom(nodesAtom);
   const [, setEdges] = useAtom(edgesAtom);
+  const [, setNodeIOData] = useAtom(nodeIODataAtom);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const reconnectAttempts = useRef(0);
@@ -42,7 +44,9 @@ export function useWorkflowWebSocket() {
         style: {},
       })),
     );
-  }, [setNodes, setEdges]);
+    // Clear I/O data for new execution
+    setNodeIOData({});
+  }, [setNodes, setEdges, setNodeIOData]);
 
   const connect = useCallback(async () => {
     const token = await getWsToken();
@@ -82,6 +86,7 @@ export function useWorkflowWebSocket() {
 
   const handleMessage = useCallback(
     (data: WsEvent) => {
+      // ── Node status updates ──
       if (data.type === "node-status" && data.nodeId && data.status) {
         if (!executionStartedRef.current && data.status === "loading") {
           executionStartedRef.current = true;
@@ -136,6 +141,29 @@ export function useWorkflowWebSocket() {
         );
       }
 
+      // ── Node Input data ──
+      if (data.type === "node-input" && data.nodeId && data.data) {
+        setNodeIOData((prev) => ({
+          ...prev,
+          [data.nodeId!]: {
+            ...prev[data.nodeId!],
+            input: data.data,
+          },
+        }));
+      }
+
+      // ── Node Output data ──
+      if (data.type === "node-output" && data.nodeId && data.data) {
+        setNodeIOData((prev) => ({
+          ...prev,
+          [data.nodeId!]: {
+            ...prev[data.nodeId!],
+            output: data.data,
+          },
+        }));
+      }
+
+      // ── Execution completed ──
       if (data.type === "execution-completed") {
         executionStartedRef.current = false;
         setEdges((prev) =>
@@ -147,7 +175,7 @@ export function useWorkflowWebSocket() {
         );
       }
     },
-    [setNodes, setEdges, resetNodesToInitial],
+    [setNodes, setEdges, setNodeIOData, resetNodesToInitial],
   );
 
   useEffect(() => {

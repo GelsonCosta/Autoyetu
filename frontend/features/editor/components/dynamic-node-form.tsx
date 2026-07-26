@@ -1,0 +1,537 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type {
+  NodeProperty,
+  DisplayRule,
+  NodeDescriptor,
+} from "../types/node-descriptor.types";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Field,
+  FieldDescription,
+  FieldLabel,
+} from "@/components/ui/field";
+import { PlusIcon, TrashIcon, ChevronDownIcon, BracesIcon } from "lucide-react";
+import { Separator } from "@/components/ui/separator";
+import { Credential } from "@/features/credentials/types/credential.types";
+import { listCredentialsAction } from "@/features/credentials/actions/credential.actions";
+import { ExpressionEditorModal } from "./expression-editor-modal";
+
+interface DynamicNodeFormProps {
+  descriptor: NodeDescriptor;
+  values: Record<string, any>;
+  onChange: (values: Record<string, any>) => void;
+  onSubmit?: () => void;
+}
+
+/**
+ * DynamicNodeForm renders a form from a NodeDescriptor's properties.
+ * Each property type maps to a specific UI component. Supports conditional
+ * visibility via displayOptions, nested collections, and key-value pair editors.
+ */
+export function DynamicNodeForm({
+  descriptor,
+  values,
+  onChange,
+  onSubmit,
+}: DynamicNodeFormProps) {
+  const [credentials, setCredentials] = useState<Credential[]>([]);
+
+  // Load credentials if any property needs them
+  const hasCredentialField = descriptor.properties.some(
+    (p) => p.name === "credentialId",
+  );
+
+  useEffect(() => {
+    if (hasCredentialField) {
+      listCredentialsAction().then((result) => {
+        if (result.success) setCredentials(result.credentials);
+      });
+    }
+  }, [hasCredentialField]);
+
+  const handleChange = useCallback(
+    (name: string, value: any) => {
+      onChange({ ...values, [name]: value });
+    },
+    [values, onChange],
+  );
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit?.();
+      }}
+      className="space-y-4"
+    >
+      {descriptor.properties.map((prop) => (
+        <PropertyField
+          key={prop.name}
+          property={prop}
+          value={values[prop.name]}
+          allValues={values}
+          onChange={(val) => handleChange(prop.name, val)}
+          credentials={credentials}
+        />
+      ))}
+      {onSubmit && (
+        <div className="flex justify-end pt-2">
+          <Button type="submit" size="sm">
+            Save
+          </Button>
+        </div>
+      )}
+    </form>
+  );
+}
+
+// ── Property Field Router ──────────────────────────────────────
+
+interface PropertyFieldProps {
+  property: NodeProperty;
+  value: any;
+  allValues: Record<string, any>;
+  onChange: (value: any) => void;
+  credentials?: Credential[];
+}
+
+function PropertyField({
+  property,
+  value,
+  allValues,
+  onChange,
+  credentials,
+}: PropertyFieldProps) {
+  // Check displayOptions visibility
+  if (!isPropertyVisible(property.displayOptions, allValues)) {
+    return null;
+  }
+
+  // Special case: credentialId renders a credential selector
+  if (property.name === "credentialId") {
+    return (
+      <CredentialField
+        property={property}
+        value={value}
+        onChange={onChange}
+        credentials={credentials ?? []}
+      />
+    );
+  }
+
+  switch (property.type) {
+    case "string":
+      return <StringField property={property} value={value} onChange={onChange} />;
+    case "number":
+      return <NumberField property={property} value={value} onChange={onChange} />;
+    case "boolean":
+      return <BooleanField property={property} value={value} onChange={onChange} />;
+    case "options":
+      return <OptionsField property={property} value={value} onChange={onChange} />;
+    case "json":
+      return <JsonField property={property} value={value} onChange={onChange} />;
+    case "keyValuePairs":
+      return <KeyValueField property={property} value={value} onChange={onChange} />;
+    case "collection":
+      return (
+        <CollectionField
+          property={property}
+          value={value}
+          allValues={allValues}
+          onChange={onChange}
+          credentials={credentials}
+        />
+      );
+    default:
+      return <StringField property={property} value={value} onChange={onChange} />;
+  }
+}
+
+// ── Field Components ───────────────────────────────────────────
+
+function StringField({
+  property,
+  value,
+  onChange,
+}: {
+  property: NodeProperty;
+  value: any;
+  onChange: (v: any) => void;
+}) {
+  const [editorOpen, setEditorOpen] = useState(false);
+
+  return (
+    <Field>
+      <div className="flex justify-between items-center mb-1">
+        <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
+        <Button 
+          variant="ghost" 
+          size="sm" 
+          className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary"
+          onClick={() => setEditorOpen(true)}
+        >
+          <BracesIcon size={12} />
+          Expr
+        </Button>
+      </div>
+      <Input
+        value={value ?? property.default ?? ""}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={property.placeholder}
+      />
+      {property.description && (
+        <FieldDescription>{property.description}</FieldDescription>
+      )}
+      <ExpressionEditorModal 
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        value={value ?? property.default ?? ""}
+        onChange={onChange}
+        title={`Expression for ${property.displayName}`}
+      />
+    </Field>
+  );
+}
+
+function NumberField({
+  property,
+  value,
+  onChange,
+}: {
+  property: NodeProperty;
+  value: any;
+  onChange: (v: any) => void;
+}) {
+  return (
+    <Field>
+      <FieldLabel>{property.displayName}</FieldLabel>
+      <Input
+        type="number"
+        value={value ?? property.default ?? 0}
+        onChange={(e) => onChange(Number(e.target.value))}
+        placeholder={property.placeholder}
+      />
+      {property.description && (
+        <FieldDescription>{property.description}</FieldDescription>
+      )}
+    </Field>
+  );
+}
+
+function BooleanField({
+  property,
+  value,
+  onChange,
+}: {
+  property: NodeProperty;
+  value: any;
+  onChange: (v: any) => void;
+}) {
+  const checked = value ?? property.default ?? false;
+  return (
+    <Field>
+      <div className="flex items-center justify-between py-1">
+        <div>
+          <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
+          {property.description && (
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {property.description}
+            </p>
+          )}
+        </div>
+        <Switch checked={checked} onCheckedChange={onChange} />
+      </div>
+    </Field>
+  );
+}
+
+function OptionsField({
+  property,
+  value,
+  onChange,
+}: {
+  property: NodeProperty;
+  value: any;
+  onChange: (v: any) => void;
+}) {
+  const currentValue = String(value ?? property.default ?? "");
+  return (
+    <Field>
+      <FieldLabel>{property.displayName}</FieldLabel>
+      <Select value={currentValue} onValueChange={onChange}>
+        <SelectTrigger className="w-full">
+          <SelectValue placeholder={`Select ${property.displayName}`} />
+        </SelectTrigger>
+        <SelectContent>
+          {property.options?.map((opt) => (
+            <SelectItem key={String(opt.value)} value={String(opt.value)}>
+              {opt.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {property.description && (
+        <FieldDescription>{property.description}</FieldDescription>
+      )}
+    </Field>
+  );
+}
+
+function JsonField({
+  property,
+  value,
+  onChange,
+}: {
+  property: NodeProperty;
+  value: any;
+  onChange: (v: any) => void;
+}) {
+  const [editorOpen, setEditorOpen] = useState(false);
+
+  return (
+    <Field>
+      <div className="flex justify-between items-center mb-1">
+        <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
+        <Button 
+          variant="ghost" 
+          size="sm" 
+          className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary"
+          onClick={() => setEditorOpen(true)}
+        >
+          <BracesIcon size={12} />
+          Expr
+        </Button>
+      </div>
+      <Textarea
+        value={value ?? property.default ?? ""}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={property.placeholder}
+        className="font-mono text-sm resize-y"
+        rows={6}
+      />
+      {property.description && (
+        <FieldDescription>{property.description}</FieldDescription>
+      )}
+      <ExpressionEditorModal 
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        value={value ?? property.default ?? ""}
+        onChange={onChange}
+        title={`Expression for ${property.displayName}`}
+      />
+    </Field>
+  );
+}
+
+// ── Key-Value Pairs ────────────────────────────────────────────
+
+interface KVPair {
+  key: string;
+  value: string;
+}
+
+function KeyValueField({
+  property,
+  value,
+  onChange,
+}: {
+  property: NodeProperty;
+  value: any;
+  onChange: (v: any) => void;
+}) {
+  const pairs: KVPair[] = Array.isArray(value) ? value : [];
+
+  const addPair = () => onChange([...pairs, { key: "", value: "" }]);
+  const removePair = (index: number) =>
+    onChange(pairs.filter((_, i) => i !== index));
+  const updatePair = (index: number, field: "key" | "value", val: string) => {
+    const updated = pairs.map((p, i) =>
+      i === index ? { ...p, [field]: val } : p,
+    );
+    onChange(updated);
+  };
+
+  return (
+    <Field>
+      <FieldLabel>{property.displayName}</FieldLabel>
+      <div className="space-y-2">
+        {pairs.map((pair, i) => (
+          <div key={i} className="flex gap-2 items-center">
+            <Input
+              value={pair.key}
+              onChange={(e) => updatePair(i, "key", e.target.value)}
+              placeholder="Key"
+              className="flex-1"
+            />
+            <Input
+              value={pair.value}
+              onChange={(e) => updatePair(i, "value", e.target.value)}
+              placeholder="Value"
+              className="flex-1"
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => removePair(i)}
+              className="shrink-0 h-9 w-9"
+            >
+              <TrashIcon className="h-3.5 w-3.5 text-muted-foreground" />
+            </Button>
+          </div>
+        ))}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={addPair}
+          className="w-full"
+        >
+          <PlusIcon className="h-3.5 w-3.5 mr-1" />
+          Add {property.displayName}
+        </Button>
+      </div>
+      {property.description && (
+        <FieldDescription>{property.description}</FieldDescription>
+      )}
+    </Field>
+  );
+}
+
+// ── Collection (Nested / Accordion) ────────────────────────────
+
+function CollectionField({
+  property,
+  value,
+  allValues,
+  onChange,
+  credentials,
+}: {
+  property: NodeProperty;
+  value: any;
+  allValues: Record<string, any>;
+  onChange: (v: any) => void;
+  credentials?: Credential[];
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const collectionValues = (value ?? {}) as Record<string, any>;
+
+  const handleSubChange = (name: string, val: any) => {
+    onChange({ ...collectionValues, [name]: val });
+  };
+
+  // Merge collection values into allValues for displayOptions evaluation
+  const mergedValues = { ...allValues, ...collectionValues };
+
+  return (
+    <div className="border rounded-lg">
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        className="flex items-center justify-between w-full px-3 py-2.5 text-sm font-medium hover:bg-accent/50 transition-colors rounded-lg cursor-pointer"
+      >
+        <span>{property.displayName}</span>
+        <ChevronDownIcon
+          className={`h-4 w-4 transition-transform ${isOpen ? "rotate-180" : ""}`}
+        />
+      </button>
+      {isOpen && (
+        <div className="px-3 pb-3 space-y-3">
+          <Separator />
+          {property.properties?.map((subProp) => (
+            <PropertyField
+              key={subProp.name}
+              property={subProp}
+              value={collectionValues[subProp.name]}
+              allValues={mergedValues}
+              onChange={(val) => handleSubChange(subProp.name, val)}
+              credentials={credentials}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Credential Selector ────────────────────────────────────────
+
+function CredentialField({
+  property,
+  value,
+  onChange,
+  credentials,
+}: {
+  property: NodeProperty;
+  value: any;
+  onChange: (v: any) => void;
+  credentials: Credential[];
+}) {
+  return (
+    <Field>
+      <FieldLabel>{property.displayName}</FieldLabel>
+      <Select
+        value={value || ""}
+        onValueChange={(v) => onChange(v === "none" ? "" : v)}
+      >
+        <SelectTrigger className="w-full">
+          <SelectValue placeholder="Select a credential" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="none">None</SelectItem>
+          {credentials.map((cred) => (
+            <SelectItem key={cred.id} value={cred.id}>
+              {cred.name} ({cred.type})
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {property.description && (
+        <FieldDescription>{property.description}</FieldDescription>
+      )}
+    </Field>
+  );
+}
+
+// ── Display Options Evaluator ──────────────────────────────────
+
+function isPropertyVisible(
+  rule: DisplayRule | undefined | null,
+  values: Record<string, any>,
+): boolean {
+  if (!rule) return true;
+
+  if (rule.show) {
+    for (const [key, allowedValues] of Object.entries(rule.show)) {
+      const currentValue = values[key];
+      const matches = allowedValues.some(
+        (allowed) => String(allowed) === String(currentValue),
+      );
+      if (!matches) return false;
+    }
+  }
+
+  if (rule.hide) {
+    for (const [key, hiddenValues] of Object.entries(rule.hide)) {
+      const currentValue = values[key];
+      const matches = hiddenValues.some(
+        (hidden) => String(hidden) === String(currentValue),
+      );
+      if (matches) return false;
+    }
+  }
+
+  return true;
+}

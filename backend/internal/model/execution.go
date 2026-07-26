@@ -40,3 +40,16 @@ type ExecutionLog struct {
 	CompletedAt  *time.Time `json:"completed_at,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
 }
+
+// NodeIOData persists the input and output data for each node in an execution.
+// This enables the I/O panel to show data even after page reload.
+type NodeIOData struct {
+	ID          string         `json:"id" gorm:"type:uuid;primaryKey"`
+	ExecutionID string         `json:"execution_id" gorm:"index;not null"`
+	Execution   Execution      `json:"-" gorm:"foreignKey:ExecutionID;constraint:OnDelete:CASCADE"`
+	NodeID      string         `json:"node_id" gorm:"index;not null"`
+	InputData   JSON           `json:"input_data,omitempty" gorm:"type:jsonb"`
+	OutputData  JSON           `json:"output_data,omitempty" gorm:"type:jsonb"`
+	CreatedAt   time.Time      `json:"created_at"`
+}
+
