@@ -2,6 +2,7 @@ package executors
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -13,10 +14,17 @@ import (
 func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
 
-	switchValueTpl := getStr(data, "switchValue", "")
-	switchValue, err := template.Render(switchValueTpl, params.Context)
-	if err != nil {
-		return nil, fmt.Errorf("SWITCH node: failed to render switchValue: %w", err)
+	var switchValue string
+	if switchValRaw, ok := data["switchValue"]; ok {
+		if switchStr, isStr := switchValRaw.(string); isStr {
+			var err error
+			switchValue, err = template.Render(switchStr, params.Context)
+			if err != nil {
+				return nil, fmt.Errorf("SWITCH node: failed to render switchValue: %w", err)
+			}
+		} else {
+			switchValue = fmt.Sprintf("%v", switchValRaw)
+		}
 	}
 
 	casesRaw, ok := data["cases"]
@@ -25,9 +33,16 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 		return orchestrator.WorkflowContext{"__activePorts": []string{"default"}, "switchValue": switchValue}, nil
 	}
 
-	cases, ok := casesRaw.([]any)
-	if !ok {
-		return nil, fmt.Errorf("SWITCH node: cases must be an array")
+	var cases []any
+	switch v := casesRaw.(type) {
+	case []any:
+		cases = v
+	case string:
+		if err := json.Unmarshal([]byte(v), &cases); err != nil {
+			return nil, fmt.Errorf("SWITCH node: cases JSON inválido: %w", err)
+		}
+	default:
+		return nil, fmt.Errorf("SWITCH node: cases must be an array or valid JSON array string")
 	}
 
 	for i, caseRaw := range cases {
@@ -35,11 +50,21 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 		if !ok {
 			continue
 		}
-		
-		caseValTpl := getStr(caseMap, "value", "")
-		caseVal, err := template.Render(caseValTpl, params.Context)
-		if err != nil {
-			continue // Skip failing renders for cases
+
+		caseValRaw, exists := caseMap["value"]
+		if !exists {
+			continue
+		}
+
+		var caseVal string
+		if caseStr, isStr := caseValRaw.(string); isStr {
+			var err error
+			caseVal, err = template.Render(caseStr, params.Context)
+			if err != nil {
+				continue // Skip failing renders for cases
+			}
+		} else {
+			caseVal = fmt.Sprintf("%v", caseValRaw)
 		}
 
 		if switchValue == caseVal {

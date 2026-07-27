@@ -15,6 +15,17 @@ func TestRender(t *testing.T) {
 				},
 			},
 		},
+		"users": map[string]any{
+			"httpResponse": map[string]any{
+				"status": 200,
+				"data": map[string]any{
+					"users": []any{
+						map[string]any{"first_name": "Gelson", "id": 101},
+						map[string]any{"first_name": "Maria", "id": 102},
+					},
+				},
+			},
+		},
 	}
 
 	tests := []struct {
@@ -36,6 +47,16 @@ func TestRender(t *testing.T) {
 			name:     "Standard Go syntax with leading dot",
 			input:    "https://dummyjson.com/users/{{.my.httpResponse.data.id}}",
 			expected: "https://dummyjson.com/users/15",
+		},
+		{
+			name:     "JSONPath array index notation with $ prefix",
+			input:    "User name: {{ $.users.httpResponse.data.users[0].first_name }}",
+			expected: "User name: Gelson",
+		},
+		{
+			name:     "JSONPath array index notation second element ID",
+			input:    "ID: {{ users.httpResponse.data.users[1].id }}",
+			expected: "ID: 102",
 		},
 		{
 			name:     "Multiple interpolations",

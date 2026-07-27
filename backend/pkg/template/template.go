@@ -28,10 +28,78 @@ var (
 		"ternary": true, "date": true, "uuid": true,
 		"base64Encode": true, "base64Decode": true, "urlEncode": true,
 	}
-	exprRegex = regexp.MustCompile(`\{\{\s*([^\}]+?)\s*\}\}`)
+	exprRegex      = regexp.MustCompile(`\{\{\s*([^\}]+?)\s*\}\}`)
+	pathTokenRegex = regexp.MustCompile(`([a-zA-Z_$%][a-zA-Z0-9_$%]*)|\[(\d+)\]`)
 )
 
-// normalizeTemplate garante que expressões como {{my.var}} sejam convertidas para {{.my.var}}
+type pathToken struct {
+	isIndex bool
+	strVal  string
+	numVal  int
+}
+
+func parsePathTokens(pathStr string) []pathToken {
+	matches := pathTokenRegex.FindAllStringSubmatch(pathStr, -1)
+	var tokens []pathToken
+	for _, m := range matches {
+		if m[1] != "" {
+			tokens = append(tokens, pathToken{isIndex: false, strVal: m[1]})
+		} else if m[2] != "" {
+			var idx int
+			fmt.Sscanf(m[2], "%d", &idx)
+			tokens = append(tokens, pathToken{isIndex: true, numVal: idx})
+		}
+	}
+	return tokens
+}
+
+func convertPathToTemplate(expr string) string {
+	expr = strings.TrimSpace(expr)
+
+	if expr == "" {
+		return ""
+	}
+
+	parts := strings.Fields(expr)
+	if len(parts) > 0 {
+		firstToken := parts[0]
+		if builtins[firstToken] {
+			return expr
+		}
+	}
+
+	cleanExpr := expr
+	if strings.HasPrefix(cleanExpr, "$.") {
+		cleanExpr = cleanExpr[2:]
+	} else if strings.HasPrefix(cleanExpr, "$") && len(cleanExpr) > 1 && cleanExpr[1] != '{' {
+		cleanExpr = cleanExpr[1:]
+	} else if strings.HasPrefix(cleanExpr, ".") {
+		cleanExpr = cleanExpr[1:]
+	}
+
+	if !strings.ContainsAny(cleanExpr, ".[") {
+		return "." + cleanExpr
+	}
+
+	tokens := parsePathTokens(cleanExpr)
+	if len(tokens) == 0 {
+		return "." + cleanExpr
+	}
+
+	var buf strings.Builder
+	buf.WriteString("index .")
+	for _, tok := range tokens {
+		if tok.isIndex {
+			buf.WriteString(fmt.Sprintf(" %d", tok.numVal))
+		} else {
+			buf.WriteString(fmt.Sprintf(" %q", tok.strVal))
+		}
+	}
+
+	return buf.String()
+}
+
+// normalizeTemplate garante suporte a JSONPath ($.users.data[0].id) e notação de ponto (my.var)
 func normalizeTemplate(tmpl string) string {
 	return exprRegex.ReplaceAllStringFunc(tmpl, func(match string) string {
 		sub := exprRegex.FindStringSubmatch(match)
@@ -40,34 +108,18 @@ func normalizeTemplate(tmpl string) string {
 		}
 		expr := strings.TrimSpace(sub[1])
 
-		// Se a expressão já começa com '.', '$' ou '(', mantemos
-		if strings.HasPrefix(expr, ".") || strings.HasPrefix(expr, "$") || strings.HasPrefix(expr, "(") {
-			return "{{" + expr + "}}"
-		}
-
-		// Verifica o primeiro token da expressão
-		parts := strings.Fields(expr)
-		if len(parts) > 0 {
-			firstToken := parts[0]
-			if builtins[firstToken] {
-				return "{{" + expr + "}}"
-			}
-		}
-
-		// Adiciona o ponto inicial
-		return "{{." + expr + "}}"
+		converted := convertPathToTemplate(expr)
+		return "{{" + converted + "}}"
 	})
 }
 
 // Render processa um template com os dados do context
-// Suporta: {{variable}}, {{.variable}}, {{variable.field.subfield}}, {{json variable}}
 func Render(templateStr string, context map[string]any) (string, error) {
 	if templateStr == "" {
 		return "", nil
 	}
 
 	normalizedStr := normalizeTemplate(templateStr)
-	normalizedStr = "{{ $node := . }}" + normalizedStr
 
 	funcMap := template.FuncMap{
 		"json": func(v any) string {
@@ -110,11 +162,15 @@ func Render(templateStr string, context map[string]any) (string, error) {
 		"sub": func(a, b float64) float64 { return a - b },
 		"mul": func(a, b float64) float64 { return a * b },
 		"div": func(a, b float64) float64 {
-			if b == 0 { return 0 }
+			if b == 0 {
+				return 0
+			}
 			return a / b
 		},
 		"ternary": func(cond bool, a, b any) any {
-			if cond { return a }
+			if cond {
+				return a
+			}
 			return b
 		},
 		"date": func(format string) string {
@@ -128,7 +184,9 @@ func Render(templateStr string, context map[string]any) (string, error) {
 		},
 		"base64Decode": func(s string) string {
 			b, err := base64.StdEncoding.DecodeString(s)
-			if err != nil { return s }
+			if err != nil {
+				return s
+			}
 			return string(b)
 		},
 		"urlEncode": url.QueryEscape,
