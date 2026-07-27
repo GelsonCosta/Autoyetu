@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
 	"github.com/gelsoncosta/autoyetu/internal/handler"
@@ -19,258 +20,250 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
 func main() {
-	cfg := config.Load()
+    cfg := config.Load()
 
-	logger.Setup(logger.LogLevelInfo)
-	log.Printf("Autoyetu API iniciando na porta %s", cfg.Port)
+    logger.Setup(logger.LogLevelInfo)
+    log.Printf("Autoyetu API iniciando na porta %s", cfg.Port)
 
-	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{})
-	if err != nil {
-		log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
-	}
+    db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{})
+    if err != nil {
+        log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
+    }
 
-	err = db.AutoMigrate(
-		&model.User{},
-		&model.Workflow{},
-		&model.Node{},
-		&model.Connection{},
-		&model.Credential{},
-		&model.Execution{},
-		&model.ExecutionLog{},
-		&model.ScheduledWorkflow{},
-		&model.NodeIOData{},
-		&model.CustomNode{},
-		&orchestrator.StepResult{},
-	)
-	if err != nil {
-		log.Fatalf("Falha ao executar AutoMigrate: %v", err)
-	}
-	log.Println("Migrações de banco de dados concluídas com sucesso")
+    err = db.AutoMigrate(
+        &model.User{},
+        &model.Workflow{},
+        &model.Node{},
+        &model.Connection{},
+        &model.Credential{},
+        &model.Execution{},
+        &model.ExecutionLog{},
+        &model.ScheduledWorkflow{},
+        &model.NodeIOData{},
+        &model.CustomNode{},
+        &orchestrator.StepResult{},
+    )
+    if err != nil {
+        log.Fatalf("Falha ao executar AutoMigrate: %v", err)
+    }
+    log.Println("Migrações de banco de dados concluídas com sucesso")
 
-	// Dropar constraints antigas sem CASCADE e recriar via AutoMigrate
-	dropOldConstraints(db)
+    dropOldConstraints(db)
 
-	if err := encryption.Init(cfg.EncryptionKey); err != nil {
-		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
-	}
+    if err := encryption.Init(cfg.EncryptionKey); err != nil {
+        log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
+    }
 
-	_ = redis.Init(cfg.RedisURL)
+    if err := redis.Init(cfg.RedisURL); err != nil {
+        log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
+    }
 
-	wsHub := realtime.NewHub()
-	go wsHub.Run()
+    wsHub := realtime.NewHub()
+    go wsHub.Run()
 
-	// Node Registry: single source of truth for node types
-	nodeRegistry := node_definition.NewNodeRegistry()
-	node_definition.RegisterBuiltinNodes(nodeRegistry)
+    nodeRegistry := node_definition.NewNodeRegistry()
+    node_definition.RegisterBuiltinNodes(nodeRegistry)
 
-	// Load Custom Nodes from Database
-	var customNodes []model.CustomNode
-	if err := db.Find(&customNodes).Error; err == nil {
-		for _, cn := range customNodes {
-			var desc node_definition.NodeDescriptor
-			b, _ := json.Marshal(cn.Descriptor)
-			_ = json.Unmarshal(b, &desc)
+    var customNodes []model.CustomNode
+    if err := db.Find(&customNodes).Error; err == nil {
+        for _, cn := range customNodes {
+            var desc node_definition.NodeDescriptor
+            b, _ := json.Marshal(cn.Descriptor)
+            _ = json.Unmarshal(b, &desc)
 
-			bConfig, _ := json.Marshal(cn.ExecutionConfig)
-			var exec orchestrator.Executor
-			if cn.Type == model.CustomNodeExpr {
-				exec = executors.NewExprTransformExecutor(bConfig)
-			} else {
-				exec = executors.NewCustomHTTPExecutor(bConfig)
-			}
-			nodeRegistry.RegisterCustom(desc, exec)
-		}
-	}
+            bConfig, _ := json.Marshal(cn.ExecutionConfig)
+            var exec orchestrator.Executor
+            if cn.Type == model.CustomNodeExpr {
+                exec = executors.NewExprTransformExecutor(bConfig)
+            } else {
+                exec = executors.NewCustomHTTPExecutor(bConfig)
+            }
+            nodeRegistry.RegisterCustom(desc, exec)
+        }
+    }
 
-	engine := orchestrator.NewEngine(db)
-	for nodeType, execFn := range nodeRegistry.AllExecutors() {
-		engine.Register(nodeType, execFn)
-	}
+    engine := orchestrator.NewEngine(db)
+    for nodeType, execFn := range nodeRegistry.AllExecutors() {
+        engine.Register(nodeType, execFn)
+    }
 
-	pool := orchestrator.NewWorkerPool(10, 100)
-	pool.Start()
-	defer pool.Stop()
+    // WorkerPool agora recebe db, engine e wsHub para poder consumir do Redis e executar
+    pool := orchestrator.NewWorkerPool(10, db, engine, wsHub)
+    pool.Start()
+    defer pool.Stop()
 
-	integrity := orchestrator.NewIntegrityChecker(db)
-	integrity.RepairOrphanedExecutions(context.Background())
+    integrity := orchestrator.NewIntegrityChecker(db)
+    integrity.RepairOrphanedExecutions(context.Background())
 
-	recovery := orchestrator.NewRecoveryAgent(db, engine, pool, wsHub)
-	recovery.Start()
-	defer recovery.Stop()
-	recovery.RecoverStuckExecutions()
+    recovery := orchestrator.NewRecoveryAgent(db, engine, pool, wsHub)
+    recovery.Start()
+    defer recovery.Stop()
+    recovery.RecoverStuckExecutions()
 
-	sched := scheduler.NewScheduler(db, func(ctx context.Context, workflowID string) error {
-		var wf model.Workflow
-		if err := db.Preload("Nodes").Preload("Connections").First(&wf, "id = ?", workflowID).Error; err != nil {
-			return err
-		}
-		var nodes []orchestrator.NodeData
-		for _, n := range wf.Nodes {
-			nodes = append(nodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
-		}
-		var conns []orchestrator.ConnectionData
-		for _, c := range wf.Connections {
-			fp := c.FromOutput; if fp == "" { fp = "main" }
-			tp := c.ToInput; if tp == "" { tp = "main" }
-			conns = append(conns, orchestrator.ConnectionData{FromNodeID: c.FromNodeID, FromPort: fp, ToNodeID: c.ToNodeID, ToPort: tp})
-		}
-		_, err := engine.Execute(ctx, workflowID, "", nodes, conns, wf.UserID, wsHub)
-		return err
-	})
-	sched.Start()
-	defer sched.Stop()
+    sched := scheduler.NewScheduler(db, func(ctx context.Context, workflowID string) error {
+        var wf model.Workflow
+        if err := db.First(&wf, "id = ?", workflowID).Error; err != nil {
+            return err
+        }
 
-	r := gin.Default()
+        execution := model.Execution{
+            ID:         uuid.New().String(),
+            WorkflowID: workflowID,
+            UserID:     wf.UserID,
+            Status:     "QUEUED",
+            StartedAt:  time.Now(),
+        }
+        if err := db.Create(&execution).Error; err != nil {
+            return err
+        }
 
-	r.Use(func(c *gin.Context) {
-		c.Header("Access-Control-Allow-Origin", "*")
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
-			return
-		}
-		c.Next()
-	})
+        if !pool.Submit(orchestrator.Job{
+            ExecutionID: execution.ID,
+            WorkflowID:  workflowID,
+            UserID:      wf.UserID,
+        }) {
+            return fmt.Errorf("fila cheia ou redis indisponível")
+        }
+        return nil
+    })
+    sched.Start()
+    defer sched.Stop()
 
-	authHandler := handler.NewAuthHandler(db, cfg)
-	userHandler := handler.NewUserHandler(db)
-	workflowHandler := handler.NewWorkflowHandler(db)
-	credentialHandler := handler.NewCredentialHandler(db)
-	executionHandler := handler.NewExecutionHandler(db)
-	executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
-	scheduleHandler := handler.NewScheduleHandler(sched)
-	logHandler := handler.NewLogHandler(db)
-	metricsHandler := handler.NewMetricsHandler(db, pool)
-	nodeTypesHandler := handler.NewNodeTypesHandler(nodeRegistry)
-	suggestionsHandler := handler.NewTemplateSuggestionsHandler(db, nodeRegistry)
-	customNodeHandler := handler.NewCustomNodeHandler(db, nodeRegistry, engine)
+    r := gin.Default()
 
-	// Rotas Públicas
-	r.POST("/api/auth/register", authHandler.Register)
-	r.POST("/api/auth/login", authHandler.Login)
+    r.Use(func(c *gin.Context) {
+        c.Header("Access-Control-Allow-Origin", "*")
+        c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        if c.Request.Method == "OPTIONS" {
+            c.AbortWithStatus(204)
+            return
+        }
+        c.Next()
+    })
 
-	// Webhook Trigger (público - sem autenticação)
-	webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
-	r.POST("/api/webhooks/:workflowId", webhookHandler.Trigger)
+    authHandler := handler.NewAuthHandler(db, cfg)
+    userHandler := handler.NewUserHandler(db)
+    workflowHandler := handler.NewWorkflowHandler(db)
+    credentialHandler := handler.NewCredentialHandler(db)
+    executionHandler := handler.NewExecutionHandler(db)
+    executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
+    scheduleHandler := handler.NewScheduleHandler(sched)
+    logHandler := handler.NewLogHandler(db)
+    metricsHandler := handler.NewMetricsHandler(db, pool)
+    nodeTypesHandler := handler.NewNodeTypesHandler(nodeRegistry)
+    suggestionsHandler := handler.NewTemplateSuggestionsHandler(db, nodeRegistry)
+    customNodeHandler := handler.NewCustomNodeHandler(db, nodeRegistry, engine)
 
-	// WebSocket Realtime
-	r.GET("/api/ws", func(c *gin.Context) {
-		wsHub.HandleWebSocket(c, cfg.JWTSecret)
-	})
+    r.POST("/api/auth/register", authHandler.Register)
+    r.POST("/api/auth/login", authHandler.Login)
 
-	// Node Types (public — needed by editor before auth context)
-	r.GET("/api/node-types", nodeTypesHandler.List)
-	r.GET("/api/template-suggestions", suggestionsHandler.GetSuggestions)
-	r.GET("/api/node-types/:type", nodeTypesHandler.Get)
+    webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
+    r.POST("/api/webhooks/:workflowId", webhookHandler.Trigger)
 
-	// Rotas Protegidas por Autenticação (JWT)
-	auth := r.Group("/api")
-	auth.Use(middleware.AuthRequired(cfg.JWTSecret))
-	{
-		// Rotas de Gestão de Utilizadores (Restritas ao ADMIN)
-		adminUsers := auth.Group("/admin/users")
-		adminUsers.Use(middleware.AdminRequired())
-		{
-			adminUsers.POST("", userHandler.Create)
-			adminUsers.GET("", userHandler.List)
-			adminUsers.GET("/:id", userHandler.Get)
-			adminUsers.PUT("/:id", userHandler.Update)
-			adminUsers.DELETE("/:id", userHandler.Delete)
-		}
+    r.GET("/api/ws", func(c *gin.Context) {
+        wsHub.HandleWebSocket(c, cfg.JWTSecret)
+    })
 
-		// Workflows (Utilizador Normal / Dono do Workflow)
-		auth.POST("/workflows", workflowHandler.Create)
-		auth.GET("/workflows", workflowHandler.List)
-		auth.GET("/workflows/:id", workflowHandler.Get)
-		auth.PUT("/workflows/:id", workflowHandler.Update)
-		auth.DELETE("/workflows/:id", workflowHandler.Delete)
+    r.GET("/api/node-types", nodeTypesHandler.List)
+    r.GET("/api/template-suggestions", suggestionsHandler.GetSuggestions)
+    r.GET("/api/node-types/:type", nodeTypesHandler.Get)
 
-		// Execução de Workflows
-		auth.POST("/workflows/:id/execute", executeHandler.Execute)
-		auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
+    auth := r.Group("/api")
+    auth.Use(middleware.AuthRequired(cfg.JWTSecret))
+    {
+        adminUsers := auth.Group("/admin/users")
+        adminUsers.Use(middleware.AdminRequired())
+        {
+            adminUsers.POST("", userHandler.Create)
+            adminUsers.GET("", userHandler.List)
+            adminUsers.GET("/:id", userHandler.Get)
+            adminUsers.PUT("/:id", userHandler.Update)
+            adminUsers.DELETE("/:id", userHandler.Delete)
+        }
 
-		// Credenciais
-		auth.POST("/credentials", credentialHandler.Create)
-		auth.GET("/credentials", credentialHandler.List)
-		auth.GET("/credentials/:id", credentialHandler.Get)
-		auth.PUT("/credentials/:id", credentialHandler.Update)
-		auth.DELETE("/credentials/:id", credentialHandler.Delete)
+        auth.POST("/workflows", workflowHandler.Create)
+        auth.GET("/workflows", workflowHandler.List)
+        auth.GET("/workflows/:id", workflowHandler.Get)
+        auth.PUT("/workflows/:id", workflowHandler.Update)
+        auth.DELETE("/workflows/:id", workflowHandler.Delete)
 
-		// Custom Nodes
-		auth.POST("/custom-nodes", customNodeHandler.Create)
-		auth.GET("/custom-nodes", customNodeHandler.List)
-		auth.GET("/custom-nodes/:id", customNodeHandler.Get)
-		auth.PUT("/custom-nodes/:id", customNodeHandler.Update)
-		auth.DELETE("/custom-nodes/:id", customNodeHandler.Delete)
+        auth.POST("/workflows/:id/execute", executeHandler.Execute)
+        auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
 
-		// Execuções e Logs
-		auth.GET("/executions", executionHandler.List)
-		auth.GET("/executions/:id", executionHandler.Get)
-		auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
-		auth.PATCH("/executions/:id/logs/:nodeId", logHandler.UpdateNodeName)
+        auth.POST("/credentials", credentialHandler.Create)
+        auth.GET("/credentials", credentialHandler.List)
+        auth.GET("/credentials/:id", credentialHandler.Get)
+        auth.PUT("/credentials/:id", credentialHandler.Update)
+        auth.DELETE("/credentials/:id", credentialHandler.Delete)
 
-		// Agendamentos
-		auth.GET("/schedules", scheduleHandler.ListSchedules)
-		auth.DELETE("/schedules/:id", scheduleHandler.DeleteSchedule)
+        auth.POST("/custom-nodes", customNodeHandler.Create)
+        auth.GET("/custom-nodes", customNodeHandler.List)
+        auth.GET("/custom-nodes/:id", customNodeHandler.Get)
+        auth.PUT("/custom-nodes/:id", customNodeHandler.Update)
+        auth.DELETE("/custom-nodes/:id", customNodeHandler.Delete)
 
-		// Métricas (Retorna métricas do sistema se Admin, ou métricas próprias se User)
-		auth.GET("/metrics", metricsHandler.GetMetrics)
-	}
+        auth.GET("/executions", executionHandler.List)
+        auth.GET("/executions/:id", executionHandler.Get)
+        auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
+        auth.PATCH("/executions/:id/logs/:nodeId", logHandler.UpdateNodeName)
 
-	if err := r.Run(":" + cfg.Port); err != nil {
-		log.Fatalf("Erro ao iniciar servidor HTTP: %v", err)
-	}
+        auth.GET("/schedules", scheduleHandler.ListSchedules)
+        auth.DELETE("/schedules/:id", scheduleHandler.DeleteSchedule)
+
+        auth.GET("/metrics", metricsHandler.GetMetrics)
+    }
+
+    if err := r.Run(":" + cfg.Port); err != nil {
+        log.Fatalf("Erro ao iniciar servidor HTTP: %v", err)
+    }
 }
 
-// dropOldConstraints remove constraints antigas que não têm CASCADE.
-// O AutoMigrate não atualiza constraints existentes, então precisamos
-// dropar as antigas para que sejam recriadas com CASCADE.
 func dropOldConstraints(db *gorm.DB) {
-	constraints := []struct {
-		Table  string
-		Name   string
-	}{
-		{"workflows", "fk_executions_workflow"},
-		{"nodes", "fk_nodes_workflow"},
-		{"connections", "fk_connections_workflow"},
-		{"credentials", "fk_credentials_user"},
-		{"execution_logs", "fk_execution_logs_execution"},
-		{"scheduled_workflows", "fk_scheduled_workflows_workflow"},
-	}
+    constraints := []struct {
+        Table string
+        Name  string
+    }{
+        {"workflows", "fk_executions_workflow"},
+        {"nodes", "fk_nodes_workflow"},
+        {"connections", "fk_connections_workflow"},
+        {"credentials", "fk_credentials_user"},
+        {"execution_logs", "fk_execution_logs_execution"},
+        {"scheduled_workflows", "fk_scheduled_workflows_workflow"},
+    }
 
-	for _, c := range constraints {
-		sql := fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", c.Table, c.Name)
-		if err := db.Exec(sql).Error; err != nil {
-			log.Printf("Aviso: não foi possível dropar constraint %s: %v", c.Name, err)
-		} else {
-			log.Printf("Constraint %s removida (será recriada com CASCADE)", c.Name)
-		}
-	}
+    for _, c := range constraints {
+        sql := fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", c.Table, c.Name)
+        if err := db.Exec(sql).Error; err != nil {
+            log.Printf("Aviso: não foi possível dropar constraint %s: %v", c.Name, err)
+        } else {
+            log.Printf("Constraint %s removida (será recriada com CASCADE)", c.Name)
+        }
+    }
 
-	// Recriar constraints com CASCADE
-	recreateConstraints := []struct {
-		SQL string
-	}{
-		{`ALTER TABLE executions ADD CONSTRAINT fk_executions_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
-		{`ALTER TABLE execution_logs ADD CONSTRAINT fk_execution_logs_execution FOREIGN KEY (execution_id) REFERENCES executions(id) ON DELETE CASCADE`},
-		{`ALTER TABLE nodes ADD CONSTRAINT fk_nodes_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
-		{`ALTER TABLE connections ADD CONSTRAINT fk_connections_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
-		{`ALTER TABLE credentials ADD CONSTRAINT fk_credentials_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`},
-		{`ALTER TABLE scheduled_workflows ADD CONSTRAINT fk_scheduled_workflows_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
-		{`ALTER TABLE nodes ADD CONSTRAINT fk_nodes_credential FOREIGN KEY (credential_id) REFERENCES credentials(id) ON DELETE SET NULL`},
-	}
+    recreateConstraints := []struct {
+        SQL string
+    }{
+        {`ALTER TABLE executions ADD CONSTRAINT fk_executions_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
+        {`ALTER TABLE execution_logs ADD CONSTRAINT fk_execution_logs_execution FOREIGN KEY (execution_id) REFERENCES executions(id) ON DELETE CASCADE`},
+        {`ALTER TABLE nodes ADD CONSTRAINT fk_nodes_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
+        {`ALTER TABLE connections ADD CONSTRAINT fk_connections_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
+        {`ALTER TABLE credentials ADD CONSTRAINT fk_credentials_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`},
+        {`ALTER TABLE scheduled_workflows ADD CONSTRAINT fk_scheduled_workflows_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
+        {`ALTER TABLE nodes ADD CONSTRAINT fk_nodes_credential FOREIGN KEY (credential_id) REFERENCES credentials(id) ON DELETE SET NULL`},
+    }
 
-	for _, c := range recreateConstraints {
-		if err := db.Exec(c.SQL).Error; err != nil {
-			log.Printf("Aviso: constraint já existe ou erro: %v", err)
-		}
-	}
+    for _, c := range recreateConstraints {
+        if err := db.Exec(c.SQL).Error; err != nil {
+            log.Printf("Aviso: constraint já existe ou erro: %v", err)
+        }
+    }
 
-	log.Println("Constraints atualizadas com CASCADE")
+    log.Println("Constraints atualizadas com CASCADE")
 }

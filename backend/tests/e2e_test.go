@@ -285,33 +285,71 @@ func TestCredentialFlow(t *testing.T) {
 
 // 3. Topological Sort Unit & Integration Test
 func TestTopologicalSort(t *testing.T) {
-	nodes := []orchestrator.NodeData{
-		{ID: "node-1", Type: "MANUAL_TRIGGER"},
-		{ID: "node-2", Type: "HTTP_REQUEST"},
-		{ID: "node-3", Type: "HTTP_REQUEST"},
-	}
-	connections := []orchestrator.ConnectionData{
-		{FromNodeID: "node-1", ToNodeID: "node-2"},
-		{FromNodeID: "node-2", ToNodeID: "node-3"},
-	}
+    // ── DAG válido ─────────────────────────────────────────────
+    nodes := []orchestrator.NodeData{
+        {ID: "node-1", Type: "MANUAL_TRIGGER"},
+        {ID: "node-2", Type: "HTTP_REQUEST"},
+        {ID: "node-3", Type: "HTTP_REQUEST"},
+    }
+    connections := []orchestrator.ConnectionData{
+        {FromNodeID: "node-1", ToNodeID: "node-2"},
+        {FromNodeID: "node-2", ToNodeID: "node-3"},
+    }
 
-	sorted, err := orchestrator.TopologicalSort(nodes, connections)
-	if err != nil {
-		t.Fatalf("Ordenação topológica falhou em DAG válido: %v", err)
-	}
-	if len(sorted) != 3 || sorted[0].ID != "node-1" || sorted[1].ID != "node-2" || sorted[2].ID != "node-3" {
-		t.Fatalf("Ordem topológica incorreta: %v", sorted)
-	}
+    sorted, err := orchestrator.TopologicalSort(nodes, connections)
+    if err != nil {
+        t.Fatalf("Ordenação topológica falhou em DAG válido: %v", err)
+    }
+    if len(sorted) != 3 || sorted[0].ID != "node-1" || sorted[1].ID != "node-2" || sorted[2].ID != "node-3" {
+        t.Fatalf("Ordem topológica incorreta: %v", sorted)
+    }
 
-	cyclicConnections := []orchestrator.ConnectionData{
-		{FromNodeID: "node-1", ToNodeID: "node-2"},
-		{FromNodeID: "node-2", ToNodeID: "node-3"},
-		{FromNodeID: "node-3", ToNodeID: "node-1"},
-	}
-	_, errCycle := orchestrator.TopologicalSort(nodes, cyclicConnections)
-	if errCycle != orchestrator.ErrCycleDetected {
-		t.Fatalf("Esperado ErrCycleDetected, obteve: %v", errCycle)
-	}
+    // ── Ciclo acidental simples ───────────────────────────────
+    cyclicConnections := []orchestrator.ConnectionData{
+        {FromNodeID: "node-1", ToNodeID: "node-2"},
+        {FromNodeID: "node-2", ToNodeID: "node-3"},
+        {FromNodeID: "node-3", ToNodeID: "node-1"},
+    }
+    _, errCycle := orchestrator.TopologicalSort(nodes, cyclicConnections)
+    if errCycle != orchestrator.ErrCycleDetected {
+        t.Fatalf("Esperado ErrCycleDetected, obteve: %v", errCycle)
+    }
+
+    // ── Testar ciclo intencional (LOOP) ───────────────────────
+    // Um LOOP conectado de volta a si mesmo ou formando um ciclo deve ser permitido.
+    loopNodes := []orchestrator.NodeData{
+        {ID: "trigger-1", Type: "MANUAL_TRIGGER"},
+        {ID: "loop-1", Type: "LOOP"},
+        {ID: "http-1", Type: "HTTP_REQUEST"},
+    }
+    loopConnections := []orchestrator.ConnectionData{
+        {FromNodeID: "trigger-1", ToNodeID: "loop-1"},
+        {FromNodeID: "loop-1", ToNodeID: "http-1"},
+        {FromNodeID: "http-1", ToNodeID: "loop-1"}, // back-edge para LOOP
+    }
+    _, errLoop := orchestrator.TopologicalSort(loopNodes, loopConnections)
+    if errLoop != nil {
+        t.Fatalf("Ciclo intencional com LOOP não deveria falhar: %v", errLoop)
+    }
+
+    // ── Testar ciclo acidental dentro de LOOP ─────────────────
+    // Um ciclo entre HTTP nodes que não envolve o LOOP deve falhar.
+    accidentalLoopNodes := []orchestrator.NodeData{
+        {ID: "trigger-1", Type: "MANUAL_TRIGGER"},
+        {ID: "loop-1", Type: "LOOP"},
+        {ID: "http-1", Type: "HTTP_REQUEST"},
+        {ID: "http-2", Type: "HTTP_REQUEST"},
+    }
+    accidentalLoopConnections := []orchestrator.ConnectionData{
+        {FromNodeID: "trigger-1", ToNodeID: "loop-1"},
+        {FromNodeID: "loop-1", ToNodeID: "http-1"},
+        {FromNodeID: "http-1", ToNodeID: "http-2"},
+        {FromNodeID: "http-2", ToNodeID: "http-1"}, // ciclo acidental!
+    }
+    _, errAccidental := orchestrator.TopologicalSort(accidentalLoopNodes, accidentalLoopConnections)
+    if errAccidental != orchestrator.ErrCycleDetected {
+        t.Fatalf("Esperado ErrCycleDetected para ciclo acidental, obteve: %v", errAccidental)
+    }
 }
 
 // 4. Workflow Execution & Templating E2E Test
@@ -490,33 +528,73 @@ func TestSchedulerFlow(t *testing.T) {
 
 // 7. Step Idempotency Test
 func TestStepIdempotency(t *testing.T) {
-	db := setupTestDB(t)
-	if db == nil {
-		return
-	}
-	ctx := context.Background()
-	mgr := orchestrator.NewIdempotencyManager(db)
+    db := setupTestDB(t)
+    if db == nil {
+        return
+    }
+    ctx := context.Background()
+    mgr := orchestrator.NewIdempotencyManager(db)
 
-	execID := "exec-idempotency-100"
-	nodeID := "node-idempotency-200"
-	input := map[string]any{"method": "GET", "url": "https://api.test.com"}
-	output := map[string]any{"data": "resultado cacheado previamente"}
+    execID := "exec-idempotency-100"
+    nodeID := "node-idempotency-200"
+    runIndex := 0
+    input := map[string]any{"method": "GET", "url": "https://api.test.com"}
+    output := map[string]any{"data": "resultado cacheado previamente"}
 
-	err := mgr.SaveStepResult(ctx, execID, nodeID, input, output, "success", "")
-	if err != nil {
-		t.Fatalf("Falha ao salvar resultado de idempotência: %v", err)
-	}
+    err := mgr.SaveStepResult(ctx, execID, nodeID, runIndex, input, output, "success", "")
+    if err != nil {
+        t.Fatalf("Falha ao salvar resultado de idempotência: %v", err)
+    }
 
-	cached, err := mgr.GetStepResult(ctx, execID, nodeID, input)
-	if err != nil {
-		t.Fatalf("Falha ao buscar resultado de idempotência: %v", err)
-	}
-	if cached == nil {
-		t.Fatalf("Esperado resultado cacheado para o step, obteve nil")
-	}
-	if cached.Status != "success" {
-		t.Fatalf("Esperado status 'success' no resultado cacheado, obteve %s", cached.Status)
-	}
+    cached, err := mgr.GetStepResult(ctx, execID, nodeID, runIndex, input)
+    if err != nil {
+        t.Fatalf("Falha ao buscar resultado de idempotência: %v", err)
+    }
+    if cached == nil {
+        t.Fatalf("Esperado resultado cacheado para o step, obteve nil")
+    }
+    if cached.Status != "success" {
+        t.Fatalf("Esperado status 'success' no resultado cacheado, obteve %s", cached.Status)
+    }
+
+    // ── Testar que runIndex diferente não colide ────────────────
+    // Um node de LOOP que corre 10 vezes deve ter 10 registos distintos.
+    runIndex1 := 1
+    output1 := map[string]any{"data": "segunda iteração do loop"}
+    err = mgr.SaveStepResult(ctx, execID, nodeID, runIndex1, input, output1, "success", "")
+    if err != nil {
+        t.Fatalf("Falha ao salvar segunda iteração: %v", err)
+    }
+
+    cached0, _ := mgr.GetStepResult(ctx, execID, nodeID, runIndex, input)
+    cached1, _ := mgr.GetStepResult(ctx, execID, nodeID, runIndex1, input)
+    if cached0 == nil || cached1 == nil {
+        t.Fatalf("Esperado dois registos distintos para runIndex 0 e 1")
+    }
+
+    var out0, out1 map[string]any
+    json.Unmarshal(cached0.Output, &out0)
+    json.Unmarshal(cached1.Output, &out1)
+    if out0["data"] == out1["data"] {
+        t.Fatalf("Outputs de runIndex diferentes não devem ser iguais: %v vs %v", out0["data"], out1["data"])
+    }
+
+    // ── Testar que input diferente não colide (hash diferente) ──
+    differentInput := map[string]any{"method": "POST", "url": "https://api.test.com"}
+    cachedDiff, _ := mgr.GetStepResult(ctx, execID, nodeID, runIndex, differentInput)
+    if cachedDiff != nil {
+        t.Fatalf("Esperado nil para input com hash diferente do que foi salvo")
+    }
+
+    // ── Testar cleanup ──────────────────────────────────────────
+    err = mgr.CleanupStepResults(ctx, execID)
+    if err != nil {
+        t.Fatalf("Falha ao limpar step results: %v", err)
+    }
+    cachedAfterCleanup, _ := mgr.GetStepResult(ctx, execID, nodeID, runIndex, input)
+    if cachedAfterCleanup != nil {
+        t.Fatalf("Esperado nil após cleanup, obteve resultado")
+    }
 }
 
 // 8. Automatic Recovery & Integrity Checker Test
