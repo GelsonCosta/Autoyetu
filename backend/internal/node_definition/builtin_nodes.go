@@ -11,6 +11,13 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	// ── Actions ───────────────────────────────────────────────
 	reg.Register(HTTPRequestDescriptor, executors.HTTPRequest)
 
+	// ── Flow ──────────────────────────────────────────────────
+	reg.Register(IfNodeDescriptor, executors.IfExecutor)
+	reg.Register(SwitchNodeDescriptor, executors.SwitchExecutor)
+	reg.Register(LoopNodeDescriptor, executors.LoopExecutor)
+	reg.Register(SplitNodeDescriptor, executors.SplitExecutor)
+	reg.Register(MergeNodeDescriptor, executors.MergeExecutor)
+
 	// ── Coming Soon ───────────────────────────────────────────
 	reg.RegisterComingSoon(GeminiDescriptor)
 	reg.RegisterComingSoon(DiscordDescriptor)
@@ -258,6 +265,131 @@ var HTTPRequestDescriptor = NodeDescriptor{
 					Default:     false,
 					Description: "Continue the workflow even if this request fails",
 				},
+			},
+		},
+	},
+}
+
+// ─── FLOW NODES ───────────────────────────────────────────────
+
+var IfNodeDescriptor = NodeDescriptor{
+	Type:        "IF",
+	DisplayName: "If / Else",
+	Description: "Branches the workflow based on a condition.",
+	Icon:        "git-branch",
+	Category:    "flow",
+	Version:     1,
+	Inputs:      []PortDef{{Name: "main", Type: "main"}},
+	Outputs:     []PortDef{{Name: "true", Type: "main"}, {Name: "false", Type: "main"}},
+	Properties: []NodeProperty{
+		{
+			DisplayName: "Mode",
+			Name:        "mode",
+			Type:        "options",
+			Default:     "expression",
+			Options: []OptionValue{
+				{Name: "Expression (Go Template / Expr)", Value: "expression"},
+				{Name: "Rules", Value: "rules"},
+			},
+		},
+		{
+			DisplayName: "Condition Expression",
+			Name:        "condition",
+			Type:        "string",
+			Description: "Example: `{{ .myApi.httpResponse.status }} == 200`",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"mode": {"expression"}},
+			},
+		},
+		{
+			DisplayName: "Rules",
+			Name:        "rules",
+			Type:        "collection", // We should actually use a list/array of rules here. We will use json for now to simplify.
+			Description: "Define rules in JSON array format for now: [{\"field\": \".x\", \"operator\": \"eq\", \"value\": \"10\"}]",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"mode": {"rules"}},
+			},
+		},
+	},
+}
+
+var SwitchNodeDescriptor = NodeDescriptor{
+	Type:        "SWITCH",
+	DisplayName: "Switch",
+	Description: "Routes the workflow into one of many branches based on a value.",
+	Icon:        "git-commit",
+	Category:    "flow",
+	Version:     1,
+	Inputs:      []PortDef{{Name: "main", Type: "main"}},
+	Outputs:     []PortDef{{Name: "case_0", Type: "main"}, {Name: "case_1", Type: "main"}, {Name: "default", Type: "main"}}, // Dynamic outputs are hard to model statically, we'll assume a few for the UI default
+	Properties: []NodeProperty{
+		{
+			DisplayName: "Switch Value",
+			Name:        "switchValue",
+			Type:        "string",
+			Description: "The value to evaluate (e.g. `{{ .myApi.httpResponse.data.status }}`)",
+		},
+		{
+			DisplayName: "Cases",
+			Name:        "cases",
+			Type:        "json", // A JSON array of cases until we have a better UI control
+			Default:     []map[string]string{{"value": "success"}, {"value": "error"}},
+			Description: "Array of cases: `[{\"value\": \"success\"}, {\"value\": \"error\"}]`",
+		},
+	},
+}
+
+var LoopNodeDescriptor = NodeDescriptor{
+	Type:        "LOOP",
+	DisplayName: "Loop Over Items",
+	Description: "Executes a branch for each item in an array.",
+	Icon:        "repeat",
+	Category:    "flow",
+	Version:     1,
+	Inputs:      []PortDef{{Name: "main", Type: "main"}},
+	Outputs:     []PortDef{{Name: "loop", Type: "main"}, {Name: "done", Type: "main"}},
+	Properties: []NodeProperty{
+		{
+			DisplayName: "Array Path",
+			Name:        "inputPath",
+			Type:        "string",
+			Placeholder: "$.myApi.httpResponse.data.items",
+			Description: "JSONPath to the array in the context",
+		},
+	},
+}
+
+var SplitNodeDescriptor = NodeDescriptor{
+	Type:        "SPLIT",
+	DisplayName: "Parallel Split",
+	Description: "Executes all connected outgoing branches in parallel.",
+	Icon:        "git-merge",
+	Category:    "flow",
+	Version:     1,
+	Inputs:      []PortDef{{Name: "main", Type: "main"}},
+	Outputs:     []PortDef{{Name: "branch_0", Type: "main"}, {Name: "branch_1", Type: "main"}, {Name: "branch_2", Type: "main"}},
+	Properties:  []NodeProperty{},
+}
+
+var MergeNodeDescriptor = NodeDescriptor{
+	Type:        "MERGE",
+	DisplayName: "Merge",
+	Description: "Waits for multiple branches to complete and merges their outputs.",
+	Icon:        "git-pull-request",
+	Category:    "flow",
+	Version:     1,
+	Inputs:      []PortDef{{Name: "main", Type: "main"}}, // The UI allows multiple connections to the same input port
+	Outputs:     []PortDef{{Name: "main", Type: "main"}},
+	Properties: []NodeProperty{
+		{
+			DisplayName: "Combination Strategy",
+			Name:        "combinationStrategy",
+			Type:        "options",
+			Default:     "append",
+			Options: []OptionValue{
+				{Name: "Append (Array)", Value: "append"},
+				{Name: "Merge (Object)", Value: "merge"},
+				{Name: "Keep First", Value: "first"},
 			},
 		},
 	},

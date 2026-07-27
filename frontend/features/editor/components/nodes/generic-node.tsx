@@ -16,6 +16,11 @@ import {
   MessageCircleIcon,
   HashIcon,
   FileTextIcon,
+  GitBranchIcon,
+  GitCommitIcon,
+  RepeatIcon,
+  GitMergeIcon,
+  GitPullRequestIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -28,6 +33,11 @@ const ICON_MAP: Record<string, LucideIcon> = {
   "message-circle": MessageCircleIcon,
   hash: HashIcon,
   "file-text": FileTextIcon,
+  "git-branch": GitBranchIcon,
+  "git-commit": GitCommitIcon,
+  repeat: RepeatIcon,
+  "git-merge": GitMergeIcon,
+  "git-pull-request": GitPullRequestIcon,
 };
 
 /**
@@ -107,6 +117,8 @@ const GenericNodeInner = memo(
           name={isComingSoon ? `${nodeName} (Soon)` : nodeName}
           status={isComingSoon ? "initial" : nodeStatus}
           description={description}
+          inputs={descriptor.inputs}
+          outputs={descriptor.outputs}
           onSettings={handleOpenSettings}
           onDoubleClick={handleOpenSettings}
         />

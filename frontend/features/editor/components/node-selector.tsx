@@ -23,6 +23,11 @@ import {
   MessageCircleIcon,
   HashIcon,
   FileTextIcon,
+  GitBranchIcon,
+  GitCommitIcon,
+  RepeatIcon,
+  GitMergeIcon,
+  GitPullRequestIcon,
   type LucideIcon,
 } from "lucide-react";
 
@@ -35,6 +40,11 @@ const ICON_MAP: Record<string, LucideIcon> = {
   "message-circle": MessageCircleIcon,
   hash: HashIcon,
   "file-text": FileTextIcon,
+  "git-branch": GitBranchIcon,
+  "git-commit": GitCommitIcon,
+  repeat: RepeatIcon,
+  "git-merge": GitMergeIcon,
+  "git-pull-request": GitPullRequestIcon,
 };
 
 function getNodeIcon(
@@ -67,6 +77,14 @@ export function NodeSelector({
   );
   const actionDescriptors = useMemo(
     () => (descriptors ?? []).filter((d) => d.category === "action"),
+    [descriptors],
+  );
+  const flowDescriptors = useMemo(
+    () => (descriptors ?? []).filter((d) => d.category === "flow"),
+    [descriptors],
+  );
+  const transformDescriptors = useMemo(
+    () => (descriptors ?? []).filter((d) => d.category === "transform"),
     [descriptors],
   );
 
@@ -161,6 +179,48 @@ export function NodeSelector({
             />
           ))}
         </div>
+
+        {flowDescriptors.length > 0 && (
+          <>
+            <Separator />
+            <SheetHeader className="mt-2">
+              <SheetTitle>Flow Control</SheetTitle>
+              <SheetDescription>
+                Manage the execution flow (If, Switch, Loop, etc).
+              </SheetDescription>
+            </SheetHeader>
+            <div>
+              {flowDescriptors.map((desc) => (
+                <NodeTypeItem
+                  key={desc.type}
+                  descriptor={desc}
+                  onClick={() => handleNodeSelect(desc)}
+                />
+              ))}
+            </div>
+          </>
+        )}
+
+        {transformDescriptors.length > 0 && (
+          <>
+            <Separator />
+            <SheetHeader className="mt-2">
+              <SheetTitle>Data Transformation</SheetTitle>
+              <SheetDescription>
+                Transform and parse data formats.
+              </SheetDescription>
+            </SheetHeader>
+            <div>
+              {transformDescriptors.map((desc) => (
+                <NodeTypeItem
+                  key={desc.type}
+                  descriptor={desc}
+                  onClick={() => handleNodeSelect(desc)}
+                />
+              ))}
+            </div>
+          </>
+        )}
       </SheetContent>
     </Sheet>
   );

@@ -1,14 +1,18 @@
 package executors
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +20,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
+	"github.com/tidwall/gjson"
 )
 
 // HTTPRequest executes an HTTP request based on the node's data configuration.
@@ -24,7 +29,46 @@ import (
 func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
 
-	// ── Extract core fields ──────────────────────────────────
+	// ── Credential Pre-processing ────────────────────────────
+	credentialID := getStr(data, "credentialId", "")
+	authType := getStr(data, "authType", "bearer") // bearer, basic, custom
+	var decryptedCred string
+
+	if credentialID != "" && params.DB != nil {
+		var cred model.Credential
+		if err := params.DB.Where("id = ? AND user_id = ?", credentialID, params.UserID).First(&cred).Error; err == nil {
+			if dec, err := encryption.Decrypt(cred.Value); err == nil {
+				decryptedCred = dec
+				// Parse as JSON if possible, otherwise wrap in an object
+				var credMap map[string]any
+				if err := json.Unmarshal([]byte(dec), &credMap); err == nil {
+					params.Context["$credential"] = credMap
+				} else {
+					params.Context["$credential"] = map[string]any{"value": dec}
+				}
+			}
+		}
+	}
+	defer delete(params.Context, "$credential")
+
+	// ── Pagination Setup ─────────────────────────────────────
+	options := getMap(data, "options")
+	paginationOpts := getMap(options, "pagination")
+	paginationStrategy := getStr(paginationOpts, "strategy", "none") // "none" or "cursor"
+	maxPages := int(getFloat(paginationOpts, "maxPages", 5))
+	if maxPages <= 0 || maxPages > 100 {
+		maxPages = 100
+	}
+	tokenPath := getStr(paginationOpts, "tokenPath", "")
+	
+	var allData []any
+	var lastHttpResponse map[string]any
+	currentPage := 1
+
+	variableName := getStr(data, "variableName", "httpRequest")
+
+	for {
+		// ── Extract core fields ──────────────────────────────────
 	method := strings.ToUpper(getStr(data, "method", "GET"))
 	rawURL := getStr(data, "url", "")
 	// Backward compat: also check "endpoint" key
@@ -53,7 +97,11 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			return nil, fmt.Errorf("invalid URL: %w", err)
 		}
 		q := parsedURL.Query()
-		if kvPairs := getKeyValuePairs(data, "queryParams"); len(kvPairs) > 0 {
+		kvPairs := getKeyValuePairs(data, "queryParams")
+		if len(kvPairs) == 0 {
+			kvPairs = getKeyValuePairs(data, "queryParameters")
+		}
+		if len(kvPairs) > 0 {
 			for _, kv := range kvPairs {
 				renderedVal, _ := template.Render(kv.Value, params.Context)
 				q.Set(kv.Key, renderedVal)
@@ -94,6 +142,32 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 				} else {
 					bodyReader = strings.NewReader(renderedBody)
 				}
+			case "multipart/form-data":
+				var b bytes.Buffer
+				writer := multipart.NewWriter(&b)
+				if mFields := getMultipartFields(data, "multipartFields"); len(mFields) > 0 {
+					for _, mf := range mFields {
+						renderedVal, _ := template.Render(mf.Value, params.Context)
+						if mf.Type == "file" {
+							// For files, renderedVal is expected to be an absolute file path.
+							file, err := os.Open(renderedVal)
+							if err == nil {
+								part, err := writer.CreateFormFile(mf.Name, filepath.Base(renderedVal))
+								if err == nil {
+									_, _ = io.Copy(part, file)
+								}
+								file.Close()
+							}
+						} else {
+							// text field
+							_ = writer.WriteField(mf.Name, renderedVal)
+						}
+					}
+				}
+				writer.Close()
+				bodyReader = &b
+				// Override content type to include boundary
+				contentType = writer.FormDataContentType()
 			default: // "raw"
 				bodyReader = strings.NewReader(renderedBody)
 			}
@@ -152,15 +226,28 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 	}
 
 	// ── Credential injection ─────────────────────────────────
-	credentialID := getStr(data, "credentialId", "")
-	if credentialID != "" && params.DB != nil {
-		var cred model.Credential
-		if err := params.DB.Where("id = ? AND user_id = ?", credentialID, params.UserID).First(&cred).Error; err == nil {
-			decryptedValue, err := encryption.Decrypt(cred.Value)
-			if err == nil {
-				req.Header.Set("Authorization", "Bearer "+decryptedValue)
+	if decryptedCred != "" {
+		if authType == "bearer" {
+			req.Header.Set("Authorization", "Bearer "+decryptedCred)
+		} else if authType == "basic" {
+			// Basic auth format could be "user:pass" or JSON {"username":"..", "password":".."}
+			// To keep it simple, we check if it's JSON
+			var credMap map[string]any
+			if err := json.Unmarshal([]byte(decryptedCred), &credMap); err == nil {
+				user := getStr(credMap, "username", "")
+				pass := getStr(credMap, "password", "")
+				req.SetBasicAuth(user, pass)
+			} else {
+				// Assume it's user:pass
+				parts := strings.SplitN(decryptedCred, ":", 2)
+				if len(parts) == 2 {
+					req.SetBasicAuth(parts[0], parts[1])
+				} else {
+					req.SetBasicAuth(decryptedCred, "")
+				}
 			}
 		}
+		// "custom" authType means the user manually injects {{ .$credential.value }} in headers/url, so we do nothing here.
 	}
 
 	// ── HTTP Client with options ─────────────────────────────
@@ -242,14 +329,50 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 		return nil, fmt.Errorf("HTTP %d: %s ao chamar URL %s\n\n[Body Enviado]:\n%s\n\n[Resposta da API]:\n%s", resp.StatusCode, resp.Status, renderedURL, finalRenderedBody, string(respBody))
 	}
 
+	lastHttpResponse = httpResponse
+
+	// ── Pagination Aggregation & Next Token ──────────────────
+	if paginationStrategy == "cursor" && tokenPath != "" {
+		// Aggregate data
+		if arr, ok := responseData.([]any); ok {
+			allData = append(allData, arr...)
+		} else {
+			allData = append(allData, responseData)
+		}
+
+		// Extract next token
+		jsonBytes, _ := json.Marshal(responseData)
+		tokenRes := gjson.GetBytes(jsonBytes, tokenPath)
+		if !tokenRes.Exists() || tokenRes.String() == "" {
+			break // No more pages
+		}
+		if currentPage >= maxPages {
+			break
+		}
+
+		// Update context with the new token for the next iteration
+		params.Context["$paginationToken"] = tokenRes.String()
+		currentPage++
+	} else {
+		// No pagination
+		break
+	}
+	} // end of pagination loop
+
+	// Build final output
+	if paginationStrategy == "cursor" && tokenPath != "" {
+		lastHttpResponse["data"] = allData
+	}
+
 	result := map[string]any{
-		"httpResponse": httpResponse,
+		"httpResponse": lastHttpResponse,
 	}
 
 	newContext := make(orchestrator.WorkflowContext)
 	for k, v := range params.Context {
 		newContext[k] = v
 	}
+	delete(newContext, "$paginationToken")
 	newContext[variableName] = result
 
 	return newContext, nil
@@ -381,4 +504,34 @@ func buildErrorResult(ctx orchestrator.WorkflowContext, variableName string, err
 	}
 	newContext[variableName] = result
 	return newContext
+}
+
+type multipartField struct {
+	Name  string
+	Value string
+	Type  string // "text" or "file"
+}
+
+func getMultipartFields(m map[string]any, key string) []multipartField {
+	if m == nil {
+		return nil
+	}
+	v, ok := m[key]
+	if !ok {
+		return nil
+	}
+	var fields []multipartField
+	if arr, ok := v.([]any); ok {
+		for _, item := range arr {
+			if obj, ok := item.(map[string]any); ok {
+				name := getStr(obj, "name", "")
+				val := getStr(obj, "value", "")
+				fType := getStr(obj, "type", "text")
+				if name != "" {
+					fields = append(fields, multipartField{Name: name, Value: val, Type: fType})
+				}
+			}
+		}
+	}
+	return fields
 }

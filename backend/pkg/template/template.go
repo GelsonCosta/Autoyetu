@@ -2,21 +2,31 @@ package template
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"text/template"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 var (
 	builtins = map[string]bool{
 		"if": true, "else": true, "end": true, "range": true, "with": true,
-		"index": true, "json": true, "len": true, "and": true, "or": true,
+		"index": true, "json": true, "toJSON": true, "fromJSON": true,
+		"len": true, "and": true, "or": true,
 		"not": true, "eq": true, "ne": true, "lt": true, "le": true,
 		"gt": true, "ge": true, "printf": true, "sprintf": true, "get": true,
 		"default": true, "upper": true, "lower": true, "title": true,
 		"trim": true, "split": true, "replace": true,
+		"join": true, "contains": true, "hasPrefix": true, "hasSuffix": true,
+		"add": true, "sub": true, "mul": true, "div": true,
+		"ternary": true, "date": true, "uuid": true,
+		"base64Encode": true, "base64Decode": true, "urlEncode": true,
 	}
 	exprRegex = regexp.MustCompile(`\{\{\s*([^\}]+?)\s*\}\}`)
 )
@@ -61,8 +71,17 @@ func Render(templateStr string, context map[string]any) (string, error) {
 
 	funcMap := template.FuncMap{
 		"json": func(v any) string {
-			bytes, _ := json.Marshal(v)
-			return string(bytes)
+			b, _ := json.Marshal(v)
+			return string(b)
+		},
+		"toJSON": func(v any) string {
+			b, _ := json.Marshal(v)
+			return string(b)
+		},
+		"fromJSON": func(s string) any {
+			var result any
+			_ = json.Unmarshal([]byte(s), &result)
+			return result
 		},
 		"upper":   strings.ToUpper,
 		"lower":   strings.ToLower,
@@ -70,6 +89,49 @@ func Render(templateStr string, context map[string]any) (string, error) {
 		"trim":    strings.TrimSpace,
 		"split":   strings.Split,
 		"replace": strings.ReplaceAll,
+		"join": func(sep string, arr any) string {
+			switch v := arr.(type) {
+			case []string:
+				return strings.Join(v, sep)
+			case []any:
+				parts := make([]string, len(v))
+				for i, item := range v {
+					parts[i] = fmt.Sprintf("%v", item)
+				}
+				return strings.Join(parts, sep)
+			default:
+				return fmt.Sprintf("%v", arr)
+			}
+		},
+		"contains":  strings.Contains,
+		"hasPrefix": strings.HasPrefix,
+		"hasSuffix": strings.HasSuffix,
+		"add": func(a, b float64) float64 { return a + b },
+		"sub": func(a, b float64) float64 { return a - b },
+		"mul": func(a, b float64) float64 { return a * b },
+		"div": func(a, b float64) float64 {
+			if b == 0 { return 0 }
+			return a / b
+		},
+		"ternary": func(cond bool, a, b any) any {
+			if cond { return a }
+			return b
+		},
+		"date": func(format string) string {
+			return time.Now().Format(format)
+		},
+		"uuid": func() string {
+			return uuid.New().String()
+		},
+		"base64Encode": func(s string) string {
+			return base64.StdEncoding.EncodeToString([]byte(s))
+		},
+		"base64Decode": func(s string) string {
+			b, err := base64.StdEncoding.DecodeString(s)
+			if err != nil { return s }
+			return string(b)
+		},
+		"urlEncode": url.QueryEscape,
 		"default": func(defaultValue, value any) any {
 			if value == nil || value == "" {
 				return defaultValue

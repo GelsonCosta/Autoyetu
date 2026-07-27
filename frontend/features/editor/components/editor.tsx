@@ -26,6 +26,7 @@ import {
   defaultNodeTypes,
   mapWorkflowNodesToReactFlowNodes,
   mapWorkflowConnectionsToReactFlowEdges,
+  getEdgeLabelConfig,
 } from "@/features/editor/config/node-types";
 import { AddNodeButton } from "./add-new-node";
 import { NodeType } from "@/features/workflows/types/workflow.types";
@@ -35,6 +36,7 @@ import { useKeyboardShortcuts } from "../hooks/use-keyboard-shortcuts";
 import { WorkflowImportExport } from "./workflow-import-export";
 import { EditorContextMenu } from "./editor-context-menu";
 import { useNodeDescriptors } from "../hooks/use-node-descriptors";
+import SmartEdge from "./smart-edge";
 
 export const EditorLoading = () => {
   return (
@@ -95,7 +97,15 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   );
   const onConnect = useCallback(
     (params: Connection) =>
-      setEdges((edgesSnapshot) => addEdge(params, edgesSnapshot)),
+      setEdges((edgesSnapshot) => {
+        const edgeStyleConfig = getEdgeLabelConfig(params.sourceHandle);
+        const edgeParam = {
+          ...params,
+          type: "smart",
+          ...edgeStyleConfig,
+        };
+        return addEdge(edgeParam, edgesSnapshot);
+      }),
     [setEdges],
   );
   const hasManualTrigger = useMemo(() => {
@@ -109,7 +119,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         ctxMenu.handleCanvasContextMenu(event);
       }
     },
-    []
+    [],
   );
 
   const onNodeContextMenu = useCallback(
@@ -119,8 +129,10 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         ctxMenu.handleNodeContextMenu(event, node);
       }
     },
-    []
+    [],
   );
+
+  const edgeTypes = useMemo(() => ({ smart: SmartEdge }), []);
 
   return (
     <div className="w-full h-full flex-1 relative bg-slate-50/80 dark:bg-slate-950/80">
@@ -128,6 +140,8 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        defaultEdgeOptions={{ type: "smart" }}
         onInit={onInit}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}

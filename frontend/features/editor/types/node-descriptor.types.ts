@@ -6,7 +6,7 @@ export interface NodeDescriptor {
   displayName: string;
   description: string;
   icon: string;
-  category: "trigger" | "action" | "transform";
+  category: "trigger" | "action" | "transform" | "flow";
   version: number;
   inputs: PortDef[];
   outputs: PortDef[];
@@ -43,6 +43,7 @@ export interface NodeProperty {
   placeholder?: string;
   options?: OptionValue[];
   displayOptions?: DisplayRule;
+  typeOptions?: Record<string, any>;
   properties?: NodeProperty[]; // For collection (nested)
 }
 

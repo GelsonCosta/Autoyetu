@@ -115,7 +115,9 @@ func main() {
 		}
 		var conns []orchestrator.ConnectionData
 		for _, c := range wf.Connections {
-			conns = append(conns, orchestrator.ConnectionData{FromNodeID: c.FromNodeID, ToNodeID: c.ToNodeID})
+			fp := c.FromOutput; if fp == "" { fp = "main" }
+			tp := c.ToInput; if tp == "" { tp = "main" }
+			conns = append(conns, orchestrator.ConnectionData{FromNodeID: c.FromNodeID, FromPort: fp, ToNodeID: c.ToNodeID, ToPort: tp})
 		}
 		_, err := engine.Execute(ctx, workflowID, "", nodes, conns, wf.UserID, wsHub)
 		return err
@@ -146,6 +148,7 @@ func main() {
 	logHandler := handler.NewLogHandler(db)
 	metricsHandler := handler.NewMetricsHandler(db, pool)
 	nodeTypesHandler := handler.NewNodeTypesHandler(nodeRegistry)
+	suggestionsHandler := handler.NewTemplateSuggestionsHandler(db, nodeRegistry)
 	customNodeHandler := handler.NewCustomNodeHandler(db, nodeRegistry, engine)
 
 	// Rotas Públicas
@@ -163,6 +166,7 @@ func main() {
 
 	// Node Types (public — needed by editor before auth context)
 	r.GET("/api/node-types", nodeTypesHandler.List)
+	r.GET("/api/template-suggestions", suggestionsHandler.GetSuggestions)
 	r.GET("/api/node-types/:type", nodeTypesHandler.Get)
 
 	// Rotas Protegidas por Autenticação (JWT)

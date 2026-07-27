@@ -9,6 +9,7 @@ import {
   NodeStatus,
   NodeStatusIndicator,
 } from "@/components/node-status-indicator";
+import type { PortDef } from "@/features/editor/types/node-descriptor.types";
 
 interface BaseExecutionNodeProps extends NodeProps {
   icon: LucideIcon | string;
@@ -16,6 +17,8 @@ interface BaseExecutionNodeProps extends NodeProps {
   description?: string;
   children?: ReactNode;
   status?: NodeStatus;
+  inputs?: PortDef[];
+  outputs?: PortDef[];
   onSettings?: () => void;
   onDoubleClick?: () => void;
 }
@@ -28,6 +31,8 @@ export const BaseExecutionNode = memo(
     description,
     children,
     status = "initial",
+    inputs = [],
+    outputs = [],
     onSettings,
     onDoubleClick,
   }: BaseExecutionNodeProps) => {
@@ -60,16 +65,35 @@ export const BaseExecutionNode = memo(
                 <Icon className="size-4 text-muted-foreground" />
               )}
               {children}
-              <BaseHandle
-                id="target-1"
-                type="target"
-                position={Position.Left}
-              />
-              <BaseHandle
-                id="source-1"
-                type="source"
-                position={Position.Right}
-              />
+              {inputs.map((input, index) => (
+                <BaseHandle
+                  key={`input-${input.name}`}
+                  id={input.name}
+                  type="target"
+                  position={Position.Left}
+                  style={{
+                    top:
+                      inputs.length === 1
+                        ? "50%"
+                        : `${((index + 1) / (inputs.length + 1)) * 100}%`,
+                  }}
+                />
+              ))}
+
+              {outputs.map((output, index) => (
+                <BaseHandle
+                  key={`output-${output.name}`}
+                  id={output.name}
+                  type="source"
+                  position={Position.Right}
+                  style={{
+                    top:
+                      outputs.length === 1
+                        ? "50%"
+                        : `${((index + 1) / (outputs.length + 1)) * 100}%`,
+                  }}
+                />
+              ))}
             </BaseNodeContent>
           </BaseNode>
         </NodeStatusIndicator>

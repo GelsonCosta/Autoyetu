@@ -110,9 +110,19 @@ func (r *RecoveryAgent) recoverExecution(exec model.Execution) {
 
 	var connections []ConnectionData
 	for _, conn := range workflow.Connections {
+		fromPort := conn.FromOutput
+		if fromPort == "" {
+			fromPort = "main"
+		}
+		toPort := conn.ToInput
+		if toPort == "" {
+			toPort = "main"
+		}
 		connections = append(connections, ConnectionData{
 			FromNodeID: conn.FromNodeID,
+			FromPort:   fromPort,
 			ToNodeID:   conn.ToNodeID,
+			ToPort:     toPort,
 		})
 	}
 

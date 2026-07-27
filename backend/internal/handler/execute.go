@@ -95,9 +95,19 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 
 	var connections []orchestrator.ConnectionData
 	for _, conn := range workflow.Connections {
+		fromPort := conn.FromOutput
+		if fromPort == "" {
+			fromPort = "main"
+		}
+		toPort := conn.ToInput
+		if toPort == "" {
+			toPort = "main"
+		}
 		connections = append(connections, orchestrator.ConnectionData{
 			FromNodeID: conn.FromNodeID,
+			FromPort:   fromPort,
 			ToNodeID:   conn.ToNodeID,
+			ToPort:     toPort,
 		})
 	}
 

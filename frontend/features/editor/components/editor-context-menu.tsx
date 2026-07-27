@@ -11,6 +11,11 @@ import {
   TrashIcon,
   CopyIcon,
   ClipboardIcon,
+  GitBranchIcon,
+  GitCommitIcon,
+  RepeatIcon,
+  GitMergeIcon,
+  GitPullRequestIcon,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -23,6 +28,11 @@ const ICON_MAP: Record<string, LucideIcon> = {
   globe: GlobeIcon,
   "mouse-pointer": MousePointerIcon,
   webhook: WebhookIcon,
+  "git-branch": GitBranchIcon,
+  "git-commit": GitCommitIcon,
+  repeat: RepeatIcon,
+  "git-merge": GitMergeIcon,
+  "git-pull-request": GitPullRequestIcon,
 };
 
 export const EditorContextMenu = () => {

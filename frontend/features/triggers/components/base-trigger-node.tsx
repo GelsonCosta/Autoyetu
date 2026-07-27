@@ -9,6 +9,7 @@ import {
   NodeStatus,
   NodeStatusIndicator,
 } from "@/components/node-status-indicator";
+import type { PortDef } from "@/features/editor/types/node-descriptor.types";
 
 interface BaseTriggerNodeProps extends NodeProps {
   icon: LucideIcon | string;
@@ -16,6 +17,7 @@ interface BaseTriggerNodeProps extends NodeProps {
   description?: string;
   children?: ReactNode;
   status?: NodeStatus;
+  outputs?: PortDef[];
   onSettings?: () => void;
   onDoubleClick?: () => void;
 }
@@ -28,6 +30,7 @@ export const BaseTriggerNode = memo(
     description,
     children,
     status = "initial",
+    outputs = [],
     onSettings,
     onDoubleClick,
   }: BaseTriggerNodeProps) => {
@@ -64,11 +67,20 @@ export const BaseTriggerNode = memo(
                 <Icon className="size-4 text-muted-foreground" />
               )}
               {children}
-              <BaseHandle
-                id="source-1"
-                type="source"
-                position={Position.Right}
-              />
+              {outputs.map((output, index) => (
+                <BaseHandle
+                  key={`output-${output.name}`}
+                  id={output.name}
+                  type="source"
+                  position={Position.Right}
+                  style={{
+                    top:
+                      outputs.length === 1
+                        ? "50%"
+                        : `${((index + 1) / (outputs.length + 1)) * 100}%`,
+                  }}
+                />
+              ))}
             </BaseNodeContent>
           </BaseNode>
         </NodeStatusIndicator>

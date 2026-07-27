@@ -12,7 +12,9 @@ type NodeData struct {
 
 type ConnectionData struct {
 	FromNodeID string `json:"from_node_id"`
+	FromPort   string `json:"from_port"`   // e.g. "main", "true", "false", "case_0"
 	ToNodeID   string `json:"to_node_id"`
+	ToPort     string `json:"to_port"`     // e.g. "main"
 }
 
 // isTriggerNode retorna true se o tipo do node é um trigger.

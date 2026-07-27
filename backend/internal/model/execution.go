@@ -26,6 +26,7 @@ type ExecutionLog struct {
 	ExecutionID  string     `json:"execution_id" gorm:"index;not null"`
 	Execution    Execution  `json:"execution,omitempty" gorm:"foreignKey:ExecutionID;constraint:OnDelete:CASCADE"`
 	NodeID       string     `json:"node_id" gorm:"index"`
+	RunIndex     int        `json:"run_index" gorm:"default:0"`
 	NodeType     string     `json:"node_type,omitempty"`
 	NodeName     string     `json:"node_name" gorm:"size:255"`
 	StepOrder    int        `json:"step_order"`
@@ -48,6 +49,7 @@ type NodeIOData struct {
 	ExecutionID string         `json:"execution_id" gorm:"index;not null"`
 	Execution   Execution      `json:"-" gorm:"foreignKey:ExecutionID;constraint:OnDelete:CASCADE"`
 	NodeID      string         `json:"node_id" gorm:"index;not null"`
+	RunIndex    int            `json:"run_index" gorm:"default:0"`
 	InputData   JSON           `json:"input_data,omitempty" gorm:"type:jsonb"`
 	OutputData  JSON           `json:"output_data,omitempty" gorm:"type:jsonb"`
 	CreatedAt   time.Time      `json:"created_at"`

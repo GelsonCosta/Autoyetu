@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { ArrowLeftIcon, SaveIcon } from "lucide-react";
 import { NodeDescriptor } from "@/features/editor/types/node-descriptor.types";
+import Editor from "@monaco-editor/react";
 
 interface CustomNodeEditorProps {
   initialData?: CustomNode;
@@ -179,11 +180,16 @@ export const CustomNodeEditor = ({ initialData, isNew = false }: CustomNodeEdito
                   </p>
                 </CardHeader>
                 <CardContent>
-                  <Textarea 
-                    value={descriptorJson} 
-                    onChange={(e) => setDescriptorJson(e.target.value)} 
-                    className="font-mono text-sm h-[400px]"
-                  />
+                  <div className="h-[400px] border rounded-md overflow-hidden">
+                    <Editor
+                      height="100%"
+                      defaultLanguage="json"
+                      value={descriptorJson}
+                      onChange={(value) => setDescriptorJson(value || "")}
+                      theme="vs-dark"
+                      options={{ minimap: { enabled: false }, formatOnPaste: true }}
+                    />
+                  </div>
                 </CardContent>
               </Card>
             </TabsContent>
@@ -199,11 +205,16 @@ export const CustomNodeEditor = ({ initialData, isNew = false }: CustomNodeEdito
                   </p>
                 </CardHeader>
                 <CardContent>
-                  <Textarea 
-                    value={configJson} 
-                    onChange={(e) => setConfigJson(e.target.value)} 
-                    className="font-mono text-sm h-[400px]"
-                  />
+                  <div className="h-[400px] border rounded-md overflow-hidden">
+                    <Editor
+                      height="100%"
+                      defaultLanguage="json"
+                      value={configJson}
+                      onChange={(value) => setConfigJson(value || "")}
+                      theme="vs-dark"
+                      options={{ minimap: { enabled: false }, formatOnPaste: true }}
+                    />
+                  </div>
                 </CardContent>
               </Card>
             </TabsContent>

@@ -76,19 +76,63 @@ export function mapWorkflowNodesToReactFlowNodes(
 }
 
 /**
+ * Generates custom EdgeText label configuration with distinct color themes:
+ * - Green (#16a34a) for TRUE and DONE
+ * - Red (#dc2626) for FALSE and LOOP
+ * - Slate/Indigo (#6366f1) for other branches
+ */
+export function getEdgeLabelConfig(sourceHandle?: string | null) {
+  if (!sourceHandle || sourceHandle === "main") return {};
+
+  const name = sourceHandle.toLowerCase();
+  let bgColor = "#6366f1"; // Default indigo/slate for other branches
+
+  if (name === "true" || name === "done") {
+    bgColor = "#16a34a"; // Green
+  } else if (name === "false" || name === "loop") {
+    bgColor = "#dc2626"; // Red
+  }
+
+  return {
+    label: sourceHandle.toUpperCase(),
+    labelShowBg: true,
+    labelStyle: {
+      fill: "#ffffff",
+      fontWeight: 600,
+      fontSize: 9,
+      fontFamily: "Inter, system-ui, sans-serif",
+      letterSpacing: "0.04em",
+    },
+    labelBgStyle: {
+      fill: bgColor,
+      fillOpacity: 0.9,
+      rx: 3,
+      ry: 3,
+    },
+    labelBgPadding: [4, 2] as [number, number],
+    labelBgBorderRadius: 3,
+  };
+}
+
+/**
  * Converts an array of DB WorkflowConnections into React Flow Edges.
  */
 export function mapWorkflowConnectionsToReactFlowEdges(
   connections?: WorkflowConnection[],
 ): Edge[] {
   if (!connections || connections.length === 0) return [];
-  return connections.map((c) => ({
-    id: c.id,
-    source: c.from_node_id,
-    target: c.to_node_id,
-    sourceHandle: c.from_output,
-    targetHandle: c.to_input,
-  }));
+  return connections.map((c) => {
+    const edgeStyleConfig = getEdgeLabelConfig(c.from_output);
+    return {
+      id: c.id,
+      source: c.from_node_id,
+      target: c.to_node_id,
+      sourceHandle: c.from_output,
+      targetHandle: c.to_input,
+      type: "smart",
+      ...edgeStyleConfig,
+    };
+  });
 }
 
 /**

@@ -12,8 +12,9 @@ import { nodeIODataAtom } from "../store/atoms";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ChevronRight, ChevronDown } from "lucide-react";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
+import Editor, { useMonaco } from "@monaco-editor/react";
 
 interface ExpressionEditorModalProps {
   open: boolean;
@@ -97,12 +98,24 @@ export const ExpressionEditorModal = ({
 }: ExpressionEditorModalProps) => {
   const ioData = useAtomValue(nodeIODataAtom);
 
+  const editorRef = useRef<any>(null);
+
   const handleAddVariable = (path: string) => {
-    // Insert {{ $path }} into the textarea
-    // Simple append for now, ideally should insert at cursor
     const expr = `{{ ${path} }}`;
-    const newValue = value ? `${value} ${expr}` : expr;
-    onChange(newValue);
+    if (editorRef.current) {
+      const selection = editorRef.current.getSelection();
+      const id = { major: 1, minor: 1 };
+      const op = { identifier: id, range: selection, text: expr, forceMoveMarkers: true };
+      editorRef.current.executeEdits("my-source", [op]);
+      editorRef.current.focus();
+    } else {
+      const newValue = value ? `${value} ${expr}` : expr;
+      onChange(newValue);
+    }
+  };
+
+  const handleEditorDidMount = (editor: any, monaco: any) => {
+    editorRef.current = editor;
   };
 
   return (
@@ -155,12 +168,21 @@ export const ExpressionEditorModal = ({
           <div className="w-full md:w-2/3 flex flex-col p-4 bg-background flex-1 md:h-full min-h-0 overflow-y-auto">
             <div className="flex-1 flex flex-col gap-2">
               <label className="text-sm font-medium">Expression Code</label>
-              <Textarea
-                className="flex-1 font-mono text-sm resize-none focus-visible:ring-1 p-4"
-                placeholder="Write your Go Template expression here... e.g., {{ (index $ 'HTTP_1').output.data.id }}"
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
-              />
+              <div className="flex-1 border rounded-md overflow-hidden">
+                <Editor
+                  height="100%"
+                  defaultLanguage="go"
+                  value={value}
+                  onChange={(val) => onChange(val || "")}
+                  onMount={handleEditorDidMount}
+                  theme="vs-dark"
+                  options={{
+                    minimap: { enabled: false },
+                    wordWrap: "on",
+                    formatOnPaste: true,
+                  }}
+                />
+              </div>
             </div>
             <div className="mt-4 shrink-0 bg-muted/30 p-4 rounded-lg border">
               <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2 block">
