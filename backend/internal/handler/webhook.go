@@ -34,47 +34,21 @@ func NewWebhookHandler(db *gorm.DB, engine *orchestrator.Engine, pool *orchestra
     }
 }
 
-// Trigger é chamado pelo endpoint público POST /api/webhooks/:workflowId
 func (h *WebhookHandler) Trigger(c *gin.Context) {
     workflowID := c.Param("workflowId")
 
     var workflow model.Workflow
-    if err := h.db.
-        Preload("Nodes").
-        Preload("Connections").
-        Where("id = ?", workflowID).
-        First(&workflow).Error; err != nil {
+    if err := h.db.Where("id = ?", workflowID).First(&workflow).Error; err != nil {
         c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
         return
     }
 
-    // Verificar se tem um WEBHOOK_TRIGGER e se está conectado
-    hasWebhookTrigger := false
-    for _, node := range workflow.Nodes {
-        if node.Type == "WEBHOOK_TRIGGER" {
-            hasWebhookTrigger = true
-            hasConnection := false
-            for _, conn := range workflow.Connections {
-                if conn.FromNodeID == node.ID {
-                    hasConnection = true
-                    break
-                }
-            }
-            if !hasConnection {
-                c.JSON(http.StatusBadRequest, gin.H{"error": "o webhook trigger não está conectado a nenhum node"})
-                return
-            }
-            break
-        }
-    }
-    if !hasWebhookTrigger {
-        c.JSON(http.StatusBadRequest, gin.H{"error": "workflow não tem webhook trigger configurado"})
+    if workflow.ActiveVersion == 0 {
+        c.JSON(http.StatusForbidden, gin.H{"error": "workflow não está publicado"})
         return
     }
 
-    // ── Limite de Payload (10MB) ─────────────────────────────
-    // Previne ataques de payloads arbitrariamente grandes que possam estourar a memória.
-    c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20) // 10 MB
+    c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
     
     body, err := io.ReadAll(c.Request.Body)
     if err != nil {
@@ -83,8 +57,6 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
     }
     defer c.Request.Body.Close()
 
-    // ── Validação de Assinatura HMAC (Segredo) ───────────────
-    // Se o workflow tiver um WebhookSecret definido, exigimos a assinatura HMAC.
     if workflow.WebhookSecret != "" {
         sig := c.GetHeader("X-Autoyetu-Signature")
         if sig == "" {
@@ -96,7 +68,6 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
         mac.Write(body)
         expectedSig := hex.EncodeToString(mac.Sum(nil))
 
-        // hmac.Equal previne timing attacks
         if !hmac.Equal([]byte(sig), []byte(expectedSig)) {
             c.JSON(http.StatusUnauthorized, gin.H{"error": "assinatura HMAC inválida"})
             return
@@ -124,37 +95,32 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
         },
     }
 
-    // Como o Webhook precisa de injetar o `webhookData` no contexto inicial,
-    // não podemos delegar a execução ao WorkerPool (que carrega o workflow do DB).
-    // Em vez disso, usamos o engine.ExecuteWithInitialContext numa goroutine.
-    var nodes []orchestrator.NodeData
-    for _, n := range workflow.Nodes {
-        nodes = append(nodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
-    }
-    var connections []orchestrator.ConnectionData
-    for _, conn := range workflow.Connections {
-        fromPort := conn.FromOutput
-        if fromPort == "" {
-            fromPort = "main"
-        }
-        toPort := conn.ToInput
-        if toPort == "" {
-            toPort = "main"
-        }
-        connections = append(connections, orchestrator.ConnectionData{
-            FromNodeID: conn.FromNodeID, FromPort: fromPort,
-            ToNodeID: conn.ToNodeID, ToPort: toPort,
+    if h.pool != nil {
+        submitted := h.pool.Submit(orchestrator.Job{
+            ExecutionID:    execution.ID,
+            WorkflowID:     workflowID,
+            UserID:         workflow.UserID,
+            InitialContext: webhookData,
         })
-    }
-
-    go func() {
-        _, err := h.engine.ExecuteWithInitialContext(context.Background(), workflowID, execution.ID, nodes, connections, workflow.UserID, h.wsHub, webhookData)
-        if err != nil {
-            h.wsHub.BroadcastToUser(workflow.UserID, realtime.Event{Type: "execution-completed", Status: "failed"})
+        if !submitted {
+            c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
             return
         }
-        h.wsHub.BroadcastToUser(workflow.UserID, realtime.Event{Type: "execution-completed", Status: "success"})
-    }()
+    } else {
+        // Fallback em memória se o pool não existir
+        var nodes []orchestrator.NodeData
+        var connections []orchestrator.ConnectionData
+        // Em modo fallback, não carregamos os nodes aqui porque o engine não está a ser chamado pelo pool.
+        // Apenas passamos o contexto inicial.
+        go func() {
+            _, err := h.engine.ExecuteWithInitialContext(context.Background(), workflowID, execution.ID, nodes, connections, workflow.UserID, h.wsHub, webhookData)
+            if err != nil {
+                h.wsHub.BroadcastToUser(workflow.UserID, realtime.Event{Type: "execution-completed", Status: "failed"})
+                return
+            }
+            h.wsHub.BroadcastToUser(workflow.UserID, realtime.Event{Type: "execution-completed", Status: "success"})
+        }()
+    }
 
     c.JSON(http.StatusOK, gin.H{
         "message":      "webhook recebido, execução iniciada",

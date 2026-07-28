@@ -49,6 +49,6 @@ def merge_go_files(backend_dir: str, output_file: str):
 if __name__ == "__main__":
     current_dir = Path(__file__).parent.resolve()
     backend_folder = current_dir / "backend"
-    output_markdown = current_dir / "backend_code.md"
+    output_markdown = current_dir / "backend_code_2.md"
     
     merge_go_files(str(backend_folder), str(output_markdown))

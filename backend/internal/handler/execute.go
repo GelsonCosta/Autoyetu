@@ -39,22 +39,30 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
     workflowID := c.Param("id")
 
     var workflow model.Workflow
-    if err := h.db.
-        Preload("Nodes").
-        Preload("Connections").
-        Where("id = ? AND user_id = ?", workflowID, userID).
-        First(&workflow).Error; err != nil {
+    if err := h.db.Where("id = ? AND user_id = ?", workflowID, userID).First(&workflow).Error; err != nil {
         c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
         return
     }
 
+    // Por defeito, a execução manual via UI usa o Rascunho (DraftVersion).
+    // Se o user passar ?version=active, usa a publicada.
+    version := workflow.DraftVersion
+    if c.Query("version") == "active" && workflow.ActiveVersion > 0 {
+        version = workflow.ActiveVersion
+    }
+
+    var nodes []model.Node
+    var connections []model.Connection
+    h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Find(&nodes)
+    h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Find(&connections)
+
     // Validar se o trigger está conectado a pelo menos um node
     var hasTrigger bool
-    for _, node := range workflow.Nodes {
+    for _, node := range nodes {
         if node.Type == "MANUAL_TRIGGER" || node.Type == "WEBHOOK_TRIGGER" {
             hasTrigger = true
             hasConnection := false
-            for _, conn := range workflow.Connections {
+            for _, conn := range connections {
                 if conn.FromNodeID == node.ID {
                     hasConnection = true
                     break
@@ -83,9 +91,6 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         return
     }
 
-    // O job agora só precisa dos IDs. O WorkerPool vai carregar o workflow do DB.
-    // Isto garante que o worker usa a versão mais recente do workflow e separa
-    // a submissão da execução.
     job := orchestrator.Job{
         ExecutionID: execution.ID,
         WorkflowID:  workflowID,
@@ -106,14 +111,12 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
             return
         }
     } else {
-        // Fallback: se o pool não existir (não deverá acontecer em prod), corremos em goroutine.
-        // Para isto funcionar, carregamos os nodes/conns aqui.
-        var nodes []orchestrator.NodeData
-        for _, n := range workflow.Nodes {
-            nodes = append(nodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
+        var engineNodes []orchestrator.NodeData
+        for _, n := range nodes {
+            engineNodes = append(engineNodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
         }
-        var connections []orchestrator.ConnectionData
-        for _, conn := range workflow.Connections {
+        var engineConns []orchestrator.ConnectionData
+        for _, conn := range connections {
             fromPort := conn.FromOutput
             if fromPort == "" {
                 fromPort = "main"
@@ -122,14 +125,14 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
             if toPort == "" {
                 toPort = "main"
             }
-            connections = append(connections, orchestrator.ConnectionData{
+            engineConns = append(engineConns, orchestrator.ConnectionData{
                 FromNodeID: conn.FromNodeID, FromPort: fromPort,
                 ToNodeID: conn.ToNodeID, ToPort: toPort,
             })
         }
 
         go func() {
-            _, err := h.engine.Execute(context.Background(), workflowID, execution.ID, nodes, connections, userID, h.sseHub)
+            _, err := h.engine.Execute(context.Background(), workflowID, execution.ID, engineNodes, engineConns, userID, h.sseHub)
             if err != nil && h.sseHub != nil {
                 h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", Status: "failed"})
             } else if h.sseHub != nil {

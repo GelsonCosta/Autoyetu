@@ -193,6 +193,7 @@ func main() {
         auth.GET("/workflows/:id", workflowHandler.Get)
         auth.PUT("/workflows/:id", workflowHandler.Update)
         auth.DELETE("/workflows/:id", workflowHandler.Delete)
+        auth.POST("/workflows/:id/publish", workflowHandler.Publish)
 
         auth.POST("/workflows/:id/execute", executeHandler.Execute)
         auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)

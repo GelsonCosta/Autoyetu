@@ -29,7 +29,12 @@ type Workflow struct {
     User          User         `json:"user,omitempty" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
     Nodes         []Node       `json:"nodes" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
     Connections   []Connection `json:"connections" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
-    WebhookSecret string       `json:"webhook_secret,omitempty" gorm:"type:varchar(255)"` // Segredo para validação HMAC do webhook
+    WebhookSecret string       `json:"webhook_secret,omitempty" gorm:"type:varchar(255)"`
+    
+    // Versionamento
+    ActiveVersion int `json:"active_version" gorm:"default:0"` // 0 significa não publicado
+    DraftVersion  int `json:"draft_version" gorm:"default:1"`
+    
     CreatedAt     time.Time    `json:"created_at"`
     UpdatedAt     time.Time    `json:"updated_at"`
 }
@@ -45,6 +50,7 @@ type Node struct {
     Data         JSON        `json:"data" gorm:"type:jsonb"`
     CredentialID *string     `json:"credential_id" gorm:"type:uuid"`
     Credential   *Credential `json:"credential,omitempty" gorm:"foreignKey:CredentialID;constraint:OnDelete:SET NULL"`
+    Version      int         `json:"version" gorm:"default:0"` // A que versão do workflow pertence
     CreatedAt    time.Time   `json:"created_at"`
     UpdatedAt    time.Time   `json:"updated_at"`
 }
@@ -97,6 +103,7 @@ type Connection struct {
     ToNodeID   string    `json:"to_node_id" gorm:"type:uuid;not null"`
     FromOutput string    `json:"from_output" gorm:"default:main"`
     ToInput    string    `json:"to_input" gorm:"default:main"`
+    Version    int       `json:"version" gorm:"default:0"` // A que versão do workflow pertence
     CreatedAt  time.Time `json:"created_at"`
 }
 

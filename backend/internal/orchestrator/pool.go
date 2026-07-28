@@ -13,9 +13,10 @@ import (
 )
 
 type Job struct {
-    ExecutionID string
-    WorkflowID  string
-    UserID      uint
+    ExecutionID    string
+    WorkflowID     string
+    UserID         uint
+    InitialContext map[string]any
 }
 
 type WorkerPool struct {
@@ -38,6 +39,9 @@ func NewWorkerPool(workers int, db *gorm.DB, engine *Engine, wsHub *realtime.Hub
 }
 
 func (p *WorkerPool) Start() {
+    ctx := context.Background()
+    redis.RequeueStaleJobs(ctx)
+
     for i := 0; i < p.workers; i++ {
         p.wg.Add(1)
         go p.worker(i)
@@ -51,16 +55,15 @@ func (p *WorkerPool) Stop() {
     log.Println("Worker pool parada")
 }
 
-// Submit agora envia o job para a fila Redis em vez de um canal em memória.
-// Isto garante que se a API cair, o job não se perde.
 func (p *WorkerPool) Submit(job Job) bool {
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
 
     if err := redis.EnqueueJob(ctx, redis.Job{
-        ExecutionID: job.ExecutionID,
-        WorkflowID:  job.WorkflowID,
-        UserID:      job.UserID,
+        ExecutionID:    job.ExecutionID,
+        WorkflowID:     job.WorkflowID,
+        UserID:         job.UserID,
+        InitialContext: job.InitialContext,
     }); err != nil {
         log.Printf("Falha ao enfileirar job %s no Redis: %v", job.ExecutionID, err)
         return false
@@ -73,7 +76,7 @@ func (p *WorkerPool) Stats() map[string]int {
     size := int(redis.QueueSize(ctx))
     return map[string]int{
         "workers":    p.workers,
-        "queue_size": 10000, // Redis é ilimitado, mas mantemos este valor para compatibilidade da UI
+        "queue_size": 10000,
         "queue_used": size,
     }
 }
@@ -89,15 +92,13 @@ func (p *WorkerPool) worker(id int) {
         default:
         }
 
-        // Se Redis não estiver disponível, esperamos para não consumir CPU
         if redis.Client == nil {
             time.Sleep(1 * time.Second)
             continue
         }
 
-        // BLPop com timeout de 2 segundos no contexto para podermos verificar o `quit` channel
-        ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-        job, err := redis.DequeueJob(ctx)
+        ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+        job, rawJob, err := redis.DequeueJob(ctx)
         cancel()
 
         if err != nil || job == nil {
@@ -106,6 +107,11 @@ func (p *WorkerPool) worker(id int) {
 
         log.Printf("Worker %d processando execution %s", id, job.ExecutionID)
         p.processJob(job)
+        
+        ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
+        redis.AcknowledgeJob(ackCtx, rawJob)
+        ackCancel()
+        
         log.Printf("Worker %d concluiu execution %s", id, job.ExecutionID)
     }
 }
@@ -116,21 +122,39 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         return
     }
 
-    // O worker é quem carrega o workflow do DB. Isto garante que usamos a versão mais recente
-    // do workflow e separa a submissão da execução.
+    // ── Proteção contra reviver jobs já concluídos ──────────
+    var exec model.Execution
+    if err := p.db.First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
+        if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
+            log.Printf("Worker: execução %s já está num estado terminal (%s). A ignorar e fazer Ack.", job.ExecutionID, exec.Status)
+            return
+        }
+    }
+
     var workflow model.Workflow
-    if err := p.db.Preload("Nodes").Preload("Connections").First(&workflow, "id = ?", job.WorkflowID).Error; err != nil {
+    if err := p.db.First(&workflow, "id = ?", job.WorkflowID).Error; err != nil {
         log.Printf("Worker: workflow %s não encontrado - %v", job.WorkflowID, err)
         return
     }
 
+    version := workflow.ActiveVersion
+    if version == 0 {
+        version = workflow.DraftVersion
+    }
+
+    var dbNodes []model.Node
+    p.db.Where("workflow_id = ? AND version = ?", workflow.ID, version).Find(&dbNodes)
+
     var nodes []NodeData
-    for _, n := range workflow.Nodes {
+    for _, n := range dbNodes {
         nodes = append(nodes, NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
     }
 
+    var dbConns []model.Connection
+    p.db.Where("workflow_id = ? AND version = ?", workflow.ID, version).Find(&dbConns)
+
     var conns []ConnectionData
-    for _, c := range workflow.Connections {
+    for _, c := range dbConns {
         fp := c.FromOutput
         if fp == "" {
             fp = "main"
@@ -142,10 +166,13 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         conns = append(conns, ConnectionData{FromNodeID: c.FromNodeID, FromPort: fp, ToNodeID: c.ToNodeID, ToPort: tp})
     }
 
-    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+    // ── Rede de Segurança (2 horas) ─────────────────────────
+    // Permite workflows longos (protegidos pelo heartbeat do lock), mas evita
+    // que um bug num executor bloqueie um worker para sempre.
+    ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
     defer cancel()
 
-    _, err := p.engine.Execute(ctx, workflow.ID, job.ExecutionID, nodes, conns, job.UserID, p.wsHub)
+    _, err := p.engine.ExecuteWithInitialContext(ctx, workflow.ID, job.ExecutionID, nodes, conns, job.UserID, p.wsHub, job.InitialContext)
     if err != nil {
         log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)
     }

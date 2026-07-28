@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -205,18 +206,44 @@ func (e *Engine) ExecuteWithInitialContext(
         return nil, fmt.Errorf("ciclo acidental detectado no workflow: %w", err)
     }
 
+    lockToken := ""
     if execID != "" {
-        acquired, _ := redis.AcquireLock(ctx, execID, 5*time.Minute)
-        if !acquired {
+        var err error
+        lockToken, err = redis.AcquireLock(ctx, execID, 2*time.Minute)
+        if err != nil {
             return nil, fmt.Errorf("execução %s já está a ser processada", execID)
         }
-        defer redis.ReleaseLock(ctx, execID)
+
+        if lockToken != "" {
+            heartbeatCtx, heartbeatCancel := context.WithCancel(context.Background())
+            defer heartbeatCancel()
+            go func() {
+                ticker := time.NewTicker(1 * time.Minute)
+                defer ticker.Stop()
+                for {
+                    select {
+                    case <-ticker.C:
+                        if !redis.ExtendLock(heartbeatCtx, execID, lockToken, 2*time.Minute) {
+                            return
+                        }
+                    case <-heartbeatCtx.Done():
+                        return
+                    }
+                }
+            }()
+        }
     }
 
     sm := NewStateMachine(execID, 3)
     if err := sm.Transition(StatusRunning, ""); err == nil {
         e.updateExecutionState(execID, sm.Status, nil, nil)
     }
+
+    defer func() {
+        if lockToken != "" {
+            redis.ReleaseLock(context.Background(), execID, lockToken)
+        }
+    }()
 
     wfContext := make(WorkflowContext)
     if initialContext != nil {
@@ -273,6 +300,22 @@ func (e *Engine) ExecuteWithInitialContext(
     workerCount := 10
     for i := 0; i < workerCount; i++ {
         go func() {
+            // ── Proteção contra Panics ──────────────────────────
+            // Se um executor entrar em pânico (ex: bug em node customizado),
+            // capturamos o erro para não corrermos o risco de deadlock no wg.Wait()
+            // e marcamos o engine como falhado.
+            defer func() {
+                if r := recover(); r != nil {
+                    errMu.Lock()
+                    if engineErr == nil {
+                        engineErr = fmt.Errorf("pânico interno no node: %v", r)
+                    }
+                    errMu.Unlock()
+                    log.Printf("Engine Worker Recovery: %v", r)
+                    wg.Done()
+                }
+            }()
+
             for task := range queue {
                 
                 select {
@@ -301,7 +344,7 @@ func (e *Engine) ExecuteWithInitialContext(
                 }
                 execContext["self"] = node.Data
                 execContext["$runIndex"] = runIndex
-                execContext["$executionID"] = execID // Necessário para o WaitApproval
+                execContext["$executionID"] = execID
                 contextMu.Unlock()
 
                 startedAt := time.Now()
@@ -328,16 +371,12 @@ func (e *Engine) ExecuteWithInitialContext(
 
                 if execID != "" {
                     cached, cacheErr := idempotencyMgr.GetStepResult(ctx, execID, node.ID, runIndex, inputItems)
-                    if cacheErr == nil && cached != nil && (cached.Status == "success" || cached.Status == "paused") {
+                    if cacheErr == nil && cached != nil && cached.Status == "success" {
                         var cachedOutput map[string]any
                         if jsonErr := json.Unmarshal(cached.Output, &cachedOutput); jsonErr == nil {
                             newContext = cachedOutput
                             duration = time.Since(startedAt).Milliseconds()
                             fromCache = true
-                            // Se estava em pausa no cache, continuar em pausa
-                            if cached.Status == "paused" {
-                                newContext["__pause"] = true
-                            }
                         }
                     }
                 }
@@ -470,7 +509,6 @@ func (e *Engine) ExecuteWithInitialContext(
                     }
                 }
 
-                // ── Native Pause Logic ─────────────────────────────
                 if newContext["__pause"] == true {
                     if logEntry != nil {
                         e.updateLog(logEntry.ID, "paused", "info", "Aguardando aprovação manual", duration, nil, "")
@@ -565,11 +603,16 @@ func (e *Engine) ExecuteWithInitialContext(
     if engineErr != nil {
         sm.ToFailed(engineErr.Error())
         e.updateExecutionState(execID, sm.Status, &sm.LastError, nil)
+        // ── Limpeza de Falhas ──
+        // Se a execução falhou, não precisamos de manter o cache de idempotência,
+        // pois a execução não vai ser retomada a partir deste ponto.
+        if execID != "" {
+            _ = idempotencyMgr.CleanupStepResults(ctx, execID)
+        }
         return nil, engineErr
     }
 
     if hasPausedNode {
-        // Estado já foi atualizado para PAUSED dentro do loop
         return wfContext, nil
     }
 
@@ -577,6 +620,10 @@ func (e *Engine) ExecuteWithInitialContext(
         errMsg := "Workflow concluído com falhas em um ou mais nodes"
         sm.ToFailed(errMsg)
         e.updateExecutionState(execID, sm.Status, &errMsg, nil)
+        // ── Limpeza de Falhas ──
+        if execID != "" {
+            _ = idempotencyMgr.CleanupStepResults(ctx, execID)
+        }
         return nil, fmt.Errorf(errMsg)
     }
 

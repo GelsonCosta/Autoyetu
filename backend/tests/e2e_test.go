@@ -3,6 +3,9 @@ package tests
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,8 +19,8 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/handler"
 	"github.com/gelsoncosta/autoyetu/internal/middleware"
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
@@ -55,6 +58,7 @@ func setupTestDB(t *testing.T) *gorm.DB {
     }
 
     _ = db.Migrator().DropTable(
+        &model.NodeIOData{},
         &model.ExecutionLog{},
         &orchestrator.StepResult{},
         &model.ScheduledWorkflow{},
@@ -75,6 +79,7 @@ func setupTestDB(t *testing.T) *gorm.DB {
         &model.Execution{},
         &model.ExecutionLog{},
         &model.ScheduledWorkflow{},
+        &model.NodeIOData{},
         &orchestrator.StepResult{},
     )
     if err != nil {
@@ -95,13 +100,15 @@ func setupTestServer(db *gorm.DB) (*gin.Engine, *config.Config, *realtime.Hub, *
     wsHub := realtime.NewHub()
     go wsHub.Run()
 
-    registry := executors.NewRegistry()
+    // CORREÇÃO: Usar o registo oficial de nodes para garantir que o WAIT_APPROVAL e outros existem nos testes
+    nodeRegistry := node_definition.NewNodeRegistry()
+    node_definition.RegisterBuiltinNodes(nodeRegistry)
+
     engine := orchestrator.NewEngine(db)
-    for nodeType, execFn := range registry.All() {
+    for nodeType, execFn := range nodeRegistry.AllExecutors() {
         engine.Register(nodeType, execFn)
     }
 
-    // O WorkerPool agora recebe db, engine e wsHub para consumir do Redis e processar
     pool := orchestrator.NewWorkerPool(5, db, engine, wsHub)
     pool.Start()
 
@@ -111,7 +118,7 @@ func setupTestServer(db *gorm.DB) (*gin.Engine, *config.Config, *realtime.Hub, *
     userHandler := handler.NewUserHandler(db)
     workflowHandler := handler.NewWorkflowHandler(db)
     credentialHandler := handler.NewCredentialHandler(db)
-    executionHandler := handler.NewExecutionHandler(db,pool)
+    executionHandler := handler.NewExecutionHandler(db, pool)
     executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
     sched := scheduler.NewScheduler(db, nil)
     scheduleHandler := handler.NewScheduleHandler(sched)
@@ -123,6 +130,9 @@ func setupTestServer(db *gorm.DB) (*gin.Engine, *config.Config, *realtime.Hub, *
     r.GET("/api/ws", func(c *gin.Context) {
         wsHub.HandleWebSocket(c, cfg.JWTSecret)
     })
+
+    webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
+    r.POST("/api/webhooks/:workflowId", webhookHandler.Trigger)
 
     auth := r.Group("/api")
     auth.Use(middleware.AuthRequired(cfg.JWTSecret))
@@ -142,6 +152,7 @@ func setupTestServer(db *gorm.DB) (*gin.Engine, *config.Config, *realtime.Hub, *
         auth.GET("/workflows/:id", workflowHandler.Get)
         auth.PUT("/workflows/:id", workflowHandler.Update)
         auth.DELETE("/workflows/:id", workflowHandler.Delete)
+        auth.POST("/workflows/:id/publish", workflowHandler.Publish)
 
         auth.POST("/workflows/:id/execute", executeHandler.Execute)
         auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
@@ -154,6 +165,7 @@ func setupTestServer(db *gorm.DB) (*gin.Engine, *config.Config, *realtime.Hub, *
 
         auth.GET("/executions", executionHandler.List)
         auth.GET("/executions/:id", executionHandler.Get)
+        auth.POST("/executions/:id/resume", executionHandler.Resume)
         auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
 
         auth.GET("/schedules", scheduleHandler.ListSchedules)
@@ -165,7 +177,6 @@ func setupTestServer(db *gorm.DB) (*gin.Engine, *config.Config, *realtime.Hub, *
     return r, cfg, wsHub, pool, engine
 }
 
-// Helper para criar utilizador e gerar token com role customizado
 func createTestUserWithRole(db *gorm.DB, cfg *config.Config, name, email, password, role string) (uint, string) {
     u := model.User{
         Name:         name,
@@ -286,7 +297,6 @@ func TestCredentialFlow(t *testing.T) {
 
 // 3. Topological Sort Unit & Integration Test
 func TestTopologicalSort(t *testing.T) {
-    // ── DAG válido ─────────────────────────────────────────────
     nodes := []orchestrator.NodeData{
         {ID: "node-1", Type: "MANUAL_TRIGGER"},
         {ID: "node-2", Type: "HTTP_REQUEST"},
@@ -305,7 +315,6 @@ func TestTopologicalSort(t *testing.T) {
         t.Fatalf("Ordem topológica incorreta: %v", sorted)
     }
 
-    // ── Ciclo acidental simples ───────────────────────────────
     cyclicConnections := []orchestrator.ConnectionData{
         {FromNodeID: "node-1", ToNodeID: "node-2"},
         {FromNodeID: "node-2", ToNodeID: "node-3"},
@@ -316,7 +325,6 @@ func TestTopologicalSort(t *testing.T) {
         t.Fatalf("Esperado ErrCycleDetected, obteve: %v", errCycle)
     }
 
-    // ── Testar ciclo intencional (LOOP) ───────────────────────
     loopNodes := []orchestrator.NodeData{
         {ID: "trigger-1", Type: "MANUAL_TRIGGER"},
         {ID: "loop-1", Type: "LOOP"},
@@ -325,14 +333,13 @@ func TestTopologicalSort(t *testing.T) {
     loopConnections := []orchestrator.ConnectionData{
         {FromNodeID: "trigger-1", ToNodeID: "loop-1"},
         {FromNodeID: "loop-1", ToNodeID: "http-1"},
-        {FromNodeID: "http-1", ToNodeID: "loop-1"}, // back-edge para LOOP
+        {FromNodeID: "http-1", ToNodeID: "loop-1"},
     }
     _, errLoop := orchestrator.TopologicalSort(loopNodes, loopConnections)
     if errLoop != nil {
         t.Fatalf("Ciclo intencional com LOOP não deveria falhar: %v", errLoop)
     }
 
-    // ── Testar ciclo acidental dentro de LOOP ─────────────────
     accidentalLoopNodes := []orchestrator.NodeData{
         {ID: "trigger-1", Type: "MANUAL_TRIGGER"},
         {ID: "loop-1", Type: "LOOP"},
@@ -343,7 +350,7 @@ func TestTopologicalSort(t *testing.T) {
         {FromNodeID: "trigger-1", ToNodeID: "loop-1"},
         {FromNodeID: "loop-1", ToNodeID: "http-1"},
         {FromNodeID: "http-1", ToNodeID: "http-2"},
-        {FromNodeID: "http-2", ToNodeID: "http-1"}, // ciclo acidental!
+        {FromNodeID: "http-2", ToNodeID: "http-1"},
     }
     _, errAccidental := orchestrator.TopologicalSort(accidentalLoopNodes, accidentalLoopConnections)
     if errAccidental != orchestrator.ErrCycleDetected {
@@ -488,14 +495,20 @@ func TestWebSocketRealtime(t *testing.T) {
     json.Unmarshal(w.Body.Bytes(), &regRes)
     token := regRes["token"].(string)
 
-    wsURL := "ws" + strings.TrimPrefix(testServer.URL, "http") + "/api/ws?token=" + token
-    ws, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-    if err != nil {
-        t.Fatalf("Falha ao conectar no WebSocket: %v", err)
-    }
-    defer ws.Close()
+wsURL := "ws" + strings.TrimPrefix(testServer.URL, "http") + "/api/ws"
+ws, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+if err != nil {
+    t.Fatalf("Falha ao conectar no WebSocket: %v", err)
+}
+defer ws.Close()
 
-    _ = ws.SetReadDeadline(time.Now().Add(1 * time.Second))
+// Envia o token JWT na primeira mensagem para autenticar (conforme nova lógica do backend)
+err = ws.WriteMessage(websocket.TextMessage, []byte(token))
+if err != nil {
+    t.Fatalf("Falha ao enviar token de auth pelo WebSocket: %v", err)
+}
+
+_ = ws.SetReadDeadline(time.Now().Add(1 * time.Second))
 }
 
 // 6. Cron Scheduler Integration Test
@@ -556,7 +569,6 @@ func TestStepIdempotency(t *testing.T) {
         t.Fatalf("Esperado status 'success' no resultado cacheado, obteve %s", cached.Status)
     }
 
-    // ── Testar que runIndex diferente não colide ────────────────
     runIndex1 := 1
     output1 := map[string]any{"data": "segunda iteração do loop"}
     err = mgr.SaveStepResult(ctx, execID, nodeID, runIndex1, input, output1, "success", "")
@@ -577,14 +589,12 @@ func TestStepIdempotency(t *testing.T) {
         t.Fatalf("Outputs de runIndex diferentes não devem ser iguais: %v vs %v", out0["data"], out1["data"])
     }
 
-    // ── Testar que input diferente não colide (hash diferente) ──
     differentInput := map[string]any{"method": "POST", "url": "https://api.test.com"}
     cachedDiff, _ := mgr.GetStepResult(ctx, execID, nodeID, runIndex, differentInput)
     if cachedDiff != nil {
         t.Fatalf("Esperado nil para input com hash diferente do que foi salvo")
     }
 
-    // ── Testar cleanup ──────────────────────────────────────────
     err = mgr.CleanupStepResults(ctx, execID)
     if err != nil {
         t.Fatalf("Falha ao limpar step results: %v", err)
@@ -660,7 +670,6 @@ func TestAdminUserManagementCRUDAndSearch(t *testing.T) {
     _, adminToken := createTestUserWithRole(db, cfg, "Admin Master", "admin@autoyetu.com", "password", "admin")
     _, userToken := createTestUserWithRole(db, cfg, "Normal User", "user@autoyetu.com", "password", "user")
 
-    // Normal user trying to access /api/admin/users gets 403 Forbidden
     wNormal := httptest.NewRecorder()
     reqNormal, _ := http.NewRequest("GET", "/api/admin/users", nil)
     reqNormal.Header.Set("Authorization", "Bearer "+userToken)
@@ -670,7 +679,6 @@ func TestAdminUserManagementCRUDAndSearch(t *testing.T) {
         t.Fatalf("Esperado 403 Forbidden para utilizador normal em /api/admin/users, obteve %d", wNormal.Code)
     }
 
-    // Admin creates a new normal user
     createBody := `{"name":"Novo Utilizador","email":"novo@autoyetu.com","password":"password123","role":"user"}`
     wCreate := httptest.NewRecorder()
     reqCreate, _ := http.NewRequest("POST", "/api/admin/users", bytes.NewBufferString(createBody))
@@ -686,7 +694,6 @@ func TestAdminUserManagementCRUDAndSearch(t *testing.T) {
     json.Unmarshal(wCreate.Body.Bytes(), &createdUser)
     newUserID := uint(createdUser["id"].(float64))
 
-    // Admin lists users with search query
     wList := httptest.NewRecorder()
     reqList, _ := http.NewRequest("GET", "/api/admin/users?search=novo&page=1&limit=10", nil)
     reqList.Header.Set("Authorization", "Bearer "+adminToken)
@@ -703,7 +710,6 @@ func TestAdminUserManagementCRUDAndSearch(t *testing.T) {
         t.Fatalf("Esperado 1 utilizador retornado na pesquisa, obteve %d", len(usersList))
     }
 
-    // Admin updates user
     updateBody := `{"name":"Utilizador Atualizado"}`
     wUpdate := httptest.NewRecorder()
     reqUpdate, _ := http.NewRequest("PUT", fmt.Sprintf("/api/admin/users/%d", newUserID), bytes.NewBufferString(updateBody))
@@ -715,7 +721,6 @@ func TestAdminUserManagementCRUDAndSearch(t *testing.T) {
         t.Fatalf("Esperado 200 OK no Admin Update User, obteve %d", wUpdate.Code)
     }
 
-    // Admin deletes user
     wDelete := httptest.NewRecorder()
     reqDelete, _ := http.NewRequest("DELETE", fmt.Sprintf("/api/admin/users/%d", newUserID), nil)
     reqDelete.Header.Set("Authorization", "Bearer "+adminToken)
@@ -738,7 +743,6 @@ func TestStrictUserIsolation(t *testing.T) {
     userA_ID, _ := createTestUserWithRole(db, cfg, "User A", "usera@autoyetu.com", "password", "user")
     _, userB_Token := createTestUserWithRole(db, cfg, "User B", "userb@autoyetu.com", "password", "user")
 
-    // User A creates a workflow
     wfA := model.Workflow{
         ID:     "11111111-aaaa-1111-aaaa-111111111111",
         Name:   "Workflow Privado do User A",
@@ -746,7 +750,6 @@ func TestStrictUserIsolation(t *testing.T) {
     }
     db.Create(&wfA)
 
-    // User B attempts to GET User A's workflow
     wGetWf := httptest.NewRecorder()
     reqGetWf, _ := http.NewRequest("GET", "/api/workflows/"+wfA.ID, nil)
     reqGetWf.Header.Set("Authorization", "Bearer "+userB_Token)
@@ -756,7 +759,6 @@ func TestStrictUserIsolation(t *testing.T) {
         t.Fatalf("Esperado 404 Not Found quando User B tenta aceder workflow do User A, obteve %d", wGetWf.Code)
     }
 
-    // User A creates a credential
     credA := model.Credential{
         ID:     "22222222-aaaa-2222-aaaa-222222222222",
         Name:   "Chave Privada User A",
@@ -766,7 +768,6 @@ func TestStrictUserIsolation(t *testing.T) {
     }
     db.Create(&credA)
 
-    // User B attempts to GET User A's credential
     wGetCred := httptest.NewRecorder()
     reqGetCred, _ := http.NewRequest("GET", "/api/credentials/"+credA.ID, nil)
     reqGetCred.Header.Set("Authorization", "Bearer "+userB_Token)
@@ -776,7 +777,6 @@ func TestStrictUserIsolation(t *testing.T) {
         t.Fatalf("Esperado 404 Not Found quando User B tenta aceder credencial do User A, obteve %d", wGetCred.Code)
     }
 
-    // User B lists workflows -> User A's workflow must NOT appear
     wListWf := httptest.NewRecorder()
     reqListWf, _ := http.NewRequest("GET", "/api/workflows", nil)
     reqListWf.Header.Set("Authorization", "Bearer "+userB_Token)
@@ -790,7 +790,7 @@ func TestStrictUserIsolation(t *testing.T) {
     }
 }
 
-// 11. Admin Privacy Boundary Test (Admin gets overall metrics, but CANNOT view user confidential payload outputs or credential values)
+// 11. Admin Privacy Boundary Test
 func TestAdminPrivacyBoundary(t *testing.T) {
     db := setupTestDB(t)
     if db == nil {
@@ -809,7 +809,6 @@ func TestAdminPrivacyBoundary(t *testing.T) {
     }
     db.Create(&wfA)
 
-    // User A has a private execution with confidential payload output
     confidentialExec := model.Execution{
         ID:         "33333333-aaaa-3333-aaaa-333333333333",
         WorkflowID: wfA.ID,
@@ -821,7 +820,6 @@ func TestAdminPrivacyBoundary(t *testing.T) {
         t.Fatalf("Falha ao criar execução confidencial em TestAdminPrivacyBoundary: %v", err)
     }
 
-    // Admin attempts to view confidential execution details
     wExec := httptest.NewRecorder()
     reqExec, _ := http.NewRequest("GET", "/api/executions/"+confidentialExec.ID, nil)
     reqExec.Header.Set("Authorization", "Bearer "+adminToken)
@@ -831,7 +829,6 @@ func TestAdminPrivacyBoundary(t *testing.T) {
         t.Fatalf("Esperado 403 Forbidden quando Admin tenta visualizar payload confidencial de execução, obteve %d", wExec.Code)
     }
 
-    // Admin requests system metrics -> receives total counts, ZERO payload secrets
     wMetrics := httptest.NewRecorder()
     reqMetrics, _ := http.NewRequest("GET", "/api/metrics", nil)
     reqMetrics.Header.Set("Authorization", "Bearer "+adminToken)
@@ -848,5 +845,198 @@ func TestAdminPrivacyBoundary(t *testing.T) {
     }
     if _, exists := metricsRes["total_users"]; !exists {
         t.Fatalf("Esperado campo 'total_users' nas métricas do Admin")
+    }
+}
+
+// 12. Workflow Versioning & Webhook Security E2E Test
+func TestWorkflowVersioningAndWebhookSecurity(t *testing.T) {
+    db := setupTestDB(t)
+    if db == nil {
+        return
+    }
+    r, cfg, _, pool, _ := setupTestServer(db)
+    defer pool.Stop()
+
+    testServer := httptest.NewServer(r)
+    defer testServer.Close()
+
+    _, token := createTestUserWithRole(db, cfg, "Version User", "version@autoyetu.com", "password", "user")
+
+    wCreate := httptest.NewRecorder()
+    reqCreate, _ := http.NewRequest("POST", "/api/workflows", bytes.NewBufferString(`{"name":"Versioning WF"}`))
+    reqCreate.Header.Set("Content-Type", "application/json")
+    reqCreate.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wCreate, reqCreate)
+
+    var wfRes map[string]any
+    json.Unmarshal(wCreate.Body.Bytes(), &wfRes)
+    wfID := wfRes["id"].(string)
+    secret := wfRes["webhook_secret"].(string)
+
+    if wfRes["active_version"].(float64) != 0 || wfRes["draft_version"].(float64) != 1 {
+        t.Fatalf("Workflow recém-criado deveria ter active_version=0 e draft_version=1")
+    }
+
+    wHook1 := httptest.NewRecorder()
+    reqHook1, _ := http.NewRequest("POST", "/api/webhooks/"+wfID, bytes.NewBufferString(`{}`))
+    r.ServeHTTP(wHook1, reqHook1)
+    if wHook1.Code != http.StatusForbidden {
+        t.Fatalf("Esperado 403 ao chamar webhook de workflow não publicado, obteve %d", wHook1.Code)
+    }
+
+    updatePayload := `{
+        "nodes": [
+            {"id":"node-1","name":"Trigger","type":"WEBHOOK_TRIGGER","data":{}},
+            {"id":"node-2","name":"HTTP","type":"HTTP_REQUEST","data":{"method":"GET","url":"http://test.com"}}
+        ],
+        "connections": [
+            {"from_node_id":"node-1","to_node_id":"node-2"}
+        ]
+    }`
+    wUpdate := httptest.NewRecorder()
+    reqUpdate, _ := http.NewRequest("PUT", "/api/workflows/"+wfID, bytes.NewBufferString(updatePayload))
+    reqUpdate.Header.Set("Content-Type", "application/json")
+    reqUpdate.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wUpdate, reqUpdate)
+    if wUpdate.Code != http.StatusOK {
+        t.Fatalf("Falha ao atualizar workflow (rascunho): %d %s", wUpdate.Code, wUpdate.Body.String())
+    }
+
+    wPub := httptest.NewRecorder()
+    reqPub, _ := http.NewRequest("POST", "/api/workflows/"+wfID+"/publish", nil)
+    reqPub.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wPub, reqPub)
+    if wPub.Code != http.StatusOK {
+        t.Fatalf("Falha ao publicar workflow: %d %s", wPub.Code, wPub.Body.String())
+    }
+
+    wHook2 := httptest.NewRecorder()
+    reqHook2, _ := http.NewRequest("POST", "/api/webhooks/"+wfID, bytes.NewBufferString(`{"data":"test"}`))
+    r.ServeHTTP(wHook2, reqHook2)
+    if wHook2.Code != http.StatusUnauthorized {
+        t.Fatalf("Esperado 401 ao chamar webhook sem assinatura, obteve %d", wHook2.Code)
+    }
+
+    payload := []byte(`{"data":"test"}`)
+    mac := hmac.New(sha256.New, []byte(secret))
+    mac.Write(payload)
+    sig := hex.EncodeToString(mac.Sum(nil))
+
+    wHook3 := httptest.NewRecorder()
+    reqHook3, _ := http.NewRequest("POST", "/api/webhooks/"+wfID, bytes.NewBuffer(payload))
+    reqHook3.Header.Set("X-Autoyetu-Signature", sig)
+    r.ServeHTTP(wHook3, reqHook3)
+
+    if wHook3.Code != http.StatusOK {
+        t.Fatalf("Esperado 200 OK ao chamar webhook publicado e assinado, obteve %d: %s", wHook3.Code, wHook3.Body.String())
+    }
+
+    wUpdate2 := httptest.NewRecorder()
+    reqUpdate2, _ := http.NewRequest("PUT", "/api/workflows/"+wfID, bytes.NewBufferString(updatePayload))
+    reqUpdate2.Header.Set("Content-Type", "application/json")
+    reqUpdate2.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wUpdate2, reqUpdate2)
+    if wUpdate2.Code != http.StatusOK {
+        t.Fatalf("Falha ao atualizar workflow (novo rascunho): %d %s", wUpdate2.Code, wUpdate2.Body.String())
+    }
+
+    var wfUpdated map[string]any
+    json.Unmarshal(wUpdate2.Body.Bytes(), &wfUpdated)
+
+    draftVer, okDraft := wfUpdated["draft_version"].(float64)
+    activeVer, okActive := wfUpdated["active_version"].(float64)
+
+    if !okDraft || !okActive || draftVer != 2 || activeVer != 1 {
+        t.Fatalf("Esperado Draft 2 e Active 1 após editar workflow publicado, obteve Draft %v e Active %v", wfUpdated["draft_version"], wfUpdated["active_version"])
+    }
+}
+
+// 13. Pause and Resume Workflow E2E Test
+func TestPauseAndResumeWorkflow(t *testing.T) {
+    db := setupTestDB(t)
+    if db == nil {
+        return
+    }
+    r, cfg, _, pool, _ := setupTestServer(db)
+    defer pool.Stop()
+
+    // Servidor de mock para o node HTTP Request não falhar por DNS
+    ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        w.Header().Set("Content-Type", "application/json")
+        w.WriteHeader(http.StatusOK)
+        _, _ = w.Write([]byte(`{"status":"ok"}`))
+    }))
+    defer ts.Close()
+
+    _, token := createTestUserWithRole(db, cfg, "Pause User", "pause@autoyetu.com", "password", "user")
+
+    wCreate := httptest.NewRecorder()
+    reqCreate, _ := http.NewRequest("POST", "/api/workflows", bytes.NewBufferString(`{"name":"Pause WF"}`))
+    reqCreate.Header.Set("Content-Type", "application/json")
+    reqCreate.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wCreate, reqCreate)
+
+    var wfRes map[string]any
+    json.Unmarshal(wCreate.Body.Bytes(), &wfRes)
+    wfID := wfRes["id"].(string)
+
+    // O URL do node HTTP agora aponta para o servidor de mock local
+    updatePayload := fmt.Sprintf(`{
+        "nodes": [
+            {"id":"11111111-1111-1111-1111-111111111111","name":"Trigger","type":"MANUAL_TRIGGER","data":{}},
+            {"id":"22222222-2222-2222-2222-222222222222","name":"Wait","type":"WAIT_APPROVAL","data":{}},
+            {"id":"33333333-3333-3333-3333-333333333333","name":"HTTP","type":"HTTP_REQUEST","data":{"method":"GET","url":"%s"}}
+        ],
+        "connections": [
+            {"from_node_id":"11111111-1111-1111-1111-111111111111","to_node_id":"22222222-2222-2222-2222-222222222222"},
+            {"from_node_id":"22222222-2222-2222-2222-222222222222","to_node_id":"33333333-3333-3333-3333-333333333333"}
+        ]
+    }`, ts.URL)
+
+    wUpdate := httptest.NewRecorder()
+    reqUpdate, _ := http.NewRequest("PUT", "/api/workflows/"+wfID, bytes.NewBufferString(updatePayload))
+    reqUpdate.Header.Set("Content-Type", "application/json")
+    reqUpdate.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wUpdate, reqUpdate)
+
+    wExec := httptest.NewRecorder()
+    reqExec, _ := http.NewRequest("POST", "/api/workflows/"+wfID+"/execute", nil)
+    reqExec.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wExec, reqExec)
+
+    var execRes map[string]any
+    json.Unmarshal(wExec.Body.Bytes(), &execRes)
+    execID := execRes["execution_id"].(string)
+
+    var exec model.Execution
+    for i := 0; i < 25; i++ {
+        time.Sleep(200 * time.Millisecond)
+        err := db.First(&exec, "id = ?", execID).Error
+        if err == nil && exec.Status == "PAUSED" {
+            break
+        }
+    }
+    if exec.Status != "PAUSED" {
+        t.Fatalf("Esperado que execução pausasse, obteve status: %s", exec.Status)
+    }
+
+    wResume := httptest.NewRecorder()
+    reqResume, _ := http.NewRequest("POST", "/api/executions/"+execID+"/resume", nil)
+    reqResume.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wResume, reqResume)
+    if wResume.Code != http.StatusOK {
+        t.Fatalf("Falha ao aprovar execução: %d %s", wResume.Code, wResume.Body.String())
+    }
+
+    var finalExec model.Execution
+    for i := 0; i < 25; i++ {
+        time.Sleep(200 * time.Millisecond)
+        err := db.First(&finalExec, "id = ?", execID).Error
+        if err == nil && (finalExec.Status == "SUCCESS" || finalExec.Status == "FAILED") {
+            break
+        }
+    }
+    if finalExec.Status != "SUCCESS" {
+        t.Fatalf("Esperado que execução concluísse com sucesso após resume, obteve: %s (erro: %v)", finalExec.Status, finalExec.Error)
     }
 }
