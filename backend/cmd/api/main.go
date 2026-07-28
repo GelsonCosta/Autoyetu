@@ -152,7 +152,7 @@ func main() {
     userHandler := handler.NewUserHandler(db)
     workflowHandler := handler.NewWorkflowHandler(db)
     credentialHandler := handler.NewCredentialHandler(db)
-    executionHandler := handler.NewExecutionHandler(db)
+    executionHandler := handler.NewExecutionHandler(db,pool)
     executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
     scheduleHandler := handler.NewScheduleHandler(sched)
     logHandler := handler.NewLogHandler(db)
@@ -212,6 +212,7 @@ func main() {
         auth.GET("/executions", executionHandler.List)
         auth.GET("/executions/:id", executionHandler.Get)
         auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
+        auth.POST("/executions/:id/resume", executionHandler.Resume)
         auth.PATCH("/executions/:id/logs/:nodeId", logHandler.UpdateNodeName)
 
         auth.GET("/schedules", scheduleHandler.ListSchedules)

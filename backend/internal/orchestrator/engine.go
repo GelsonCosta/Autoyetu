@@ -21,26 +21,29 @@ type WorkflowContext = map[string]any
 type Executor func(ctx context.Context, params ExecutorParams) (WorkflowContext, error)
 
 type ExecutorParams struct {
-    NodeID     string
-    NodeType   string
-    Data       map[string]any
-    InputItems []map[string]any
-    UserID     uint
-    Context    WorkflowContext
-    WorkflowID string
-    SSEHub     *realtime.Hub
-    DB         *gorm.DB
+    NodeID         string
+    NodeType       string
+    Data           map[string]any
+    InputItems     []map[string]any
+    UserID         uint
+    Context        WorkflowContext
+    WorkflowID     string
+    SSEHub         *realtime.Hub
+    DB             *gorm.DB
+    CircuitBreaker *CircuitBreakerManager
 }
 
 type Engine struct {
     db        *gorm.DB
     executors map[string]Executor
+    cb        *CircuitBreakerManager
 }
 
 func NewEngine(db *gorm.DB) *Engine {
     return &Engine{
         db:        db,
         executors: make(map[string]Executor),
+        cb:        NewCircuitBreakerManager(),
     }
 }
 
@@ -198,7 +201,6 @@ func (e *Engine) ExecuteWithInitialContext(
     initialContext WorkflowContext,
 ) (WorkflowContext, error) {
 
-    // ── Pre-execution cycle detection ───────────────────────
     if _, err := TopologicalSort(nodes, connections); err != nil {
         return nil, fmt.Errorf("ciclo acidental detectado no workflow: %w", err)
     }
@@ -260,6 +262,7 @@ func (e *Engine) ExecuteWithInitialContext(
 
     var engineErr error
     var hasFailedNode bool
+    var hasPausedNode bool
     var errMu sync.Mutex
     var contextMu sync.Mutex
 
@@ -272,7 +275,6 @@ func (e *Engine) ExecuteWithInitialContext(
         go func() {
             for task := range queue {
                 
-                // ── Propagação de Context Cancelled ────────────────────
                 select {
                 case <-ctx.Done():
                     errMu.Lock()
@@ -287,7 +289,6 @@ func (e *Engine) ExecuteWithInitialContext(
 
                 node := nodeMap[task.NodeID]
 
-                // ── Acquire run index and build execution context ─────
                 contextMu.Lock()
                 runIndex := nodeRuns[task.NodeID]
                 nodeRuns[task.NodeID]++
@@ -300,6 +301,7 @@ func (e *Engine) ExecuteWithInitialContext(
                 }
                 execContext["self"] = node.Data
                 execContext["$runIndex"] = runIndex
+                execContext["$executionID"] = execID // Necessário para o WaitApproval
                 contextMu.Unlock()
 
                 startedAt := time.Now()
@@ -310,7 +312,6 @@ func (e *Engine) ExecuteWithInitialContext(
                     continue
                 }
 
-                // ── Broadcast loading status ──────────────────────────
                 if sseHub != nil {
                     sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", NodeID: node.ID, Status: "loading"})
                     if len(inputItems) > 0 {
@@ -320,9 +321,6 @@ func (e *Engine) ExecuteWithInitialContext(
 
                 logEntry := e.writeLog(execID, node, task.StepOrder, runIndex, "running", "info", fmt.Sprintf("A executar node %s (Run %d)", node.Type, runIndex), startedAt)
 
-                // ════════════════════════════════════════════════════════
-                // IDEMPOTENCY CHECK
-                // ════════════════════════════════════════════════════════
                 var newContext map[string]any
                 var execErr error
                 duration := int64(0)
@@ -330,104 +328,173 @@ func (e *Engine) ExecuteWithInitialContext(
 
                 if execID != "" {
                     cached, cacheErr := idempotencyMgr.GetStepResult(ctx, execID, node.ID, runIndex, inputItems)
-                    if cacheErr == nil && cached != nil && cached.Status == "success" {
+                    if cacheErr == nil && cached != nil && (cached.Status == "success" || cached.Status == "paused") {
                         var cachedOutput map[string]any
                         if jsonErr := json.Unmarshal(cached.Output, &cachedOutput); jsonErr == nil {
                             newContext = cachedOutput
                             duration = time.Since(startedAt).Milliseconds()
                             fromCache = true
+                            // Se estava em pausa no cache, continuar em pausa
+                            if cached.Status == "paused" {
+                                newContext["__pause"] = true
+                            }
                         }
                     }
                 }
 
                 if !fromCache {
                     params := ExecutorParams{
-                        NodeID:     node.ID,
-                        NodeType:   node.Type,
-                        Data:       node.Data,
-                        InputItems: inputItems,
-                        UserID:     userID,
-                        Context:    execContext,
-                        WorkflowID: workflowID,
-                        SSEHub:     sseHub,
-                        DB:         e.db,
+                        NodeID:         node.ID,
+                        NodeType:       node.Type,
+                        Data:           node.Data,
+                        InputItems:     inputItems,
+                        UserID:         userID,
+                        Context:        execContext,
+                        WorkflowID:     workflowID,
+                        SSEHub:         sseHub,
+                        DB:             e.db,
+                        CircuitBreaker: e.cb,
                     }
 
-                    // ── Retry Logic (Idempotency-aware) ────────────────
+                    options := getMap(node.Data, "options")
+                    timeoutMs := int64(getFloat(options, "timeout", 30000))
+                    if timeoutMs <= 0 {
+                        timeoutMs = 30000
+                    }
+                    nodeCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+                    
                     shouldRetry := true
                     if node.Type == "HTTP_REQUEST" {
                         method := strings.ToUpper(getStr(node.Data, "method", "GET"))
                         if method != "GET" && method != "HEAD" && method != "OPTIONS" {
-                            shouldRetry = getBool(node.Data, "retryOnFail")
+                            shouldRetry = getBool(options, "retryOnFail")
                         }
-                    } else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" {
+                    } else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" {
                         shouldRetry = false
                     }
 
                     if shouldRetry {
-                        retryable := &RetryableExecutor{Executor: executorFn, Config: DefaultRetryConfig()}
-                        newContext, execErr = retryable.Execute(ctx, params)
+                        maxTries := int(getFloat(options, "maxTries", 3))
+                        if maxTries < 1 {
+                            maxTries = 1
+                        }
+                        retryIntervalMs := int64(getFloat(options, "retryIntervalMs", 1000))
+                        if retryIntervalMs <= 0 {
+                            retryIntervalMs = 1000
+                        }
+                        
+                        retryCfg := RetryConfig{
+                            MaxRetries:  maxTries - 1,
+                            InitialWait: time.Duration(retryIntervalMs) * time.Millisecond,
+                            MaxWait:     30 * time.Second,
+                            Backoff:     2.0,
+                        }
+                        retryable := &RetryableExecutor{Executor: executorFn, Config: retryCfg}
+                        newContext, execErr = retryable.Execute(nodeCtx, params)
                     } else {
-                        newContext, execErr = executorFn(ctx, params)
+                        newContext, execErr = executorFn(nodeCtx, params)
                     }
+                    cancel()
                     
                     duration = time.Since(startedAt).Milliseconds()
 
                     if newContext != nil {
                         delete(newContext, "self")
                         delete(newContext, "$runIndex")
+                        delete(newContext, "$executionID")
                     }
 
                     if execErr != nil {
-                        // ── Engine-level continueOnFail ────────────────────
-                        if getBool(node.Data, "continueOnFail") {
-                            newContext = make(WorkflowContext)
-                            for k, v := range params.Context {
-                                newContext[k] = v
-                            }
-                            newContext["error"] = true
-                            newContext["errorMessage"] = execErr.Error()
-                            
-                            if logEntry != nil {
-                                e.updateLog(logEntry.ID, "warning", "warn", fmt.Sprintf("Falha ignorada (continueOnFail): %s", execErr.Error()), duration, nil, execErr.Error())
-                            }
-                            if sseHub != nil {
-                                sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", NodeID: node.ID, Status: "warning"})
-                            }
-                            execErr = nil
-                        }
-                    }
-
-                    if execErr != nil {
-                        // ── Isolamento de Ramo (Branch Isolation) ──────────
                         if logEntry != nil {
                             e.updateLog(logEntry.ID, "error", "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, nil, execErr.Error())
                         }
                         if sseHub != nil {
                             sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", NodeID: node.ID, Status: "error"})
                         }
-                        
-                        errMu.Lock()
-                        hasFailedNode = true
-                        errMu.Unlock()
-                        
-                        if execID != "" {
-                            _ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, nil, "error", execErr.Error())
+
+                        errOutput := make(WorkflowContext)
+                        for k, v := range params.Context {
+                            errOutput[k] = v
                         }
-                        
+                        errOutput["error"] = true
+                        errOutput["errorMessage"] = execErr.Error()
+
+                        contextMu.Lock()
+                        nodeOutputs[node.ID] = errOutput
+                        for k, v := range errOutput {
+                            if k != "__activePorts" && k != "__parallel" {
+                                wfContext[k] = v
+                            }
+                        }
+
+                        var hasErrorBranch bool
+                        for _, conn := range connections {
+                            if conn.FromNodeID == node.ID && conn.FromPort == "error" {
+                                hasErrorBranch = true
+                                wg.Add(1)
+                                queue <- ExecTask{NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID}
+                            }
+                        }
+
+                        if !hasErrorBranch && getBool(options, "continueOnFail") {
+                            for _, conn := range connections {
+                                if conn.FromNodeID == node.ID && (conn.FromPort == "main" || conn.FromPort == "") {
+                                    hasErrorBranch = true
+                                    wg.Add(1)
+                                    queue <- ExecTask{NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID}
+                                }
+                            }
+                        }
+                        contextMu.Unlock()
+
+                        if !hasErrorBranch {
+                            errMu.Lock()
+                            hasFailedNode = true
+                            errMu.Unlock()
+
+                            if execID != "" {
+                                _ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, nil, "error", execErr.Error())
+                            }
+                        } else {
+                            if execID != "" {
+                                _ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, errOutput, "error_handled", execErr.Error())
+                            }
+                        }
+
                         wg.Done()
                         continue
                     }
 
-                    // ── Persist step result for idempotency ───────────
                     if execID != "" {
                         _ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, newContext, "success", "")
                     }
                 }
 
+                // ── Native Pause Logic ─────────────────────────────
+                if newContext["__pause"] == true {
+                    if logEntry != nil {
+                        e.updateLog(logEntry.ID, "paused", "info", "Aguardando aprovação manual", duration, nil, "")
+                    }
+                    if sseHub != nil {
+                        sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", NodeID: node.ID, Status: "paused"})
+                    }
+                    if execID != "" {
+                        _ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, newContext, "paused", "")
+                        e.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
+                            "status":          string(StatusPaused),
+                            "paused_node_id":  node.ID,
+                            "resume_approved": false,
+                        })
+                    }
+                    errMu.Lock()
+                    hasPausedNode = true
+                    errMu.Unlock()
+                    wg.Done()
+                    continue
+                }
+
                 redis.IncrMetric(ctx, "nodes:executed")
 
-                // ── Determine active output ports ─────────────────────
                 activePorts := []string{"main"}
                 if apRaw, ok := newContext["__activePorts"]; ok {
                     if ap, ok := apRaw.([]string); ok {
@@ -437,15 +504,15 @@ func (e *Engine) ExecuteWithInitialContext(
                     activePorts = nil
                 }
 
-                // ── Propagate output to workflow context & enqueue successors ──
                 contextMu.Lock()
                 for k, v := range newContext {
-                    if k != "__activePorts" && k != "__parallel" {
+                    if k != "__activePorts" && k != "__parallel" && k != "__pause" {
                         wfContext[k] = v
                     }
                 }
                 delete(wfContext, "__activePorts")
                 delete(wfContext, "__parallel")
+                delete(wfContext, "__pause")
                 nodeOutputs[node.ID] = newContext
 
                 for _, conn := range connections {
@@ -470,10 +537,8 @@ func (e *Engine) ExecuteWithInitialContext(
                 }
                 contextMu.Unlock()
 
-                // ── Persist I/O data for the UI panel ─────────────────
                 e.persistNodeIO(execID, node.ID, runIndex, inputItems, newContext)
 
-                // ── Update log ──
                 if logEntry != nil {
                     if fromCache {
                         e.updateLog(logEntry.ID, "success", "info",
@@ -484,7 +549,6 @@ func (e *Engine) ExecuteWithInitialContext(
                     }
                 }
 
-                // ── Broadcast success ──
                 if sseHub != nil {
                     sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", NodeID: node.ID, Status: "success"})
                     sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-output", NodeID: node.ID, Data: newContext})
@@ -502,6 +566,11 @@ func (e *Engine) ExecuteWithInitialContext(
         sm.ToFailed(engineErr.Error())
         e.updateExecutionState(execID, sm.Status, &sm.LastError, nil)
         return nil, engineErr
+    }
+
+    if hasPausedNode {
+        // Estado já foi atualizado para PAUSED dentro do loop
+        return wfContext, nil
     }
 
     if hasFailedNode {
@@ -546,4 +615,37 @@ func getBool(m map[string]any, key string) bool {
         }
     }
     return false
+}
+
+func getFloat(m map[string]any, key string, fallback float64) float64 {
+    if m == nil {
+        return fallback
+    }
+    if v, ok := m[key]; ok {
+        switch n := v.(type) {
+        case float64:
+            return n
+        case int:
+            return float64(n)
+        case int64:
+            return float64(n)
+        case json.Number:
+            if f, err := n.Float64(); err == nil {
+                return f
+            }
+        }
+    }
+    return fallback
+}
+
+func getMap(m map[string]any, key string) map[string]any {
+    if m == nil {
+        return nil
+    }
+    if v, ok := m[key]; ok {
+        if subMap, ok := v.(map[string]any); ok {
+            return subMap
+        }
+    }
+    return nil
 }

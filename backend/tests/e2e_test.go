@@ -111,7 +111,7 @@ func setupTestServer(db *gorm.DB) (*gin.Engine, *config.Config, *realtime.Hub, *
     userHandler := handler.NewUserHandler(db)
     workflowHandler := handler.NewWorkflowHandler(db)
     credentialHandler := handler.NewCredentialHandler(db)
-    executionHandler := handler.NewExecutionHandler(db)
+    executionHandler := handler.NewExecutionHandler(db,pool)
     executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
     sched := scheduler.NewScheduler(db, nil)
     scheduleHandler := handler.NewScheduleHandler(sched)

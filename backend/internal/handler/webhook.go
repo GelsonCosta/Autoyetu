@@ -2,6 +2,9 @@ package handler
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -69,8 +72,36 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
         return
     }
 
-    body, _ := io.ReadAll(c.Request.Body)
+    // ── Limite de Payload (10MB) ─────────────────────────────
+    // Previne ataques de payloads arbitrariamente grandes que possam estourar a memória.
+    c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20) // 10 MB
+    
+    body, err := io.ReadAll(c.Request.Body)
+    if err != nil {
+        c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload excede o limite máximo de 10MB"})
+        return
+    }
     defer c.Request.Body.Close()
+
+    // ── Validação de Assinatura HMAC (Segredo) ───────────────
+    // Se o workflow tiver um WebhookSecret definido, exigimos a assinatura HMAC.
+    if workflow.WebhookSecret != "" {
+        sig := c.GetHeader("X-Autoyetu-Signature")
+        if sig == "" {
+            c.JSON(http.StatusUnauthorized, gin.H{"error": "header X-Autoyetu-Signature em falta"})
+            return
+        }
+
+        mac := hmac.New(sha256.New, []byte(workflow.WebhookSecret))
+        mac.Write(body)
+        expectedSig := hex.EncodeToString(mac.Sum(nil))
+
+        // hmac.Equal previne timing attacks
+        if !hmac.Equal([]byte(sig), []byte(expectedSig)) {
+            c.JSON(http.StatusUnauthorized, gin.H{"error": "assinatura HMAC inválida"})
+            return
+        }
+    }
 
     execution := model.Execution{
         ID:         uuid.New().String(),
