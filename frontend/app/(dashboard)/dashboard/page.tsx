@@ -10,7 +10,7 @@ import {
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Users, Workflow, PlayCircle, Cpu, CheckCircle2, XCircle, KeyRound, Plus } from "lucide-react";
+import { Users, Workflow, PlayCircle, Cpu, CheckCircle2, XCircle, KeyRound, Plus, CalendarClock } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -166,7 +166,7 @@ export default async function DashboardPage() {
       {/* Seção de Atalhos Rápidos */}
       <div className="border rounded-xl p-6 bg-card shadow-xs space-y-4">
         <h3 className="font-bold text-lg">Acesso Rápido a Funcionalidades</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Link href="/workflows" className="p-4 border rounded-lg hover:border-primary transition-colors flex flex-col justify-between space-y-2">
             <Workflow className="w-6 h-6 text-primary" />
             <div>
@@ -188,6 +188,14 @@ export default async function DashboardPage() {
             <div>
               <span className="font-semibold block text-sm">Histórico de Execuções</span>
               <span className="text-xs text-muted-foreground">Acompanhe logs detalhados e estados</span>
+            </div>
+          </Link>
+
+          <Link href="/schedules" className="p-4 border rounded-lg hover:border-primary transition-colors flex flex-col justify-between space-y-2">
+            <CalendarClock className="w-6 h-6 text-primary" />
+            <div>
+              <span className="font-semibold block text-sm">Meus Agendamentos</span>
+              <span className="text-xs text-muted-foreground">Gira workflows que rodam via Cron</span>
             </div>
           </Link>
         </div>

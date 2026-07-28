@@ -2,6 +2,8 @@ package handler
 
 import (
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
@@ -49,16 +51,45 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 func (h *WorkflowHandler) List(c *gin.Context) {
     userID := c.GetUint("userID")
 
+    page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+    limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+    search := strings.TrimSpace(c.Query("search"))
+
+    if page < 1 {
+        page = 1
+    }
+    if limit < 1 || limit > 100 {
+        limit = 10
+    }
+    offset := (page - 1) * limit
+
+    query := h.db.Model(&model.Workflow{}).Where("user_id = ?", userID)
+
+    if search != "" {
+        searchTerm := "%" + strings.ToLower(search) + "%"
+        query = query.Where("LOWER(name) LIKE ?", searchTerm)
+    }
+
+    var total int64
+    query.Count(&total)
+
     var workflows []model.Workflow
-    h.db.Where("user_id = ?", userID).Order("created_at DESC").Find(&workflows)
+    query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&workflows)
 
     for i := range workflows {
         h.db.Where("workflow_id = ? AND version = ?", workflows[i].ID, workflows[i].DraftVersion).Find(&workflows[i].Nodes)
         h.db.Where("workflow_id = ? AND version = ?", workflows[i].ID, workflows[i].DraftVersion).Find(&workflows[i].Connections)
     }
 
-    c.JSON(http.StatusOK, gin.H{"workflows": workflows})
+    c.JSON(http.StatusOK, gin.H{
+        "workflows":  workflows,
+        "page":       page,
+        "limit":      limit,
+        "total":      total,
+        "totalPages": (total + int64(limit) - 1) / int64(limit),
+    })
 }
+
 
 func (h *WorkflowHandler) Get(c *gin.Context) {
     userID := c.GetUint("userID")

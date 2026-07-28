@@ -1,7 +1,20 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { SaveIcon, Loader2Icon } from "lucide-react";
+import { 
+  DropdownMenu, 
+  DropdownMenuContent, 
+  DropdownMenuItem, 
+  DropdownMenuTrigger 
+} from "@/components/ui/dropdown-menu";
+import { 
+  SaveIcon, 
+  Loader2Icon, 
+  UploadCloud, 
+  MoreVertical, 
+  CalendarClock, 
+  Webhook 
+} from "lucide-react";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -16,17 +29,25 @@ import {
   useSuspenseWorkflow,
   useUpdateWorkflow,
   useUpdateWorkflowName,
+  usePublishWorkflow
 } from "@/features/workflows/hooks/use-workflows";
 import { useAtomValue } from "jotai";
 import { editorAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import { Workflow, NodeType } from "@/features/workflows/types/workflow.types";
 import { ExecuteWorkflowButton } from "./execute-workflow-button";
+import { ScheduleDialog } from "@/features/schedules/components/schedule-dialog";
+import { WebhookInfoDialog } from "./webhook-info-dialog";
 
-export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
+export const EditorActions = ({ workflowId, initialData }: { workflowId: string, initialData?: Workflow }) => {
+  const { data: workflow } = useSuspenseWorkflow(workflowId, initialData);
   const editor = useAtomValue(editorAtom);
   const nodes = useAtomValue(nodesAtom);
   const edges = useAtomValue(edgesAtom);
   const saveWorkflow = useUpdateWorkflow();
+  const publishWorkflow = usePublishWorkflow();
+
+  const [isScheduleOpen, setIsScheduleOpen] = useState(false);
+  const [isWebhookOpen, setIsWebhookOpen] = useState(false);
 
   const hasManualTrigger = useMemo(() => {
     return nodes.some((node) => node.type === NodeType.MANUAL_TRIGGER);
@@ -51,6 +72,11 @@ export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
     });
   };
 
+  const handlePublish = () => {
+    // Ideally we should save first, but for now just call publish
+    publishWorkflow.mutate({ id: workflowId });
+  };
+
   const getDisabledReason = () => {
     if (!hasManualTrigger) {
       return "Este workflow não tem um trigger manual. Adicione um Manual Trigger para executar.";
@@ -65,6 +91,16 @@ export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
 
   return (
     <div className="ml-auto flex items-center gap-2">
+      {workflow.active_version > 0 ? (
+        <span className="text-xs font-semibold text-emerald-600 bg-emerald-500/10 px-2 py-1 rounded-md border border-emerald-500/20 mr-2">
+          Publicado v{workflow.active_version}
+        </span>
+      ) : (
+        <span className="text-xs font-semibold text-amber-600 bg-amber-500/10 px-2 py-1 rounded-md border border-amber-500/20 mr-2">
+          Rascunho v{workflow.draft_version}
+        </span>
+      )}
+
       <ExecuteWorkflowButton
         workflowId={workflowId}
         disabled={isDisabled}
@@ -75,6 +111,7 @@ export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
         onClick={handleSave}
         disabled={saveWorkflow.isPending}
         className="cursor-pointer"
+        variant="outline"
       >
         {saveWorkflow.isPending ? (
           <Loader2Icon className="size-4 animate-spin" />
@@ -83,6 +120,47 @@ export const EditorSaveButton = ({ workflowId }: { workflowId: string }) => {
         )}
         Guardar
       </Button>
+      <Button
+        size="sm"
+        onClick={handlePublish}
+        disabled={publishWorkflow.isPending}
+        className="cursor-pointer"
+      >
+        {publishWorkflow.isPending ? (
+          <Loader2Icon className="size-4 animate-spin" />
+        ) : (
+          <UploadCloud className="size-4" />
+        )}
+        Publicar
+      </Button>
+
+      <DropdownMenu>
+        <DropdownMenuTrigger className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 border border-input bg-background shadow-xs hover:bg-accent hover:text-accent-foreground h-9 w-9">
+          <MoreVertical className="h-4 w-4" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem className="gap-2 cursor-pointer" onClick={() => setIsScheduleOpen(true)}>
+            <CalendarClock className="h-4 w-4" />
+            <span>Agendar</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem className="gap-2 cursor-pointer" onClick={() => setIsWebhookOpen(true)}>
+            <Webhook className="h-4 w-4" />
+            <span>Webhook Info</span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <ScheduleDialog
+        workflowId={workflowId}
+        open={isScheduleOpen}
+        onOpenChange={setIsScheduleOpen}
+      />
+      
+      <WebhookInfoDialog
+        workflow={workflow}
+        open={isWebhookOpen}
+        onOpenChange={setIsWebhookOpen}
+      />
     </div>
   );
 };
@@ -199,7 +277,7 @@ export const EditorHeader = ({
     <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4 bg-background">
       <div className="flex flex-row items-center justify-between gap-x-4 w-full">
         <EditorBreadcrumbs workflowId={workflowId} initialData={initialData} />
-        <EditorSaveButton workflowId={workflowId} />
+        <EditorActions workflowId={workflowId} initialData={initialData} />
       </div>
     </header>
   );

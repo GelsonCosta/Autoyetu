@@ -9,6 +9,17 @@ export interface Execution {
   completed_at?: string | null;
   created_at: string;
   updated_at: string;
+  
+  // Human-in-the-loop fields
+  paused_node_id?: string | null;
+  resume_approved?: boolean;
+  
+  // Sub-workflow fields
+  parent_execution_id?: string | null;
+  parent_workflow_id?: string | null;
+  parent_node_id?: string | null;
+  child_execution_id?: string | null;
+  
   workflow?: {
     id: string;
     name: string;

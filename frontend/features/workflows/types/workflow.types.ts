@@ -31,6 +31,7 @@ export interface WorkflowConnection {
   to_node?: WorkflowNode;
   from_output: string;
   to_input: string;
+  version?: number;
   created_at: string;
   updated_at: string;
 }
@@ -44,6 +45,8 @@ export interface WorkflowNode {
   position_x?: number;
   position_y?: number;
   data: Record<string, any>;
+  credential_id?: string | null;
+  version?: number;
   output_connections?: WorkflowConnection[];
   input_connections?: WorkflowConnection[];
   created_at: string;
@@ -56,20 +59,19 @@ export interface Workflow {
   user_id: number;
   nodes?: WorkflowNode[];
   connections?: WorkflowConnection[];
+  webhook_secret?: string;
+  active_version: number;
+  draft_version: number;
   created_at: string;
   updated_at: string;
 }
 
-export interface Pagination {
-  current_page: number;
-  total_pages: number;
-  total_items: number;
-  limit: number;
-}
-
 export interface WorkflowListResponse {
   workflows: Workflow[];
-  pagination: Pagination;
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
 }
 
 export interface CreateWorkflowInput {
@@ -77,5 +79,7 @@ export interface CreateWorkflowInput {
 }
 
 export interface UpdateWorkflowInput {
-  name: string;
+  name?: string;
+  nodes?: WorkflowNode[];
+  connections?: WorkflowConnection[];
 }

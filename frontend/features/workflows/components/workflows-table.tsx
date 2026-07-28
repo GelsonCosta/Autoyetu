@@ -2,7 +2,7 @@
 
 import { useTransition, useState } from "react";
 import { toast } from "sonner";
-import { Trash2, Pencil, Plus, Workflow as WorkflowIcon } from "lucide-react";
+import { Trash2, Pencil, Plus, Workflow as WorkflowIcon, CheckCircle2, FileEdit } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -89,8 +89,9 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="py-4 px-6">ID</TableHead>
               <TableHead className="py-4 px-6">Nome</TableHead>
+              <TableHead className="py-4 px-6">Estado</TableHead>
+              <TableHead className="py-4 px-6">Nodes</TableHead>
               <TableHead className="py-4 px-6">Data de Criação</TableHead>
               <TableHead className="text-right py-4 px-6">Ações</TableHead>
             </TableRow>
@@ -99,7 +100,7 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
             {!data || !data.workflows || data.workflows.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={4}
+                  colSpan={5}
                   className="text-center h-36 text-muted-foreground"
                 >
                   <div className="flex flex-col items-center justify-center gap-2">
@@ -117,11 +118,27 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
                     isPending ? "opacity-50 pointer-events-none" : ""
                   } hover:bg-muted/50 transition-colors cursor-pointer`}
                 >
-                  <TableCell className="py-4 px-6 font-mono text-xs text-muted-foreground">
-                    {wf.id}
-                  </TableCell>
                   <TableCell className="font-medium py-4 px-6">
-                    {wf.name}
+                    <div>
+                      <span>{wf.name}</span>
+                      <span className="block text-xs font-mono text-muted-foreground mt-0.5">{wf.id.substring(0, 8)}...</span>
+                    </div>
+                  </TableCell>
+                  <TableCell className="py-4 px-6">
+                    {wf.active_version > 0 ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Publicado v{wf.active_version}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-600 border border-amber-500/20">
+                        <FileEdit className="w-3 h-3" />
+                        Rascunho v{wf.draft_version}
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell className="py-4 px-6 text-sm text-muted-foreground">
+                    {wf.nodes?.length || 0} nodes
                   </TableCell>
                   <TableCell className="py-4 px-6 text-muted-foreground text-sm">
                     {formatDate(wf.created_at)}
@@ -163,9 +180,9 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
         </Table>
       </div>
 
-      {data && data.pagination && (
+      {data && data.totalPages > 1 && (
         <div className="pt-2 border-t border-border/40 mt-4">
-          <PaginationControls pagination={data.pagination} />
+          <PaginationControls page={data.page} totalPages={data.totalPages} total={data.total} entityName="workflows" />
         </div>
       )}
 

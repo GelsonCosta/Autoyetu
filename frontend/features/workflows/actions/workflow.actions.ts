@@ -63,3 +63,17 @@ export async function getWorkflowAction(id: string) {
     cache: "no-store",
   });
 }
+
+export async function publishWorkflowAction(id: string) {
+  try {
+    const res = await fetchApi(`/workflows/${id}/publish`, {
+      method: "POST",
+    });
+
+    revalidatePath("/workflows");
+    return { success: true, data: res };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+

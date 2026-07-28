@@ -8,7 +8,7 @@ import {
   mapReactFlowNodesToDBNodes,
   mapReactFlowEdgesToDBConnections,
 } from "@/features/editor/config/node-types";
-import { executeWorkflowAction, updateWorkflowAction } from "../actions/workflow.actions";
+import { executeWorkflowAction, updateWorkflowAction, publishWorkflowAction } from "../actions/workflow.actions";
 import { toast } from "sonner";
 
 export function useSuspenseWorkflow(workflowId: string, initialData?: Workflow) {
@@ -104,6 +104,28 @@ export function useExecuteWorkflow() {
     },
     onError: (err: any) => {
       toast.error(err?.message || "Erro ao executar workflow");
+    },
+  });
+}
+
+export function usePublishWorkflow() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id }: { id: string }) => {
+      const res = await publishWorkflowAction(id);
+      if (!res.success) {
+        throw new Error(res.error || "Erro ao publicar workflow");
+      }
+      return res.data;
+    },
+    onSuccess: (_, variables) => {
+      toast.success("Workflow publicado com sucesso!");
+      queryClient.invalidateQueries({ queryKey: ["workflow", variables.id] });
+      queryClient.invalidateQueries({ queryKey: ["workflows"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Erro ao publicar workflow");
     },
   });
 }

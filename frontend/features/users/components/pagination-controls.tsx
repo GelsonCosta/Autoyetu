@@ -9,9 +9,10 @@ interface PaginationProps {
   page?: number;
   totalPages?: number;
   total?: number;
+  entityName?: string;
 }
 
-export function PaginationControls({ pagination, page, totalPages, total }: PaginationProps) {
+export function PaginationControls({ pagination, page, totalPages, total, entityName = "itens" }: PaginationProps) {
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -29,7 +30,7 @@ export function PaginationControls({ pagination, page, totalPages, total }: Pagi
   return (
     <div className="flex items-center justify-between">
       <div className="text-sm text-muted-foreground">
-        Página {currentPage} de {maxPages} ({totalCount} utilizadores no total)
+        Página {currentPage} de {maxPages} ({totalCount} {entityName} no total)
       </div>
       <div className="flex items-center gap-2">
         <Button
@@ -52,3 +53,4 @@ export function PaginationControls({ pagination, page, totalPages, total }: Pagi
     </div>
   );
 }
+

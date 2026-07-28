@@ -11,9 +11,24 @@ import {
   SkipForward,
   ChevronDown,
   ChevronUp,
+  Play,
+  AlertTriangle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { useState, useTransition } from "react";
+import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { resumeExecutionAction } from "../actions/execution.actions";
 
 interface ExecutionLogsViewerProps {
   execution: Execution | null;
@@ -25,6 +40,21 @@ export function ExecutionLogsViewer({
   logs,
 }: ExecutionLogsViewerProps) {
   const [expandedErrors, setExpandedErrors] = useState<Set<string>>(new Set());
+  const [isPending, startTransition] = useTransition();
+  const [isResumeModalOpen, setIsResumeModalOpen] = useState(false);
+
+  const handleResume = () => {
+    if (!execution) return;
+    startTransition(async () => {
+      const res = await resumeExecutionAction(execution.id);
+      if (res.success) {
+        toast.success("Execução retomada com sucesso");
+        setIsResumeModalOpen(false);
+      } else {
+        toast.error(res.error || "Erro ao retomar execução");
+      }
+    });
+  };
 
   if (!execution) {
     return (
@@ -94,6 +124,38 @@ export function ExecutionLogsViewer({
 
   return (
     <div className="space-y-6">
+      {/* Banner de Retomar Execução */}
+      {execution.status === "PAUSED" && (
+        <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-4 flex flex-col md:flex-row gap-4 items-start md:items-center justify-between">
+          <div className="flex gap-3 items-start">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="font-semibold text-amber-700">A Aguardar Aprovação</h3>
+              <p className="text-sm text-amber-700/80 mt-1">
+                Esta execução foi pausada e aguarda a sua aprovação manual para continuar.
+                {execution.paused_node_id && (
+                  <span className="block mt-1 font-mono text-xs opacity-75">
+                    Nó pausado: {execution.paused_node_id}
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+          <Button
+            onClick={() => setIsResumeModalOpen(true)}
+            disabled={isPending}
+            className="bg-amber-600 hover:bg-amber-700 text-white shrink-0"
+          >
+            {isPending ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : (
+              <Play className="w-4 h-4 mr-2" />
+            )}
+            Aprovar e Retomar
+          </Button>
+        </div>
+      )}
+
       {/* Header Card */}
       <Card className="border shadow-xs">
         <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
@@ -192,6 +254,16 @@ export function ExecutionLogsViewer({
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
+                            {logItem.retry_count && logItem.retry_count > 0 ? (
+                              <span className="text-xs font-semibold text-orange-500 bg-orange-500/10 px-1.5 py-0.5 rounded">
+                                Retry {logItem.retry_count}
+                              </span>
+                            ) : null}
+                            {(logItem as any).run_index !== undefined ? (
+                              <span className="text-xs font-mono text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                                Loop: {(logItem as any).run_index}
+                              </span>
+                            ) : null}
                             {logItem.duration_ms !== undefined &&
                               logItem.duration_ms > 0 && (
                                 <span className="text-xs text-muted-foreground">
@@ -271,6 +343,26 @@ export function ExecutionLogsViewer({
           </CardContent>
         </Card>
       )}
+
+      <AlertDialog open={isResumeModalOpen} onOpenChange={setIsResumeModalOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Aprovar e Retomar?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tem a certeza que pretende retomar esta execução? Esta acção pode desencadear efeitos colaterais reais (ex: pagamentos, envio de emails, operações em base de dados) configurados nos próximos passos do workflow.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-amber-600 hover:bg-amber-700 text-white"
+              onClick={handleResume}
+            >
+              Confirmar e Retomar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

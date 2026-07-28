@@ -39,3 +39,15 @@ export async function updateNodeNameAction(
     return { success: false, error: error.message };
   }
 }
+
+export async function resumeExecutionAction(id: string) {
+  try {
+    const res = await fetchApi(`/executions/${id}/resume`, {
+      method: "POST",
+    });
+    return { success: true, data: res };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+

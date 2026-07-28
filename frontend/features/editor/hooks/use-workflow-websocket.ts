@@ -52,16 +52,24 @@ export function useWorkflowWebSocket() {
     const token = await getWsToken();
     if (!token) return;
 
-    const url = `${WS_BASE}/api/ws?token=${token}`;
+    // Backend uses message-based auth: connect without token in URL,
+    // then send the JWT as the first message after connection opens.
+    const url = `${WS_BASE}/api/ws`;
     const ws = new WebSocket(url);
     wsRef.current = ws;
+    let isAuthenticated = false;
 
     ws.onopen = () => {
       reconnectAttempts.current = 0;
       executionStartedRef.current = false;
+      // Send JWT token as the first message for authentication
+      // Backend expects this within 5 seconds of connection
+      ws.send(token);
+      isAuthenticated = true;
     };
 
     ws.onmessage = (event) => {
+      if (!isAuthenticated) return;
       try {
         const data: WsEvent = JSON.parse(event.data);
         handleMessage(data);
