@@ -11,7 +11,7 @@ type Execution struct {
     WorkflowID     string         `json:"workflow_id" gorm:"type:uuid;not null"`
     Workflow       Workflow       `json:"workflow,omitempty" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
     UserID         uint           `json:"user_id" gorm:"not null"`
-    Status         string         `json:"status" gorm:"size:20;default:QUEUED"` // QUEUED, RUNNING, PAUSED, RETRYING, SUCCESS, FAILED, CANCELLED
+    Status         string         `json:"status" gorm:"size:20;default:QUEUED"`
     Error          *string        `json:"error,omitempty" gorm:"type:text"`
     Output         datatypes.JSON `json:"output,omitempty" gorm:"type:jsonb"`
     StartedAt      time.Time      `json:"started_at"`
@@ -20,6 +20,12 @@ type Execution struct {
     // Human-in-the-loop
     PausedNodeID   string         `json:"paused_node_id,omitempty" gorm:"size:255"`
     ResumeApproved bool           `json:"resume_approved" gorm:"default:false"`
+
+    // Sub-workflows (Call Workflow) - Usamos ponteiros (*string) para que possam ser NULL na base de dados
+    ParentExecutionID *string `json:"parent_execution_id,omitempty" gorm:"type:uuid;index"`
+    ParentWorkflowID  *string `json:"parent_workflow_id,omitempty" gorm:"type:uuid"`
+    ParentNodeID      string  `json:"parent_node_id,omitempty" gorm:"size:255"`
+    ChildExecutionID  *string `json:"child_execution_id,omitempty" gorm:"type:uuid"`
 
     InngestEventID string         `json:"event_id,omitempty" gorm:"size:255"`
     CreatedAt      time.Time      `json:"created_at"`
@@ -35,8 +41,8 @@ type ExecutionLog struct {
     NodeType     string     `json:"node_type,omitempty"`
     NodeName     string     `json:"node_name" gorm:"size:255"`
     StepOrder    int        `json:"step_order"`
-    Status       string     `json:"status" gorm:"size:20"` // pending, running, success, error, skipped, paused
-    Level        string     `json:"level" gorm:"size:10"`  // info, warn, error, success
+    Status       string     `json:"status" gorm:"size:20"`
+    Level        string     `json:"level" gorm:"size:10"`
     Message      string     `json:"message" gorm:"type:text"`
     DurationMs   int64      `json:"duration_ms"`
     Details      JSON       `json:"details,omitempty" gorm:"type:jsonb"`
@@ -47,7 +53,6 @@ type ExecutionLog struct {
     CreatedAt    time.Time  `json:"created_at"`
 }
 
-// NodeIOData persists the input and output data for each node in an execution.
 type NodeIOData struct {
     ID          string         `json:"id" gorm:"type:uuid;primaryKey"`
     ExecutionID string         `json:"execution_id" gorm:"index;not null"`

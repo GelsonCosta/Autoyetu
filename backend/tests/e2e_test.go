@@ -1040,3 +1040,137 @@ func TestPauseAndResumeWorkflow(t *testing.T) {
         t.Fatalf("Esperado que execução concluísse com sucesso após resume, obteve: %s (erro: %v)", finalExec.Status, finalExec.Error)
     }
 }
+
+// 14. Sub-workflow (Call Workflow) E2E Test
+func TestCallWorkflowExecution(t *testing.T) {
+    db := setupTestDB(t)
+    if db == nil {
+        return
+    }
+    r, cfg, _, pool, _ := setupTestServer(db)
+    defer pool.Stop()
+
+    // Servidor de mock que o workflow FILHO vai chamar
+    ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        w.Header().Set("Content-Type", "application/json")
+        w.WriteHeader(http.StatusOK)
+        _, _ = w.Write([]byte(`{"status":"child_success"}`))
+    }))
+    defer ts.Close()
+
+    _, token := createTestUserWithRole(db, cfg, "Call Wf User", "callwf@autoyetu.com", "password", "user")
+
+    // 1. Criar Workflow FILHO (WF B)
+    wCreateChild := httptest.NewRecorder()
+    reqCreateChild, _ := http.NewRequest("POST", "/api/workflows", bytes.NewBufferString(`{"name":"Child WF"}`))
+    reqCreateChild.Header.Set("Content-Type", "application/json")
+    reqCreateChild.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wCreateChild, reqCreateChild)
+
+    var childWfRes map[string]any
+    json.Unmarshal(wCreateChild.Body.Bytes(), &childWfRes)
+    childWfID := childWfRes["id"].(string)
+
+    childPayload := fmt.Sprintf(`{
+        "nodes": [
+            {"id":"c-node-1","name":"Trigger","type":"MANUAL_TRIGGER","data":{}},
+            {"id":"c-node-2","name":"HTTP","type":"HTTP_REQUEST","data":{"method":"GET","url":"%s"}}
+        ],
+        "connections": [
+            {"from_node_id":"c-node-1","to_node_id":"c-node-2"}
+        ]
+    }`, ts.URL)
+
+    wUpdChild := httptest.NewRecorder()
+    reqUpdChild, _ := http.NewRequest("PUT", "/api/workflows/"+childWfID, bytes.NewBufferString(childPayload))
+    reqUpdChild.Header.Set("Content-Type", "application/json")
+    reqUpdChild.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wUpdChild, reqUpdChild)
+    if wUpdChild.Code != http.StatusOK {
+        t.Fatalf("Falha ao atualizar child workflow: %d %s", wUpdChild.Code, wUpdChild.Body.String())
+    }
+
+    // 2. Criar Workflow PAI (WF A) que chama o FILHO
+    wCreateParent := httptest.NewRecorder()
+    reqCreateParent, _ := http.NewRequest("POST", "/api/workflows", bytes.NewBufferString(`{"name":"Parent WF"}`))
+    reqCreateParent.Header.Set("Content-Type", "application/json")
+    reqCreateParent.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wCreateParent, reqCreateParent)
+
+    var parentWfRes map[string]any
+    json.Unmarshal(wCreateParent.Body.Bytes(), &parentWfRes)
+    parentWfID := parentWfRes["id"].(string)
+
+    parentPayload := fmt.Sprintf(`{
+        "nodes": [
+            {"id":"p-node-1","name":"Trigger","type":"MANUAL_TRIGGER","data":{}},
+            {"id":"p-node-2","name":"Call Child","type":"CALL_WORKFLOW","data":{"workflowId":"%s"}}
+        ],
+        "connections": [
+            {"from_node_id":"p-node-1","to_node_id":"p-node-2"}
+        ]
+    }`, childWfID)
+
+    wUpdParent := httptest.NewRecorder()
+    reqUpdParent, _ := http.NewRequest("PUT", "/api/workflows/"+parentWfID, bytes.NewBufferString(parentPayload))
+    reqUpdParent.Header.Set("Content-Type", "application/json")
+    reqUpdParent.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wUpdParent, reqUpdParent)
+    if wUpdParent.Code != http.StatusOK {
+        t.Fatalf("Falha ao atualizar parent workflow: %d %s", wUpdParent.Code, wUpdParent.Body.String())
+    }
+
+    // 3. Executar o PAI
+    wExec := httptest.NewRecorder()
+    reqExec, _ := http.NewRequest("POST", "/api/workflows/"+parentWfID+"/execute", nil)
+    reqExec.Header.Set("Authorization", "Bearer "+token)
+    r.ServeHTTP(wExec, reqExec)
+
+    var execRes map[string]any
+    json.Unmarshal(wExec.Body.Bytes(), &execRes)
+    parentExecID := execRes["execution_id"].(string)
+
+    // 4. Aguardar que o PAI termine (ele vai pausar, o filho corre, e ele retoma)
+    var parentExec model.Execution
+    for i := 0; i < 40; i++ { // Até 8 segundos
+        time.Sleep(200 * time.Millisecond)
+        err := db.First(&parentExec, "id = ?", parentExecID).Error
+        if err == nil && (parentExec.Status == "SUCCESS" || parentExec.Status == "FAILED") {
+            break
+        }
+    }
+
+    if parentExec.Status != "SUCCESS" {
+        t.Fatalf("Esperado que execução do pai concluísse com sucesso, obteve: %s (erro: %v)", parentExec.Status, parentExec.Error)
+    }
+
+    // 5. Verificar a execução do FILHO no banco de dados
+    var childExec model.Execution
+    if err := db.First(&childExec, "parent_execution_id = ?", parentExecID).Error; err != nil {
+        t.Fatalf("Execução filha não encontrada para o pai %s: %v", parentExecID, err)
+    }
+
+    if childExec.Status != "SUCCESS" {
+        t.Fatalf("Esperado que execução filha concluísse com sucesso, obteve: %s", childExec.Status)
+    }
+
+    // 6. Verificar se o Output do PAI contém o resultado do FILHO
+    var parentOutput map[string]any
+    json.Unmarshal(parentExec.Output, &parentOutput)
+
+    // O Filho retorna o seu contexto final, que inclui o mapa "httpRequest"
+    httpReqMap, ok := parentOutput["httpRequest"].(map[string]any)
+    if !ok {
+        t.Fatalf("Esperado que output do pai contivesse o mapa 'httpRequest' do filho, obteve: %v", parentOutput)
+    }
+
+    httpResp, ok := httpReqMap["httpResponse"].(map[string]any)
+    if !ok {
+        t.Fatalf("Esperado que httpRequest contivesse httpResponse, obteve: %v", httpReqMap)
+    }
+
+    data, ok := httpResp["data"].(map[string]any)
+    if !ok || data["status"] != "child_success" {
+        t.Fatalf("Esperado que data.status=child_success, obteve: %v", httpResp["data"])
+    }
+}

@@ -17,7 +17,8 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
     reg.Register(LoopNodeDescriptor, executors.LoopExecutor)
     reg.Register(SplitNodeDescriptor, executors.SplitExecutor)
     reg.Register(MergeNodeDescriptor, executors.MergeExecutor)
-    reg.Register(WaitApprovalDescriptor, executors.WaitApprovalExecutor) // Novo node
+    reg.Register(WaitApprovalDescriptor, executors.WaitApprovalExecutor)
+    reg.Register(CallWorkflowDescriptor, executors.CallWorkflowExecutor) // Novo node
 
     // ── Coming Soon ───────────────────────────────────────────
     reg.RegisterComingSoon(GeminiDescriptor)
@@ -125,7 +126,6 @@ var HTTPRequestDescriptor = NodeDescriptor{
             Placeholder: "https://api.example.com/endpoint",
             Description: "The URL to send the request to. Use {{variables}} for dynamic values.",
         },
-        // ── Send Headers ──
         {
             DisplayName: "Send Headers",
             Name:        "sendHeaders",
@@ -142,7 +142,6 @@ var HTTPRequestDescriptor = NodeDescriptor{
                 Show: map[string][]any{"sendHeaders": {true}},
             },
         },
-        // ── Send Query Parameters ──
         {
             DisplayName: "Send Query Parameters",
             Name:        "sendQueryParams",
@@ -159,7 +158,6 @@ var HTTPRequestDescriptor = NodeDescriptor{
                 Show: map[string][]any{"sendQueryParams": {true}},
             },
         },
-        // ── Send Body ──
         {
             DisplayName: "Send Body",
             Name:        "sendBody",
@@ -195,14 +193,12 @@ var HTTPRequestDescriptor = NodeDescriptor{
                 Show: map[string][]any{"sendBody": {true}},
             },
         },
-        // ── Credential ──
         {
             DisplayName: "Credential",
             Name:        "credentialId",
             Type:        "string",
             Description: "Credential to use for authentication (adds Authorization header)",
         },
-        // ── Advanced Options (Collection) ──
         {
             DisplayName: "Options",
             Name:        "options",
@@ -266,7 +262,6 @@ var HTTPRequestDescriptor = NodeDescriptor{
                     Default:     false,
                     Description: "Continue the workflow through the main port even if this request fails",
                 },
-                // ── Configurações de Retry ──
                 {
                     DisplayName: "Retry on Fail",
                     Name:        "retryOnFail",
@@ -442,6 +437,35 @@ var WaitApprovalDescriptor = NodeDescriptor{
             Default:     "Wait for Approval",
             Placeholder: "e.g. Aprovar Pagamento",
             Description: "Pauses the workflow. Use POST /api/executions/:id/resume to continue.",
+        },
+    },
+}
+
+var CallWorkflowDescriptor = NodeDescriptor{
+    Type:        "CALL_WORKFLOW",
+    DisplayName: "Call Workflow",
+    Description: "Executes another workflow asynchronously and returns its output.",
+    Icon:        "workflow",
+    Category:    "flow",
+    Version:     1,
+    Inputs:      []PortDef{{Name: "main", Type: "main"}},
+    Outputs:     []PortDef{{Name: "main", Type: "main"}, {Name: "error", Type: "main"}},
+    Properties: []NodeProperty{
+        {
+            DisplayName: "Node Name",
+            Name:        "name",
+            Type:        "string",
+            Default:     "Call Workflow",
+            Placeholder: "e.g. Validar User",
+            Description: "Pauses this workflow and executes the target workflow. Resumes automatically when the child finishes.",
+        },
+        {
+            DisplayName: "Target Workflow ID",
+            Name:        "workflowId",
+            Type:        "string",
+            Required:    true,
+            Placeholder: "UUID do workflow a chamar",
+            Description: "The ID of the workflow to execute.",
         },
     },
 }

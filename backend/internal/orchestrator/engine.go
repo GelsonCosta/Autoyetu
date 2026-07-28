@@ -245,6 +245,12 @@ func (e *Engine) ExecuteWithInitialContext(
         }
     }()
 
+    // Carregar a execução atual para saber se estamos a retomar de um Pause/Sub-workflow
+    var currentExec model.Execution
+    if execID != "" {
+        e.db.First(&currentExec, "id = ?", execID)
+    }
+
     wfContext := make(WorkflowContext)
     if initialContext != nil {
         for k, v := range initialContext {
@@ -300,10 +306,6 @@ func (e *Engine) ExecuteWithInitialContext(
     workerCount := 10
     for i := 0; i < workerCount; i++ {
         go func() {
-            // ── Proteção contra Panics ──────────────────────────
-            // Se um executor entrar em pânico (ex: bug em node customizado),
-            // capturamos o erro para não corrermos o risco de deadlock no wg.Wait()
-            // e marcamos o engine como falhado.
             defer func() {
                 if r := recover(); r != nil {
                     errMu.Lock()
@@ -345,6 +347,14 @@ func (e *Engine) ExecuteWithInitialContext(
                 execContext["self"] = node.Data
                 execContext["$runIndex"] = runIndex
                 execContext["$executionID"] = execID
+                
+                if currentExec.ResumeApproved {
+                    execContext["$resumeApproved"] = true
+                }
+                if currentExec.ChildExecutionID != nil && *currentExec.ChildExecutionID != "" {
+                    execContext["$childExecutionID"] = *currentExec.ChildExecutionID
+                }
+                
                 contextMu.Unlock()
 
                 startedAt := time.Now()
@@ -408,7 +418,7 @@ func (e *Engine) ExecuteWithInitialContext(
                         if method != "GET" && method != "HEAD" && method != "OPTIONS" {
                             shouldRetry = getBool(options, "retryOnFail")
                         }
-                    } else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" {
+                    } else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" {
                         shouldRetry = false
                     }
 
@@ -441,6 +451,9 @@ func (e *Engine) ExecuteWithInitialContext(
                         delete(newContext, "self")
                         delete(newContext, "$runIndex")
                         delete(newContext, "$executionID")
+                        delete(newContext, "$resumeApproved")
+                        delete(newContext, "$childExecutionID")
+                        delete(newContext, "__callStack")
                     }
 
                     if execErr != nil {
@@ -511,7 +524,7 @@ func (e *Engine) ExecuteWithInitialContext(
 
                 if newContext["__pause"] == true {
                     if logEntry != nil {
-                        e.updateLog(logEntry.ID, "paused", "info", "Aguardando aprovação manual", duration, nil, "")
+                        e.updateLog(logEntry.ID, "paused", "info", "Aguardando aprovação/manual resume ou sub-workflow", duration, nil, "")
                     }
                     if sseHub != nil {
                         sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", NodeID: node.ID, Status: "paused"})
@@ -600,15 +613,28 @@ func (e *Engine) ExecuteWithInitialContext(
     wg.Wait()
     close(queue)
 
+    // Função helper para retomar o pai
+    resumeParent := func() {
+        if execID != "" && currentExec.ParentExecutionID != nil && *currentExec.ParentExecutionID != "" {
+            e.db.Model(&model.Execution{}).Where("id = ?", *currentExec.ParentExecutionID).Updates(map[string]any{
+                "resume_approved": true,
+                "status":          "QUEUED",
+            })
+            redis.EnqueueJob(ctx, redis.Job{
+                ExecutionID: *currentExec.ParentExecutionID,
+                WorkflowID:  *currentExec.ParentWorkflowID,
+                UserID:      userID,
+            })
+        }
+    }
+
     if engineErr != nil {
         sm.ToFailed(engineErr.Error())
         e.updateExecutionState(execID, sm.Status, &sm.LastError, nil)
-        // ── Limpeza de Falhas ──
-        // Se a execução falhou, não precisamos de manter o cache de idempotência,
-        // pois a execução não vai ser retomada a partir deste ponto.
         if execID != "" {
             _ = idempotencyMgr.CleanupStepResults(ctx, execID)
         }
+        resumeParent()
         return nil, engineErr
     }
 
@@ -620,10 +646,10 @@ func (e *Engine) ExecuteWithInitialContext(
         errMsg := "Workflow concluído com falhas em um ou mais nodes"
         sm.ToFailed(errMsg)
         e.updateExecutionState(execID, sm.Status, &errMsg, nil)
-        // ── Limpeza de Falhas ──
         if execID != "" {
             _ = idempotencyMgr.CleanupStepResults(ctx, execID)
         }
+        resumeParent()
         return nil, fmt.Errorf(errMsg)
     }
 
@@ -635,6 +661,8 @@ func (e *Engine) ExecuteWithInitialContext(
         _ = idempotencyMgr.CleanupStepResults(ctx, execID)
     }
     redis.IncrMetric(ctx, "workflows:executed")
+
+    resumeParent()
 
     return wfContext, nil
 }
