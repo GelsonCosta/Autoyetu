@@ -78,6 +78,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
         ID:         uuid.New().String(),
         WorkflowID: workflowID,
         UserID:     workflow.UserID,
+        Version:    workflow.ActiveVersion,
         Status:     "QUEUED",
         StartedAt:  time.Now(),
     }
@@ -100,6 +101,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
             ExecutionID:    execution.ID,
             WorkflowID:     workflowID,
             UserID:         workflow.UserID,
+            Version:        workflow.ActiveVersion,
             InitialContext: webhookData,
         })
         if !submitted {

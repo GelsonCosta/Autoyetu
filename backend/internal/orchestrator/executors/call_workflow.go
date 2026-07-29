@@ -65,11 +65,23 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
         }
     }
 
+    // Buscar workflow de destino para determinar versão a executar
+    var targetWorkflow model.Workflow
+    if err := params.DB.First(&targetWorkflow, "id = ?", targetWorkflowID).Error; err != nil {
+        return nil, fmt.Errorf("target workflow %s não encontrado: %w", targetWorkflowID, err)
+    }
+
+    targetVersion := targetWorkflow.ActiveVersion
+    if targetVersion == 0 {
+        targetVersion = targetWorkflow.DraftVersion
+    }
+
     // Criar execução filha (usando ponteiros para os IDs do pai)
     childExec := model.Execution{
         ID:                uuid.New().String(),
         WorkflowID:        targetWorkflowID,
         UserID:            params.UserID,
+        Version:           targetVersion,
         Status:            "QUEUED",
         StartedAt:         time.Now(),
         ParentExecutionID: &execID,
@@ -100,6 +112,7 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
         ExecutionID:    childExec.ID,
         WorkflowID:     childExec.WorkflowID,
         UserID:         childExec.UserID,
+        Version:        targetVersion,
         InitialContext: childInitialContext,
     }); err != nil {
         return nil, fmt.Errorf("falha ao enfileirar child workflow: %w", err)

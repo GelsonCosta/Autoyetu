@@ -17,16 +17,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Field,
-  FieldDescription,
-  FieldLabel,
-} from "@/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { PlusIcon, TrashIcon, ChevronDownIcon, BracesIcon } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { Credential } from "@/features/credentials/types/credential.types";
 import { listCredentialsAction } from "@/features/credentials/actions/credential.actions";
 import { ExpressionEditorModal } from "./expression-editor-modal";
+import { useWorkflows } from "@/features/workflows/hooks/use-workflows";
+import { Workflow } from "@/features/workflows/types/workflow.types";
 
 interface DynamicNodeFormProps {
   descriptor: NodeDescriptor;
@@ -131,19 +129,42 @@ function PropertyField({
     );
   }
 
+  // Special case: workflowId renders a workflow selector
+  if (property.name === "workflowId") {
+    return (
+      <WorkflowSelectField
+        property={property}
+        value={value}
+        onChange={onChange}
+      />
+    );
+  }
+
   switch (property.type) {
     case "string":
-      return <StringField property={property} value={value} onChange={onChange} />;
+      return (
+        <StringField property={property} value={value} onChange={onChange} />
+      );
     case "number":
-      return <NumberField property={property} value={value} onChange={onChange} />;
+      return (
+        <NumberField property={property} value={value} onChange={onChange} />
+      );
     case "boolean":
-      return <BooleanField property={property} value={value} onChange={onChange} />;
+      return (
+        <BooleanField property={property} value={value} onChange={onChange} />
+      );
     case "options":
-      return <OptionsField property={property} value={value} onChange={onChange} />;
+      return (
+        <OptionsField property={property} value={value} onChange={onChange} />
+      );
     case "json":
-      return <JsonField property={property} value={value} onChange={onChange} />;
+      return (
+        <JsonField property={property} value={value} onChange={onChange} />
+      );
     case "keyValuePairs":
-      return <KeyValueField property={property} value={value} onChange={onChange} />;
+      return (
+        <KeyValueField property={property} value={value} onChange={onChange} />
+      );
     case "collection":
       return (
         <CollectionField
@@ -155,7 +176,9 @@ function PropertyField({
         />
       );
     default:
-      return <StringField property={property} value={value} onChange={onChange} />;
+      return (
+        <StringField property={property} value={value} onChange={onChange} />
+      );
   }
 }
 
@@ -176,9 +199,9 @@ function StringField({
     <Field>
       <div className="flex justify-between items-center mb-1">
         <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
-        <Button 
-          variant="ghost" 
-          size="sm" 
+        <Button
+          variant="ghost"
+          size="sm"
           className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary"
           onClick={() => setEditorOpen(true)}
         >
@@ -204,7 +227,7 @@ function StringField({
       {property.description && (
         <FieldDescription>{property.description}</FieldDescription>
       )}
-      <ExpressionEditorModal 
+      <ExpressionEditorModal
         open={editorOpen}
         onOpenChange={setEditorOpen}
         value={value ?? property.default ?? ""}
@@ -299,6 +322,47 @@ function OptionsField({
   );
 }
 
+function WorkflowSelectField({
+  property,
+  value,
+  onChange,
+}: {
+  property: NodeProperty;
+  value: any;
+  onChange: (v: any) => void;
+}) {
+  const { data } = useWorkflows({ page: 1, limit: 100 });
+  const currentValue = String(value ?? property.default ?? "");
+  const workflows = data?.workflows ?? [];
+
+  return (
+    <Field>
+      <FieldLabel>{property.displayName}</FieldLabel>
+      <Select value={currentValue} onValueChange={onChange}>
+        <SelectTrigger className="w-full">
+          <SelectValue
+            placeholder={property.placeholder ?? "Select a workflow"}
+          />
+        </SelectTrigger>
+        <SelectContent>
+          {workflows.map((wf: Workflow) => {
+            const isPublished = wf.active_version > 0;
+            return (
+              <SelectItem key={wf.id} value={wf.id} disabled={!isPublished}>
+                {wf.name} (v{isPublished ? wf.active_version : wf.draft_version}
+                ){!isPublished && " - Not published"}
+              </SelectItem>
+            );
+          })}
+        </SelectContent>
+      </Select>
+      {property.description && (
+        <FieldDescription>{property.description}</FieldDescription>
+      )}
+    </Field>
+  );
+}
+
 function JsonField({
   property,
   value,
@@ -314,9 +378,9 @@ function JsonField({
     <Field>
       <div className="flex justify-between items-center mb-1">
         <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
-        <Button 
-          variant="ghost" 
-          size="sm" 
+        <Button
+          variant="ghost"
+          size="sm"
           className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary"
           onClick={() => setEditorOpen(true)}
         >
@@ -334,7 +398,7 @@ function JsonField({
       {property.description && (
         <FieldDescription>{property.description}</FieldDescription>
       )}
-      <ExpressionEditorModal 
+      <ExpressionEditorModal
         open={editorOpen}
         onOpenChange={setEditorOpen}
         value={value ?? property.default ?? ""}

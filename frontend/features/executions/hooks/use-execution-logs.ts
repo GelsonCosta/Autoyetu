@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { ExecutionLog } from "../types/execution.types";
 import { getWsToken } from "@/features/auth/actions/get-ws-token";
 
@@ -22,6 +23,8 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
   const reconnectAttempts = useRef(0);
   const maxReconnectAttempts = 5;
 
+  const router = useRouter();
+
   // Atualizar logs quando initialLogs mudar (ex: nova execucao)
   useEffect(() => {
     setLogs(initialLogs);
@@ -31,17 +34,24 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
     const token = await getWsToken();
     if (!token) return;
 
-    const url = `${WS_BASE}/api/ws?token=${token}`;
+    const url = `${WS_BASE}/api/ws`;
     const ws = new WebSocket(url);
     wsRef.current = ws;
 
     ws.onopen = () => {
       reconnectAttempts.current = 0;
+      ws.send(token);
     };
 
     ws.onmessage = (event) => {
       try {
         const data: WsLogEvent = JSON.parse(event.data);
+        
+        if (data.type === "execution-completed") {
+          router.refresh();
+          return;
+        }
+
         if (data.type === "execution-log" && data.nodeId && data.status) {
           setLogs((prev) => {
             const existingIndex = prev.findIndex(
@@ -80,7 +90,17 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
       }
     };
 
-    ws.onclose = () => {
+
+    ws.onerror = () => {
+      ws.close();
+    };
+  }, [router]);
+
+  // Fix the "used before declaration" issue by updating the ws.onclose dynamically
+  useEffect(() => {
+    if (!wsRef.current) return;
+    
+    wsRef.current.onclose = () => {
       wsRef.current = null;
       if (reconnectAttempts.current < maxReconnectAttempts) {
         const delay = Math.min(1000 * 2 ** reconnectAttempts.current, 30000);
@@ -88,11 +108,7 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
         reconnectTimeoutRef.current = setTimeout(() => connect(), delay);
       }
     };
-
-    ws.onerror = () => {
-      ws.close();
-    };
-  }, []);
+  }, [connect]);
 
   useEffect(() => {
     connect();

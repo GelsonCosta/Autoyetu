@@ -13,7 +13,9 @@ import {
   ChevronUp,
   Play,
   AlertTriangle,
+  Database,
 } from "lucide-react";
+import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useState, useTransition } from "react";
@@ -130,29 +132,55 @@ export function ExecutionLogsViewer({
           <div className="flex gap-3 items-start">
             <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
             <div>
-              <h3 className="font-semibold text-amber-700">A Aguardar Aprovação</h3>
-              <p className="text-sm text-amber-700/80 mt-1">
-                Esta execução foi pausada e aguarda a sua aprovação manual para continuar.
-                {execution.paused_node_id && (
-                  <span className="block mt-1 font-mono text-xs opacity-75">
-                    Nó pausado: {execution.paused_node_id}
-                  </span>
-                )}
-              </p>
+              {execution.child_execution_id ? (
+                <>
+                  <h3 className="font-semibold text-amber-700">Aguardar Sub-workflow</h3>
+                  <p className="text-sm text-amber-700/80 mt-1">
+                    Esta execução está pausada a aguardar a conclusão do sub-workflow.
+                    {execution.paused_node_id && (
+                      <span className="block mt-1 font-mono text-xs opacity-75">
+                        Nó em espera: {execution.paused_node_id}
+                      </span>
+                    )}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h3 className="font-semibold text-amber-700">A Aguardar Aprovação</h3>
+                  <p className="text-sm text-amber-700/80 mt-1">
+                    Esta execução foi pausada e aguarda a sua aprovação manual para continuar.
+                    {execution.paused_node_id && (
+                      <span className="block mt-1 font-mono text-xs opacity-75">
+                        Nó pausado: {execution.paused_node_id}
+                      </span>
+                    )}
+                  </p>
+                </>
+              )}
             </div>
           </div>
-          <Button
-            onClick={() => setIsResumeModalOpen(true)}
-            disabled={isPending}
-            className="bg-amber-600 hover:bg-amber-700 text-white shrink-0"
-          >
-            {isPending ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+          <div className="flex gap-2">
+            {execution.child_execution_id ? (
+              <Link href={`/executions/${execution.child_execution_id}`}>
+                <Button variant="outline" className="border-amber-500/50 text-amber-700 hover:bg-amber-500/10">
+                  Ver Sub-workflow
+                </Button>
+              </Link>
             ) : (
-              <Play className="w-4 h-4 mr-2" />
+              <Button
+                onClick={() => setIsResumeModalOpen(true)}
+                disabled={isPending}
+                className="bg-amber-600 hover:bg-amber-700 text-white shrink-0"
+              >
+                {isPending ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <Play className="w-4 h-4 mr-2" />
+                )}
+                Aprovar e Retomar
+              </Button>
             )}
-            Aprovar e Retomar
-          </Button>
+          </div>
         </div>
       )}
 
@@ -232,6 +260,7 @@ export function ExecutionLogsViewer({
               <div className="space-y-6">
                 {sortedLogs.map((logItem) => {
                   const isExpanded = expandedErrors.has(logItem.id);
+                  const isCached = logItem.message?.includes("cache idempotente") || logItem.message?.includes("recuperado do cache");
 
                   return (
                     <div key={logItem.id} className="relative pl-14">
@@ -259,6 +288,12 @@ export function ExecutionLogsViewer({
                                 Retry {logItem.retry_count}
                               </span>
                             ) : null}
+                            {isCached && (
+                              <span className="flex items-center gap-1 text-xs font-semibold text-blue-500 bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded">
+                                <Database className="w-3 h-3" />
+                                Cached
+                              </span>
+                            )}
                             {(logItem as any).run_index !== undefined ? (
                               <span className="text-xs font-mono text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
                                 Loop: {(logItem as any).run_index}

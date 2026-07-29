@@ -16,6 +16,7 @@ type Job struct {
     ExecutionID    string
     WorkflowID     string
     UserID         uint
+    Version        int
     InitialContext map[string]any
 }
 
@@ -63,6 +64,7 @@ func (p *WorkerPool) Submit(job Job) bool {
         ExecutionID:    job.ExecutionID,
         WorkflowID:     job.WorkflowID,
         UserID:         job.UserID,
+        Version:        job.Version,
         InitialContext: job.InitialContext,
     }); err != nil {
         log.Printf("Falha ao enfileirar job %s no Redis: %v", job.ExecutionID, err)
@@ -107,11 +109,11 @@ func (p *WorkerPool) worker(id int) {
 
         log.Printf("Worker %d processando execution %s", id, job.ExecutionID)
         p.processJob(job)
-        
+
         ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
         redis.AcknowledgeJob(ackCtx, rawJob)
         ackCancel()
-        
+
         log.Printf("Worker %d concluiu execution %s", id, job.ExecutionID)
     }
 }
@@ -122,7 +124,7 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         return
     }
 
-    // ── Proteção contra reviver jobs já concluídos ──────────
+    // Proteção contra reviver jobs já concluídos
     var exec model.Execution
     if err := p.db.First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
         if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
@@ -134,12 +136,23 @@ func (p *WorkerPool) processJob(job *redis.Job) {
     var workflow model.Workflow
     if err := p.db.First(&workflow, "id = ?", job.WorkflowID).Error; err != nil {
         log.Printf("Worker: workflow %s não encontrado - %v", job.WorkflowID, err)
+        // Mesmo em caso de falha de lookup, avisamos o frontend
+        if p.wsHub != nil {
+            p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
+                Type:    "execution-completed",
+                Status:  "failed",
+                Message: "Workflow não encontrado",
+            })
+        }
         return
     }
 
-    version := workflow.ActiveVersion
+    version := job.Version
     if version == 0 {
-        version = workflow.DraftVersion
+        version = workflow.ActiveVersion
+        if version == 0 {
+            version = workflow.DraftVersion
+        }
     }
 
     var dbNodes []model.Node
@@ -166,14 +179,25 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         conns = append(conns, ConnectionData{FromNodeID: c.FromNodeID, FromPort: fp, ToNodeID: c.ToNodeID, ToPort: tp})
     }
 
-    // ── Rede de Segurança (2 horas) ─────────────────────────
-    // Permite workflows longos (protegidos pelo heartbeat do lock), mas evita
-    // que um bug num executor bloqueie um worker para sempre.
     ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
     defer cancel()
 
     _, err := p.engine.ExecuteWithInitialContext(ctx, workflow.ID, job.ExecutionID, nodes, conns, job.UserID, p.wsHub, job.InitialContext)
-    if err != nil {
-        log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)
+    
+    // 🔴 CORREÇÃO PRINCIPAL: Avisar o frontend que a execução terminou
+    if p.wsHub != nil {
+        if err != nil {
+            log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)
+            p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
+                Type:    "execution-completed",
+                Status:  "failed",
+                Message: err.Error(),
+            })
+        } else {
+            p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
+                Type:   "execution-completed",
+                Status: "success",
+            })
+        }
     }
 }

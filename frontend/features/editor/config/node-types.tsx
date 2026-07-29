@@ -13,12 +13,17 @@ import type { NodeDescriptor } from "../types/node-descriptor.types";
  * INITIAL node is always included (it's the placeholder for empty workflows).
  * All other nodes are created via createGenericNode from their descriptor.
  */
+const genericNodeComponentCache = new Map<string, React.ComponentType<any>>();
+
 export function buildNodeTypes(descriptors: NodeDescriptor[]): NodeTypes {
   const types: Record<string, React.ComponentType<any>> = {
     INITIAL: InitialNode,
   };
   for (const desc of descriptors) {
-    types[desc.type] = createGenericNode(desc);
+    if (!genericNodeComponentCache.has(desc.type)) {
+      genericNodeComponentCache.set(desc.type, createGenericNode(desc));
+    }
+    types[desc.type] = genericNodeComponentCache.get(desc.type)!;
   }
   return types;
 }

@@ -616,15 +616,20 @@ func (e *Engine) ExecuteWithInitialContext(
     // Função helper para retomar o pai
     resumeParent := func() {
         if execID != "" && currentExec.ParentExecutionID != nil && *currentExec.ParentExecutionID != "" {
-            e.db.Model(&model.Execution{}).Where("id = ?", *currentExec.ParentExecutionID).Updates(map[string]any{
-                "resume_approved": true,
-                "status":          "QUEUED",
-            })
-            redis.EnqueueJob(ctx, redis.Job{
-                ExecutionID: *currentExec.ParentExecutionID,
-                WorkflowID:  *currentExec.ParentWorkflowID,
-                UserID:      userID,
-            })
+            parentExecID := *currentExec.ParentExecutionID
+            var parentExec model.Execution
+            if err := e.db.First(&parentExec, "id = ?", parentExecID).Error; err == nil {
+                e.db.Model(&parentExec).Updates(map[string]any{
+                    "resume_approved": true,
+                    "status":          "QUEUED",
+                })
+                redis.EnqueueJob(ctx, redis.Job{
+                    ExecutionID: parentExec.ID,
+                    WorkflowID:  parentExec.WorkflowID,
+                    UserID:      userID,
+                    Version:     parentExec.Version,
+                })
+            }
         }
     }
 

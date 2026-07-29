@@ -207,14 +207,25 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 
     if req.Nodes != nil {
         tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Delete(&model.Connection{})
+        // Deleta os nodes anteriores da versão de rascunho
         tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Delete(&model.Node{})
+
+        // Verifica IDs de versões publicadas para evitar colisão de PK
+        var activeNodeIDs []string
+        tx.Model(&model.Node{}).Where("workflow_id = ? AND version != ?", id, workflow.DraftVersion).Pluck("id", &activeNodeIDs)
+        activeIDMap := make(map[string]bool)
+        for _, activeID := range activeNodeIDs {
+            activeIDMap[activeID] = true
+        }
 
         for i := range req.Nodes {
             oldID := req.Nodes[i].ID
-            // Gera sempre um novo ID ao salvar, para evitar conflitos de PK com versões publicadas
-            newID := uuid.New().String()
-            if oldID != "" {
-                nodeIDMap[oldID] = newID // Mapeia para atualizar as conexões abaixo
+            newID := oldID
+            if newID == "" || activeIDMap[newID] {
+                newID = uuid.New().String()
+            }
+            if oldID != "" && oldID != newID {
+                nodeIDMap[oldID] = newID
             }
             
             req.Nodes[i].ID = newID

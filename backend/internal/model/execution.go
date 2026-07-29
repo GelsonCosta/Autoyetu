@@ -11,6 +11,7 @@ type Execution struct {
     WorkflowID     string         `json:"workflow_id" gorm:"type:uuid;not null"`
     Workflow       Workflow       `json:"workflow,omitempty" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
     UserID         uint           `json:"user_id" gorm:"not null"`
+    Version        int            `json:"version" gorm:"default:0"`
     Status         string         `json:"status" gorm:"size:20;default:QUEUED"`
     Error          *string        `json:"error,omitempty" gorm:"type:text"`
     Output         datatypes.JSON `json:"output,omitempty" gorm:"type:jsonb"`

@@ -3,7 +3,7 @@
 import "@xyflow/react/dist/style.css";
 import { useSuspenseWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { Loader2Icon, AlertCircleIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { editorAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import {
@@ -73,10 +73,29 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
     return buildNodeTypes(descriptors);
   }, [descriptors]);
 
+  const loadedWorkflowIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    setNodes(mapWorkflowNodesToReactFlowNodes(workflow?.nodes));
-    setEdges(mapWorkflowConnectionsToReactFlowEdges(workflow?.connections));
-  }, [workflow?.nodes, workflow?.connections, setNodes, setEdges]);
+    if (!workflow) return;
+    const newNodes = mapWorkflowNodesToReactFlowNodes(workflow.nodes);
+    
+    setNodes((prevNodes) => {
+      if (!prevNodes || prevNodes.length === 0) return newNodes;
+      const statusMap = new Map(prevNodes.map((n) => [n.id, n.data?.status]));
+      return newNodes.map((n) => {
+        const existingStatus = statusMap.get(n.id);
+        if (existingStatus && existingStatus !== "initial") {
+          return {
+            ...n,
+            data: { ...n.data, status: existingStatus },
+          };
+        }
+        return n;
+      });
+    });
+
+    setEdges(mapWorkflowConnectionsToReactFlowEdges(workflow.connections));
+  }, [workflow, setNodes, setEdges]);
 
   const onInit = useCallback(
     (instance: any) => {

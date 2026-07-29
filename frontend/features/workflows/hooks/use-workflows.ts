@@ -1,6 +1,6 @@
 "use client";
 
-import { useSuspenseQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useSuspenseQuery, useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { clientFetchApi } from "@/lib/client-api";
 import { Workflow } from "../types/workflow.types";
 import { Node, Edge } from "@xyflow/react";
@@ -126,6 +126,23 @@ export function usePublishWorkflow() {
     },
     onError: (err: any) => {
       toast.error(err?.message || "Erro ao publicar workflow");
+    },
+  });
+}
+
+export function useWorkflows({ page = 1, limit = 10 } = {}) {
+  return useQuery({
+    queryKey: ["workflows", page, limit],
+    queryFn: async () => {
+      const query = new URLSearchParams({
+        page: page.toString(),
+        limit: limit.toString(),
+      });
+      const res = await clientFetchApi(`/workflows?${query.toString()}`);
+      if (!res) {
+        throw new Error("Falha ao buscar workflows");
+      }
+      return res;
     },
   });
 }

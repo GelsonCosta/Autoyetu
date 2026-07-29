@@ -80,20 +80,24 @@ export const BaseExecutionNode = memo(
                 />
               ))}
 
-              {outputs.map((output, index) => (
-                <BaseHandle
-                  key={`output-${output.name}`}
-                  id={output.name}
-                  type="source"
-                  position={Position.Right}
-                  style={{
-                    top:
-                      outputs.length === 1
-                        ? "50%"
-                        : `${((index + 1) / (outputs.length + 1)) * 100}%`,
-                  }}
-                />
-              ))}
+              {outputs.map((output, index) => {
+                const isError = output.name.toLowerCase() === "error";
+                return (
+                  <BaseHandle
+                    key={`output-${output.name}`}
+                    id={output.name}
+                    type="source"
+                    position={Position.Right}
+                    className={isError ? "!bg-destructive border-destructive" : ""}
+                    style={{
+                      top:
+                        outputs.length === 1
+                          ? "50%"
+                          : `${((index + 1) / (outputs.length + 1)) * 100}%`,
+                    }}
+                  />
+                );
+              })}
             </BaseNodeContent>
           </BaseNode>
         </NodeStatusIndicator>

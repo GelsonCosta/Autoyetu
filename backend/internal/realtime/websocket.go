@@ -40,11 +40,18 @@ type Hub struct {
     mu         sync.RWMutex
 }
 
+const (
+    writeWait      = 10 * time.Second
+    pongWait       = 60 * time.Second
+    pingPeriod     = 30 * time.Second
+    maxMessageSize = 512
+)
+
 var upgrader = websocket.Upgrader{
     ReadBufferSize:  1024,
     WriteBufferSize: 1024,
     CheckOrigin: func(r *http.Request) bool {
-        return true // Em produção, isto deve verificar a origem permitida
+        return true
     },
 }
 
@@ -64,7 +71,7 @@ func (h *Hub) Run() {
             h.mu.Lock()
             h.clients[client] = true
             h.mu.Unlock()
-            log.Printf("WebSocket client conectado: %s (user: %d)", client.ID, client.UserID)
+            log.Printf("WebSocket client conectado via canal: %s (user: %d)", client.ID, client.UserID)
 
         case client := <-h.unregister:
             h.mu.Lock()
@@ -81,6 +88,7 @@ func (h *Hub) Run() {
                 select {
                 case client.Send <- message:
                 default:
+                    log.Printf("⚠️ Buffer cheio no broadcast global, desconectando cliente lento: %s", client.ID)
                     close(client.Send)
                     delete(h.clients, client)
                 }
@@ -106,28 +114,32 @@ func (h *Hub) BroadcastToUser(userID uint, event Event) {
     }
     h.mu.RLock()
     defer h.mu.RUnlock()
+
+    clientCount := 0
     for client := range h.clients {
         if client.UserID == userID {
+            clientCount++
             select {
             case client.Send <- data:
+                // Evento enviado com sucesso para o canal do cliente
             default:
+                log.Printf("⚠️ WebSocket buffer cheio para user %d, evento %s descartado", userID, event.Type)
             }
         }
+    }
+    if clientCount == 0 {
+        log.Printf("⚠️ Nenhum cliente WebSocket conectado para o user %d para receber o evento %s", userID, event.Type)
     }
 }
 
 func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
-    // Faz o upgrade da conexão HTTP para WebSocket anonimamente
     conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
     if err != nil {
         log.Printf("Erro ao fazer upgrade WebSocket: %v", err)
         return
     }
 
-    // Define um prazo curto para o cliente enviar o token de autenticação
-    _ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-    
-    // Lê a primeira mensagem (espera-se que seja o token JWT)
+    _ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
     _, message, err := conn.ReadMessage()
     if err != nil {
         log.Printf("Erro ao ler mensagem de auth do WebSocket: %v", err)
@@ -144,7 +156,6 @@ func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
         return
     }
 
-    // Autenticação bem sucedida, regista o cliente
     client := &Client{
         ID:     generateID(),
         UserID: claims.UserID,
@@ -152,24 +163,40 @@ func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
         Send:   make(chan []byte, 256),
     }
 
-    // Restaura o deadline normal (sem limite para manter a conexão viva)
-    _ = conn.SetReadDeadline(time.Time{})
-
-    h.register <- client
+    // REGISTRO SÍNCRONO
+    h.mu.Lock()
+    h.clients[client] = true
+    h.mu.Unlock()
+    log.Printf("WebSocket client conectado e registrado sincronamente: %s (user: %d)", client.ID, client.UserID)
 
     go h.writePump(client)
     go h.readPump(client)
 }
 
 func (h *Hub) writePump(client *Client) {
+    ticker := time.NewTicker(pingPeriod)
     defer func() {
+        ticker.Stop()
         h.unregister <- client
         client.Conn.Close()
     }()
 
-    for message := range client.Send {
-        if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
-            return
+    for {
+        select {
+        case message, ok := <-client.Send:
+            _ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
+            if !ok {
+                _ = client.Conn.WriteMessage(websocket.CloseMessage, []byte{})
+                return
+            }
+            if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
+                return
+            }
+        case <-ticker.C:
+            _ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
+            if err := client.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+                return
+            }
         }
     }
 }
@@ -180,10 +207,22 @@ func (h *Hub) readPump(client *Client) {
         client.Conn.Close()
     }()
 
-    client.Conn.SetReadLimit(512) // O cliente só precisa de enviar pings/pongs, não recebemos mais dados dele
+    client.Conn.SetReadLimit(maxMessageSize)
+    
+    // CORREÇÃO: time.Now().Add(pongWait) em vez de apenas pongWait
+    _ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
+    
+    client.Conn.SetPongHandler(func(string) error {
+        _ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
+        return nil
+    })
+
     for {
         _, _, err := client.Conn.ReadMessage()
         if err != nil {
+            if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
+                log.Printf("WebSocket erro de leitura: %v", err)
+            }
             break
         }
     }

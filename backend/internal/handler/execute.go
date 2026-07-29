@@ -83,6 +83,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         ID:         uuid.New().String(),
         WorkflowID: workflowID,
         UserID:     userID,
+        Version:    version,
         Status:     "QUEUED",
         StartedAt:  time.Now(),
     }
@@ -95,6 +96,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         ExecutionID: execution.ID,
         WorkflowID:  workflowID,
         UserID:      userID,
+        Version:     version,
     }
 
     if h.pool != nil {

@@ -36,6 +36,7 @@ type Job struct {
     ExecutionID    string         `json:"execution_id"`
     WorkflowID     string         `json:"workflow_id"`
     UserID         uint           `json:"user_id"`
+    Version        int            `json:"version,omitempty"`
     InitialContext map[string]any `json:"initial_context,omitempty"`
 }
 

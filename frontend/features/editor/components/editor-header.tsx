@@ -91,7 +91,11 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
 
   return (
     <div className="ml-auto flex items-center gap-2">
-      {workflow.active_version > 0 ? (
+      {workflow.draft_version > workflow.active_version && workflow.active_version > 0 ? (
+        <span className="text-xs font-semibold text-amber-600 bg-amber-500/10 px-2 py-1 rounded-md border border-amber-500/20 mr-2">
+          Editando Rascunho (v{workflow.draft_version}) | Publicado: v{workflow.active_version}
+        </span>
+      ) : workflow.active_version > 0 ? (
         <span className="text-xs font-semibold text-emerald-600 bg-emerald-500/10 px-2 py-1 rounded-md border border-emerald-500/20 mr-2">
           Publicado v{workflow.active_version}
         </span>

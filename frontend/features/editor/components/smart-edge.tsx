@@ -30,6 +30,7 @@ export default function SmartEdge({
   labelBgPadding,
   labelBgBorderRadius,
   selected,
+  animated,
 }: EdgeProps) {
   const setEdges = useSetAtom(edgesAtom);
   const { getNode } = useReactFlow();
@@ -94,7 +95,6 @@ export default function SmartEdge({
       const sourceNode = getNode(source as string);
       const targetNode = getNode(target as string);
 
-      // Ponto médio real no canvas (não só o midpoint da curva na tela)
       const midX =
         sourceNode && targetNode
           ? (sourceNode.position.x +
@@ -136,6 +136,14 @@ export default function SmartEdge({
 
   return (
     <>
+      <style>
+        {`
+          @keyframes smartEdgeDash {
+            from { stroke-dashoffset: 12; }
+            to { stroke-dashoffset: 0; }
+          }
+        `}
+      </style>
       <BaseEdge
         id={id}
         path={edgePath}
@@ -144,6 +152,10 @@ export default function SmartEdge({
           ...style,
           stroke: isActive ? activeColor : baseColor,
           strokeWidth,
+          strokeDasharray: animated ? "6 6" : (style as any)?.strokeDasharray,
+          animation: animated
+            ? "smartEdgeDash 0.6s linear infinite"
+            : (style as any)?.animation,
           transition: "stroke 0.15s ease, stroke-width 0.15s ease",
         }}
       />
