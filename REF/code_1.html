@@ -1,0 +1,304 @@
+<!DOCTYPE html><html class="dark" lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>Workflow Engine | Node Configuration</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        .json-scrollbar::-webkit-scrollbar {
+            width: 4px;
+        }
+        .json-scrollbar::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .json-scrollbar::-webkit-scrollbar-thumb {
+            background: #494454;
+            border-radius: 10px;
+        }
+        .glass-blur {
+            backdrop-filter: blur(8px);
+            background-color: rgba(11, 19, 38, 0.8);
+        }
+        .canvas-grid {
+            background-image: radial-gradient(#1e293b 1px, transparent 1px);
+            background-size: 24px 24px;
+        }
+    </style>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "secondary-container": "#0566d9",
+                        "surface-tint": "#d0bcff",
+                        "on-primary-container": "#340080",
+                        "error": "#ffb4ab",
+                        "on-tertiary-fixed-variant": "#005236",
+                        "inverse-surface": "#dae2fd",
+                        "on-tertiary-container": "#00311f",
+                        "on-error": "#690005",
+                        "on-secondary": "#002e6a",
+                        "surface-container": "#171f33",
+                        "surface-container-lowest": "#060e20",
+                        "inverse-primary": "#6d3bd7",
+                        "inverse-on-surface": "#283044",
+                        "on-primary-fixed": "#23005c",
+                        "surface-container-highest": "#2d3449",
+                        "on-secondary-container": "#e6ecff",
+                        "surface-variant": "#2d3449",
+                        "tertiary-fixed": "#6ffbbe",
+                        "primary-fixed-dim": "#d0bcff",
+                        "on-secondary-fixed-variant": "#004395",
+                        "primary-container": "#a078ff",
+                        "on-error-container": "#ffdad6",
+                        "surface-container-low": "#131b2e",
+                        "background": "#0b1326",
+                        "primary": "#d0bcff",
+                        "outline-variant": "#494454",
+                        "on-secondary-fixed": "#001a42",
+                        "tertiary": "#4edea3",
+                        "tertiary-container": "#00a572",
+                        "on-primary": "#3c0091",
+                        "on-tertiary-fixed": "#002113",
+                        "on-primary-fixed-variant": "#5516be",
+                        "on-surface": "#dae2fd",
+                        "secondary": "#adc6ff",
+                        "on-surface-variant": "#cbc3d7",
+                        "surface-bright": "#31394d",
+                        "surface": "#0b1326",
+                        "surface-container-high": "#222a3d",
+                        "outline": "#958ea0",
+                        "on-tertiary": "#003824",
+                        "error-container": "#93000a",
+                        "secondary-fixed-dim": "#adc6ff",
+                        "on-background": "#dae2fd",
+                        "surface-dim": "#0b1326",
+                        "tertiary-fixed-dim": "#4edea3",
+                        "secondary-fixed": "#d8e2ff",
+                        "primary-fixed": "#e9ddff"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.125rem",
+                        "lg": "0.25rem",
+                        "xl": "0.5rem",
+                        "full": "0.75rem"
+                    },
+                    "spacing": {
+                        "input-height": "32px",
+                        "panel-padding": "16px",
+                        "unit": "4px",
+                        "element-gap": "12px",
+                        "sidebar-width": "320px"
+                    },
+                    "fontFamily": {
+                        "body-sm": ["Inter"],
+                        "label-code": ["JetBrains Mono"],
+                        "headline-lg": ["Inter"],
+                        "label-caps": ["Inter"],
+                        "body-md": ["Inter"],
+                        "headline-md": ["Inter"]
+                    },
+                    "fontSize": {
+                        "body-sm": ["12px", {"lineHeight": "18px", "fontWeight": "400"}],
+                        "label-code": ["13px", {"lineHeight": "16px", "letterSpacing": "-0.02em", "fontWeight": "500"}],
+                        "headline-lg": ["24px", {"lineHeight": "32px", "fontWeight": "600"}],
+                        "label-caps": ["11px", {"lineHeight": "16px", "letterSpacing": "0.05em", "fontWeight": "700"}],
+                        "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}],
+                        "headline-md": ["18px", {"lineHeight": "24px", "fontWeight": "600"}]
+                    }
+                },
+            },
+        }
+    </script>
+</head>
+<body class="bg-background text-on-surface font-body-md selection:bg-primary/30 overflow-hidden min-h-screen flex items-center justify-center p-8">
+<!-- Background Canvas Layer -->
+<div class="fixed inset-0 canvas-grid opacity-20 pointer-events-none"></div>
+<!-- Main Node Settings Modal -->
+<div class="w-full max-w-7xl h-[85vh] bg-surface-container-low border border-outline-variant rounded-xl shadow-2xl flex overflow-hidden relative z-10">
+<!-- Left Column: Input (Swapped) -->
+<aside class="w-1/4 border-r border-outline-variant flex flex-col bg-surface-container-low">
+<div class="p-4 border-b border-outline-variant flex justify-between items-center"><div class="flex items-center gap-2"><span class="font-label-caps text-label-caps text-on-surface-variant uppercase tracking-widest">Input</span><span class="material-symbols-outlined text-sm text-outline">input</span></div><div class="flex gap-1"><button class="text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all text-outline hover:text-on-surface">Schema</button><button class="text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all text-outline hover:text-on-surface">Table</button><button class="text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all bg-primary/20 text-primary">JSON</button></div></div>
+<div class="flex-grow overflow-y-auto p-4 json-scrollbar bg-surface-container-lowest"><div class="hidden space-y-2 opacity-50"><div class="flex items-center gap-2 text-xs text-outline"><span class="material-symbols-outlined text-sm">account_tree</span> root [array]</div><div class="ml-4 flex items-center gap-2 text-xs text-outline"><span class="material-symbols-outlined text-sm">chevron_right</span> item [object]</div></div><div class="hidden border border-outline-variant rounded overflow-hidden opacity-50"><div class="grid grid-cols-3 bg-surface-container-high p-1 text-[10px] font-bold uppercase"><div class="">ID</div><div class="">Email</div><div class="">Role</div></div><div class="grid grid-cols-3 p-1 text-[10px] border-t border-outline-variant"><div class="">usr_772</div><div class="">dev@...</div><div class="">admin</div></div></div><pre class="font-label-code text-label-code text-on-surface-variant/80 leading-relaxed">[
+  {
+    "id": "usr_772",
+    "email": "dev@automation.io",
+    "meta": {
+      "role": "admin",
+      "env": "production"
+    },
+    "triggeredBy": "webhook_event",
+    "payload": {
+      "action": "sync_user_data",
+      "source": "stripe_api"
+    }
+  }
+]
+                </pre></div>
+<div class="p-3 border-t border-outline-variant text-[10px] font-label-code text-outline flex flex-col gap-1">
+<div class="flex justify-between">
+<span class="">Source: Webhook</span>
+<span class="">Item 1 of 1</span>
+</div>
+<div class="h-1 bg-outline-variant rounded-full overflow-hidden">
+<div class="h-full bg-primary w-full"></div>
+</div>
+</div>
+</aside>
+<!-- Center Column: Settings -->
+<main class="flex-grow flex flex-col bg-surface-container">
+<!-- Node Header -->
+<header class="px-6 py-4 border-b border-outline-variant flex items-center justify-between bg-surface-container-high/50">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded bg-primary/20 flex items-center justify-center text-primary">
+<span class="material-symbols-outlined">hub</span>
+</div>
+<div>
+<h1 class="font-headline-md text-headline-md text-on-surface leading-none">HTTP Request</h1>
+<span class="font-label-code text-[11px] text-outline">v2.4.0 • Node ID: http-01</span>
+</div>
+</div>
+<button class="bg-primary text-on-primary px-4 py-1.5 rounded-lg flex items-center gap-2 font-bold hover:brightness-110 active:scale-95 transition-all">
+<span class="material-symbols-outlined text-[18px]">play_arrow</span>
+<span class="font-label-caps text-label-caps">Execute Node</span>
+</button>
+</header>
+<!-- Tabs -->
+<nav class="flex px-6 border-b border-outline-variant gap-8 bg-surface-container-low/30">
+<button class="py-3 text-primary border-b-2 border-primary font-label-caps text-label-caps tracking-wider">PARAMETERS</button>
+<button class="py-3 text-on-surface-variant hover:text-on-surface font-label-caps text-label-caps tracking-wider transition-colors">SETTINGS</button>
+<button class="py-3 text-on-surface-variant hover:text-on-surface font-label-caps text-label-caps tracking-wider transition-colors">NOTES</button>
+</nav>
+<!-- Parameters Form -->
+<div class="flex-grow overflow-y-auto p-8 json-scrollbar space-y-6">
+<!-- Field: Method -->
+<div class="space-y-2">
+<label class="font-label-caps text-label-caps text-on-surface-variant">Method</label>
+<div class="flex gap-2">
+<button class="px-4 py-1.5 bg-primary text-on-primary rounded font-label-code text-label-code">GET</button>
+<button class="px-4 py-1.5 bg-surface-container-highest text-on-surface-variant rounded font-label-code text-label-code hover:bg-surface-variant transition-colors">POST</button>
+<button class="px-4 py-1.5 bg-surface-container-highest text-on-surface-variant rounded font-label-code text-label-code hover:bg-surface-variant transition-colors">PUT</button>
+<button class="px-4 py-1.5 bg-surface-container-highest text-on-surface-variant rounded font-label-code text-label-code hover:bg-surface-variant transition-colors">DELETE</button>
+</div>
+</div>
+<!-- Field: URL -->
+<div class="space-y-2">
+<div class="flex justify-between items-end">
+<label class="font-label-caps text-label-caps text-on-surface-variant">URL</label>
+<span class="text-[10px] text-primary/70 font-label-code">Expression enabled</span>
+</div>
+<div class="relative group">
+<input class="w-full bg-surface-container-highest border border-outline-variant rounded px-3 py-2 font-label-code text-label-code focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" type="text" value="https://api.service.com/v1/users/{{ $json.id }}">
+<span class="absolute right-3 top-2 material-symbols-outlined text-outline group-hover:text-primary cursor-pointer text-[18px]">data_object</span>
+</div>
+</div>
+<!-- Field: Headers -->
+<div class="space-y-3">
+<div class="flex justify-between items-center">
+<label class="font-label-caps text-label-caps text-on-surface-variant">Headers</label>
+<button class="text-primary font-label-code text-[11px] flex items-center gap-1 hover:underline">
+<span class="material-symbols-outlined text-[14px]">add</span> Add Header
+                        </button>
+</div>
+<div class="grid grid-cols-2 gap-2">
+<input class="bg-surface-container-lowest border border-outline-variant rounded px-3 py-1.5 font-label-code text-label-code" placeholder="Name" type="text" value="Authorization">
+<div class="relative">
+<input class="w-full bg-surface-container-lowest border border-outline-variant rounded px-3 py-1.5 font-label-code text-label-code pr-8" type="password" value="Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9">
+<span class="absolute right-2 top-1.5 material-symbols-outlined text-outline text-[16px] cursor-pointer">visibility</span>
+</div>
+</div>
+<div class="grid grid-cols-2 gap-2">
+<input class="bg-surface-container-lowest border border-outline-variant rounded px-3 py-1.5 font-label-code text-label-code" placeholder="Name" type="text" value="Content-Type">
+<input class="bg-surface-container-lowest border border-outline-variant rounded px-3 py-1.5 font-label-code text-label-code" type="text" value="application/json">
+</div>
+</div>
+<!-- Field: Query Parameters -->
+<div class="space-y-3 pt-4">
+<div class="flex justify-between items-center">
+<label class="font-label-caps text-label-caps text-on-surface-variant">Query Parameters</label>
+<button class="text-primary font-label-code text-[11px] flex items-center gap-1 hover:underline">
+<span class="material-symbols-outlined text-[14px]">add</span> Add Parameter
+                        </button>
+</div>
+<div class="bg-surface-container-lowest/50 border border-dashed border-outline-variant rounded-lg p-6 flex flex-col items-center justify-center text-outline gap-2">
+<span class="material-symbols-outlined text-[32px]">list_alt</span>
+<p class="font-body-sm text-body-sm">No parameters defined yet.</p>
+</div>
+</div>
+</div>
+<!-- Footer -->
+<footer class="p-4 border-t border-outline-variant flex justify-end gap-3 bg-surface-container-low/30">
+<button class="px-5 py-1.5 text-on-surface-variant hover:text-on-surface font-label-caps text-label-caps transition-colors">Discard</button>
+<button class="px-6 py-1.5 bg-secondary-container text-on-secondary-container rounded font-label-caps text-label-caps hover:brightness-110 transition-all">Save Node</button>
+</footer>
+</main>
+<!-- Right Column: Output (Swapped) -->
+<section class="w-1/4 border-l border-outline-variant flex flex-col">
+<div class="p-4 border-b border-outline-variant bg-surface-container-low flex justify-between items-center"><div class="flex items-center gap-2"><span class="font-label-caps text-label-caps text-on-surface-variant uppercase tracking-widest">Output</span><span class="material-symbols-outlined text-sm text-tertiary">check_circle</span></div><div class="flex gap-1"><button class="text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all text-outline hover:text-on-surface">Schema</button><button class="text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all text-outline hover:text-on-surface">Table</button><button class="text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all bg-primary/20 text-primary">JSON</button></div></div>
+<div class="flex-grow overflow-y-auto p-4 json-scrollbar bg-surface-container-lowest"><div class="hidden space-y-2 opacity-50 mb-4"><div class="flex items-center gap-2 text-xs text-outline"><span class="material-symbols-outlined text-sm">account_tree</span> response [object]</div><div class="ml-4 flex items-center gap-2 text-xs text-outline"><span class="material-symbols-outlined text-sm">chevron_right</span> data [object]</div></div><div class="hidden border border-outline-variant rounded overflow-hidden opacity-50 mb-4"><div class="grid grid-cols-2 bg-surface-container-high p-1 text-[10px] font-bold uppercase"><div class="">Key</div><div class="">Value</div></div><div class="grid grid-cols-2 p-1 text-[10px] border-t border-outline-variant"><div class="">status</div><div class="">200</div></div></div>
+<pre class="font-label-code text-label-code text-on-surface-variant leading-relaxed">{
+  "status": 200,
+  "data": {
+    "id": "wf_98234",
+    "status": "success",
+    "timestamp": "2024-05-24T10:15:30Z",
+    "results": [
+      {
+        "node": "Auth",
+        "latency": "42ms"
+      },
+      {
+        "node": "FetchUser",
+        "latency": "115ms"
+      }
+    ]
+  },
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "req_a7b2"
+  }
+}
+                </pre>
+</div>
+<div class="p-3 border-t border-outline-variant text-[10px] font-label-code text-outline flex justify-between">
+<span class="">18 Lines</span>
+<span class="">1.2 KB</span>
+</div>
+</section>
+</div>
+<!-- Interactive Layer for UI responsiveness -->
+<script>
+        // Simple Micro-interaction for tabs
+        const tabs = document.querySelectorAll('nav button');
+        tabs.forEach(tab => {
+            tab.addEventListener('click', () => {
+                tabs.forEach(t => {
+                    t.classList.remove('text-primary', 'border-b-2', 'border-primary');
+                    t.classList.add('text-on-surface-variant');
+                });
+                tab.classList.remove('text-on-surface-variant');
+                tab.classList.add('text-primary', 'border-b-2', 'border-primary');
+            });
+        });
+
+        // Simulating node execution state
+        const executeBtn = document.querySelector('header button.bg-primary');
+        executeBtn.addEventListener('click', function() {
+            const originalText = this.innerHTML;
+            this.innerHTML = `<span class="animate-spin material-symbols-outlined text-[18px]">progress_activity</span> <span class="font-label-caps text-label-caps">Executing...</span>`;
+            this.classList.add('opacity-80', 'pointer-events-none');
+            
+            setTimeout(() => {
+                this.innerHTML = originalText;
+                this.classList.remove('opacity-80', 'pointer-events-none');
+            }, 1500);
+        });
+    </script>
+
+
+</body></html>

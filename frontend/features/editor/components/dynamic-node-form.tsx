@@ -31,6 +31,9 @@ interface DynamicNodeFormProps {
   values: Record<string, any>;
   onChange: (values: Record<string, any>) => void;
   onSubmit?: () => void;
+  formId?: string;
+  hideSubmitButton?: boolean;
+  filterGroup?: "parameter" | "setting"; // Only render properties matching this group. If omitted, renders all.
 }
 
 /**
@@ -43,6 +46,9 @@ export function DynamicNodeForm({
   values,
   onChange,
   onSubmit,
+  formId,
+  hideSubmitButton,
+  filterGroup,
 }: DynamicNodeFormProps) {
   const [credentials, setCredentials] = useState<Credential[]>([]);
 
@@ -68,23 +74,30 @@ export function DynamicNodeForm({
 
   return (
     <form
+      id={formId}
       onSubmit={(e) => {
         e.preventDefault();
         onSubmit?.();
       }}
       className="space-y-4"
     >
-      {descriptor.properties.map((prop) => (
-        <PropertyField
-          key={prop.name}
-          property={prop}
-          value={values[prop.name]}
-          allValues={values}
-          onChange={(val) => handleChange(prop.name, val)}
-          credentials={credentials}
-        />
-      ))}
-      {onSubmit && (
+      {descriptor.properties
+        .filter((prop) => {
+          if (!filterGroup) return true; // No filter — render all
+          const propGroup = prop.group || "parameter"; // Default to "parameter"
+          return propGroup === filterGroup;
+        })
+        .map((prop) => (
+          <PropertyField
+            key={prop.name}
+            property={prop}
+            value={values[prop.name]}
+            allValues={values}
+            onChange={(val) => handleChange(prop.name, val)}
+            credentials={credentials}
+          />
+        ))}
+      {onSubmit && !hideSubmitButton && (
         <div className="flex justify-end pt-2">
           <Button type="submit" size="sm">
             Save

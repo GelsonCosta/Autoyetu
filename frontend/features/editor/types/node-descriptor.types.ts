@@ -45,6 +45,7 @@ export interface NodeProperty {
   displayOptions?: DisplayRule;
   typeOptions?: Record<string, any>;
   properties?: NodeProperty[]; // For collection (nested)
+  group?: "parameter" | "setting"; // Controls which tab renders this field. Default is "parameter".
 }
 
 export interface OptionValue {

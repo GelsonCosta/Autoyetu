@@ -970,6 +970,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         ID:         uuid.New().String(),
         WorkflowID: workflowID,
         UserID:     userID,
+        Version:    version,
         Status:     "QUEUED",
         StartedAt:  time.Now(),
     }
@@ -982,6 +983,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         ExecutionID: execution.ID,
         WorkflowID:  workflowID,
         UserID:      userID,
+        Version:     version,
     }
 
     if h.pool != nil {
@@ -1940,6 +1942,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
         ID:         uuid.New().String(),
         WorkflowID: workflowID,
         UserID:     workflow.UserID,
+        Version:    workflow.ActiveVersion,
         Status:     "QUEUED",
         StartedAt:  time.Now(),
     }
@@ -1962,6 +1965,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
             ExecutionID:    execution.ID,
             WorkflowID:     workflowID,
             UserID:         workflow.UserID,
+            Version:        workflow.ActiveVersion,
             InitialContext: webhookData,
         })
         if !submitted {
@@ -2220,14 +2224,25 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 
     if req.Nodes != nil {
         tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Delete(&model.Connection{})
+        // Deleta os nodes anteriores da versão de rascunho
         tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Delete(&model.Node{})
+
+        // Verifica IDs de versões publicadas para evitar colisão de PK
+        var activeNodeIDs []string
+        tx.Model(&model.Node{}).Where("workflow_id = ? AND version != ?", id, workflow.DraftVersion).Pluck("id", &activeNodeIDs)
+        activeIDMap := make(map[string]bool)
+        for _, activeID := range activeNodeIDs {
+            activeIDMap[activeID] = true
+        }
 
         for i := range req.Nodes {
             oldID := req.Nodes[i].ID
-            // Gera sempre um novo ID ao salvar, para evitar conflitos de PK com versões publicadas
-            newID := uuid.New().String()
-            if oldID != "" {
-                nodeIDMap[oldID] = newID // Mapeia para atualizar as conexões abaixo
+            newID := oldID
+            if newID == "" || activeIDMap[newID] {
+                newID = uuid.New().String()
+            }
+            if oldID != "" && oldID != newID {
+                nodeIDMap[oldID] = newID
             }
             
             req.Nodes[i].ID = newID
@@ -2583,6 +2598,7 @@ type Execution struct {
     WorkflowID     string         `json:"workflow_id" gorm:"type:uuid;not null"`
     Workflow       Workflow       `json:"workflow,omitempty" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
     UserID         uint           `json:"user_id" gorm:"not null"`
+    Version        int            `json:"version" gorm:"default:0"`
     Status         string         `json:"status" gorm:"size:20;default:QUEUED"`
     Error          *string        `json:"error,omitempty" gorm:"type:text"`
     Output         datatypes.JSON `json:"output,omitempty" gorm:"type:jsonb"`
@@ -3011,91 +3027,94 @@ var HTTPRequestDescriptor = NodeDescriptor{
             Type:        "string",
             Description: "Credential to use for authentication (adds Authorization header)",
         },
+        // ── Settings (execution behavior) ────────────────────────
         {
-            DisplayName: "Options",
-            Name:        "options",
-            Type:        "collection",
-            Description: "Advanced request options",
-            Properties: []NodeProperty{
-                {
-                    DisplayName: "Timeout (ms)",
-                    Name:        "timeout",
-                    Type:        "number",
-                    Default:     float64(30000),
-                    Description: "Maximum time to wait for a response in milliseconds",
-                },
-                {
-                    DisplayName: "Follow Redirects",
-                    Name:        "followRedirects",
-                    Type:        "boolean",
-                    Default:     true,
-                    Description: "Whether to automatically follow HTTP redirects",
-                },
-                {
-                    DisplayName: "Max Redirects",
-                    Name:        "maxRedirects",
-                    Type:        "number",
-                    Default:     float64(5),
-                    Description: "Maximum number of redirects to follow",
-                    DisplayOptions: &DisplayRule{
-                        Show: map[string][]any{"followRedirects": {true}},
-                    },
-                },
-                {
-                    DisplayName: "Ignore SSL Errors",
-                    Name:        "ignoreSslErrors",
-                    Type:        "boolean",
-                    Default:     false,
-                    Description: "Allow connections to servers with invalid SSL certificates",
-                },
-                {
-                    DisplayName: "Response Format",
-                    Name:        "responseFormat",
-                    Type:        "options",
-                    Default:     "autodetect",
-                    Options: []OptionValue{
-                        {Name: "Auto-detect", Value: "autodetect"},
-                        {Name: "JSON", Value: "json"},
-                        {Name: "Text", Value: "text"},
-                    },
-                    Description: "How to parse the response body",
-                },
-                {
-                    DisplayName: "Include Response Headers",
-                    Name:        "includeHeaders",
-                    Type:        "boolean",
-                    Default:     false,
-                    Description: "Include the response headers in the output data",
-                },
-                {
-                    DisplayName: "Continue on Fail",
-                    Name:        "continueOnFail",
-                    Type:        "boolean",
-                    Default:     false,
-                    Description: "Continue the workflow through the main port even if this request fails",
-                },
-                {
-                    DisplayName: "Retry on Fail",
-                    Name:        "retryOnFail",
-                    Type:        "boolean",
-                    Default:     false,
-                    Description: "Retry the request even if the method is non-idempotent (POST, PUT, etc.)",
-                },
-                {
-                    DisplayName: "Max Tries",
-                    Name:        "maxTries",
-                    Type:        "number",
-                    Default:     float64(3),
-                    Description: "Maximum number of attempts for this node",
-                },
-                {
-                    DisplayName: "Retry Interval (ms)",
-                    Name:        "retryIntervalMs",
-                    Type:        "number",
-                    Default:     float64(1000),
-                    Description: "Initial wait time between retries in milliseconds (backoff multiplier is 2x)",
-                },
+            DisplayName: "Timeout (ms)",
+            Name:        "timeout",
+            Type:        "number",
+            Default:     float64(30000),
+            Description: "Maximum time to wait for a response in milliseconds",
+            Group:       "setting",
+        },
+        {
+            DisplayName: "Follow Redirects",
+            Name:        "followRedirects",
+            Type:        "boolean",
+            Default:     true,
+            Description: "Whether to automatically follow HTTP redirects",
+            Group:       "setting",
+        },
+        {
+            DisplayName: "Max Redirects",
+            Name:        "maxRedirects",
+            Type:        "number",
+            Default:     float64(5),
+            Description: "Maximum number of redirects to follow",
+            Group:       "setting",
+            DisplayOptions: &DisplayRule{
+                Show: map[string][]any{"followRedirects": {true}},
             },
+        },
+        {
+            DisplayName: "Ignore SSL Errors",
+            Name:        "ignoreSslErrors",
+            Type:        "boolean",
+            Default:     false,
+            Description: "Allow connections to servers with invalid SSL certificates",
+            Group:       "setting",
+        },
+        {
+            DisplayName: "Response Format",
+            Name:        "responseFormat",
+            Type:        "options",
+            Default:     "autodetect",
+            Options: []OptionValue{
+                {Name: "Auto-detect", Value: "autodetect"},
+                {Name: "JSON", Value: "json"},
+                {Name: "Text", Value: "text"},
+            },
+            Description: "How to parse the response body",
+            Group:       "setting",
+        },
+        {
+            DisplayName: "Include Response Headers",
+            Name:        "includeHeaders",
+            Type:        "boolean",
+            Default:     false,
+            Description: "Include the response headers in the output data",
+            Group:       "setting",
+        },
+        {
+            DisplayName: "Continue on Fail",
+            Name:        "continueOnFail",
+            Type:        "boolean",
+            Default:     false,
+            Description: "Continue the workflow through the main port even if this request fails",
+            Group:       "setting",
+        },
+        {
+            DisplayName: "Retry on Fail",
+            Name:        "retryOnFail",
+            Type:        "boolean",
+            Default:     false,
+            Description: "Retry the request even if the method is non-idempotent (POST, PUT, etc.)",
+            Group:       "setting",
+        },
+        {
+            DisplayName: "Max Tries",
+            Name:        "maxTries",
+            Type:        "number",
+            Default:     float64(3),
+            Description: "Maximum number of attempts for this node",
+            Group:       "setting",
+        },
+        {
+            DisplayName: "Retry Interval (ms)",
+            Name:        "retryIntervalMs",
+            Type:        "number",
+            Default:     float64(1000),
+            Description: "Initial wait time between retries in milliseconds (backoff multiplier is 2x)",
+            Group:       "setting",
         },
     },
 }
@@ -3386,6 +3405,7 @@ type NodeProperty struct {
 	TypeOptions    map[string]any `json:"typeOptions,omitempty"`    // For field-specific options (e.g. rows for textarea)
 	DisplayOptions *DisplayRule   `json:"displayOptions,omitempty"` // Conditional visibility
 	Properties     []NodeProperty `json:"properties,omitempty"`     // For type="collection" (nested)
+	Group          string         `json:"group,omitempty"`          // "parameter" (default when empty) | "setting" — controls which tab renders this field
 }
 
 // OptionValue represents a selectable option.
@@ -4051,8 +4071,7 @@ func (e *Engine) ExecuteWithInitialContext(
                         CircuitBreaker: e.cb,
                     }
 
-                    options := getMap(node.Data, "options")
-                    timeoutMs := int64(getFloat(options, "timeout", 30000))
+                    timeoutMs := int64(getFloat(node.Data, "timeout", 30000))
                     if timeoutMs <= 0 {
                         timeoutMs = 30000
                     }
@@ -4062,18 +4081,18 @@ func (e *Engine) ExecuteWithInitialContext(
                     if node.Type == "HTTP_REQUEST" {
                         method := strings.ToUpper(getStr(node.Data, "method", "GET"))
                         if method != "GET" && method != "HEAD" && method != "OPTIONS" {
-                            shouldRetry = getBool(options, "retryOnFail")
+                            shouldRetry = getBool(node.Data, "retryOnFail")
                         }
                     } else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" {
                         shouldRetry = false
                     }
 
                     if shouldRetry {
-                        maxTries := int(getFloat(options, "maxTries", 3))
+                        maxTries := int(getFloat(node.Data, "maxTries", 3))
                         if maxTries < 1 {
                             maxTries = 1
                         }
-                        retryIntervalMs := int64(getFloat(options, "retryIntervalMs", 1000))
+                        retryIntervalMs := int64(getFloat(node.Data, "retryIntervalMs", 1000))
                         if retryIntervalMs <= 0 {
                             retryIntervalMs = 1000
                         }
@@ -4134,7 +4153,7 @@ func (e *Engine) ExecuteWithInitialContext(
                             }
                         }
 
-                        if !hasErrorBranch && getBool(options, "continueOnFail") {
+                        if !hasErrorBranch && getBool(node.Data, "continueOnFail") {
                             for _, conn := range connections {
                                 if conn.FromNodeID == node.ID && (conn.FromPort == "main" || conn.FromPort == "") {
                                     hasErrorBranch = true
@@ -4262,15 +4281,20 @@ func (e *Engine) ExecuteWithInitialContext(
     // Função helper para retomar o pai
     resumeParent := func() {
         if execID != "" && currentExec.ParentExecutionID != nil && *currentExec.ParentExecutionID != "" {
-            e.db.Model(&model.Execution{}).Where("id = ?", *currentExec.ParentExecutionID).Updates(map[string]any{
-                "resume_approved": true,
-                "status":          "QUEUED",
-            })
-            redis.EnqueueJob(ctx, redis.Job{
-                ExecutionID: *currentExec.ParentExecutionID,
-                WorkflowID:  *currentExec.ParentWorkflowID,
-                UserID:      userID,
-            })
+            parentExecID := *currentExec.ParentExecutionID
+            var parentExec model.Execution
+            if err := e.db.First(&parentExec, "id = ?", parentExecID).Error; err == nil {
+                e.db.Model(&parentExec).Updates(map[string]any{
+                    "resume_approved": true,
+                    "status":          "QUEUED",
+                })
+                redis.EnqueueJob(ctx, redis.Job{
+                    ExecutionID: parentExec.ID,
+                    WorkflowID:  parentExec.WorkflowID,
+                    UserID:      userID,
+                    Version:     parentExec.Version,
+                })
+            }
         }
     }
 
@@ -4444,11 +4468,23 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
         }
     }
 
+    // Buscar workflow de destino para determinar versão a executar
+    var targetWorkflow model.Workflow
+    if err := params.DB.First(&targetWorkflow, "id = ?", targetWorkflowID).Error; err != nil {
+        return nil, fmt.Errorf("target workflow %s não encontrado: %w", targetWorkflowID, err)
+    }
+
+    targetVersion := targetWorkflow.ActiveVersion
+    if targetVersion == 0 {
+        targetVersion = targetWorkflow.DraftVersion
+    }
+
     // Criar execução filha (usando ponteiros para os IDs do pai)
     childExec := model.Execution{
         ID:                uuid.New().String(),
         WorkflowID:        targetWorkflowID,
         UserID:            params.UserID,
+        Version:           targetVersion,
         Status:            "QUEUED",
         StartedAt:         time.Now(),
         ParentExecutionID: &execID,
@@ -4479,6 +4515,7 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
         ExecutionID:    childExec.ID,
         WorkflowID:     childExec.WorkflowID,
         UserID:         childExec.UserID,
+        Version:        targetVersion,
         InitialContext: childInitialContext,
     }); err != nil {
         return nil, fmt.Errorf("falha ao enfileirar child workflow: %w", err)
@@ -4675,8 +4712,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
     defer delete(params.Context, "$credential")
 
     // ── Pagination Setup ─────────────────────────────────────
-    options := getMap(data, "options")
-    paginationOpts := getMap(options, "pagination")
+    paginationOpts := getMap(data, "pagination")
     paginationStrategy := getStr(paginationOpts, "strategy", "none")
     maxPages := int(getFloat(paginationOpts, "maxPages", 5))
     if maxPages <= 0 || maxPages > 100 {
@@ -4806,13 +4842,13 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
         }
 
         // ── Advanced Options ─────────────────────────────────────
-        timeout := time.Duration(getFloat(options, "timeout", 30000)) * time.Millisecond
-        followRedirects := getBoolDefault(options, "followRedirects", true)
-        maxRedirects := int(getFloat(options, "maxRedirects", 5))
-        ignoreSslErrors := getBool(options, "ignoreSslErrors")
-        responseFormat := getStr(options, "responseFormat", "autodetect")
-        includeHeaders := getBool(options, "includeHeaders")
-        continueOnFail := getBool(options, "continueOnFail")
+        timeout := time.Duration(getFloat(data, "timeout", 30000)) * time.Millisecond
+        followRedirects := getBoolDefault(data, "followRedirects", true)
+        maxRedirects := int(getFloat(data, "maxRedirects", 5))
+        ignoreSslErrors := getBool(data, "ignoreSslErrors")
+        responseFormat := getStr(data, "responseFormat", "autodetect")
+        includeHeaders := getBool(data, "includeHeaders")
+        continueOnFail := getBool(data, "continueOnFail")
 
         // ── Build Request ────────────────────────────────────────
         req, err := http.NewRequestWithContext(ctx, method, renderedURL, bodyReader)
@@ -6014,6 +6050,7 @@ type Job struct {
     ExecutionID    string
     WorkflowID     string
     UserID         uint
+    Version        int
     InitialContext map[string]any
 }
 
@@ -6061,6 +6098,7 @@ func (p *WorkerPool) Submit(job Job) bool {
         ExecutionID:    job.ExecutionID,
         WorkflowID:     job.WorkflowID,
         UserID:         job.UserID,
+        Version:        job.Version,
         InitialContext: job.InitialContext,
     }); err != nil {
         log.Printf("Falha ao enfileirar job %s no Redis: %v", job.ExecutionID, err)
@@ -6105,11 +6143,11 @@ func (p *WorkerPool) worker(id int) {
 
         log.Printf("Worker %d processando execution %s", id, job.ExecutionID)
         p.processJob(job)
-        
+
         ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
         redis.AcknowledgeJob(ackCtx, rawJob)
         ackCancel()
-        
+
         log.Printf("Worker %d concluiu execution %s", id, job.ExecutionID)
     }
 }
@@ -6120,7 +6158,7 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         return
     }
 
-    // ── Proteção contra reviver jobs já concluídos ──────────
+    // Proteção contra reviver jobs já concluídos
     var exec model.Execution
     if err := p.db.First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
         if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
@@ -6132,12 +6170,23 @@ func (p *WorkerPool) processJob(job *redis.Job) {
     var workflow model.Workflow
     if err := p.db.First(&workflow, "id = ?", job.WorkflowID).Error; err != nil {
         log.Printf("Worker: workflow %s não encontrado - %v", job.WorkflowID, err)
+        // Mesmo em caso de falha de lookup, avisamos o frontend
+        if p.wsHub != nil {
+            p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
+                Type:    "execution-completed",
+                Status:  "failed",
+                Message: "Workflow não encontrado",
+            })
+        }
         return
     }
 
-    version := workflow.ActiveVersion
+    version := job.Version
     if version == 0 {
-        version = workflow.DraftVersion
+        version = workflow.ActiveVersion
+        if version == 0 {
+            version = workflow.DraftVersion
+        }
     }
 
     var dbNodes []model.Node
@@ -6164,15 +6213,26 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         conns = append(conns, ConnectionData{FromNodeID: c.FromNodeID, FromPort: fp, ToNodeID: c.ToNodeID, ToPort: tp})
     }
 
-    // ── Rede de Segurança (2 horas) ─────────────────────────
-    // Permite workflows longos (protegidos pelo heartbeat do lock), mas evita
-    // que um bug num executor bloqueie um worker para sempre.
     ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
     defer cancel()
 
     _, err := p.engine.ExecuteWithInitialContext(ctx, workflow.ID, job.ExecutionID, nodes, conns, job.UserID, p.wsHub, job.InitialContext)
-    if err != nil {
-        log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)
+    
+    // 🔴 CORREÇÃO PRINCIPAL: Avisar o frontend que a execução terminou
+    if p.wsHub != nil {
+        if err != nil {
+            log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)
+            p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
+                Type:    "execution-completed",
+                Status:  "failed",
+                Message: err.Error(),
+            })
+        } else {
+            p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
+                Type:   "execution-completed",
+                Status: "success",
+            })
+        }
     }
 }
 ```
@@ -6704,11 +6764,18 @@ type Hub struct {
     mu         sync.RWMutex
 }
 
+const (
+    writeWait      = 10 * time.Second
+    pongWait       = 60 * time.Second
+    pingPeriod     = 30 * time.Second
+    maxMessageSize = 512
+)
+
 var upgrader = websocket.Upgrader{
     ReadBufferSize:  1024,
     WriteBufferSize: 1024,
     CheckOrigin: func(r *http.Request) bool {
-        return true // Em produção, isto deve verificar a origem permitida
+        return true
     },
 }
 
@@ -6728,7 +6795,7 @@ func (h *Hub) Run() {
             h.mu.Lock()
             h.clients[client] = true
             h.mu.Unlock()
-            log.Printf("WebSocket client conectado: %s (user: %d)", client.ID, client.UserID)
+            log.Printf("WebSocket client conectado via canal: %s (user: %d)", client.ID, client.UserID)
 
         case client := <-h.unregister:
             h.mu.Lock()
@@ -6745,6 +6812,7 @@ func (h *Hub) Run() {
                 select {
                 case client.Send <- message:
                 default:
+                    log.Printf("⚠️ Buffer cheio no broadcast global, desconectando cliente lento: %s", client.ID)
                     close(client.Send)
                     delete(h.clients, client)
                 }
@@ -6770,28 +6838,32 @@ func (h *Hub) BroadcastToUser(userID uint, event Event) {
     }
     h.mu.RLock()
     defer h.mu.RUnlock()
+
+    clientCount := 0
     for client := range h.clients {
         if client.UserID == userID {
+            clientCount++
             select {
             case client.Send <- data:
+                // Evento enviado com sucesso para o canal do cliente
             default:
+                log.Printf("⚠️ WebSocket buffer cheio para user %d, evento %s descartado", userID, event.Type)
             }
         }
+    }
+    if clientCount == 0 {
+        log.Printf("⚠️ Nenhum cliente WebSocket conectado para o user %d para receber o evento %s", userID, event.Type)
     }
 }
 
 func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
-    // Faz o upgrade da conexão HTTP para WebSocket anonimamente
     conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
     if err != nil {
         log.Printf("Erro ao fazer upgrade WebSocket: %v", err)
         return
     }
 
-    // Define um prazo curto para o cliente enviar o token de autenticação
-    _ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-    
-    // Lê a primeira mensagem (espera-se que seja o token JWT)
+    _ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
     _, message, err := conn.ReadMessage()
     if err != nil {
         log.Printf("Erro ao ler mensagem de auth do WebSocket: %v", err)
@@ -6808,7 +6880,6 @@ func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
         return
     }
 
-    // Autenticação bem sucedida, regista o cliente
     client := &Client{
         ID:     generateID(),
         UserID: claims.UserID,
@@ -6816,24 +6887,40 @@ func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
         Send:   make(chan []byte, 256),
     }
 
-    // Restaura o deadline normal (sem limite para manter a conexão viva)
-    _ = conn.SetReadDeadline(time.Time{})
-
-    h.register <- client
+    // REGISTRO SÍNCRONO
+    h.mu.Lock()
+    h.clients[client] = true
+    h.mu.Unlock()
+    log.Printf("WebSocket client conectado e registrado sincronamente: %s (user: %d)", client.ID, client.UserID)
 
     go h.writePump(client)
     go h.readPump(client)
 }
 
 func (h *Hub) writePump(client *Client) {
+    ticker := time.NewTicker(pingPeriod)
     defer func() {
+        ticker.Stop()
         h.unregister <- client
         client.Conn.Close()
     }()
 
-    for message := range client.Send {
-        if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
-            return
+    for {
+        select {
+        case message, ok := <-client.Send:
+            _ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
+            if !ok {
+                _ = client.Conn.WriteMessage(websocket.CloseMessage, []byte{})
+                return
+            }
+            if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
+                return
+            }
+        case <-ticker.C:
+            _ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
+            if err := client.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+                return
+            }
         }
     }
 }
@@ -6844,10 +6931,22 @@ func (h *Hub) readPump(client *Client) {
         client.Conn.Close()
     }()
 
-    client.Conn.SetReadLimit(512) // O cliente só precisa de enviar pings/pongs, não recebemos mais dados dele
+    client.Conn.SetReadLimit(maxMessageSize)
+    
+    // CORREÇÃO: time.Now().Add(pongWait) em vez de apenas pongWait
+    _ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
+    
+    client.Conn.SetPongHandler(func(string) error {
+        _ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
+        return nil
+    })
+
     for {
         _, _, err := client.Conn.ReadMessage()
         if err != nil {
+            if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
+                log.Printf("WebSocket erro de leitura: %v", err)
+            }
             break
         }
     }
@@ -6903,6 +7002,7 @@ type Job struct {
     ExecutionID    string         `json:"execution_id"`
     WorkflowID     string         `json:"workflow_id"`
     UserID         uint           `json:"user_id"`
+    Version        int            `json:"version,omitempty"`
     InitialContext map[string]any `json:"initial_context,omitempty"`
 }
 

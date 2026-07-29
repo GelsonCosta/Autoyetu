@@ -405,8 +405,7 @@ func (e *Engine) ExecuteWithInitialContext(
                         CircuitBreaker: e.cb,
                     }
 
-                    options := getMap(node.Data, "options")
-                    timeoutMs := int64(getFloat(options, "timeout", 30000))
+                    timeoutMs := int64(getFloat(node.Data, "timeout", 30000))
                     if timeoutMs <= 0 {
                         timeoutMs = 30000
                     }
@@ -416,18 +415,18 @@ func (e *Engine) ExecuteWithInitialContext(
                     if node.Type == "HTTP_REQUEST" {
                         method := strings.ToUpper(getStr(node.Data, "method", "GET"))
                         if method != "GET" && method != "HEAD" && method != "OPTIONS" {
-                            shouldRetry = getBool(options, "retryOnFail")
+                            shouldRetry = getBool(node.Data, "retryOnFail")
                         }
                     } else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" {
                         shouldRetry = false
                     }
 
                     if shouldRetry {
-                        maxTries := int(getFloat(options, "maxTries", 3))
+                        maxTries := int(getFloat(node.Data, "maxTries", 3))
                         if maxTries < 1 {
                             maxTries = 1
                         }
-                        retryIntervalMs := int64(getFloat(options, "retryIntervalMs", 1000))
+                        retryIntervalMs := int64(getFloat(node.Data, "retryIntervalMs", 1000))
                         if retryIntervalMs <= 0 {
                             retryIntervalMs = 1000
                         }
@@ -488,7 +487,7 @@ func (e *Engine) ExecuteWithInitialContext(
                             }
                         }
 
-                        if !hasErrorBranch && getBool(options, "continueOnFail") {
+                        if !hasErrorBranch && getBool(node.Data, "continueOnFail") {
                             for _, conn := range connections {
                                 if conn.FromNodeID == node.ID && (conn.FromPort == "main" || conn.FromPort == "") {
                                     hasErrorBranch = true

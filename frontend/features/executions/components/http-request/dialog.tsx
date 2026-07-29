@@ -1,14 +1,6 @@
 "use client";
 
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   Field,
   FieldDescription,
   FieldError,
@@ -28,9 +20,10 @@ import z from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Controller, useForm } from "react-hook-form";
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
 import { Credential } from "@/features/credentials/types/credential.types";
 import { listCredentialsAction } from "@/features/credentials/actions/credential.actions";
+import { ExecutionNodeDialog } from "../execution-node-dialog";
+import { GlobeIcon } from "lucide-react";
 
 const formSchema = z.object({
   name: z.string().optional(),
@@ -125,198 +118,202 @@ export const HttpRequestDialog = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>HTTP Request</DialogTitle>
-          <DialogDescription>
-            Configure settings for the HTTP Request node.
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={form.handleSubmit(handleSubmit)} className="mt-4">
-          <FieldGroup>
-            <Controller
-              name="name"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel htmlFor="name">Node Name</FieldLabel>
-                  <Input
-                    {...field}
-                    id="name"
-                    placeholder="e.g. Fetch user data"
-                    aria-invalid={fieldState.invalid}
-                  />
-                  <FieldDescription>
-                    Custom name for this node to identify it in execution logs
-                  </FieldDescription>
-                </Field>
-              )}
-            />
-
-            <Controller
-              name="variableName"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel htmlFor="variableName">Variable Name</FieldLabel>
-                  <Input
-                    {...field}
-                    id="variableName"
-                    placeholder="myApiCall"
-                    aria-invalid={fieldState.invalid}
-                  />
-                  <FieldDescription>
-                    Use this name to reference the result in other nodes:{" "}
-                    {`{{${watchVariableName}.httpResponse.data}}`}
-                  </FieldDescription>
-                  {fieldState.invalid && (
-                    <FieldError errors={[fieldState.error]} />
-                  )}
-                </Field>
-              )}
-            />
-
-            <Controller
-              name="method"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel htmlFor="method">Method</FieldLabel>
-                  <Select
-                    items={methodItems}
-                    name={field.name}
-                    value={field.value}
-                    onValueChange={field.onChange}
-                  >
-                    <SelectTrigger
-                      id="method"
-                      aria-invalid={fieldState.invalid}
-                      className="w-full"
-                    >
-                      <SelectValue placeholder="Select a method" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {methodItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FieldDescription>
-                    The HTTP method to use for this request
-                  </FieldDescription>
-                  {fieldState.invalid && (
-                    <FieldError errors={[fieldState.error]} />
-                  )}
-                </Field>
-              )}
-            />
-
-            <Controller
-              name="endpoint"
-              control={form.control}
-              render={({ field, fieldState }) => (
-                <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel htmlFor="endpoint">Endpoint URL</FieldLabel>
-                  <Input
-                    {...field}
-                    id="endpoint"
-                    placeholder="https://api.example.com/users/{{httpResponse.data.id}}"
-                    aria-invalid={fieldState.invalid}
-                  />
-                  <FieldDescription>
-                    Static URL or use {"{{variables}}"} for simple values or{" "}
-                    {"{{json variable}}"} to stringify objects
-                  </FieldDescription>
-                  {fieldState.invalid && (
-                    <FieldError errors={[fieldState.error]} />
-                  )}
-                </Field>
-              )}
-            />
-
-            {showBodyField && (
-              <Controller
-                name="body"
-                control={form.control}
-                render={({ field, fieldState }) => (
-                  <Field data-invalid={fieldState.invalid}>
-                    <FieldLabel htmlFor="body">Request Body</FieldLabel>
-                    <Textarea
-                      {...field}
-                      id="body"
-                      placeholder={
-                        '{\n  "userId": "{{httpResponse.data.id}}",\n  "name": "{{httpResponse.data.name}}",\n  "items": "{{httpResponse.data.items}}"\n}'
-                      }
-                      className="min-h-30 font-mono text-sm"
-                      aria-invalid={fieldState.invalid}
-                    />
-                    <FieldDescription>
-                      JSON with template variables. Use {"{{variables}}"} for
-                      simple values or {"{{json variable}}"} to stringify
-                      objects
-                    </FieldDescription>
-                    {fieldState.invalid && (
-                      <FieldError errors={[fieldState.error]} />
-                    )}
-                  </Field>
-                )}
-              />
+    <ExecutionNodeDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      nodeName={defaultValues.name || "HTTP Request"}
+      nodeIcon={<GlobeIcon className="w-5 h-5" />}
+      formId="http-request-form"
+      inputData={undefined} // Mock input data or extract from execution state later
+      outputData={undefined} // Mock output data or extract from execution state later
+      onExecuteStep={() => {
+        // To be implemented
+        console.log("Execute Step");
+      }}
+    >
+      <form
+        id="http-request-form"
+        onSubmit={form.handleSubmit(handleSubmit)}
+        className="space-y-4"
+      >
+        <FieldGroup>
+          <Controller
+            name="name"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <Field data-invalid={fieldState.invalid}>
+                <FieldLabel htmlFor="name">Node Name</FieldLabel>
+                <Input
+                  {...field}
+                  id="name"
+                  placeholder="e.g. Fetch user data"
+                  aria-invalid={fieldState.invalid}
+                />
+                <FieldDescription>
+                  Custom name for this node to identify it in execution logs
+                </FieldDescription>
+              </Field>
             )}
+          />
 
+          <Controller
+            name="variableName"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <Field data-invalid={fieldState.invalid}>
+                <FieldLabel htmlFor="variableName">Variable Name</FieldLabel>
+                <Input
+                  {...field}
+                  id="variableName"
+                  placeholder="myApiCall"
+                  aria-invalid={fieldState.invalid}
+                />
+                <FieldDescription>
+                  Use this name to reference the result in other nodes:{" "}
+                  {`{{${watchVariableName}.httpResponse.data}}`}
+                </FieldDescription>
+                {fieldState.invalid && (
+                  <FieldError errors={[fieldState.error]} />
+                )}
+              </Field>
+            )}
+          />
+
+          <Controller
+            name="method"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <Field data-invalid={fieldState.invalid}>
+                <FieldLabel htmlFor="method">Method</FieldLabel>
+                <Select
+                  items={methodItems}
+                  name={field.name}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                >
+                  <SelectTrigger
+                    id="method"
+                    aria-invalid={fieldState.invalid}
+                    className="w-full"
+                  >
+                    <SelectValue placeholder="Select a method" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {methodItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  The HTTP method to use for this request
+                </FieldDescription>
+                {fieldState.invalid && (
+                  <FieldError errors={[fieldState.error]} />
+                )}
+              </Field>
+            )}
+          />
+
+          <Controller
+            name="endpoint"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <Field data-invalid={fieldState.invalid}>
+                <FieldLabel htmlFor="endpoint">Endpoint URL</FieldLabel>
+                <Input
+                  {...field}
+                  id="endpoint"
+                  placeholder="https://api.example.com/users/{{httpResponse.data.id}}"
+                  aria-invalid={fieldState.invalid}
+                />
+                <FieldDescription>
+                  Static URL or use {"{{variables}}"} for simple values or{" "}
+                  {"{{json variable}}"} to stringify objects
+                </FieldDescription>
+                {fieldState.invalid && (
+                  <FieldError errors={[fieldState.error]} />
+                )}
+              </Field>
+            )}
+          />
+
+          {showBodyField && (
             <Controller
-              name="credentialId"
+              name="body"
               control={form.control}
               render={({ field, fieldState }) => (
                 <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel htmlFor="credentialId">
-                    Credential (Optional)
-                  </FieldLabel>
-                  <Select
-                    name={field.name}
-                    value={field.value || ""}
-                    onValueChange={(value) => {
-                      field.onChange(value === "none" ? "" : value);
-                    }}
-                  >
-                    <SelectTrigger
-                      id="credentialId"
-                      aria-invalid={fieldState.invalid}
-                      className="w-full"
-                    >
-                      <SelectValue
-                        placeholder={
-                          loadingCredentials
-                            ? "Loading..."
-                            : "Select a credential"
-                        }
-                      />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None</SelectItem>
-                      {credentials.map((cred) => (
-                        <SelectItem key={cred.id} value={cred.id}>
-                          {cred.name} ({cred.type})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <FieldLabel htmlFor="body">Request Body</FieldLabel>
+                  <Textarea
+                    {...field}
+                    id="body"
+                    placeholder={
+                      '{\n  "userId": "{{httpResponse.data.id}}",\n  "name": "{{httpResponse.data.name}}",\n  "items": "{{httpResponse.data.items}}"\n}'
+                    }
+                    className="min-h-30 font-mono text-sm"
+                    aria-invalid={fieldState.invalid}
+                  />
                   <FieldDescription>
-                    Credential to use for authentication (adds Authorization
-                    header)
+                    JSON with template variables. Use {"{{variables}}"} for
+                    simple values or {"{{json variable}}"} to stringify
+                    objects
                   </FieldDescription>
+                  {fieldState.invalid && (
+                    <FieldError errors={[fieldState.error]} />
+                  )}
                 </Field>
               )}
             />
-          </FieldGroup>
+          )}
 
-          <DialogFooter className="mt-6">
-            <Button type="submit">Save</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+          <Controller
+            name="credentialId"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <Field data-invalid={fieldState.invalid}>
+                <FieldLabel htmlFor="credentialId">
+                  Credential (Optional)
+                </FieldLabel>
+                <Select
+                  name={field.name}
+                  value={field.value || ""}
+                  onValueChange={(value) => {
+                    field.onChange(value === "none" ? "" : value);
+                  }}
+                >
+                  <SelectTrigger
+                    id="credentialId"
+                    aria-invalid={fieldState.invalid}
+                    className="w-full"
+                  >
+                    <SelectValue
+                      placeholder={
+                        loadingCredentials
+                          ? "Loading..."
+                          : "Select a credential"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">None</SelectItem>
+                    {credentials.map((cred) => (
+                      <SelectItem key={cred.id} value={cred.id}>
+                        {cred.name} ({cred.type})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  Credential to use for authentication (adds Authorization
+                  header)
+                </FieldDescription>
+              </Field>
+            )}
+          />
+        </FieldGroup>
+      </form>
+    </ExecutionNodeDialog>
   );
 };

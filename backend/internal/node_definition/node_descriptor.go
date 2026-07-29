@@ -42,6 +42,7 @@ type NodeProperty struct {
 	TypeOptions    map[string]any `json:"typeOptions,omitempty"`    // For field-specific options (e.g. rows for textarea)
 	DisplayOptions *DisplayRule   `json:"displayOptions,omitempty"` // Conditional visibility
 	Properties     []NodeProperty `json:"properties,omitempty"`     // For type="collection" (nested)
+	Group          string         `json:"group,omitempty"`          // "parameter" (default when empty) | "setting" — controls which tab renders this field
 }
 
 // OptionValue represents a selectable option.

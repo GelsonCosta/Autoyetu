@@ -49,8 +49,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
     defer delete(params.Context, "$credential")
 
     // ── Pagination Setup ─────────────────────────────────────
-    options := getMap(data, "options")
-    paginationOpts := getMap(options, "pagination")
+    paginationOpts := getMap(data, "pagination")
     paginationStrategy := getStr(paginationOpts, "strategy", "none")
     maxPages := int(getFloat(paginationOpts, "maxPages", 5))
     if maxPages <= 0 || maxPages > 100 {
@@ -180,13 +179,13 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
         }
 
         // ── Advanced Options ─────────────────────────────────────
-        timeout := time.Duration(getFloat(options, "timeout", 30000)) * time.Millisecond
-        followRedirects := getBoolDefault(options, "followRedirects", true)
-        maxRedirects := int(getFloat(options, "maxRedirects", 5))
-        ignoreSslErrors := getBool(options, "ignoreSslErrors")
-        responseFormat := getStr(options, "responseFormat", "autodetect")
-        includeHeaders := getBool(options, "includeHeaders")
-        continueOnFail := getBool(options, "continueOnFail")
+        timeout := time.Duration(getFloat(data, "timeout", 30000)) * time.Millisecond
+        followRedirects := getBoolDefault(data, "followRedirects", true)
+        maxRedirects := int(getFloat(data, "maxRedirects", 5))
+        ignoreSslErrors := getBool(data, "ignoreSslErrors")
+        responseFormat := getStr(data, "responseFormat", "autodetect")
+        includeHeaders := getBool(data, "includeHeaders")
+        continueOnFail := getBool(data, "continueOnFail")
 
         // ── Build Request ────────────────────────────────────────
         req, err := http.NewRequestWithContext(ctx, method, renderedURL, bodyReader)

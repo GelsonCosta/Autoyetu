@@ -1,19 +1,74 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { useAtomValue } from "jotai";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { DynamicNodeForm } from "./dynamic-node-form";
-import { NodeIOPanel } from "./node-io-panel";
 import type { NodeDescriptor } from "../types/node-descriptor.types";
 import { nodeIODataAtom } from "../store/atoms";
+import { ExecutionNodeDialog } from "@/features/executions/components/execution-node-dialog";
+import {
+  GlobeIcon,
+  MousePointerIcon,
+  WebhookIcon,
+  SparklesIcon,
+  MessageCircleIcon,
+  HashIcon,
+  FileTextIcon,
+  GitBranchIcon,
+  GitCommitIcon,
+  RepeatIcon,
+  GitMergeIcon,
+  GitPullRequestIcon,
+  Workflow,
+  type LucideIcon,
+} from "lucide-react";
+
+// Helper to extract the actual payload from the full context, to make visualization cleaner like n8n
+function extractPayload(contextData: any, variableName: string, nodeType: string) {
+  if (!contextData || typeof contextData !== "object") return contextData;
+
+  // Search for variableName in context, fallback to contextData itself if not found or if contextData is already unpacked
+  const nodeOutput = contextData[variableName] !== undefined ? contextData[variableName] : contextData;
+  if (!nodeOutput || typeof nodeOutput !== "object") return nodeOutput;
+
+  // Unpack HTTP_REQUEST response structure (.httpResponse.data)
+  if (nodeType === "HTTP_REQUEST" && nodeOutput.httpResponse) {
+    return nodeOutput.httpResponse.data !== undefined ? nodeOutput.httpResponse.data : nodeOutput.httpResponse;
+  }
+  
+  // Unpack EXPR_TRANSFORM result structure
+  if (nodeType === "EXPR_TRANSFORM" && nodeOutput.result !== undefined) {
+    return nodeOutput.result;
+  }
+
+  return nodeOutput;
+}
+
+// Map descriptor icon names to Lucide icon components
+const ICON_MAP: Record<string, LucideIcon> = {
+  globe: GlobeIcon,
+  "mouse-pointer": MousePointerIcon,
+  webhook: WebhookIcon,
+  sparkles: SparklesIcon,
+  "message-circle": MessageCircleIcon,
+  hash: HashIcon,
+  "file-text": FileTextIcon,
+  "git-branch": GitBranchIcon,
+  "git-commit": GitCommitIcon,
+  repeat: RepeatIcon,
+  "git-merge": GitMergeIcon,
+  "git-pull-request": GitPullRequestIcon,
+  workflow: Workflow,
+};
+
+function resolveIcon(iconName: string): React.ReactNode {
+  if (iconName.startsWith("/")) {
+    return <img src={iconName} alt="icon" className="w-5 h-5" />;
+  }
+  const Icon = ICON_MAP[iconName] || GlobeIcon;
+  return <Icon className="w-5 h-5" />;
+}
 
 interface NodeSettingsPanelProps {
   open: boolean;
@@ -22,21 +77,13 @@ interface NodeSettingsPanelProps {
   descriptor: NodeDescriptor;
 }
 
-type TabId = "settings" | "input" | "output";
-
-/**
- * NodeSettingsPanel — Right drawer with tabs for Settings, Input, and Output.
- * Settings tab renders the DynamicNodeForm from the descriptor.
- * Input/Output tabs show the I/O data from the last execution.
- */
 export function NodeSettingsPanel({
   open,
   onOpenChange,
   nodeId,
   descriptor,
 }: NodeSettingsPanelProps) {
-  const { setNodes, getNode } = useReactFlow();
-  const [activeTab, setActiveTab] = useState<TabId>("settings");
+  const { setNodes, getNode, getEdges } = useReactFlow();
   const nodeIOData = useAtomValue(nodeIODataAtom);
 
   const node = getNode(nodeId);
@@ -65,75 +112,81 @@ export function NodeSettingsPanel({
 
   const ioData = nodeIOData[nodeId];
 
-  const tabs: { id: TabId; label: string; badge?: number }[] = [
-    { id: "settings", label: "Settings" },
-    {
-      id: "input",
-      label: "Input",
-      badge: ioData?.input ? 1 : undefined,
-    },
-    {
-      id: "output",
-      label: "Output",
-      badge: ioData?.output ? 1 : undefined,
-    },
-  ];
+  // Process Output Data
+  const nodeType = descriptor.type;
+  const variableName = (nodeData?.variableName as string) || (nodeType === "HTTP_REQUEST" ? "httpRequest" : nodeType);
+  const visualOutputData = extractPayload(ioData?.output, variableName, nodeType);
+
+  // Process Input Data
+  let visualInputData = ioData?.input;
+  if (Array.isArray(ioData?.input) && ioData.input.length > 0) {
+    const edges = getEdges();
+    const incomingEdges = edges.filter(e => e.target === nodeId);
+    
+    visualInputData = incomingEdges.map((edge, index) => {
+      const sourceNode = getNode(edge.source);
+      if (!sourceNode) return ioData.input[index];
+      
+      const sourceVarName = (sourceNode.data?.variableName as string) || (sourceNode.type === "HTTP_REQUEST" ? "httpRequest" : sourceNode.type);
+      const sourceContext = ioData.input[index] || ioData.input[0]; 
+      return extractPayload(sourceContext, sourceVarName as string, sourceNode.type as string);
+    });
+    
+    if (visualInputData.length === 1) {
+      visualInputData = visualInputData[0];
+    }
+  }
+
+  // Check if descriptor has any setting-group properties
+  const hasSettings = descriptor.properties.some(
+    (p) => (p.group || "parameter") === "setting",
+  );
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-[100vw] sm:max-w-xl md:max-w-2xl h-full flex flex-col p-0 overflow-hidden gap-0">
-        <SheetHeader className="p-6 md:p-8 pb-4 shrink-0 border-b">
-          <SheetTitle className="text-xl font-bold">{descriptor.displayName}</SheetTitle>
-          <SheetDescription className="text-sm mt-1">{descriptor.description}</SheetDescription>
-        </SheetHeader>
-
-        {/* Tabs */}
-        <div className="flex border-b px-6 md:px-8 bg-muted/10 overflow-x-auto flex-nowrap whitespace-nowrap scrollbar-none shrink-0">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors cursor-pointer shrink-0 ${
-                activeTab === tab.id
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {tab.label}
-              {tab.badge && (
-                <span className="ml-1.5 inline-flex items-center justify-center h-4 w-4 text-[10px] font-bold bg-primary/10 text-primary rounded-full">
-                  {tab.badge}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-
-        {/* Tab Content */}
-        <div className="flex-1 overflow-y-auto p-6 md:p-8">
-          {activeTab === "settings" && (
+    <ExecutionNodeDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      nodeName={descriptor.displayName}
+      nodeIcon={resolveIcon(descriptor.icon)}
+      nodeId={nodeId}
+      nodeVersion={String(descriptor.version)}
+      formId={`form-${nodeId}`}
+      inputData={visualInputData}
+      outputData={visualOutputData}
+      hasError={nodeData?.status === "error"}
+      errorData={nodeData?.error}
+      onExecuteStep={() => {
+        console.log("Execute Step");
+      }}
+      onDiscard={() => onOpenChange(false)}
+      settingsContent={
+        hasSettings ? (
+          <div className="space-y-4">
             <DynamicNodeForm
               descriptor={descriptor}
               values={nodeData}
               onChange={handleValuesChange}
               onSubmit={handleSubmit}
+              formId={`form-settings-${nodeId}`}
+              hideSubmitButton={true}
+              filterGroup="setting"
             />
-          )}
-          {activeTab === "input" && (
-            <NodeIOPanel
-              data={ioData?.input}
-              emptyMessage="No input data yet. Execute the workflow to see input data for this node."
-            />
-          )}
-          {activeTab === "output" && (
-            <NodeIOPanel
-              data={ioData?.output}
-              emptyMessage="No output data yet. Execute the workflow to see output data for this node."
-            />
-          )}
-        </div>
-      </SheetContent>
-    </Sheet>
+          </div>
+        ) : undefined
+      }
+    >
+      {/* Parameters form — only shows properties with group="parameter" (or no group) */}
+      <div className="space-y-4">
+        <DynamicNodeForm
+          descriptor={descriptor}
+          values={nodeData}
+          onChange={handleValuesChange}
+          onSubmit={handleSubmit}
+          formId={`form-${nodeId}`}
+          hideSubmitButton={true}
+          filterGroup="parameter"
+        />
+      </div>
+    </ExecutionNodeDialog>
   );
 }
