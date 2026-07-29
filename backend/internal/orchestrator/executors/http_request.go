@@ -50,12 +50,18 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 
     // ── Pagination Setup ─────────────────────────────────────
     paginationOpts := getMap(data, "pagination")
-    paginationStrategy := getStr(paginationOpts, "strategy", "none")
-    maxPages := int(getFloat(paginationOpts, "maxPages", 5))
+    paginationStrategy := getStr(paginationOpts, "strategy", "")
+    if paginationStrategy == "" {
+        paginationStrategy = getStr(data, "paginationStrategy", "none")
+    }
+    maxPages := int(getFloat(paginationOpts, "maxPages", getFloat(data, "maxPages", 5)))
     if maxPages <= 0 || maxPages > 100 {
         maxPages = 100
     }
     tokenPath := getStr(paginationOpts, "tokenPath", "")
+    if tokenPath == "" {
+        tokenPath = getStr(data, "tokenPath", "")
+    }
 
     var allData []any
     var lastHttpResponse map[string]any

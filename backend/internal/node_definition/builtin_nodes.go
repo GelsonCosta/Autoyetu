@@ -176,6 +176,7 @@ var HTTPRequestDescriptor = NodeDescriptor{
             Options: []OptionValue{
                 {Name: "JSON", Value: "json"},
                 {Name: "Form URL-encoded", Value: "form-urlencoded"},
+                {Name: "Multipart / Form-Data", Value: "multipart"},
                 {Name: "Raw / Custom", Value: "raw"},
             },
             Description: "The format of the request body",
@@ -198,6 +199,51 @@ var HTTPRequestDescriptor = NodeDescriptor{
             Name:        "credentialId",
             Type:        "string",
             Description: "Credential to use for authentication (adds Authorization header)",
+        },
+        {
+            DisplayName: "Auth Type",
+            Name:        "authType",
+            Type:        "options",
+            Default:     "bearer",
+            Options: []OptionValue{
+                {Name: "Bearer Token", Value: "bearer"},
+                {Name: "Basic Auth", Value: "basic"},
+                {Name: "Custom Header", Value: "header"},
+            },
+            Description: "How credentials are applied to the request header",
+        },
+        {
+            DisplayName: "Pagination Strategy",
+            Name:        "paginationStrategy",
+            Type:        "options",
+            Default:     "none",
+            Options: []OptionValue{
+                {Name: "None", Value: "none"},
+                {Name: "Cursor / Next URL", Value: "cursor"},
+                {Name: "Page Number", Value: "page"},
+                {Name: "Offset", Value: "offset"},
+            },
+            Description: "Automatically fetch multiple pages of results",
+        },
+        {
+            DisplayName: "Next Page Token / Path",
+            Name:        "tokenPath",
+            Type:        "string",
+            Placeholder: "next_cursor (or meta.next_url)",
+            Description: "JSON path to extract next page cursor or URL from response body",
+            DisplayOptions: &DisplayRule{
+                Hide: map[string][]any{"paginationStrategy": {"none"}},
+            },
+        },
+        {
+            DisplayName: "Max Pages",
+            Name:        "maxPages",
+            Type:        "number",
+            Default:     float64(5),
+            Description: "Maximum number of pages to fetch automatically (max 100)",
+            DisplayOptions: &DisplayRule{
+                Hide: map[string][]any{"paginationStrategy": {"none"}},
+            },
         },
         // ── Settings (execution behavior) ────────────────────────
         {
