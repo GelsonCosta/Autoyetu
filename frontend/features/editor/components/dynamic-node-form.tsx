@@ -22,6 +22,7 @@ import { PlusIcon, TrashIcon, ChevronDownIcon, BracesIcon } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { Credential } from "@/features/credentials/types/credential.types";
 import { listCredentialsAction } from "@/features/credentials/actions/credential.actions";
+import { CreateCredentialModal } from "@/features/credentials/components/create-credential-modal";
 import { ExpressionEditorModal } from "./expression-editor-modal";
 import { useWorkflows } from "@/features/workflows/hooks/use-workflows";
 import { Workflow } from "@/features/workflows/types/workflow.types";
@@ -568,7 +569,10 @@ function CredentialField({
 }) {
   return (
     <Field>
-      <FieldLabel>{property.displayName}</FieldLabel>
+      <div className="flex items-center justify-between">
+        <FieldLabel>{property.displayName}</FieldLabel>
+        <CreateCredentialModal />
+      </div>
       <Select
         value={value || ""}
         onValueChange={(v) => onChange(v === "none" ? "" : v)}
@@ -577,10 +581,13 @@ function CredentialField({
           <SelectValue placeholder="Select a credential" />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="none">None</SelectItem>
+          <SelectItem value="none">None (No Auth)</SelectItem>
           {credentials.map((cred) => (
             <SelectItem key={cred.id} value={cred.id}>
-              {cred.name} ({cred.type})
+              {cred.name}{" "}
+              <span className="text-muted-foreground text-xs">
+                ({cred.type === "oauth2" && cred.provider ? `OAuth2: ${cred.provider}` : cred.type})
+              </span>
             </SelectItem>
           ))}
         </SelectContent>

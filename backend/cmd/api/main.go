@@ -164,6 +164,8 @@ func main() {
     nodeTypesHandler := handler.NewNodeTypesHandler(nodeRegistry)
     suggestionsHandler := handler.NewTemplateSuggestionsHandler(db, nodeRegistry)
     customNodeHandler := handler.NewCustomNodeHandler(db, nodeRegistry, engine)
+    oauthHandler := handler.NewOAuthHandler(db, wsHub)
+
 
     r.POST("/api/auth/register", authHandler.Register)
     r.POST("/api/auth/login", authHandler.Login)
@@ -180,6 +182,8 @@ func main() {
     r.GET("/api/node-types/:type", nodeTypesHandler.Get)
 
     auth := r.Group("/api")
+    auth.GET("/oauth/:provider/connect", oauthHandler.Connect) // Rota protegida pelo AuthRequired
+    r.GET("/api/oauth/:provider/callback", oauthHandler.Callback) // Rota pública (chamada pelo Google/GitHub)
     auth.Use(middleware.AuthRequired(cfg.JWTSecret))
     {
         adminUsers := auth.Group("/admin/users")

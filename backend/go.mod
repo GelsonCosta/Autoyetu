@@ -1,6 +1,6 @@
 module github.com/gelsoncosta/autoyetu
 
-go 1.25
+go 1.25.0
 
 require (
 	github.com/expr-lang/expr v1.17.8
@@ -18,6 +18,8 @@ require (
 	gorm.io/driver/sqlite v1.4.3
 	gorm.io/gorm v1.25.10
 )
+
+require cloud.google.com/go/compute/metadata v0.3.0 // indirect
 
 require (
 	filippo.io/edwards25519 v1.1.0 // indirect
@@ -56,6 +58,7 @@ require (
 	github.com/ugorji/go/codec v1.2.12 // indirect
 	golang.org/x/arch v0.8.0 // indirect
 	golang.org/x/net v0.25.0 // indirect
+	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sync v0.1.0 // indirect
 	golang.org/x/sys v0.26.0 // indirect
 	golang.org/x/text v0.15.0 // indirect

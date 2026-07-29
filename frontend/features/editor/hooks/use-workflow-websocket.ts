@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useCallback } from "react";
 import { useAtom } from "jotai";
+import { toast } from "sonner";
 import { nodesAtom, edgesAtom, nodeIODataAtom } from "../store/atoms";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { getWsToken } from "@/features/auth/actions/get-ws-token";
@@ -149,6 +150,12 @@ export function useWorkflowWebSocket() {
               animated: false,
             })),
           );
+          break;
+        }
+
+        case "oauth-success": {
+          console.log("[WS OAuth Success]", data.message, data.data);
+          toast.success(data.message || "Conexão OAuth2 estabelecida com sucesso!");
           break;
         }
       }

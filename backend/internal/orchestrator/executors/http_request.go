@@ -19,6 +19,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 	"github.com/tidwall/gjson"
 )
@@ -34,14 +35,33 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 
     if credentialID != "" && params.DB != nil {
         var cred model.Credential
+        // Busca a credencial para verificar o tipo
         if err := params.DB.Where("id = ? AND user_id = ?", credentialID, params.UserID).First(&cred).Error; err == nil {
-            if dec, err := encryption.Decrypt(cred.Value); err == nil {
-                decryptedCred = dec
-                var credMap map[string]any
-                if err := json.Unmarshal([]byte(dec), &credMap); err == nil {
-                    params.Context["$credential"] = credMap
-                } else {
-                    params.Context["$credential"] = map[string]any{"value": dec}
+            
+            if cred.Type == "oauth2" {
+                // ── Fluxo OAuth2 ──
+                // Chama o gerenciador que valida a expiração e usa o refresh_token se necessário
+                token, err := oauthmanager.GetValidToken(params.DB, params.UserID, credentialID)
+                if err == nil {
+                    decryptedCred = token
+                    // Injeta informações básicas no contexto (sem expor o token diretamente)
+                    params.Context["$credential"] = map[string]any{
+                        "type":     "oauth2",
+                        "provider": cred.Provider,
+                    }
+                    // OAuth2 na grande maioria das vezes usa Bearer
+                    authType = "bearer" 
+                }
+            } else {
+                // ── Fluxo Padrão (API Key / Bearer / Basic) ──
+                if dec, err := encryption.Decrypt(cred.Value); err == nil {
+                    decryptedCred = dec
+                    var credMap map[string]any
+                    if err := json.Unmarshal([]byte(dec), &credMap); err == nil {
+                        params.Context["$credential"] = credMap
+                    } else {
+                        params.Context["$credential"] = map[string]any{"value": dec}
+                    }
                 }
             }
         }

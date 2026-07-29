@@ -63,3 +63,19 @@ export async function getDecryptedCredentialAction(id: string) {
     return { success: false, error: error.message };
   }
 }
+
+export async function connectOAuthAction(provider: string) {
+  try {
+    const res = await fetchApi(`/oauth/${provider}/connect`, {
+      method: "GET",
+      cache: "no-store",
+    });
+    return {
+      success: true,
+      auth_url: (res as any)?.auth_url as string,
+      state: (res as any)?.state as string,
+    };
+  } catch (error: any) {
+    return { success: false, error: error.message || "Falha ao iniciar autenticação OAuth" };
+  }
+}
