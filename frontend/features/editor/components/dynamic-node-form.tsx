@@ -23,6 +23,7 @@ import { Separator } from "@/components/ui/separator";
 import { Credential } from "@/features/credentials/types/credential.types";
 import { listCredentialsAction } from "@/features/credentials/actions/credential.actions";
 import { CreateCredentialModal } from "@/features/credentials/components/create-credential-modal";
+import { getOAuthPresetByApp } from "@/features/credentials/config/oauth-presets";
 import { ExpressionEditorModal } from "./expression-editor-modal";
 import { useWorkflows } from "@/features/workflows/hooks/use-workflows";
 import { Workflow } from "@/features/workflows/types/workflow.types";
@@ -582,14 +583,20 @@ function CredentialField({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="none">None (No Auth)</SelectItem>
-          {credentials.map((cred) => (
-            <SelectItem key={cred.id} value={cred.id}>
-              {cred.name}{" "}
-              <span className="text-muted-foreground text-xs">
-                ({cred.type === "oauth2" && cred.provider ? `OAuth2: ${cred.provider}` : cred.type})
-              </span>
-            </SelectItem>
-          ))}
+          {credentials.map((cred) => {
+            const preset = cred.type === "oauth2" ? getOAuthPresetByApp(cred.provider || cred.name) : null;
+            return (
+              <SelectItem key={cred.id} value={cred.id}>
+                <div className="flex items-center gap-2">
+                  {preset && <div className="shrink-0">{preset.logo("w-3.5 h-3.5")}</div>}
+                  <span>{cred.name}</span>
+                  <span className="text-muted-foreground text-xs">
+                    ({cred.type === "oauth2" && cred.provider ? `OAuth2: ${cred.provider}` : cred.type})
+                  </span>
+                </div>
+              </SelectItem>
+            );
+          })}
         </SelectContent>
       </Select>
       {property.description && (

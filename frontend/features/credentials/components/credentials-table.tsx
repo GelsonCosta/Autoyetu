@@ -23,6 +23,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { deleteCredentialAction, getDecryptedCredentialAction } from "../actions/credential.actions";
+import { getOAuthPresetByApp } from "../config/oauth-presets";
 import { Credential, CredentialListResponse } from "../types/credential.types";
 import { CreateCredentialModal } from "./create-credential-modal";
 
@@ -99,12 +100,18 @@ export function CredentialsTable({ data }: CredentialsTableProps) {
             ) : (
               data.credentials.map((cred: Credential) => (
                 <TableRow key={cred.id} className="hover:bg-muted/50 transition-colors">
-                  <TableCell className="font-medium py-4 px-6 flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-primary shrink-0" />
+                  <TableCell className="font-medium py-4 px-6 flex items-center gap-2.5">
+                    {cred.type === "oauth2" ? (
+                      <div className="shrink-0">
+                        {getOAuthPresetByApp(cred.provider || cred.name).logo("w-4 h-4")}
+                      </div>
+                    ) : (
+                      <KeyRound className="w-4 h-4 text-primary shrink-0" />
+                    )}
                     {cred.name}
                   </TableCell>
                   <TableCell className="py-4 px-6">
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-muted text-muted-foreground border uppercase">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-muted text-muted-foreground border uppercase">
                       {cred.type === "oauth2" && cred.provider
                         ? `OAuth2 (${cred.provider})`
                         : cred.type}

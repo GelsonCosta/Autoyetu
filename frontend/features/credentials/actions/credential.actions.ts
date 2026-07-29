@@ -64,18 +64,81 @@ export async function getDecryptedCredentialAction(id: string) {
   }
 }
 
-export async function connectOAuthAction(provider: string) {
+export async function registerOAuthAppAction(data: {
+  name: string;
+  client_id: string;
+  client_secret: string;
+  auth_url: string;
+  token_url: string;
+  scopes?: string;
+}) {
   try {
-    const res = await fetchApi(`/oauth/${provider}/connect`, {
+    const res = await fetchApi("/oauth-apps", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    revalidatePath("/credentials");
+    return { success: true, app: res };
+  } catch (error: any) {
+    return { success: false, error: error.message || "Falha ao cadastrar app OAuth2" };
+  }
+}
+
+export async function listOAuthAppsAction() {
+  try {
+    const res = await fetchApi("/oauth-apps", { cache: "no-store" });
+    return { success: true, apps: (res as any)?.apps || [] };
+  } catch (error: any) {
+    return { success: false, error: error.message, apps: [] };
+  }
+}
+
+export async function connectOAuthAppAction(appId: string) {
+  try {
+    const res = await fetchApi(`/oauth-apps/${appId}/connect`, {
       method: "GET",
       cache: "no-store",
     });
     return {
       success: true,
       auth_url: (res as any)?.auth_url as string,
-      state: (res as any)?.state as string,
     };
   } catch (error: any) {
-    return { success: false, error: error.message || "Falha ao iniciar autenticação OAuth" };
+    return { success: false, error: error.message || "Falha ao gerar URL de conexão OAuth2" };
+  }
+}
+
+export async function updateOAuthAppAction(
+  id: string,
+  data: {
+    name?: string;
+    client_id?: string;
+    client_secret?: string;
+    auth_url?: string;
+    token_url?: string;
+    scopes?: string;
+  }
+) {
+  try {
+    const res = await fetchApi(`/oauth-apps/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+    revalidatePath("/credentials");
+    return { success: true, app: res };
+  } catch (error: any) {
+    return { success: false, error: error.message || "Falha ao atualizar app OAuth2" };
+  }
+}
+
+export async function deleteOAuthAppAction(id: string) {
+  try {
+    await fetchApi(`/oauth-apps/${id}`, {
+      method: "DELETE",
+    });
+    revalidatePath("/credentials");
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message || "Falha ao eliminar app OAuth2" };
   }
 }

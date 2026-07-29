@@ -42,6 +42,7 @@ func main() {
         &model.Node{},
         &model.Connection{},
         &model.Credential{},
+        &model.OAuthApp{},
         &model.Execution{},
         &model.ExecutionLog{},
         &model.ScheduledWorkflow{},
@@ -181,9 +182,9 @@ func main() {
     r.GET("/api/template-suggestions", suggestionsHandler.GetSuggestions)
     r.GET("/api/node-types/:type", nodeTypesHandler.Get)
 
+    r.GET("/api/oauth/callback", oauthHandler.Callback)
+
     auth := r.Group("/api")
-    auth.GET("/oauth/:provider/connect", oauthHandler.Connect) // Rota protegida pelo AuthRequired
-    r.GET("/api/oauth/:provider/callback", oauthHandler.Callback) // Rota pública (chamada pelo Google/GitHub)
     auth.Use(middleware.AuthRequired(cfg.JWTSecret))
     {
         adminUsers := auth.Group("/admin/users")
@@ -211,6 +212,12 @@ func main() {
         auth.GET("/credentials/:id", credentialHandler.Get)
         auth.PUT("/credentials/:id", credentialHandler.Update)
         auth.DELETE("/credentials/:id", credentialHandler.Delete)
+
+        auth.POST("/oauth-apps", oauthHandler.RegisterApp)
+        auth.GET("/oauth-apps", oauthHandler.ListApps)
+        auth.GET("/oauth-apps/:appId/connect", oauthHandler.Connect)
+        auth.PUT("/oauth-apps/:appId", oauthHandler.UpdateApp)
+        auth.DELETE("/oauth-apps/:appId", oauthHandler.DeleteApp)
 
         auth.POST("/custom-nodes", customNodeHandler.Create)
         auth.GET("/custom-nodes", customNodeHandler.List)

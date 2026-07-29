@@ -1,8 +1,19 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useEffect, useTransition } from "react";
 import { toast } from "sonner";
-import { KeyRound, Plus, ShieldCheck, ExternalLink } from "lucide-react";
+import {
+  KeyRound,
+  Plus,
+  ShieldCheck,
+  ExternalLink,
+  Globe,
+  ArrowLeft,
+  Pencil,
+  Trash2,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,17 +26,94 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { createCredentialAction, connectOAuthAction } from "../actions/credential.actions";
+import {
+  createCredentialAction,
+  listOAuthAppsAction,
+  registerOAuthAppAction,
+  updateOAuthAppAction,
+  deleteOAuthAppAction,
+  connectOAuthAppAction,
+} from "../actions/credential.actions";
+import { OAuthApp } from "../types/credential.types";
+import {
+  OAUTH_PRESETS,
+  OAuthPreset,
+  getOAuthPresetByApp,
+} from "../config/oauth-presets";
 
 export function CreateCredentialModal() {
   const [open, setOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
+  // State for manual key
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
   const [type, setType] = useState("OPENAI");
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // State for OAuth Apps
+  const [oauthApps, setOauthApps] = useState<OAuthApp[]>([]);
+  const [showRegisterApp, setShowRegisterApp] = useState(false);
+  const [editingAppId, setEditingAppId] = useState<string | null>(null);
+
+  // Preset Selection & Form State
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("google");
+  const [showAdvancedUrls, setShowAdvancedUrls] = useState<boolean>(false);
+
+  const [appName, setAppName] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [authUrl, setAuthUrl] = useState("");
+  const [tokenUrl, setTokenUrl] = useState("");
+  const [scopes, setScopes] = useState("");
+
+  const loadOAuthApps = () => {
+    listOAuthAppsAction().then((res) => {
+      if (res.success) {
+        setOauthApps(res.apps);
+      }
+    });
+  };
+
+  useEffect(() => {
+    if (open) {
+      loadOAuthApps();
+    }
+  }, [open]);
+
+  const applyPreset = (preset: OAuthPreset) => {
+    setSelectedPresetId(preset.id);
+    if (preset.id !== "custom") {
+      setAppName(preset.name.split("/")[0].trim() + " App");
+      setAuthUrl(preset.auth_url);
+      setTokenUrl(preset.token_url);
+      setScopes(preset.default_scopes);
+      setShowAdvancedUrls(false);
+    } else {
+      setShowAdvancedUrls(true);
+    }
+  };
+
+  const resetOAuthForm = () => {
+    setEditingAppId(null);
+    setSelectedPresetId("google");
+    const defaultPreset = OAUTH_PRESETS[0]; // Google
+    setAppName(defaultPreset.name.split("/")[0].trim() + " App");
+    setClientId("");
+    setClientSecret("");
+    setAuthUrl(defaultPreset.auth_url);
+    setTokenUrl(defaultPreset.token_url);
+    setScopes(defaultPreset.default_scopes);
+    setShowAdvancedUrls(false);
+  };
+
+  const handleSelectPresetChange = (presetId: string) => {
+    const found = OAUTH_PRESETS.find((p) => p.id === presetId);
+    if (found) {
+      applyPreset(found);
+    }
+  };
+
+  const handleSubmitManual = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !value) {
       toast.error("Preencha o nome e o valor da credencial");
@@ -35,7 +123,7 @@ export function CreateCredentialModal() {
     startTransition(async () => {
       const res = await createCredentialAction({ name, value, type });
       if (res.success) {
-        toast.success("Credencial armazenada e encriptada (AES-256) com sucesso");
+        toast.success("Credencial encriptada (AES-256) e salva com sucesso");
         setOpen(false);
         setName("");
         setValue("");
@@ -46,27 +134,108 @@ export function CreateCredentialModal() {
     });
   };
 
-  const handleOAuthConnect = (provider: string) => {
+  const handleSaveOAuthApp = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appName || !clientId || !authUrl || !tokenUrl) {
+      toast.error("Preencha os campos obrigatórios da aplicação OAuth2");
+      return;
+    }
+
+    if (!editingAppId && !clientSecret) {
+      toast.error("Preencha o Client Secret da nova aplicação");
+      return;
+    }
+
     startTransition(async () => {
-      const res = await connectOAuthAction(provider);
+      let res;
+      if (editingAppId) {
+        res = await updateOAuthAppAction(editingAppId, {
+          name: appName,
+          client_id: clientId,
+          client_secret: clientSecret || undefined,
+          auth_url: authUrl,
+          token_url: tokenUrl,
+          scopes: scopes || "",
+        });
+      } else {
+        res = await registerOAuthAppAction({
+          name: appName,
+          client_id: clientId,
+          client_secret: clientSecret,
+          auth_url: authUrl,
+          token_url: tokenUrl,
+          scopes: scopes || undefined,
+        });
+      }
+
+      if (res.success) {
+        toast.success(
+          editingAppId
+            ? `Aplicação '${appName}' atualizada com sucesso!`
+            : `Aplicação '${appName}' cadastrada com sucesso!`,
+        );
+        setShowRegisterApp(false);
+        resetOAuthForm();
+        loadOAuthApps();
+      } else {
+        toast.error(res.error || "Falha ao guardar aplicação OAuth2");
+      }
+    });
+  };
+
+  const handleStartEdit = (app: OAuthApp) => {
+    setEditingAppId(app.id);
+    const matched = getOAuthPresetByApp(app.name, app.auth_url);
+    setSelectedPresetId(matched.id);
+    setAppName(app.name);
+    setClientId(app.client_id);
+    setClientSecret(""); // deita vazio se não quiser alterar secret
+    setAuthUrl(app.auth_url);
+    setTokenUrl(app.token_url);
+    setScopes(app.scopes || "");
+    setShowAdvancedUrls(matched.id === "custom");
+    setShowRegisterApp(true);
+  };
+
+  const handleDeleteApp = (appId: string, appName: string) => {
+    if (!confirm(`Tem a certeza que deseja eliminar a aplicação '${appName}'?`)) {
+      return;
+    }
+
+    startTransition(async () => {
+      const res = await deleteOAuthAppAction(appId);
+      if (res.success) {
+        toast.success(`Aplicação '${appName}' eliminada com sucesso.`);
+        loadOAuthApps();
+      } else {
+        toast.error(res.error || "Falha ao eliminar aplicação OAuth2");
+      }
+    });
+  };
+
+  const handleConnectApp = (appId: string, appName: string) => {
+    startTransition(async () => {
+      const res = await connectOAuthAppAction(appId);
       if (res.success && res.auth_url) {
-        toast.info(`A abrir autenticação ${provider.toUpperCase()}...`);
+        toast.info(`A abrir janela de autorização para ${appName}...`);
         const width = 600;
         const height = 700;
         const left = window.screenX + (window.outerWidth - width) / 2;
         const top = window.screenY + (window.outerHeight - height) / 2;
-        
+
         window.open(
           res.auth_url,
-          `oauth_${provider}`,
-          `width=${width},height=${height},left=${left},top=${top},status=no,toolbar=no,menubar=no`
+          `oauth_${appId}`,
+          `width=${width},height=${height},left=${left},top=${top},status=no,toolbar=no,menubar=no`,
         );
         setOpen(false);
       } else {
-        toast.error(res.error || "Falha ao conectar via OAuth2");
+        toast.error(res.error || "Falha ao gerar URL de autorização");
       }
     });
   };
+
+  const currentPreset = OAUTH_PRESETS.find((p) => p.id === selectedPresetId) || OAUTH_PRESETS[0];
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -74,25 +243,26 @@ export function CreateCredentialModal() {
         <Plus className="w-4 h-4" />
         Nova Credencial
       </Button>
-      <DialogContent className="sm:max-w-[450px]">
+      <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <KeyRound className="w-5 h-5 text-primary" />
             Adicionar Credencial
           </DialogTitle>
           <DialogDescription>
-            Credenciais manuais e de sessão OAuth2 são encriptadas no servidor via AES-256-GCM.
+            Credenciais manuais e conexões OAuth2 são encriptadas via AES-256 no servidor.
           </DialogDescription>
         </DialogHeader>
 
         <Tabs defaultValue="manual" className="w-full">
           <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="manual">Chave / Token</TabsTrigger>
-            <TabsTrigger value="oauth2">Conexão OAuth2</TabsTrigger>
+            <TabsTrigger value="manual">Chave / Token Manual</TabsTrigger>
+            <TabsTrigger value="oauth2">Conexões OAuth2</TabsTrigger>
           </TabsList>
 
+          {/* TAB 1: Manual Key/Token */}
           <TabsContent value="manual" className="mt-4">
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmitManual} className="space-y-4">
               <div className="grid gap-2">
                 <Label htmlFor="name">Nome da Credencial</Label>
                 <Input
@@ -109,7 +279,7 @@ export function CreateCredentialModal() {
                   id="type"
                   value={type}
                   onChange={(e) => setType(e.target.value)}
-                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <option value="OPENAI">OpenAI API Key</option>
                   <option value="BEARER">Bearer Token</option>
@@ -139,55 +309,297 @@ export function CreateCredentialModal() {
             </form>
           </TabsContent>
 
+          {/* TAB 2: Dynamic OAuth2 Apps */}
           <TabsContent value="oauth2" className="mt-4 space-y-4">
-            <div className="rounded-lg border border-border p-4 space-y-3 bg-muted/20">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground font-medium">
-                <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                Autenticação direta e segura via SSO OAuth2.
-              </div>
-              
-              <div className="grid gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => handleOAuthConnect("google")}
-                  disabled={isPending}
-                  className="w-full justify-between font-semibold"
-                >
-                  <span className="flex items-center gap-2">
-                    <svg className="w-4 h-4" viewBox="0 0 24 24">
-                      <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                      <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                      <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
-                      <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
-                    </svg>
-                    Conectar Google Workspace
-                  </span>
-                  <ExternalLink className="w-3.5 h-3.5 text-muted-foreground" />
-                </Button>
+            {!showRegisterApp ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
+                    <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                    Integrações Dinâmicas OAuth2
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      resetOAuthForm();
+                      setShowRegisterApp(true);
+                    }}
+                    className="gap-1 text-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Cadastrar Integração OAuth
+                  </Button>
+                </div>
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => handleOAuthConnect("github")}
-                  disabled={isPending}
-                  className="w-full justify-between font-semibold"
-                >
-                  <span className="flex items-center gap-2">
-                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
-                      <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
-                    </svg>
-                    Conectar GitHub Account
-                  </span>
-                  <ExternalLink className="w-3.5 h-3.5 text-muted-foreground" />
-                </Button>
+                {oauthApps.length === 0 ? (
+                  <div className="rounded-lg border border-dashed p-6 text-center space-y-2 bg-muted/10">
+                    <Globe className="w-8 h-8 text-muted-foreground mx-auto" />
+                    <div className="text-sm font-semibold">Nenhuma Integração OAuth2 cadastrada</div>
+                    <p className="text-xs text-muted-foreground max-w-xs mx-auto">
+                      Cadastre a sua primeira integração (ex: Google, GitHub, Notion, Slack, Discord) para conectar via OAuth2.
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                        resetOAuthForm();
+                        setShowRegisterApp(true);
+                      }}
+                      className="mt-2 text-xs"
+                    >
+                      Cadastrar Integração OAuth
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="grid gap-2.5">
+                    {oauthApps.map((app) => {
+                      const preset = getOAuthPresetByApp(app.name, app.auth_url);
+                      return (
+                        <div
+                          key={app.id}
+                          className="flex items-center justify-between p-3 rounded-lg border border-border bg-card hover:bg-muted/20 transition-all gap-2"
+                        >
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div className="p-2 rounded-md bg-muted/50 border border-border shrink-0">
+                              {preset.logo("w-5 h-5")}
+                            </div>
+                            <div className="space-y-0.5 min-w-0 flex-1">
+                              <div className="font-semibold text-sm flex items-center gap-2 truncate">
+                                {app.name}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground font-mono truncate max-w-[200px]">
+                                {app.auth_url}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              onClick={() => handleStartEdit(app)}
+                              className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                              title="Editar Aplicação"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              onClick={() => handleDeleteApp(app.id, app.name)}
+                              disabled={isPending}
+                              className="h-8 w-8 text-muted-foreground hover:text-red-500"
+                              title="Eliminar Aplicação"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => handleConnectApp(app.id, app.name)}
+                              disabled={isPending}
+                              className="gap-1 font-medium text-xs ml-1"
+                            >
+                              Conectar
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <DialogFooter className="pt-2">
+                  <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                    Fechar
+                  </Button>
+                </DialogFooter>
               </div>
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-                Fechar
-              </Button>
-            </DialogFooter>
+            ) : (
+              /* Sub-form: Register or Edit OAuth2 Integration */
+              <form onSubmit={handleSaveOAuthApp} className="space-y-3.5">
+                <div className="flex items-center justify-between border-b pb-2">
+                  <span className="font-bold text-sm flex items-center gap-2">
+                    {currentPreset.logo("w-4 h-4")}
+                    {editingAppId ? `Editar '${appName}'` : "Nova Integração OAuth2"}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setShowRegisterApp(false);
+                      resetOAuthForm();
+                    }}
+                    className="gap-1 text-xs"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Voltar
+                  </Button>
+                </div>
+
+                {/* Preset Dropdown Selector */}
+                <div className="grid gap-1.5">
+                  <Label htmlFor="presetSelect" className="text-xs font-semibold">
+                    Selecionar Serviço / Aplicação Popular
+                  </Label>
+                  <div className="relative">
+                    <select
+                      id="presetSelect"
+                      value={selectedPresetId}
+                      onChange={(e) => handleSelectPresetChange(e.target.value)}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-medium"
+                    >
+                      {OAUTH_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Redirect URI helper alert box */}
+                <div className="p-2.5 rounded-md bg-muted/40 border border-border space-y-1">
+                  <div className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                    Redirect URI Autorizada (Copie para cadastrar no provedor):
+                  </div>
+                  <div className="flex items-center justify-between bg-background px-2.5 py-1.5 rounded border border-border">
+                    <code className="text-[11px] font-mono text-foreground select-all">
+                      http://localhost:8080/api/oauth/callback
+                    </code>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-2 text-[10px] font-semibold"
+                      onClick={() => {
+                        navigator.clipboard.writeText("http://localhost:8080/api/oauth/callback");
+                        toast.success("Redirect URI copiada para a área de transferência!");
+                      }}
+                    >
+                      Copiar
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="grid gap-2">
+                  <Label htmlFor="appName" className="text-xs">Nome da Aplicação</Label>
+                  <Input
+                    id="appName"
+                    placeholder="Ex: Google Drive, Notion App, Slack"
+                    value={appName}
+                    onChange={(e) => setAppName(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="grid gap-1">
+                    <Label htmlFor="clientId" className="text-xs">Client ID</Label>
+                    <Input
+                      id="clientId"
+                      placeholder="Client ID da App"
+                      value={clientId}
+                      onChange={(e) => setClientId(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="clientSecret" className="text-xs">
+                      Client Secret {editingAppId && "(opcional ao editar)"}
+                    </Label>
+                    <Input
+                      id="clientSecret"
+                      type="password"
+                      placeholder={editingAppId ? "Manter atual" : "Client Secret"}
+                      value={clientSecret}
+                      onChange={(e) => setClientSecret(e.target.value)}
+                      required={!editingAppId}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-2">
+                  <Label htmlFor="scopes" className="text-xs">
+                    Scopes / Permissões (opcional)
+                  </Label>
+                  <Input
+                    id="scopes"
+                    placeholder="Separados por espaço (ex: email profile)"
+                    value={scopes}
+                    onChange={(e) => setScopes(e.target.value)}
+                  />
+                </div>
+
+                {/* Advanced URLs Toggle */}
+                <div className="pt-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShowAdvancedUrls(!showAdvancedUrls)}
+                    className="text-xs text-muted-foreground p-0 h-auto gap-1 hover:text-foreground"
+                  >
+                    {showAdvancedUrls ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    {showAdvancedUrls ? "Ocultar URLs de Autenticação Técnicas" : "Configurações Avançadas de URL (Auth & Token URL)"}
+                  </Button>
+
+                  {showAdvancedUrls && (
+                    <div className="mt-2.5 p-3 rounded-md border border-border bg-muted/20 space-y-2.5">
+                      <div className="grid gap-1">
+                        <Label htmlFor="authUrl" className="text-[11px]">Authorization URL (Auth URL)</Label>
+                        <Input
+                          id="authUrl"
+                          placeholder="https://provider.com/oauth/authorize"
+                          value={authUrl}
+                          onChange={(e) => setAuthUrl(e.target.value)}
+                          required
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="grid gap-1">
+                        <Label htmlFor="tokenUrl" className="text-[11px]">Access Token URL (Token URL)</Label>
+                        <Input
+                          id="tokenUrl"
+                          placeholder="https://provider.com/oauth/token"
+                          value={tokenUrl}
+                          onChange={(e) => setTokenUrl(e.target.value)}
+                          required
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <DialogFooter className="pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setShowRegisterApp(false);
+                      resetOAuthForm();
+                    }}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button type="submit" disabled={isPending}>
+                    {isPending
+                      ? "A guardar..."
+                      : editingAppId
+                      ? "Atualizar Integração"
+                      : "Cadastrar Aplicação"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            )}
           </TabsContent>
         </Tabs>
       </DialogContent>
