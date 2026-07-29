@@ -106,6 +106,10 @@ func main() {
     defer recovery.Stop()
     recovery.RecoverStuckExecutions()
 
+    retention := orchestrator.NewRetentionService(db)
+    retention.Start()
+    defer retention.Stop()
+
     sched := scheduler.NewScheduler(db, func(ctx context.Context, workflowID string) error {
         var wf model.Workflow
         if err := db.First(&wf, "id = ?", workflowID).Error; err != nil {
