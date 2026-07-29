@@ -1,6 +1,6 @@
 # Merged Backend Go Files
 
-Total files: 60
+Total files: 67
 
 ---
 
@@ -28,6 +28,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/tracing"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
@@ -36,6 +37,14 @@ import (
 
 func main() {
     cfg := config.Load()
+
+    // Inicializa OpenTelemetry Tracing
+    tp := tracing.Init()
+    defer func() {
+        if tp != nil {
+            tracing.Shutdown(tp)
+        }
+    }()
 
     logger.Setup(logger.LogLevelInfo)
     log.Printf("Autoyetu API iniciando na porta %s", cfg.Port)
@@ -51,6 +60,7 @@ func main() {
         &model.Node{},
         &model.Connection{},
         &model.Credential{},
+        &model.OAuthApp{},
         &model.Execution{},
         &model.ExecutionLog{},
         &model.ScheduledWorkflow{},
@@ -115,6 +125,10 @@ func main() {
     defer recovery.Stop()
     recovery.RecoverStuckExecutions()
 
+    retention := orchestrator.NewRetentionService(db)
+    retention.Start()
+    defer retention.Stop()
+
     sched := scheduler.NewScheduler(db, func(ctx context.Context, workflowID string) error {
         var wf model.Workflow
         if err := db.First(&wf, "id = ?", workflowID).Error; err != nil {
@@ -169,6 +183,8 @@ func main() {
     nodeTypesHandler := handler.NewNodeTypesHandler(nodeRegistry)
     suggestionsHandler := handler.NewTemplateSuggestionsHandler(db, nodeRegistry)
     customNodeHandler := handler.NewCustomNodeHandler(db, nodeRegistry, engine)
+    oauthHandler := handler.NewOAuthHandler(db, wsHub)
+
 
     r.POST("/api/auth/register", authHandler.Register)
     r.POST("/api/auth/login", authHandler.Login)
@@ -183,6 +199,8 @@ func main() {
     r.GET("/api/node-types", nodeTypesHandler.List)
     r.GET("/api/template-suggestions", suggestionsHandler.GetSuggestions)
     r.GET("/api/node-types/:type", nodeTypesHandler.Get)
+
+    r.GET("/api/oauth/callback", oauthHandler.Callback)
 
     auth := r.Group("/api")
     auth.Use(middleware.AuthRequired(cfg.JWTSecret))
@@ -212,6 +230,12 @@ func main() {
         auth.GET("/credentials/:id", credentialHandler.Get)
         auth.PUT("/credentials/:id", credentialHandler.Update)
         auth.DELETE("/credentials/:id", credentialHandler.Delete)
+
+        auth.POST("/oauth-apps", oauthHandler.RegisterApp)
+        auth.GET("/oauth-apps", oauthHandler.ListApps)
+        auth.GET("/oauth-apps/:appId/connect", oauthHandler.Connect)
+        auth.PUT("/oauth-apps/:appId", oauthHandler.UpdateApp)
+        auth.DELETE("/oauth-apps/:appId", oauthHandler.DeleteApp)
 
         auth.POST("/custom-nodes", customNodeHandler.Create)
         auth.GET("/custom-nodes", customNodeHandler.List)
@@ -890,6 +914,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
@@ -946,7 +971,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
     // Validar se o trigger está conectado a pelo menos um node
     var hasTrigger bool
     for _, node := range nodes {
-        if node.Type == "MANUAL_TRIGGER" || node.Type == "WEBHOOK_TRIGGER" {
+        if isTriggerNode(node.Type) {
             hasTrigger = true
             hasConnection := false
             for _, conn := range connections {
@@ -1034,6 +1059,15 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         "execution_id": execution.ID,
         "status":       "QUEUED",
     })
+}
+
+func isTriggerNode(nodeType string) bool {
+    return nodeType == "MANUAL_TRIGGER" ||
+        nodeType == "WEBHOOK_TRIGGER" ||
+        nodeType == "POLLING_TRIGGER" ||
+        nodeType == "CRON_TRIGGER" ||
+        strings.HasSuffix(nodeType, "_TRIGGER") ||
+        strings.Contains(nodeType, "TRIGGER")
 }
 ```
 
@@ -1427,6 +1461,248 @@ func (h *NodeTypesHandler) Get(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, desc)
+}
+```
+
+---
+
+## `backend/internal/handler/oauth.go`
+
+```go
+package handler
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/realtime"
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+type OAuthHandler struct {
+    db    *gorm.DB
+    wsHub *realtime.Hub
+}
+
+func NewOAuthHandler(db *gorm.DB, wsHub *realtime.Hub) *OAuthHandler {
+    return &OAuthHandler{db: db, wsHub: wsHub}
+}
+
+// RegisterApp - Cadastra uma nova aplicação OAuth2 (Client ID, Secret, etc)
+func (h *OAuthHandler) RegisterApp(c *gin.Context) {
+    userID := c.GetUint("userID")
+
+    var req struct {
+        Name         string `json:"name" binding:"required"`
+        ClientID     string `json:"client_id" binding:"required"`
+        ClientSecret string `json:"client_secret" binding:"required"`
+        AuthURL      string `json:"auth_url" binding:"required"`
+        TokenURL     string `json:"token_url" binding:"required"`
+        Scopes       string `json:"scopes"`
+    }
+
+    if err := c.ShouldBindJSON(&req); err != nil {
+        c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+        return
+    }
+
+    app := model.OAuthApp{
+        ID:           uuid.New().String(),
+        UserID:       userID,
+        Name:         req.Name,
+        ClientID:     req.ClientID,
+        ClientSecret: req.ClientSecret, // Será encriptado pelo hook BeforeCreate
+        AuthURL:      req.AuthURL,
+        TokenURL:     req.TokenURL,
+        Scopes:       req.Scopes,
+    }
+
+    if err := h.db.Create(&app).Error; err != nil {
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "Falha ao cadastrar app"})
+        return
+    }
+
+    app.ClientSecret = "" // Não retornar o secret
+    c.JSON(http.StatusCreated, app)
+}
+
+// ListApps - Lista as apps OAuth2 do usuário
+func (h *OAuthHandler) ListApps(c *gin.Context) {
+    userID := c.GetUint("userID")
+    var apps []model.OAuthApp
+    h.db.Where("user_id = ?", userID).Find(&apps)
+
+    for i := range apps {
+        apps[i].ClientSecret = ""
+    }
+    c.JSON(http.StatusOK, gin.H{"apps": apps})
+}
+
+// Connect - Inicia o fluxo OAuth2 retornando a URL de autorização
+func (h *OAuthHandler) Connect(c *gin.Context) {
+    userID := c.GetUint("userID")
+    appID := c.Param("appId")
+
+    var app model.OAuthApp
+    if err := h.db.Where("id = ? AND user_id = ?", appID, userID).First(&app).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "App não encontrada"})
+        return
+    }
+
+    // A URL de callback deve apontar para o nosso backend
+    // Em produção, isso viria do config (ex: cfg.BaseURL)
+    redirectURL := fmt.Sprintf("http://localhost:8080/api/oauth/callback")
+    
+    // O state protege contra CSRF e carrega quem iniciou o fluxo
+    state := fmt.Sprintf("%s_%s", appID, uuid.New().String())
+    
+    authURL := oauthmanager.GetAuthURL(&app, redirectURL, state)
+
+    c.JSON(http.StatusOK, gin.H{"auth_url": authURL})
+}
+
+// Callback - Rota pública chamada pelo provedor (Google, GitHub, etc) após a autorização
+func (h *OAuthHandler) Callback(c *gin.Context) {
+    code := c.Query("code")
+    state := c.Query("state")
+
+    if code == "" || state == "" {
+        c.JSON(http.StatusBadRequest, gin.H{"error": "Parâmetros inválidos"})
+        return
+    }
+
+    // Extrai o App ID do state
+    parts := strings.SplitN(state, "_", 2)
+    if len(parts) != 2 {
+        c.JSON(http.StatusBadRequest, gin.H{"error": "State inválido"})
+        return
+    }
+    appID := parts[0]
+
+    var app model.OAuthApp
+    if err := h.db.Where("id = ?", appID).First(&app).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "App não encontrada"})
+        return
+    }
+
+    redirectURL := fmt.Sprintf("http://localhost:8080/api/oauth/callback")
+    token, err := oauthmanager.ExchangeCodeForToken(&app, code, redirectURL)
+    if err != nil {
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "Falha ao obter token: " + err.Error()})
+        return
+    }
+
+    // Salva a credencial OAuth2 no banco
+    encAccess, _ := encryption.Encrypt(token.AccessToken)
+    encRefresh, _ := encryption.Encrypt(token.RefreshToken)
+    expiry := token.Expiry
+
+    cred := model.Credential{
+        ID:           uuid.New().String(),
+        Name:         fmt.Sprintf("%s OAuth Connection", app.Name),
+        UserID:       app.UserID,
+        Type:         "oauth2",
+        Provider:     app.Name,
+        OAuthAppID:   &app.ID,
+        AccessToken:  &encAccess,
+        RefreshToken: &encRefresh,
+        TokenExpiry:  &expiry,
+    }
+
+    if err := h.db.Create(&cred).Error; err != nil {
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "Falha ao salvar credencial"})
+        return
+    }
+
+    // Avisa o frontend via WebSocket que a conexão foi um sucesso
+    if h.wsHub != nil {
+        h.wsHub.BroadcastToUser(app.UserID, realtime.Event{
+            Type:    "oauth-success",
+            Message: fmt.Sprintf("Conectado a %s com sucesso!", app.Name),
+            Data:    cred.ID,
+        })
+    }
+
+    // Fecha o popup no frontend
+    c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(`
+        <script>window.close();</script>
+    `))
+}
+
+// UpdateApp - Atualiza uma aplicação OAuth2 existente
+func (h *OAuthHandler) UpdateApp(c *gin.Context) {
+    userID := c.GetUint("userID")
+    appID := c.Param("appId")
+
+    var app model.OAuthApp
+    if err := h.db.Where("id = ? AND user_id = ?", appID, userID).First(&app).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "App não encontrada"})
+        return
+    }
+
+    var req struct {
+        Name         string `json:"name"`
+        ClientID     string `json:"client_id"`
+        ClientSecret string `json:"client_secret"`
+        AuthURL      string `json:"auth_url"`
+        TokenURL     string `json:"token_url"`
+        Scopes       string `json:"scopes"`
+    }
+
+    if err := c.ShouldBindJSON(&req); err != nil {
+        c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+        return
+    }
+
+    if req.Name != "" {
+        app.Name = req.Name
+    }
+    if req.ClientID != "" {
+        app.ClientID = req.ClientID
+    }
+    if req.ClientSecret != "" {
+        app.ClientSecret = req.ClientSecret
+    }
+    if req.AuthURL != "" {
+        app.AuthURL = req.AuthURL
+    }
+    if req.TokenURL != "" {
+        app.TokenURL = req.TokenURL
+    }
+    app.Scopes = req.Scopes
+
+    if err := h.db.Save(&app).Error; err != nil {
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "Falha ao atualizar app"})
+        return
+    }
+
+    app.ClientSecret = ""
+    c.JSON(http.StatusOK, app)
+}
+
+// DeleteApp - Exclui uma aplicação OAuth2
+func (h *OAuthHandler) DeleteApp(c *gin.Context) {
+    userID := c.GetUint("userID")
+    appID := c.Param("appId")
+
+    var app model.OAuthApp
+    if err := h.db.Where("id = ? AND user_id = ?", appID, userID).First(&app).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "App não encontrada"})
+        return
+    }
+
+    if err := h.db.Delete(&app).Error; err != nil {
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "Falha ao eliminar app"})
+        return
+    }
+
+    c.JSON(http.StatusOK, gin.H{"message": "Aplicação OAuth2 removida com sucesso"})
 }
 ```
 
@@ -2303,7 +2579,87 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
         return
     }
 
+    // Sincroniza agendamentos automáticos dos triggers (POLLING_TRIGGER / CRON_TRIGGER)
+    syncWorkflowSchedules(h.db, &workflow)
+
     c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
+}
+
+func syncWorkflowSchedules(db *gorm.DB, workflow *model.Workflow) {
+    if workflow.ActiveVersion == 0 {
+        return
+    }
+
+    var nodes []model.Node
+    if err := db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).Find(&nodes).Error; err != nil {
+        return
+    }
+
+    var cronExpr string
+    for _, node := range nodes {
+        if node.Type == "POLLING_TRIGGER" || node.Type == "CRON_TRIGGER" {
+            nodeData := map[string]any(node.Data)
+            if nodeData == nil {
+                continue
+            }
+
+            interval := ""
+            if v, ok := nodeData["pollInterval"].(string); ok && v != "" {
+                interval = v
+            } else if v, ok := nodeData["interval"].(string); ok && v != "" {
+                interval = v
+            }
+
+            customCron := ""
+            if v, ok := nodeData["cronExpression"].(string); ok {
+                customCron = v
+            }
+
+            switch interval {
+            case "1m":
+                cronExpr = "*/1 * * * *"
+            case "5m":
+                cronExpr = "*/5 * * * *"
+            case "15m":
+                cronExpr = "*/15 * * * *"
+            case "1h":
+                cronExpr = "0 * * * *"
+            case "cron":
+                if customCron != "" {
+                    cronExpr = customCron
+                }
+            default:
+                if interval != "" && strings.Contains(interval, "*") {
+                    cronExpr = interval
+                } else if customCron != "" {
+                    cronExpr = customCron
+                }
+            }
+
+            if cronExpr != "" {
+                break
+            }
+        }
+    }
+
+    if cronExpr != "" {
+        var existing model.ScheduledWorkflow
+        err := db.Where("workflow_id = ?", workflow.ID).First(&existing).Error
+        if err == nil {
+            existing.CronExpr = cronExpr
+            existing.Enabled = true
+            db.Save(&existing)
+        } else {
+            sched := model.ScheduledWorkflow{
+                ID:         uuid.New().String(),
+                WorkflowID: workflow.ID,
+                CronExpr:   cronExpr,
+                Enabled:    true,
+                CreatedAt:  time.Now(),
+            }
+            db.Create(&sched)
+        }
+    }
 }
 
 func (h *WorkflowHandler) Delete(c *gin.Context) {
@@ -2527,20 +2883,31 @@ package model
 import "time"
 
 type Credential struct {
-	ID        string    `json:"id" gorm:"type:uuid;primaryKey"`
-	Name      string    `json:"name" gorm:"size:255;not null"`
-	Value     string    `json:"value" gorm:"type:text;not null"` // Encriptado
-	Type      string    `json:"type" gorm:"size:50;not null"`    // OPENAI, ANTHROPIC, GEMINI, BEARER, etc
-	UserID    uint      `json:"user_id" gorm:"not null"`
-	User      User      `json:"user,omitempty" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+    ID        string    `json:"id" gorm:"type:uuid;primaryKey"`
+    Name      string    `json:"name" gorm:"size:255;not null"`
+    Value     string    `json:"value,omitempty" gorm:"type:text"` // Usado para api_key/bearer
+    Type      string    `json:"type" gorm:"size:50;not null"`    // 'api_key', 'bearer', 'oauth2'
+    UserID    uint      `json:"user_id" gorm:"not null"`
+    User      User      `json:"user,omitempty" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+
+    // Relacionamento OAuth2
+    OAuthAppID *string  `json:"oauth_app_id,omitempty" gorm:"type:uuid"`
+    OAuthApp   *OAuthApp `json:"oauth_app,omitempty" gorm:"foreignKey:OAuthAppID;constraint:OnDelete:SET NULL"`
+
+    // Tokens OAuth2 (Encriptados via handler/service)
+    AccessToken  *string    `json:"-" gorm:"type:text"`
+    RefreshToken *string    `json:"-" gorm:"type:text"`
+    TokenExpiry  *time.Time `json:"token_expiry,omitempty"`
+    Provider     string     `json:"provider,omitempty" gorm:"size:50"`
+
+    CreatedAt time.Time `json:"created_at"`
+    UpdatedAt time.Time `json:"updated_at"`
 }
 
 type CreateCredentialRequest struct {
-	Name  string `json:"name" binding:"required,min=2,max=255"`
-	Value string `json:"value" binding:"required"`
-	Type  string `json:"type" binding:"required"`
+    Name  string `json:"name" binding:"required,min=2,max=255"`
+    Value string `json:"value"`
+    Type  string `json:"type" binding:"required"`
 }
 ```
 
@@ -2650,6 +3017,67 @@ type NodeIOData struct {
     InputData   JSON           `json:"input_data,omitempty" gorm:"type:jsonb"`
     OutputData  JSON           `json:"output_data,omitempty" gorm:"type:jsonb"`
     CreatedAt   time.Time      `json:"created_at"`
+}
+```
+
+---
+
+## `backend/internal/model/oauth_app.go`
+
+```go
+package model
+
+import (
+	"time"
+
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// OAuthApp armazena as configurações de um provedor OAuth2 cadastrado pelo usuário
+type OAuthApp struct {
+    ID           string    `json:"id" gorm:"type:uuid;primaryKey"`
+    UserID       uint      `json:"user_id" gorm:"not null"`
+    User         User      `json:"user,omitempty" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+    Name         string    `json:"name" gorm:"size:255;not null"` // Ex: "Minha App do Notion"
+    
+    ClientID     string    `json:"client_id" gorm:"type:text;not null"`
+    ClientSecret string    `json:"client_secret,omitempty" gorm:"type:text;not null"` // Encriptado no hook BeforeCreate/BeforeUpdate
+    
+    AuthURL      string    `json:"auth_url" gorm:"type:text;not null"`
+    TokenURL     string    `json:"token_url" gorm:"type:text;not null"`
+    Scopes       string    `json:"scopes" gorm:"type:text"` // Ex: "read:posts write:posts"
+    
+    CreatedAt    time.Time `json:"created_at"`
+    UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// BeforeCreate hook para encriptar o ClientSecret antes de salvar no banco
+func (oa *OAuthApp) BeforeCreate(tx *gorm.DB) error {
+    if oa.ID == "" {
+        oa.ID = uuid.New().String()
+    }
+    if oa.ClientSecret != "" {
+        encrypted, err := encryption.Encrypt(oa.ClientSecret)
+        if err != nil {
+            return err
+        }
+        oa.ClientSecret = encrypted
+    }
+    return nil
+}
+
+// BeforeUpdate hook para encriptar o ClientSecret se ele foi alterado
+func (oa *OAuthApp) BeforeUpdate(tx *gorm.DB) error {
+    if oa.ClientSecret != "" && len(oa.ClientSecret) < 100 { // Validação simples para não encriptar 2x
+        encrypted, err := encryption.Encrypt(oa.ClientSecret)
+        if err != nil {
+            return err
+        }
+        oa.ClientSecret = encrypted
+    }
+    return nil
 }
 ```
 
@@ -2835,6 +3263,8 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
     // ── Triggers ──────────────────────────────────────────────
     reg.Register(ManualTriggerDescriptor, executors.ManualTrigger)
     reg.Register(WebhookTriggerDescriptor, executors.WebhookTrigger)
+    reg.Register(PollingTriggerDescriptor, executors.PollingTrigger)
+    reg.Register(CronTriggerDescriptor, executors.CronTrigger)
 
     // ── Actions ───────────────────────────────────────────────
     reg.Register(HTTPRequestDescriptor, executors.HTTPRequest)
@@ -2897,6 +3327,177 @@ var WebhookTriggerDescriptor = NodeDescriptor{
             Default:     "Webhook Trigger",
             Placeholder: "e.g. Receive Order",
             Description: "Custom name for this webhook node",
+        },
+    },
+}
+
+// ─── POLLING TRIGGER ──────────────────────────────────────────
+
+var PollingTriggerDescriptor = NodeDescriptor{
+    Type:        "POLLING_TRIGGER",
+    DisplayName: "Polling Trigger",
+    Description: "Checks an API for new items on a schedule and triggers the workflow only for new data using Redis deduplication.",
+    Icon:        "refresh-cw",
+    Category:    "trigger",
+    Version:     1,
+    Inputs:      []PortDef{},
+    Outputs:     []PortDef{{Name: "main", Type: "main"}},
+    Credentials: []CredentialRef{{Name: "httpAuth", Required: false}},
+    Properties: []NodeProperty{
+        {
+            DisplayName: "Node Name",
+            Name:        "name",
+            Type:        "string",
+            Default:     "Polling Trigger",
+            Description: "Custom name for this trigger node",
+        },
+        {
+            DisplayName: "Variable Name",
+            Name:        "variableName",
+            Type:        "string",
+            Default:     "polling",
+            Description: "Reference in context: {{polling.polling_items}} or {{polling.count}}",
+        },
+        {
+            DisplayName: "Method",
+            Name:        "method",
+            Type:        "options",
+            Default:     "GET",
+            Required:    true,
+            Options: []OptionValue{
+                {Name: "GET", Value: "GET"},
+                {Name: "POST", Value: "POST"},
+            },
+            Description: "HTTP method to poll the endpoint",
+        },
+        {
+            DisplayName: "URL",
+            Name:        "url",
+            Type:        "string",
+            Required:    true,
+            Placeholder: "https://api.example.com/items",
+            Description: "The API URL to poll for new items",
+        },
+        {
+            DisplayName: "Items Path (JSONPath)",
+            Name:        "itemsPath",
+            Type:        "string",
+            Required:    true,
+            Default:     "@this",
+            Placeholder: "data.items or @this",
+            Description: "JSONPath to the array of items in the API response (e.g. 'data.items' or '@this' for root array).",
+        },
+        {
+            DisplayName: "Unique ID Path",
+            Name:        "idPath",
+            Type:        "string",
+            Required:    true,
+            Default:     "id",
+            Placeholder: "id",
+            Description: "JSONPath (relative to item) for the unique identifier used for Redis deduplication.",
+        },
+        {
+            DisplayName: "Credential",
+            Name:        "credentialId",
+            Type:        "credential",
+            Required:    false,
+            Description: "Select an API Key, Bearer Token, or OAuth2 credential for authentication",
+        },
+        {
+            DisplayName: "Authentication Type",
+            Name:        "authType",
+            Type:        "options",
+            Default:     "bearer",
+            Options: []OptionValue{
+                {Name: "Header (Bearer)", Value: "bearer"},
+                {Name: "Query Parameter", Value: "query"},
+                {Name: "Header (API Key)", Value: "header"},
+                {Name: "Basic Auth", Value: "basic"},
+            },
+            Description: "How to attach the credential value to the request",
+        },
+        {
+            DisplayName: "Poll Interval",
+            Name:        "pollInterval",
+            Type:        "options",
+            Default:     "5m",
+            Options: []OptionValue{
+                {Name: "Every 1 Minute", Value: "1m"},
+                {Name: "Every 5 Minutes", Value: "5m"},
+                {Name: "Every 15 Minutes", Value: "15m"},
+                {Name: "Every 1 Hour", Value: "1h"},
+                {Name: "Custom Cron Expression", Value: "cron"},
+            },
+            Description: "How often the system will automatically poll this API for new data",
+        },
+        {
+            DisplayName: "Cron Expression",
+            Name:        "cronExpression",
+            Type:        "string",
+            Placeholder: "*/10 * * * *",
+            DisplayOptions: &DisplayRule{
+                Show: map[string][]any{
+                    "pollInterval": {"cron"},
+                },
+            },
+            Description: "Standard 5-part cron expression (e.g. '*/10 * * * *' for every 10 minutes)",
+        },
+    },
+}
+
+// ─── CRON TRIGGER ──────────────────────────────────────────────
+
+var CronTriggerDescriptor = NodeDescriptor{
+    Type:        "CRON_TRIGGER",
+    DisplayName: "Schedule Trigger (Cron)",
+    Description: "Triggers the workflow automatically on a specified time interval or cron schedule.",
+    Icon:        "clock",
+    Category:    "trigger",
+    Version:     1,
+    Inputs:      []PortDef{},
+    Outputs:     []PortDef{{Name: "main", Type: "main"}},
+    Properties: []NodeProperty{
+        {
+            DisplayName: "Node Name",
+            Name:        "name",
+            Type:        "string",
+            Default:     "Schedule Trigger",
+            Description: "Custom name for this schedule trigger node",
+        },
+        {
+            DisplayName: "Variable Name",
+            Name:        "variableName",
+            Type:        "string",
+            Default:     "schedule",
+            Description: "Reference in context: {{schedule.timestamp}}",
+        },
+        {
+            DisplayName: "Trigger Interval",
+            Name:        "interval",
+            Type:        "options",
+            Default:     "5m",
+            Required:    true,
+            Options: []OptionValue{
+                {Name: "Every 1 Minute", Value: "1m"},
+                {Name: "Every 5 Minutes", Value: "5m"},
+                {Name: "Every 15 Minutes", Value: "15m"},
+                {Name: "Every 1 Hour", Value: "1h"},
+                {Name: "Every Day at Midnight", Value: "0 0 * * *"},
+                {Name: "Custom Cron Expression", Value: "cron"},
+            },
+            Description: "Frequency at which this workflow will run automatically",
+        },
+        {
+            DisplayName: "Cron Expression",
+            Name:        "cronExpression",
+            Type:        "string",
+            Placeholder: "0 9 * * 1-5",
+            DisplayOptions: &DisplayRule{
+                Show: map[string][]any{
+                    "interval": {"cron"},
+                },
+            },
+            Description: "Standard 5-part cron expression (e.g. '0 9 * * 1-5' for Mon-Fri at 9 AM)",
         },
     },
 }
@@ -3004,6 +3605,7 @@ var HTTPRequestDescriptor = NodeDescriptor{
             Options: []OptionValue{
                 {Name: "JSON", Value: "json"},
                 {Name: "Form URL-encoded", Value: "form-urlencoded"},
+                {Name: "Multipart / Form-Data", Value: "multipart"},
                 {Name: "Raw / Custom", Value: "raw"},
             },
             Description: "The format of the request body",
@@ -3026,6 +3628,51 @@ var HTTPRequestDescriptor = NodeDescriptor{
             Name:        "credentialId",
             Type:        "string",
             Description: "Credential to use for authentication (adds Authorization header)",
+        },
+        {
+            DisplayName: "Auth Type",
+            Name:        "authType",
+            Type:        "options",
+            Default:     "bearer",
+            Options: []OptionValue{
+                {Name: "Bearer Token", Value: "bearer"},
+                {Name: "Basic Auth", Value: "basic"},
+                {Name: "Custom Header", Value: "header"},
+            },
+            Description: "How credentials are applied to the request header",
+        },
+        {
+            DisplayName: "Pagination Strategy",
+            Name:        "paginationStrategy",
+            Type:        "options",
+            Default:     "none",
+            Options: []OptionValue{
+                {Name: "None", Value: "none"},
+                {Name: "Cursor / Next URL", Value: "cursor"},
+                {Name: "Page Number", Value: "page"},
+                {Name: "Offset", Value: "offset"},
+            },
+            Description: "Automatically fetch multiple pages of results",
+        },
+        {
+            DisplayName: "Next Page Token / Path",
+            Name:        "tokenPath",
+            Type:        "string",
+            Placeholder: "next_cursor (or meta.next_url)",
+            Description: "JSON path to extract next page cursor or URL from response body",
+            DisplayOptions: &DisplayRule{
+                Hide: map[string][]any{"paginationStrategy": {"none"}},
+            },
+        },
+        {
+            DisplayName: "Max Pages",
+            Name:        "maxPages",
+            Type:        "number",
+            Default:     float64(5),
+            Description: "Maximum number of pages to fetch automatically (max 100)",
+            DisplayOptions: &DisplayRule{
+                Hide: map[string][]any{"paginationStrategy": {"none"}},
+            },
         },
         // ── Settings (execution behavior) ────────────────────────
         {
@@ -3679,6 +4326,9 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -3911,6 +4561,13 @@ func (e *Engine) ExecuteWithInitialContext(
         }
     }()
 
+    tracer := otel.Tracer("autoyetu")
+    ctx, span := tracer.Start(ctx, "Engine.ExecuteWorkflow", trace.WithAttributes(
+        attribute.String("workflow_id", workflowID),
+        attribute.String("execution_id", execID),
+    ))
+    defer span.End()
+
     // Carregar a execução atual para saber se estamos a retomar de um Pause/Sub-workflow
     var currentExec model.Execution
     if execID != "" {
@@ -4058,6 +4715,12 @@ func (e *Engine) ExecuteWithInitialContext(
                 }
 
                 if !fromCache {
+                    nodeTraceCtx, nodeSpan := tracer.Start(ctx, fmt.Sprintf("Node: %s", node.Type), trace.WithAttributes(
+                        attribute.String("node_id", node.ID),
+                        attribute.String("node_type", node.Type),
+                        attribute.Int("run_index", runIndex),
+                    ))
+
                     params := ExecutorParams{
                         NodeID:         node.ID,
                         NodeType:       node.Type,
@@ -4075,7 +4738,7 @@ func (e *Engine) ExecuteWithInitialContext(
                     if timeoutMs <= 0 {
                         timeoutMs = 30000
                     }
-                    nodeCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+                    nodeCtx, cancel := context.WithTimeout(nodeTraceCtx, time.Duration(timeoutMs)*time.Millisecond)
                     
                     shouldRetry := true
                     if node.Type == "HTTP_REQUEST" {
@@ -4110,6 +4773,11 @@ func (e *Engine) ExecuteWithInitialContext(
                     }
                     cancel()
                     
+                    if execErr != nil {
+                        nodeSpan.RecordError(execErr)
+                    }
+                    nodeSpan.End()
+
                     duration = time.Since(startedAt).Milliseconds()
 
                     if newContext != nil {
@@ -4530,6 +5198,38 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
 
 ---
 
+## `backend/internal/orchestrator/executors/cron_trigger.go`
+
+```go
+package executors
+
+import (
+	"context"
+	"time"
+
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+)
+
+// CronTrigger executa o disparo baseado em tempo/cron.
+func CronTrigger(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	data := params.Data
+	varName := getStr(data, "variableName", "schedule")
+	now := time.Now().Format(time.RFC3339)
+
+	return orchestrator.WorkflowContext{
+		"__activePorts":  []string{"main"},
+		"timestamp":      now,
+		"execution_type": "scheduled",
+		varName: map[string]any{
+			"timestamp":      now,
+			"execution_type": "scheduled",
+		},
+	}, nil
+}
+```
+
+---
+
 ## `backend/internal/orchestrator/executors/custom_http.go`
 
 ```go
@@ -4682,6 +5382,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 	"github.com/tidwall/gjson"
 )
@@ -4697,14 +5398,33 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 
     if credentialID != "" && params.DB != nil {
         var cred model.Credential
+        // Busca a credencial para verificar o tipo
         if err := params.DB.Where("id = ? AND user_id = ?", credentialID, params.UserID).First(&cred).Error; err == nil {
-            if dec, err := encryption.Decrypt(cred.Value); err == nil {
-                decryptedCred = dec
-                var credMap map[string]any
-                if err := json.Unmarshal([]byte(dec), &credMap); err == nil {
-                    params.Context["$credential"] = credMap
-                } else {
-                    params.Context["$credential"] = map[string]any{"value": dec}
+            
+            if cred.Type == "oauth2" {
+                // ── Fluxo OAuth2 ──
+                // Chama o gerenciador que valida a expiração e usa o refresh_token se necessário
+                token, err := oauthmanager.GetValidToken(params.DB, params.UserID, credentialID)
+                if err == nil {
+                    decryptedCred = token
+                    // Injeta informações básicas no contexto (sem expor o token diretamente)
+                    params.Context["$credential"] = map[string]any{
+                        "type":     "oauth2",
+                        "provider": cred.Provider,
+                    }
+                    // OAuth2 na grande maioria das vezes usa Bearer
+                    authType = "bearer" 
+                }
+            } else {
+                // ── Fluxo Padrão (API Key / Bearer / Basic) ──
+                if dec, err := encryption.Decrypt(cred.Value); err == nil {
+                    decryptedCred = dec
+                    var credMap map[string]any
+                    if err := json.Unmarshal([]byte(dec), &credMap); err == nil {
+                        params.Context["$credential"] = credMap
+                    } else {
+                        params.Context["$credential"] = map[string]any{"value": dec}
+                    }
                 }
             }
         }
@@ -4713,12 +5433,18 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 
     // ── Pagination Setup ─────────────────────────────────────
     paginationOpts := getMap(data, "pagination")
-    paginationStrategy := getStr(paginationOpts, "strategy", "none")
-    maxPages := int(getFloat(paginationOpts, "maxPages", 5))
+    paginationStrategy := getStr(paginationOpts, "strategy", "")
+    if paginationStrategy == "" {
+        paginationStrategy = getStr(data, "paginationStrategy", "none")
+    }
+    maxPages := int(getFloat(paginationOpts, "maxPages", getFloat(data, "maxPages", 5)))
     if maxPages <= 0 || maxPages > 100 {
         maxPages = 100
     }
     tokenPath := getStr(paginationOpts, "tokenPath", "")
+    if tokenPath == "" {
+        tokenPath = getStr(data, "tokenPath", "")
+    }
 
     var allData []any
     var lastHttpResponse map[string]any
@@ -5530,6 +6256,170 @@ func MergeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orc
 
 ---
 
+## `backend/internal/orchestrator/executors/polling_trigger.go`
+
+```go
+package executors
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/tidwall/gjson"
+)
+
+// PollingTrigger executa uma requisição HTTP periódica e filtra apenas itens novos via Redis.
+func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	data := params.Data
+
+	// 1. Reutilizar o executor HTTPRequest para fazer a requisição HTTP com auth e headers
+	httpResult, err := HTTPRequest(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("polling http request failed: %w", err)
+	}
+
+	// 2. Extrair configurações de Polling
+	itemsPath := getStr(data, "itemsPath", "@this")
+	idPath := getStr(data, "idPath", "id")
+	varName := getStr(data, "variableName", "polling")
+
+	httpDataRaw, ok := httpResult[varName]
+	if !ok {
+		// Tenta fallback com "httpRequest" se o variableName original foi substituído
+		httpDataRaw, ok = httpResult["httpRequest"]
+	}
+
+	if !ok {
+		return nil, fmt.Errorf("http response not found in context for variable '%s'", varName)
+	}
+
+	httpData, ok := httpDataRaw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("invalid http response format")
+	}
+
+	httpResp, ok := httpData["httpResponse"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("httpResponse object not found")
+	}
+
+	respData := httpResp["data"]
+	if respData == nil {
+		log.Printf("Polling Trigger: Resposta HTTP vazia.")
+		return orchestrator.WorkflowContext{
+			"__activePorts": []string{},
+			"polling_empty": true,
+		}, nil
+	}
+
+	// Converte para JSON para extração com gjson
+	jsonBytes, err := json.Marshal(respData)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal http response for jsonpath: %w", err)
+	}
+
+	// 3. Extrair o array de itens usando gjson
+	var itemsResult gjson.Result
+	if itemsPath == "@this" || itemsPath == "" {
+		itemsResult = gjson.ParseBytes(jsonBytes)
+	} else {
+		itemsResult = gjson.GetBytes(jsonBytes, itemsPath)
+	}
+
+	if !itemsResult.IsArray() {
+		return nil, fmt.Errorf("data at path '%s' is not an array", itemsPath)
+	}
+
+	items := itemsResult.Array()
+	if len(items) == 0 {
+		log.Printf("Polling Trigger: Nenhum item retornado pela API.")
+		return orchestrator.WorkflowContext{
+			"__activePorts": []string{},
+			"polling_empty": true,
+		}, nil
+	}
+
+	// 4. Verificar Redis para filtrar quais IDs já foram processados
+	redisKey := fmt.Sprintf("polling:%s:%s", params.WorkflowID, params.NodeID)
+
+	var newItems []map[string]any
+	var newIDs []string
+
+	for _, item := range items {
+		// Extrai o ID do item
+		idRes := item.Get(idPath)
+		if !idRes.Exists() {
+			// Se o idPath não existir no objeto, processa-o por garantia
+			var itemMap map[string]any
+			if err := json.Unmarshal([]byte(item.Raw), &itemMap); err == nil {
+				newItems = append(newItems, itemMap)
+			}
+			continue
+		}
+
+		itemID := idRes.String()
+
+		// Checa no Redis se o ID já existe
+		exists := false
+		if redis.Client != nil {
+			var redisErr error
+			exists, redisErr = redis.Client.SIsMember(ctx, redisKey, itemID).Result()
+			if redisErr != nil {
+				log.Printf("Polling Trigger: Erro ao acessar Redis: %v. Processando item.", redisErr)
+				exists = false
+			}
+		}
+
+		if !exists {
+			var itemMap map[string]any
+			if err := json.Unmarshal([]byte(item.Raw), &itemMap); err == nil {
+				newItems = append(newItems, itemMap)
+				newIDs = append(newIDs, itemID)
+			}
+		}
+	}
+
+	// 5. Se não houver itens novos, encerra a execução da ramificação
+	if len(newItems) == 0 {
+		log.Printf("Polling Trigger: Nenhum item novo encontrado para o node %s.", params.NodeID)
+		return orchestrator.WorkflowContext{
+			"__activePorts": []string{}, // Pausa o fluxo sem disparar erros
+			"polling_empty": true,
+		}, nil
+	}
+
+	// 6. Registra os novos IDs no Redis com expiração de 30 dias
+	if len(newIDs) > 0 && redis.Client != nil {
+		pipe := redis.Client.Pipeline()
+		for _, id := range newIDs {
+			pipe.SAdd(ctx, redisKey, id)
+		}
+		pipe.Expire(ctx, redisKey, 30*24*time.Hour)
+		if _, err := pipe.Exec(ctx); err != nil {
+			log.Printf("Polling Trigger: Aviso: Falha ao guardar IDs no Redis: %v", err)
+		}
+	}
+
+	// 7. Retorna os itens novos no contexto ativando a porta "main"
+	return orchestrator.WorkflowContext{
+		"__activePorts": []string{"main"},
+		"polling_items": newItems,
+		"count":         len(newItems),
+		varName: map[string]any{
+			"polling_items": newItems,
+			"count":         len(newItems),
+		},
+	}, nil
+}
+```
+
+---
+
 ## `backend/internal/orchestrator/executors/registry.go`
 
 ```go
@@ -6043,6 +6933,10 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
 
@@ -6094,14 +6988,17 @@ func (p *WorkerPool) Submit(job Job) bool {
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
 
-    if err := redis.EnqueueJob(ctx, redis.Job{
+    redisJob := redis.Job{
         ExecutionID:    job.ExecutionID,
         WorkflowID:     job.WorkflowID,
         UserID:         job.UserID,
         Version:        job.Version,
         InitialContext: job.InitialContext,
-    }); err != nil {
-        log.Printf("Falha ao enfileirar job %s no Redis: %v", job.ExecutionID, err)
+    }
+
+    err := redis.EnqueueJob(ctx, redisJob)
+    if err != nil {
+        log.Printf("WorkerPool: Erro ao submeter job no Redis: %v", err)
         return false
     }
     return true
@@ -6158,9 +7055,24 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         return
     }
 
+    // 1. Restaura o contexto do Trace a partir do mapa que veio do Redis
+    ctx := context.Background()
+    if job.TraceContext != nil {
+        carrier := propagation.MapCarrier(job.TraceContext)
+        ctx = otel.GetTextMapPropagator().Extract(ctx, carrier)
+    }
+
+    // Cria um span principal para a execução no Worker
+    tracer := otel.Tracer("autoyetu")
+    ctx, span := tracer.Start(ctx, "WorkerPool.processJob", trace.WithAttributes(
+        attribute.String("execution_id", job.ExecutionID),
+        attribute.String("workflow_id", job.WorkflowID),
+    ))
+    defer span.End()
+
     // Proteção contra reviver jobs já concluídos
     var exec model.Execution
-    if err := p.db.First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
+    if err := p.db.WithContext(ctx).First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
         if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
             log.Printf("Worker: execução %s já está num estado terminal (%s). A ignorar e fazer Ack.", job.ExecutionID, exec.Status)
             return
@@ -6357,6 +7269,104 @@ func (r *RecoveryAgent) markAsFailed(execID, reason string) {
         "completed_at": now,
         "updated_at":   now,
     })
+}
+```
+
+---
+
+## `backend/internal/orchestrator/retention.go`
+
+```go
+package orchestrator
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"gorm.io/gorm"
+)
+
+// RetentionService é responsável por limpar dados antigos do banco de dados
+// para evitar crescimento infinito e degradação de performance.
+type RetentionService struct {
+    db            *gorm.DB
+    interval      time.Duration
+    retentionDays int
+    stopped       bool
+}
+
+// NewRetentionService cria um novo agente de limpeza.
+// O intervalo define com que frequência ele roda (ex: a cada 6 horas).
+// retentionDays define a idade máxima dos dados (ex: 14 dias).
+func NewRetentionService(db *gorm.DB) *RetentionService {
+    return &RetentionService{
+        db:            db,
+        interval:      6 * time.Hour,
+        retentionDays: 14, // Mantém logs e IOs por 14 dias
+    }
+}
+
+func (r *RetentionService) Start() {
+    go func() {
+        // Executa uma limpeza logo na inicialização
+        r.PurgeOldRecords(context.Background())
+
+        ticker := time.NewTicker(r.interval)
+        defer ticker.Stop()
+        
+        log.Printf("Retention Service iniciado. Limpeza automática agendada para rodar a cada %v (retendo %d dias de histórico).", r.interval, r.retentionDays)
+
+        for range ticker.C {
+            if r.stopped {
+                return
+            }
+            r.PurgeOldRecords(context.Background())
+        }
+    }()
+}
+
+func (r *RetentionService) Stop() {
+    r.stopped = true
+}
+
+func (r *RetentionService) PurgeOldRecords(ctx context.Context) {
+    if r.db == nil {
+        return
+    }
+
+    // Calcula a data limite
+    threshold := time.Now().AddDate(0, 0, -r.retentionDays)
+    log.Printf("Retention: Iniciando limpeza para dados anteriores a %s", threshold.Format("2006-01-02 15:04:05"))
+
+    // 1. Limpar StepResults (Cache de Idempotência)
+    // Esta tabela cresce muito rápido pois salva o input/output de cada node.
+    if res := r.db.WithContext(ctx).Where("created_at < ?", threshold).Delete(&StepResult{}); res.Error != nil {
+        log.Printf("Retention: Erro ao limpar StepResults: %v", res.Error)
+    } else if res.RowsAffected > 0 {
+        log.Printf("Retention: %d StepResults antigos removidos.", res.RowsAffected)
+    }
+
+    // 2. Limpar NodeIOData (Inputs/Outputs pesados de cada execução)
+    // Contém os JSONs grandes com os dados que passaram pelos nodes.
+    if res := r.db.WithContext(ctx).Where("created_at < ?", threshold).Delete(&model.NodeIOData{}); res.Error != nil {
+        log.Printf("Retention: Erro ao limpar NodeIOData: %v", res.Error)
+    } else if res.RowsAffected > 0 {
+        log.Printf("Retention: %d NodeIOData antigos removidos.", res.RowsAffected)
+    }
+
+    // 3. Limpar ExecutionLogs (Logs detalhados de execução)
+    if res := r.db.WithContext(ctx).Where("created_at < ?", threshold).Delete(&model.ExecutionLog{}); res.Error != nil {
+        log.Printf("Retention: Erro ao limpar ExecutionLogs: %v", res.Error)
+    } else if res.RowsAffected > 0 {
+        log.Printf("Retention: %d ExecutionLogs antigos removidos.", res.RowsAffected)
+    }
+
+    // Nota: Não estamos limpando a tabela 'Executions' principal ainda.
+    // É bom manter o histórico de que um workflow rodou (mesmo que limpemos os inputs/outputs pesados)
+    // para que o usuário possa ver o histórico no painel. Se no futuro a tabela 'Executions' 
+    // também ficar gigante, podemos adicionar uma política para deletar execuções com mais de 90 dias.
 }
 ```
 
@@ -6975,6 +7985,8 @@ import (
 
 	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 var Client *goredis.Client
@@ -6999,17 +8011,24 @@ func Init(addr string) error {
 // === FILA DE JOBS ===
 
 type Job struct {
-    ExecutionID    string         `json:"execution_id"`
-    WorkflowID     string         `json:"workflow_id"`
-    UserID         uint           `json:"user_id"`
-    Version        int            `json:"version,omitempty"`
-    InitialContext map[string]any `json:"initial_context,omitempty"`
+    ExecutionID    string            `json:"execution_id"`
+    WorkflowID     string            `json:"workflow_id"`
+    UserID         uint              `json:"user_id"`
+    Version        int               `json:"version,omitempty"`
+    InitialContext map[string]any    `json:"initial_context,omitempty"`
+    TraceContext   map[string]string `json:"trace_context,omitempty"`
 }
 
 func EnqueueJob(ctx context.Context, job Job) error {
     if Client == nil {
         return fmt.Errorf("redis não inicializado")
     }
+
+    // Injeta o contexto do trace atual no mapa para enviar pelo Redis
+    carrier := propagation.MapCarrier{}
+    otel.GetTextMapPropagator().Inject(ctx, carrier)
+    job.TraceContext = carrier
+
     data, _ := json.Marshal(job)
     return Client.RPush(ctx, "workflow:jobs", data).Err()
 }
@@ -7401,6 +8420,123 @@ func ValidateToken(tokenString, secret string) (*Claims, error) {
 
 ---
 
+## `backend/pkg/oauthmanager/oauthmanager.go`
+
+```go
+package oauthmanager
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"golang.org/x/oauth2"
+	"gorm.io/gorm"
+)
+
+// BuildConfig cria a configuração oauth2 a partir dos dados salvos pelo usuário
+func BuildConfig(app *model.OAuthApp, redirectURL string) *oauth2.Config {
+    secret, _ := encryption.Decrypt(app.ClientSecret)
+
+    var scopes []string
+    if app.Scopes != "" {
+        // Divide os escopos por espaço ou vírgula em fatias separadas
+        scopes = strings.Fields(strings.ReplaceAll(app.Scopes, ",", " "))
+    }
+
+    return &oauth2.Config{
+        ClientID:     app.ClientID,
+        ClientSecret: secret,
+        Scopes:       scopes,
+        Endpoint: oauth2.Endpoint{
+            AuthURL:  app.AuthURL,
+            TokenURL: app.TokenURL,
+        },
+        RedirectURL: redirectURL,
+    }
+}
+
+// GetAuthURL gera a URL para o usuário autorizar o aplicativo
+func GetAuthURL(app *model.OAuthApp, redirectURL, state string) string {
+    config := BuildConfig(app, redirectURL)
+    var opts []oauth2.AuthCodeOption
+
+    // Se for o Google, solicita access_type=offline e prompt=consent para obter refresh_token
+    if strings.Contains(strings.ToLower(app.AuthURL), "google") {
+        opts = append(opts, oauth2.AccessTypeOffline, oauth2.ApprovalForce)
+    }
+
+    return config.AuthCodeURL(state, opts...)
+}
+
+// ExchangeCodeForToken troca o código de autorização pelo Access Token
+func ExchangeCodeForToken(app *model.OAuthApp, code, redirectURL string) (*oauth2.Token, error) {
+    config := BuildConfig(app, redirectURL)
+    token, err := config.Exchange(context.Background(), code)
+    if err != nil {
+        return nil, fmt.Errorf("falha ao trocar código por token: %w", err)
+    }
+    return token, nil
+}
+
+// GetValidToken garante que o token esteja fresco, renovando se necessário
+func GetValidToken(db *gorm.DB, userID uint, credentialID string) (string, error) {
+    var cred model.Credential
+    if err := db.Where("id = ? AND user_id = ?", credentialID, userID).First(&cred).Error; err != nil {
+        return "", fmt.Errorf("credencial não encontrada")
+    }
+
+    // Se não for OAuth2, retorna o valor padrão (API Key/Bearer)
+    if cred.Type != "oauth2" || cred.OAuthAppID == nil {
+        return encryption.Decrypt(cred.Value)
+    }
+
+    // Busca a app OAuth que o usuário cadastrou
+    var app model.OAuthApp
+    if err := db.Where("id = ?", *cred.OAuthAppID).First(&app).Error; err != nil {
+        return "", fmt.Errorf("configuração do app oauth2 não encontrada")
+    }
+
+    decryptedAccess, _ := encryption.Decrypt(*cred.AccessToken)
+
+    // Verifica se expirou (com margem de 1 minuto)
+    if cred.TokenExpiry != nil && cred.TokenExpiry.Before(time.Now().Add(1*time.Minute)) {
+        decryptedRefresh, _ := encryption.Decrypt(*cred.RefreshToken)
+
+        config := BuildConfig(&app, "")
+        tokenSource := config.TokenSource(context.Background(), &oauth2.Token{
+            AccessToken:  decryptedAccess,
+            RefreshToken: decryptedRefresh,
+            Expiry:       *cred.TokenExpiry,
+        })
+
+        newToken, err := tokenSource.Token()
+        if err != nil {
+            return "", fmt.Errorf("falha ao renovar token: %w", err)
+        }
+
+        // Atualiza no banco os novos tokens
+        encNewAccess, _ := encryption.Encrypt(newToken.AccessToken)
+        cred.AccessToken = &encNewAccess
+        if newToken.RefreshToken != "" {
+            encNewRefresh, _ := encryption.Encrypt(newToken.RefreshToken)
+            cred.RefreshToken = &encNewRefresh
+        }
+        cred.TokenExpiry = &newToken.Expiry
+        db.Save(&cred)
+
+        return newToken.AccessToken, nil
+    }
+
+    return decryptedAccess, nil
+}
+```
+
+---
+
 ## `backend/pkg/password/password.go`
 
 ```go
@@ -7469,7 +8605,12 @@ func parsePathTokens(pathStr string) []pathToken {
 	var tokens []pathToken
 	for _, m := range matches {
 		if m[1] != "" {
-			tokens = append(tokens, pathToken{isIndex: false, strVal: m[1]})
+			var idx int
+			if n, _ := fmt.Sscanf(m[1], "%d", &idx); n == 1 && isOnlyDigits(m[1]) {
+				tokens = append(tokens, pathToken{isIndex: true, numVal: idx})
+			} else {
+				tokens = append(tokens, pathToken{isIndex: false, strVal: m[1]})
+			}
 		} else if m[2] != "" {
 			var idx int
 			fmt.Sscanf(m[2], "%d", &idx)
@@ -7477,6 +8618,18 @@ func parsePathTokens(pathStr string) []pathToken {
 		}
 	}
 	return tokens
+}
+
+func isOnlyDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func convertPathToTemplate(expr string) string {
@@ -7746,6 +8899,89 @@ func TestRender(t *testing.T) {
 				t.Errorf("got %q, want %q", result, tt.expected)
 			}
 		})
+	}
+}
+```
+
+---
+
+## `backend/pkg/tracing/tracing.go`
+
+```go
+package tracing
+
+import (
+	"context"
+	"log"
+	"os"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
+)
+
+// Init inicializa o provedor de tracing global (TracerProvider)
+func Init() *sdktrace.TracerProvider {
+	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+	if endpoint == "" {
+		endpoint = "localhost:4318"
+	}
+
+	ctx := context.Background()
+	exporter, err := otlptracehttp.New(ctx,
+		otlptracehttp.WithEndpoint(endpoint),
+		otlptracehttp.WithInsecure(), // Usa HTTP sem TLS para ambiente local
+	)
+	if err != nil {
+		log.Printf("Aviso: Falha ao inicializar exporter do OpenTelemetry: %v. Tracing desativado.", err)
+		return nil
+	}
+
+	res, err := resource.New(ctx,
+		resource.WithAttributes(
+			semconv.ServiceName("autoyetu-backend"),
+		),
+	)
+	if err != nil {
+		log.Printf("Aviso: Falha ao criar recurso do OpenTelemetry: %v", err)
+		return nil
+	}
+
+	tp := sdktrace.NewTracerProvider(
+		sdktrace.WithBatcher(exporter),
+		sdktrace.WithResource(res),
+	)
+
+	// Registra como provedor global
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+
+	log.Printf("OpenTelemetry inicializado. Exportando traces para %s", endpoint)
+	return tp
+}
+
+// Shutdown garante que os traces sejam enviados antes da aplicação fechar
+func Shutdown(tp *sdktrace.TracerProvider) {
+	if tp == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := tp.Shutdown(ctx); err != nil {
+		log.Printf("Erro ao desligar TracerProvider: %v", err)
+	}
+}
+
+// StartSpan cria um novo span (intervalo de tempo). Retorna o contexto atualizado e a função para finalizar o span.
+func StartSpan(ctx context.Context, name string) (context.Context, func()) {
+	tracer := otel.Tracer("autoyetu")
+	ctx, span := tracer.Start(ctx, name)
+	return ctx, func() {
+		span.End()
 	}
 }
 ```

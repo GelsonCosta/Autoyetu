@@ -15,6 +15,7 @@ export const BUILTIN_NODE_TYPES = {
   SLACK: "SLACK",
   CALL_WORKFLOW: "CALL_WORKFLOW",
   WAIT_APPROVAL: "WAIT_APPROVAL",
+  WAIT: "WAIT",
 } as const;
 
 // Re-export as "NodeType" object for backward compat with code using NodeType.MANUAL_TRIGGER etc.

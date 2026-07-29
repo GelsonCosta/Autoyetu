@@ -18,9 +18,10 @@ type Execution struct {
     StartedAt      time.Time      `json:"started_at"`
     CompletedAt    *time.Time     `json:"completed_at,omitempty"`
     
-    // Human-in-the-loop
-    PausedNodeID   string         `json:"paused_node_id,omitempty" gorm:"size:255"`
-    ResumeApproved bool           `json:"resume_approved" gorm:"default:false"`
+    // Human-in-the-loop & Stateful Wait
+    PausedNodeID   string     `json:"paused_node_id,omitempty" gorm:"size:255"`
+    ResumeApproved bool       `json:"resume_approved" gorm:"default:false"`
+    ResumeAt       *time.Time `json:"resume_at,omitempty" gorm:"index"`
 
     // Sub-workflows (Call Workflow) - Usamos ponteiros (*string) para que possam ser NULL na base de dados
     ParentExecutionID *string `json:"parent_execution_id,omitempty" gorm:"type:uuid;index"`

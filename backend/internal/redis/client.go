@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 var Client *goredis.Client
@@ -33,17 +35,24 @@ func Init(addr string) error {
 // === FILA DE JOBS ===
 
 type Job struct {
-    ExecutionID    string         `json:"execution_id"`
-    WorkflowID     string         `json:"workflow_id"`
-    UserID         uint           `json:"user_id"`
-    Version        int            `json:"version,omitempty"`
-    InitialContext map[string]any `json:"initial_context,omitempty"`
+    ExecutionID    string            `json:"execution_id"`
+    WorkflowID     string            `json:"workflow_id"`
+    UserID         uint              `json:"user_id"`
+    Version        int               `json:"version,omitempty"`
+    InitialContext map[string]any    `json:"initial_context,omitempty"`
+    TraceContext   map[string]string `json:"trace_context,omitempty"`
 }
 
 func EnqueueJob(ctx context.Context, job Job) error {
     if Client == nil {
         return fmt.Errorf("redis não inicializado")
     }
+
+    // Injeta o contexto do trace atual no mapa para enviar pelo Redis
+    carrier := propagation.MapCarrier{}
+    otel.GetTextMapPropagator().Inject(ctx, carrier)
+    job.TraceContext = carrier
+
     data, _ := json.Marshal(job)
     return Client.RPush(ctx, "workflow:jobs", data).Err()
 }

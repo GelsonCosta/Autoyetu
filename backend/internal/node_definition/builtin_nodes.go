@@ -20,7 +20,8 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
     reg.Register(SplitNodeDescriptor, executors.SplitExecutor)
     reg.Register(MergeNodeDescriptor, executors.MergeExecutor)
     reg.Register(WaitApprovalDescriptor, executors.WaitApprovalExecutor)
-    reg.Register(CallWorkflowDescriptor, executors.CallWorkflowExecutor) // Novo node
+    reg.Register(CallWorkflowDescriptor, executors.CallWorkflowExecutor)
+    reg.Register(WaitNodeDescriptor, executors.WaitExecutor)
 
     // ── Coming Soon ───────────────────────────────────────────
     reg.RegisterComingSoon(GeminiDescriptor)
@@ -744,4 +745,87 @@ var GoogleFormTriggerDescriptor = NodeDescriptor{
     Outputs:     []PortDef{{Name: "main", Type: "main"}},
     Properties:  []NodeProperty{},
     ComingSoon:  true,
+}
+
+// ─── WAIT NODE ────────────────────────────────────────────────
+
+var WaitNodeDescriptor = NodeDescriptor{
+    Type:        "WAIT",
+    DisplayName: "Wait / Delay",
+    Description: "Pauses the workflow execution for a specified duration or until a target date/time.",
+    Icon:        "clock",
+    Category:    "flow",
+    Version:     1,
+    Inputs:      []PortDef{{Name: "main", Type: "main"}},
+    Outputs:     []PortDef{{Name: "main", Type: "main"}},
+    Properties: []NodeProperty{
+        {
+            DisplayName: "Node Name",
+            Name:        "name",
+            Type:        "string",
+            Default:     "Wait",
+            Description: "Custom name for this wait node",
+        },
+        {
+            DisplayName: "Variable Name",
+            Name:        "variableName",
+            Type:        "string",
+            Default:     "wait",
+            Description: "Reference in context: {{wait.waited_seconds}}",
+        },
+        {
+            DisplayName: "Wait Mode",
+            Name:        "mode",
+            Type:        "options",
+            Default:     "duration",
+            Required:    true,
+            Options: []OptionValue{
+                {Name: "Delay for a Duration (Relative)", Value: "duration"},
+                {Name: "Wait Until Specific Date/Time (Absolute)", Value: "untilDate"},
+            },
+            Description: "Choose whether to wait for a fixed duration or until a specific date",
+        },
+        {
+            DisplayName: "Amount",
+            Name:        "amount",
+            Type:        "number",
+            Default:     float64(5),
+            DisplayOptions: &DisplayRule{
+                Show: map[string][]any{
+                    "mode": {"duration"},
+                },
+            },
+            Description: "Number of units to wait (e.g. 5, 10, or template {{input.delay}})",
+        },
+        {
+            DisplayName: "Unit",
+            Name:        "unit",
+            Type:        "options",
+            Default:     "seconds",
+            DisplayOptions: &DisplayRule{
+                Show: map[string][]any{
+                    "mode": {"duration"},
+                },
+            },
+            Options: []OptionValue{
+                {Name: "Seconds", Value: "seconds"},
+                {Name: "Minutes", Value: "minutes"},
+                {Name: "Hours", Value: "hours"},
+                {Name: "Days", Value: "days"},
+            },
+            Description: "Time unit for duration delay",
+        },
+        {
+            DisplayName: "Target Date / Time",
+            Name:        "targetDate",
+            Type:        "string",
+            Placeholder: "2026-08-01T09:00:00Z or {{input.targetDate}}",
+            DisplayOptions: &DisplayRule{
+                Show: map[string][]any{
+                    "mode": {"untilDate"},
+                },
+            },
+            Description: "ISO 8601 Timestamp or template variable until which to wait",
+        },
+    },
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/tracing"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
@@ -27,6 +28,14 @@ import (
 
 func main() {
     cfg := config.Load()
+
+    // Inicializa OpenTelemetry Tracing
+    tp := tracing.Init()
+    defer func() {
+        if tp != nil {
+            tracing.Shutdown(tp)
+        }
+    }()
 
     logger.Setup(logger.LogLevelInfo)
     log.Printf("Autoyetu API iniciando na porta %s", cfg.Port)

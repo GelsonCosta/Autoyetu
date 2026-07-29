@@ -12,7 +12,11 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -245,6 +249,13 @@ func (e *Engine) ExecuteWithInitialContext(
         }
     }()
 
+    tracer := otel.Tracer("autoyetu")
+    ctx, span := tracer.Start(ctx, "Engine.ExecuteWorkflow", trace.WithAttributes(
+        attribute.String("workflow_id", workflowID),
+        attribute.String("execution_id", execID),
+    ))
+    defer span.End()
+
     // Carregar a execução atual para saber se estamos a retomar de um Pause/Sub-workflow
     var currentExec model.Execution
     if execID != "" {
@@ -392,6 +403,12 @@ func (e *Engine) ExecuteWithInitialContext(
                 }
 
                 if !fromCache {
+                    nodeTraceCtx, nodeSpan := tracer.Start(ctx, fmt.Sprintf("Node: %s", node.Type), trace.WithAttributes(
+                        attribute.String("node_id", node.ID),
+                        attribute.String("node_type", node.Type),
+                        attribute.Int("run_index", runIndex),
+                    ))
+
                     params := ExecutorParams{
                         NodeID:         node.ID,
                         NodeType:       node.Type,
@@ -405,11 +422,39 @@ func (e *Engine) ExecuteWithInitialContext(
                         CircuitBreaker: e.cb,
                     }
 
-                    timeoutMs := int64(getFloat(node.Data, "timeout", 30000))
+                    timeoutMs := int64(getFloat(node.Data, "timeout", 0))
+                    if node.Type == "WAIT" {
+                        mode := getStr(node.Data, "mode", "duration")
+                        if mode == "untilDate" {
+                            rawTarget := getStr(node.Data, "targetDate", "")
+                            if renderedTarget, err := template.Render(rawTarget, execContext); err == nil {
+                                if targetTime, err := time.Parse(time.RFC3339, renderedTarget); err == nil {
+                                    waitSecs := time.Until(targetTime).Seconds()
+                                    if waitSecs > 0 {
+                                        timeoutMs = int64((waitSecs + 30) * 1000)
+                                    }
+                                }
+                            }
+                        } else {
+                            amount := getFloat(node.Data, "amount", 5)
+                            unit := getStr(node.Data, "unit", "seconds")
+                            var mult float64 = 1
+                            switch unit {
+                            case "minutes":
+                                mult = 60
+                            case "hours":
+                                mult = 3600
+                            case "days":
+                                mult = 86400
+                            }
+                            waitSecs := amount * mult
+                            timeoutMs = int64((waitSecs + 30) * 1000)
+                        }
+                    }
                     if timeoutMs <= 0 {
                         timeoutMs = 30000
                     }
-                    nodeCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+                    nodeCtx, cancel := context.WithTimeout(nodeTraceCtx, time.Duration(timeoutMs)*time.Millisecond)
                     
                     shouldRetry := true
                     if node.Type == "HTTP_REQUEST" {
@@ -417,7 +462,7 @@ func (e *Engine) ExecuteWithInitialContext(
                         if method != "GET" && method != "HEAD" && method != "OPTIONS" {
                             shouldRetry = getBool(node.Data, "retryOnFail")
                         }
-                    } else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" {
+                    } else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" || node.Type == "WAIT" {
                         shouldRetry = false
                     }
 
@@ -444,7 +489,21 @@ func (e *Engine) ExecuteWithInitialContext(
                     }
                     cancel()
                     
+                    if execErr != nil {
+                        nodeSpan.RecordError(execErr)
+                    }
+                    nodeSpan.End()
+
                     duration = time.Since(startedAt).Milliseconds()
+
+                    if newContext != nil && newContext["__waitSuspended"] == true {
+                        delete(newContext, "__waitSuspended")
+                        if logEntry != nil {
+                            e.updateLog(logEntry.ID, "success", "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
+                        }
+                        wg.Done()
+                        continue
+                    }
 
                     if newContext != nil {
                         delete(newContext, "self")

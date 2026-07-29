@@ -9,6 +9,10 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 )
 
@@ -60,14 +64,17 @@ func (p *WorkerPool) Submit(job Job) bool {
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
 
-    if err := redis.EnqueueJob(ctx, redis.Job{
+    redisJob := redis.Job{
         ExecutionID:    job.ExecutionID,
         WorkflowID:     job.WorkflowID,
         UserID:         job.UserID,
         Version:        job.Version,
         InitialContext: job.InitialContext,
-    }); err != nil {
-        log.Printf("Falha ao enfileirar job %s no Redis: %v", job.ExecutionID, err)
+    }
+
+    err := redis.EnqueueJob(ctx, redisJob)
+    if err != nil {
+        log.Printf("WorkerPool: Erro ao submeter job no Redis: %v", err)
         return false
     }
     return true
@@ -124,9 +131,24 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         return
     }
 
+    // 1. Restaura o contexto do Trace a partir do mapa que veio do Redis
+    ctx := context.Background()
+    if job.TraceContext != nil {
+        carrier := propagation.MapCarrier(job.TraceContext)
+        ctx = otel.GetTextMapPropagator().Extract(ctx, carrier)
+    }
+
+    // Cria um span principal para a execução no Worker
+    tracer := otel.Tracer("autoyetu")
+    ctx, span := tracer.Start(ctx, "WorkerPool.processJob", trace.WithAttributes(
+        attribute.String("execution_id", job.ExecutionID),
+        attribute.String("workflow_id", job.WorkflowID),
+    ))
+    defer span.End()
+
     // Proteção contra reviver jobs já concluídos
     var exec model.Execution
-    if err := p.db.First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
+    if err := p.db.WithContext(ctx).First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
         if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
             log.Printf("Worker: execução %s já está num estado terminal (%s). A ignorar e fazer Ack.", job.ExecutionID, exec.Status)
             return

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 	"gorm.io/gorm"
@@ -38,8 +39,46 @@ func (s *Scheduler) Start() {
 		s.addJob(sched)
 	}
 
+	// Agenda verificação de execuções pausadas no Wait Node a cada 15 segundos
+	s.cron.AddFunc("@every 15s", func() {
+		s.checkWaitingExecutions()
+	})
+
 	s.cron.Start()
 	log.Printf("Agendador iniciado com %d jobs", len(scheduled))
+}
+
+func (s *Scheduler) checkWaitingExecutions() {
+	if s.db == nil {
+		return
+	}
+	var waiting []model.Execution
+	now := time.Now()
+	if err := s.db.Where("status = ? AND resume_at IS NOT NULL AND resume_at <= ?", "WAITING", now).Find(&waiting).Error; err != nil || len(waiting) == 0 {
+		return
+	}
+
+	for _, exec := range waiting {
+		log.Printf("Scheduler: Retomando execução pausada %s (Wait Node concluído)", exec.ID)
+
+		s.db.Model(&exec).Updates(map[string]any{
+			"status":          "QUEUED",
+			"resume_approved": true,
+			"resume_at":       nil,
+		})
+
+		if redis.Client != nil {
+			redisJob := redis.Job{
+				ExecutionID: exec.ID,
+				WorkflowID:  exec.WorkflowID,
+				UserID:      exec.UserID,
+				Version:     exec.Version,
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = redis.EnqueueJob(ctx, redisJob)
+			cancel()
+		}
+	}
 }
 
 func (s *Scheduler) Stop() {
