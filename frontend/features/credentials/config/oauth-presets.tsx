@@ -16,7 +16,7 @@ export const OAUTH_PRESETS: OAuthPreset[] = [
     name: "Google Workspace / Drive / Gmail",
     auth_url: "https://accounts.google.com/o/oauth2/v2/auth",
     token_url: "https://oauth2.googleapis.com/token",
-    default_scopes: "https://www.googleapis.com/auth/drive.readonly email profile",
+    default_scopes: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.readonly email profile",
     logo: (className = "w-4 h-4") => (
       <svg className={className} viewBox="0 0 24 24">
         <path

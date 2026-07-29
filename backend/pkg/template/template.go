@@ -43,7 +43,12 @@ func parsePathTokens(pathStr string) []pathToken {
 	var tokens []pathToken
 	for _, m := range matches {
 		if m[1] != "" {
-			tokens = append(tokens, pathToken{isIndex: false, strVal: m[1]})
+			var idx int
+			if n, _ := fmt.Sscanf(m[1], "%d", &idx); n == 1 && isOnlyDigits(m[1]) {
+				tokens = append(tokens, pathToken{isIndex: true, numVal: idx})
+			} else {
+				tokens = append(tokens, pathToken{isIndex: false, strVal: m[1]})
+			}
 		} else if m[2] != "" {
 			var idx int
 			fmt.Sscanf(m[2], "%d", &idx)
@@ -51,6 +56,18 @@ func parsePathTokens(pathStr string) []pathToken {
 		}
 	}
 	return tokens
+}
+
+func isOnlyDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func convertPathToTemplate(expr string) string {

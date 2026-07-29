@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
@@ -59,7 +60,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
     // Validar se o trigger está conectado a pelo menos um node
     var hasTrigger bool
     for _, node := range nodes {
-        if node.Type == "MANUAL_TRIGGER" || node.Type == "WEBHOOK_TRIGGER" {
+        if isTriggerNode(node.Type) {
             hasTrigger = true
             hasConnection := false
             for _, conn := range connections {
@@ -147,4 +148,13 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         "execution_id": execution.ID,
         "status":       "QUEUED",
     })
+}
+
+func isTriggerNode(nodeType string) bool {
+    return nodeType == "MANUAL_TRIGGER" ||
+        nodeType == "WEBHOOK_TRIGGER" ||
+        nodeType == "POLLING_TRIGGER" ||
+        nodeType == "CRON_TRIGGER" ||
+        strings.HasSuffix(nodeType, "_TRIGGER") ||
+        strings.Contains(nodeType, "TRIGGER")
 }

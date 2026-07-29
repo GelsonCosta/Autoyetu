@@ -92,19 +92,14 @@ export function NodeSelector({
 
   const handleNodeSelect = useCallback(
     (descriptor: NodeDescriptor) => {
-      // Prevent adding a trigger if one already exists
-      if (descriptor.category === "trigger") {
+      // Restrict to max 1 MANUAL_TRIGGER per workflow
+      if (descriptor.type === NodeType.MANUAL_TRIGGER) {
         const nodes = getNodes();
-        const hasTrigger = nodes.some(
-          (node) =>
-            node.type === NodeType.MANUAL_TRIGGER ||
-            node.type === NodeType.WEBHOOK_TRIGGER ||
-            (descriptors ?? []).some(
-              (d) => d.category === "trigger" && d.type === node.type,
-            ),
+        const hasManualTrigger = nodes.some(
+          (node) => node.type === NodeType.MANUAL_TRIGGER,
         );
-        if (hasTrigger) {
-          toast.error("Only one trigger is allowed per workflow");
+        if (hasManualTrigger) {
+          toast.error("Apenas 1 Manual Trigger é permitido por workflow");
           return;
         }
       }

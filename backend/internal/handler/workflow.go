@@ -286,7 +286,87 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
         return
     }
 
+    // Sincroniza agendamentos automáticos dos triggers (POLLING_TRIGGER / CRON_TRIGGER)
+    syncWorkflowSchedules(h.db, &workflow)
+
     c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
+}
+
+func syncWorkflowSchedules(db *gorm.DB, workflow *model.Workflow) {
+    if workflow.ActiveVersion == 0 {
+        return
+    }
+
+    var nodes []model.Node
+    if err := db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).Find(&nodes).Error; err != nil {
+        return
+    }
+
+    var cronExpr string
+    for _, node := range nodes {
+        if node.Type == "POLLING_TRIGGER" || node.Type == "CRON_TRIGGER" {
+            nodeData := map[string]any(node.Data)
+            if nodeData == nil {
+                continue
+            }
+
+            interval := ""
+            if v, ok := nodeData["pollInterval"].(string); ok && v != "" {
+                interval = v
+            } else if v, ok := nodeData["interval"].(string); ok && v != "" {
+                interval = v
+            }
+
+            customCron := ""
+            if v, ok := nodeData["cronExpression"].(string); ok {
+                customCron = v
+            }
+
+            switch interval {
+            case "1m":
+                cronExpr = "*/1 * * * *"
+            case "5m":
+                cronExpr = "*/5 * * * *"
+            case "15m":
+                cronExpr = "*/15 * * * *"
+            case "1h":
+                cronExpr = "0 * * * *"
+            case "cron":
+                if customCron != "" {
+                    cronExpr = customCron
+                }
+            default:
+                if interval != "" && strings.Contains(interval, "*") {
+                    cronExpr = interval
+                } else if customCron != "" {
+                    cronExpr = customCron
+                }
+            }
+
+            if cronExpr != "" {
+                break
+            }
+        }
+    }
+
+    if cronExpr != "" {
+        var existing model.ScheduledWorkflow
+        err := db.Where("workflow_id = ?", workflow.ID).First(&existing).Error
+        if err == nil {
+            existing.CronExpr = cronExpr
+            existing.Enabled = true
+            db.Save(&existing)
+        } else {
+            sched := model.ScheduledWorkflow{
+                ID:         uuid.New().String(),
+                WorkflowID: workflow.ID,
+                CronExpr:   cronExpr,
+                Enabled:    true,
+                CreatedAt:  time.Now(),
+            }
+            db.Create(&sched)
+        }
+    }
 }
 
 func (h *WorkflowHandler) Delete(c *gin.Context) {

@@ -7,6 +7,8 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
     // ── Triggers ──────────────────────────────────────────────
     reg.Register(ManualTriggerDescriptor, executors.ManualTrigger)
     reg.Register(WebhookTriggerDescriptor, executors.WebhookTrigger)
+    reg.Register(PollingTriggerDescriptor, executors.PollingTrigger)
+    reg.Register(CronTriggerDescriptor, executors.CronTrigger)
 
     // ── Actions ───────────────────────────────────────────────
     reg.Register(HTTPRequestDescriptor, executors.HTTPRequest)
@@ -69,6 +71,177 @@ var WebhookTriggerDescriptor = NodeDescriptor{
             Default:     "Webhook Trigger",
             Placeholder: "e.g. Receive Order",
             Description: "Custom name for this webhook node",
+        },
+    },
+}
+
+// ─── POLLING TRIGGER ──────────────────────────────────────────
+
+var PollingTriggerDescriptor = NodeDescriptor{
+    Type:        "POLLING_TRIGGER",
+    DisplayName: "Polling Trigger",
+    Description: "Checks an API for new items on a schedule and triggers the workflow only for new data using Redis deduplication.",
+    Icon:        "refresh-cw",
+    Category:    "trigger",
+    Version:     1,
+    Inputs:      []PortDef{},
+    Outputs:     []PortDef{{Name: "main", Type: "main"}},
+    Credentials: []CredentialRef{{Name: "httpAuth", Required: false}},
+    Properties: []NodeProperty{
+        {
+            DisplayName: "Node Name",
+            Name:        "name",
+            Type:        "string",
+            Default:     "Polling Trigger",
+            Description: "Custom name for this trigger node",
+        },
+        {
+            DisplayName: "Variable Name",
+            Name:        "variableName",
+            Type:        "string",
+            Default:     "polling",
+            Description: "Reference in context: {{polling.polling_items}} or {{polling.count}}",
+        },
+        {
+            DisplayName: "Method",
+            Name:        "method",
+            Type:        "options",
+            Default:     "GET",
+            Required:    true,
+            Options: []OptionValue{
+                {Name: "GET", Value: "GET"},
+                {Name: "POST", Value: "POST"},
+            },
+            Description: "HTTP method to poll the endpoint",
+        },
+        {
+            DisplayName: "URL",
+            Name:        "url",
+            Type:        "string",
+            Required:    true,
+            Placeholder: "https://api.example.com/items",
+            Description: "The API URL to poll for new items",
+        },
+        {
+            DisplayName: "Items Path (JSONPath)",
+            Name:        "itemsPath",
+            Type:        "string",
+            Required:    true,
+            Default:     "@this",
+            Placeholder: "data.items or @this",
+            Description: "JSONPath to the array of items in the API response (e.g. 'data.items' or '@this' for root array).",
+        },
+        {
+            DisplayName: "Unique ID Path",
+            Name:        "idPath",
+            Type:        "string",
+            Required:    true,
+            Default:     "id",
+            Placeholder: "id",
+            Description: "JSONPath (relative to item) for the unique identifier used for Redis deduplication.",
+        },
+        {
+            DisplayName: "Credential",
+            Name:        "credentialId",
+            Type:        "credential",
+            Required:    false,
+            Description: "Select an API Key, Bearer Token, or OAuth2 credential for authentication",
+        },
+        {
+            DisplayName: "Authentication Type",
+            Name:        "authType",
+            Type:        "options",
+            Default:     "bearer",
+            Options: []OptionValue{
+                {Name: "Header (Bearer)", Value: "bearer"},
+                {Name: "Query Parameter", Value: "query"},
+                {Name: "Header (API Key)", Value: "header"},
+                {Name: "Basic Auth", Value: "basic"},
+            },
+            Description: "How to attach the credential value to the request",
+        },
+        {
+            DisplayName: "Poll Interval",
+            Name:        "pollInterval",
+            Type:        "options",
+            Default:     "5m",
+            Options: []OptionValue{
+                {Name: "Every 1 Minute", Value: "1m"},
+                {Name: "Every 5 Minutes", Value: "5m"},
+                {Name: "Every 15 Minutes", Value: "15m"},
+                {Name: "Every 1 Hour", Value: "1h"},
+                {Name: "Custom Cron Expression", Value: "cron"},
+            },
+            Description: "How often the system will automatically poll this API for new data",
+        },
+        {
+            DisplayName: "Cron Expression",
+            Name:        "cronExpression",
+            Type:        "string",
+            Placeholder: "*/10 * * * *",
+            DisplayOptions: &DisplayRule{
+                Show: map[string][]any{
+                    "pollInterval": {"cron"},
+                },
+            },
+            Description: "Standard 5-part cron expression (e.g. '*/10 * * * *' for every 10 minutes)",
+        },
+    },
+}
+
+// ─── CRON TRIGGER ──────────────────────────────────────────────
+
+var CronTriggerDescriptor = NodeDescriptor{
+    Type:        "CRON_TRIGGER",
+    DisplayName: "Schedule Trigger (Cron)",
+    Description: "Triggers the workflow automatically on a specified time interval or cron schedule.",
+    Icon:        "clock",
+    Category:    "trigger",
+    Version:     1,
+    Inputs:      []PortDef{},
+    Outputs:     []PortDef{{Name: "main", Type: "main"}},
+    Properties: []NodeProperty{
+        {
+            DisplayName: "Node Name",
+            Name:        "name",
+            Type:        "string",
+            Default:     "Schedule Trigger",
+            Description: "Custom name for this schedule trigger node",
+        },
+        {
+            DisplayName: "Variable Name",
+            Name:        "variableName",
+            Type:        "string",
+            Default:     "schedule",
+            Description: "Reference in context: {{schedule.timestamp}}",
+        },
+        {
+            DisplayName: "Trigger Interval",
+            Name:        "interval",
+            Type:        "options",
+            Default:     "5m",
+            Required:    true,
+            Options: []OptionValue{
+                {Name: "Every 1 Minute", Value: "1m"},
+                {Name: "Every 5 Minutes", Value: "5m"},
+                {Name: "Every 15 Minutes", Value: "15m"},
+                {Name: "Every 1 Hour", Value: "1h"},
+                {Name: "Every Day at Midnight", Value: "0 0 * * *"},
+                {Name: "Custom Cron Expression", Value: "cron"},
+            },
+            Description: "Frequency at which this workflow will run automatically",
+        },
+        {
+            DisplayName: "Cron Expression",
+            Name:        "cronExpression",
+            Type:        "string",
+            Placeholder: "0 9 * * 1-5",
+            DisplayOptions: &DisplayRule{
+                Show: map[string][]any{
+                    "interval": {"cron"},
+                },
+            },
+            Description: "Standard 5-part cron expression (e.g. '0 9 * * 1-5' for Mon-Fri at 9 AM)",
         },
     },
 }

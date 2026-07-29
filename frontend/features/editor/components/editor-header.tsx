@@ -49,16 +49,28 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
   const [isWebhookOpen, setIsWebhookOpen] = useState(false);
 
-  const hasManualTrigger = useMemo(() => {
-    return nodes.some((node) => node.type === NodeType.MANUAL_TRIGGER);
+  const hasTrigger = useMemo(() => {
+    return nodes.some(
+      (node) =>
+        node.type === NodeType.MANUAL_TRIGGER ||
+        node.type === NodeType.WEBHOOK_TRIGGER ||
+        node.type === NodeType.POLLING_TRIGGER ||
+        node.type === NodeType.CRON_TRIGGER ||
+        (node.type && node.type.includes("TRIGGER")),
+    );
   }, [nodes]);
 
   const isTriggerConnected = useMemo(() => {
-    const triggerNode = nodes.find(
-      (node) => node.type === NodeType.MANUAL_TRIGGER || node.type === NodeType.WEBHOOK_TRIGGER
+    const triggerNodes = nodes.filter(
+      (node) =>
+        node.type === NodeType.MANUAL_TRIGGER ||
+        node.type === NodeType.WEBHOOK_TRIGGER ||
+        node.type === NodeType.POLLING_TRIGGER ||
+        node.type === NodeType.CRON_TRIGGER ||
+        (node.type && node.type.includes("TRIGGER")),
     );
-    if (!triggerNode) return false;
-    return edges.some((edge) => edge.source === triggerNode.id);
+    if (triggerNodes.length === 0) return false;
+    return triggerNodes.some((tn) => edges.some((edge) => edge.source === tn.id));
   }, [nodes, edges]);
 
   const handleSave = () => {
@@ -78,16 +90,16 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
   };
 
   const getDisabledReason = () => {
-    if (!hasManualTrigger) {
-      return "Este workflow não tem um trigger manual. Adicione um Manual Trigger para executar.";
+    if (!hasTrigger) {
+      return "Adicione pelo menos 1 Trigger (Polling, Webhook, Schedule ou Manual) para executar.";
     }
     if (!isTriggerConnected) {
-      return "O trigger não está conectado a nenhum node. Conecte o trigger a um node para executar.";
+      return "Conecte o Trigger a um node para testar a execução.";
     }
     return undefined;
   };
 
-  const isDisabled = !hasManualTrigger || !isTriggerConnected;
+  const isDisabled = !hasTrigger || !isTriggerConnected;
 
   return (
     <div className="ml-auto flex items-center gap-2">
