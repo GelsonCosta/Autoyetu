@@ -21,6 +21,7 @@ import {
   RepeatIcon,
   GitMergeIcon,
   GitPullRequestIcon,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 
@@ -38,6 +39,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   repeat: RepeatIcon,
   "git-merge": GitMergeIcon,
   "git-pull-request": GitPullRequestIcon,
+  workflow: Workflow,
 };
 
 /**
