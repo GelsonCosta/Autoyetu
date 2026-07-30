@@ -148,7 +148,14 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
     defer c.Request.Body.Close()
 
     version := workflow.DraftVersion
+    var wv model.WorkflowVersion
+    if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Order("created_at DESC").First(&wv).Error; err != nil {
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
+        return
+    }
 
+    var snapshot model.WorkflowSnapshot
+    json.Unmarshal(wv.Snapshot, &snapshot)
     execution := model.Execution{
         ID:         uuid.New().String(),
         WorkflowID: workflowID,

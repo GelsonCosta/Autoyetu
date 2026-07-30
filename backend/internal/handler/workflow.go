@@ -1,15 +1,17 @@
 package handler
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
@@ -46,11 +48,34 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
         DraftVersion:    1,
     }
 
-    if err := h.db.Create(&workflow).Error; err != nil {
+    tx := h.db.Begin()
+    if err := tx.Create(&workflow).Error; err != nil {
+        tx.Rollback()
         c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar workflow"})
         return
     }
 
+    // Criar a versão 1 (rascunho vazia)
+    snapshot := model.WorkflowSnapshot{
+        Nodes:       []model.Node{},
+        Connections: []model.Connection{},
+    }
+    snapshotBytes, _ := json.Marshal(snapshot)
+
+    wv := model.WorkflowVersion{
+        WorkflowID: workflow.ID,
+        Version:    1,
+        AuthorID:   userID,
+        Message:    "Workflow criado",
+        Snapshot:   datatypes.JSON(snapshotBytes),
+    }
+    if err := tx.Create(&wv).Error; err != nil {
+        tx.Rollback()
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar versão inicial"})
+        return
+    }
+
+    tx.Commit()
     c.JSON(http.StatusCreated, workflow)
 }
 
@@ -77,7 +102,7 @@ func (h *WorkflowHandler) List(c *gin.Context) {
         query = query.Where("LOWER(name) LIKE ?", searchTerm)
 
         if folderID != "" {
-            // Get all folders to build hierarchy and find descendants
+            // Obter todas as pastas para construir a hierarquia e encontrar descendentes
             var allFolders []model.Folder
             h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
 
@@ -90,7 +115,7 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 
             var descendantIDs []string
             descendantIDs = append(descendantIDs, folderID)
-            
+
             queue := []string{folderID}
             for len(queue) > 0 {
                 curr := queue[0]
@@ -118,17 +143,12 @@ func (h *WorkflowHandler) List(c *gin.Context) {
     var workflows []model.Workflow
     query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&workflows)
 
-    for i := range workflows {
-        h.db.Where("workflow_id = ? AND version = ?", workflows[i].ID, workflows[i].DraftVersion).Find(&workflows[i].Nodes)
-        h.db.Where("workflow_id = ? AND version = ?", workflows[i].ID, workflows[i].DraftVersion).Find(&workflows[i].Connections)
-    }
-
     // Construir caminhos das pastas para a pesquisa
     folderPaths := make(map[string]string)
     if search != "" {
         var allFolders []model.Folder
         h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
-        
+
         folderMap := make(map[string]model.Folder)
         for _, f := range allFolders {
             folderMap[f.ID] = f
@@ -161,11 +181,11 @@ func (h *WorkflowHandler) List(c *gin.Context) {
     }
 
     c.JSON(http.StatusOK, gin.H{
-        "workflows":  workflows,
-        "page":       page,
-        "limit":      limit,
-        "total":      total,
-        "totalPages": (total + int64(limit) - 1) / int64(limit),
+        "workflows":    workflows,
+        "page":         page,
+        "limit":        limit,
+        "total":        total,
+        "totalPages":   (total + int64(limit) - 1) / int64(limit),
         "folder_paths": folderPaths,
     })
 }
@@ -185,8 +205,17 @@ func (h *WorkflowHandler) Get(c *gin.Context) {
         version = workflow.ActiveVersion
     }
 
-    h.db.Where("workflow_id = ? AND version = ?", id, version).Find(&workflow.Nodes)
-    h.db.Where("workflow_id = ? AND version = ?", id, version).Find(&workflow.Connections)
+    var wv model.WorkflowVersion
+    if err := h.db.Where("workflow_id = ? AND version = ?", id, version).Order("created_at DESC").First(&wv).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "versão do workflow não encontrada"})
+        return
+    }
+
+    var snapshot model.WorkflowSnapshot
+    json.Unmarshal(wv.Snapshot, &snapshot)
+
+    workflow.Nodes = snapshot.Nodes
+    workflow.Connections = snapshot.Connections
 
     c.JSON(http.StatusOK, workflow)
 }
@@ -216,60 +245,6 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 
     tx := h.db.Begin()
 
-    nodeIDMap := make(map[string]string)
-
-    if workflow.ActiveVersion > 0 && workflow.ActiveVersion == workflow.DraftVersion {
-        newDraft := workflow.DraftVersion + 1
-
-        var existingNodes []model.Node
-        tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Find(&existingNodes)
-        
-        var newNodes []model.Node
-        for _, n := range existingNodes {
-            oldID := n.ID
-            newID := uuid.New().String()
-            nodeIDMap[oldID] = newID
-            
-            n.ID = newID
-            n.Version = newDraft
-            n.CreatedAt = time.Now()
-            n.UpdatedAt = time.Now()
-            newNodes = append(newNodes, n)
-        }
-        if len(newNodes) > 0 {
-            if err := tx.Create(&newNodes).Error; err != nil {
-                tx.Rollback()
-                c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao clonar nodes para novo rascunho"})
-                return
-            }
-        }
-
-        var existingConns []model.Connection
-        tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Find(&existingConns)
-        
-        var newConns []model.Connection
-        for _, conn := range existingConns {
-            conn.ID = uuid.New().String()
-            conn.Version = newDraft
-            if newFromID, ok := nodeIDMap[conn.FromNodeID]; ok {
-                conn.FromNodeID = newFromID
-            }
-            if newToID, ok := nodeIDMap[conn.ToNodeID]; ok {
-                conn.ToNodeID = newToID
-            }
-            newConns = append(newConns, conn)
-        }
-        if len(newConns) > 0 {
-            if err := tx.Create(&newConns).Error; err != nil {
-                tx.Rollback()
-                c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao clonar conexões para novo rascunho"})
-                return
-            }
-        }
-
-        workflow.DraftVersion = newDraft
-    }
-
     if req.Name != nil {
         workflow.Name = *req.Name
     }
@@ -280,76 +255,113 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
         workflow.FolderID = req.FolderID
     }
 
+    // Se o rascunho for igual à versão publicada, criamos uma nova versão de rascunho
+    if workflow.ActiveVersion > 0 && workflow.ActiveVersion == workflow.DraftVersion {
+        workflow.DraftVersion = workflow.DraftVersion + 1
+    }
+
+    // Criar a nova versão do rascunho
+    snapshot := model.WorkflowSnapshot{
+        Nodes:       req.Nodes,
+        Connections: req.Connections,
+    }
+    snapshotBytes, _ := json.Marshal(snapshot)
+
+    var existingWv model.WorkflowVersion
+    if err := tx.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.DraftVersion).Order("created_at DESC").First(&existingWv).Error; err == nil {
+        existingWv.Snapshot = datatypes.JSON(snapshotBytes)
+        existingWv.Message = "Rascunho atualizado"
+        if err := tx.Save(&existingWv).Error; err != nil {
+            tx.Rollback()
+            c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao atualizar rascunho"})
+            return
+        }
+    } else {
+        wv := model.WorkflowVersion{
+            WorkflowID: workflow.ID,
+            Version:    workflow.DraftVersion,
+            AuthorID:   userID,
+            Message:    "Rascunho atualizado",
+            Snapshot:   datatypes.JSON(snapshotBytes),
+        }
+        if err := tx.Create(&wv).Error; err != nil {
+            tx.Rollback()
+            c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao salvar nova versão do rascunho"})
+            return
+        }
+    }
+
+    // Limpeza: Manter apenas as últimas 50 versões
+    var versionsToDelete []string
+    tx.Model(&model.WorkflowVersion{}).
+        Where("workflow_id = ?", workflow.ID).
+        Order("version DESC").
+        Offset(50).
+        Pluck("id", &versionsToDelete)
+    if len(versionsToDelete) > 0 {
+        tx.Where("id IN ?", versionsToDelete).Delete(&model.WorkflowVersion{})
+    }
+
     if err := tx.Save(&workflow).Error; err != nil {
         tx.Rollback()
         c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao actualizar workflow"})
         return
     }
 
-    if req.Nodes != nil {
-        tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Delete(&model.Connection{})
-        tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Delete(&model.Node{})
-
-        var activeNodeIDs []string
-        tx.Model(&model.Node{}).Where("workflow_id = ? AND version != ?", id, workflow.DraftVersion).Pluck("id", &activeNodeIDs)
-        activeIDMap := make(map[string]bool)
-        for _, activeID := range activeNodeIDs {
-            activeIDMap[activeID] = true
-        }
-
-        for i := range req.Nodes {
-            oldID := req.Nodes[i].ID
-            newID := oldID
-            if newID == "" || activeIDMap[newID] {
-                newID = uuid.New().String()
-            }
-            if oldID != "" && oldID != newID {
-                nodeIDMap[oldID] = newID
-            }
-            
-            req.Nodes[i].ID = newID
-            req.Nodes[i].WorkflowID = id
-            req.Nodes[i].Version = workflow.DraftVersion
-        }
-        if len(req.Nodes) > 0 {
-            if err := tx.Create(&req.Nodes).Error; err != nil {
-                tx.Rollback()
-                c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao salvar nodes"})
-                return
-            }
-        }
-
-        for i := range req.Connections {
-            if newFromID, ok := nodeIDMap[req.Connections[i].FromNodeID]; ok {
-                req.Connections[i].FromNodeID = newFromID
-            }
-            if newToID, ok := nodeIDMap[req.Connections[i].ToNodeID]; ok {
-                req.Connections[i].ToNodeID = newToID
-            }
-
-            req.Connections[i].ID = uuid.New().String()
-            req.Connections[i].WorkflowID = id
-            req.Connections[i].Version = workflow.DraftVersion
-        }
-        if len(req.Connections) > 0 {
-            if err := tx.Create(&req.Connections).Error; err != nil {
-                tx.Rollback()
-                c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao salvar conexões"})
-                return
-            }
-        }
-    }
-
     tx.Commit()
 
-    _ = userID // Mantido para auditoria futura
-
-    h.db.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Find(&workflow.Nodes)
-    h.db.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Find(&workflow.Connections)
+    // Retornar o workflow com os dados recebidos para o frontend não precisar de fazer refresh
+    workflow.Nodes = req.Nodes
+    workflow.Connections = req.Connections
     c.JSON(http.StatusOK, workflow)
 }
 
 func (h *WorkflowHandler) Publish(c *gin.Context) {
+    workspaceID := c.GetString("workspaceID")
+    id := c.Param("id")
+
+    var req struct {
+        Version int `json:"version"`
+    }
+    _ = c.ShouldBindJSON(&req)
+
+    var workflow model.Workflow
+    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+        return
+    }
+
+    if req.Version > 0 {
+        var wv model.WorkflowVersion
+        if err := h.db.Where("workflow_id = ? AND version = ?", id, req.Version).Order("created_at DESC").First(&wv).Error; err != nil {
+            c.JSON(http.StatusNotFound, gin.H{"error": "versão especificada não encontrada"})
+            return
+        }
+        workflow.ActiveVersion = req.Version
+    } else {
+        workflow.ActiveVersion = workflow.DraftVersion
+    }
+
+    tx := h.db.Begin()
+    if err := tx.Save(&workflow).Error; err != nil {
+        tx.Rollback()
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao publicar workflow"})
+        return
+    }
+
+    // Atualizar a mensagem da versão publicada
+    tx.Model(&model.WorkflowVersion{}).
+        Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).
+        Update("message", "Versão publicada")
+    tx.Commit()
+
+    h.syncWorkflowSchedules(&workflow)
+
+    c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
+}
+
+// ListVersions - Retorna o histórico de versões de um workflow
+func (h *WorkflowHandler) ListVersions(c *gin.Context) {
     workspaceID := c.GetString("workspaceID")
     id := c.Param("id")
 
@@ -359,15 +371,55 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
         return
     }
 
-    workflow.ActiveVersion = workflow.DraftVersion
-    if err := h.db.Save(&workflow).Error; err != nil {
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao publicar workflow"})
+    var versions []model.WorkflowVersion
+    h.db.Where("workflow_id = ?", id).Order("version DESC").Find(&versions)
+
+    c.JSON(http.StatusOK, gin.H{"versions": versions})
+}
+
+// RestoreVersion - Restaura uma versão antiga, criando um novo rascunho a partir dela
+func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
+    userID := c.GetUint("userID")
+    workspaceID := c.GetString("workspaceID")
+    id := c.Param("id")
+    versionID := c.Param("versionId")
+
+    var workflow model.Workflow
+    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
         return
     }
 
-    h.syncWorkflowSchedules(&workflow)
+    var oldVersion model.WorkflowVersion
+    if err := h.db.Where("id = ? AND workflow_id = ?", versionID, id).First(&oldVersion).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "versão não encontrada"})
+        return
+    }
 
-    c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
+    workflow.DraftVersion = workflow.DraftVersion + 1
+
+    newVersion := model.WorkflowVersion{
+        WorkflowID: workflow.ID,
+        Version:    workflow.DraftVersion,
+        AuthorID:   userID,
+        Message:    fmt.Sprintf("Restaurado da versão %d", oldVersion.Version),
+        Snapshot:   oldVersion.Snapshot, // Copiar o JSON diretamente
+    }
+
+    tx := h.db.Begin()
+    if err := tx.Create(&newVersion).Error; err != nil {
+        tx.Rollback()
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao restaurar versão"})
+        return
+    }
+    if err := tx.Save(&workflow).Error; err != nil {
+        tx.Rollback()
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao atualizar rascunho do workflow"})
+        return
+    }
+    tx.Commit()
+
+    c.JSON(http.StatusOK, gin.H{"message": "versão restaurada com sucesso", "new_draft_version": workflow.DraftVersion})
 }
 
 func (h *WorkflowHandler) syncWorkflowSchedules(workflow *model.Workflow) {
@@ -375,13 +427,16 @@ func (h *WorkflowHandler) syncWorkflowSchedules(workflow *model.Workflow) {
         return
     }
 
-    var nodes []model.Node
-    if err := h.db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).Find(&nodes).Error; err != nil {
+    var wv model.WorkflowVersion
+    if err := h.db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
         return
     }
 
+    var snapshot model.WorkflowSnapshot
+    json.Unmarshal(wv.Snapshot, &snapshot)
+
     var cronExpr string
-    for _, node := range nodes {
+    for _, node := range snapshot.Nodes {
         if node.Type == "POLLING_TRIGGER" || node.Type == "CRON_TRIGGER" {
             nodeData := map[string]any(node.Data)
             if nodeData == nil {
@@ -445,7 +500,9 @@ func (h *WorkflowHandler) Delete(c *gin.Context) {
     h.db.Where("execution_id IN (SELECT id FROM executions WHERE workflow_id = ?)", id).Delete(&model.ExecutionLog{})
     h.db.Where("workflow_id = ?", id).Delete(&model.Execution{})
     h.db.Where("workflow_id = ?", id).Delete(&model.ScheduledWorkflow{})
+    h.db.Where("workflow_id = ?", id).Delete(&model.WorkflowVersion{}) // Apagar versões
     h.db.Delete(&workflow)
 
     c.JSON(http.StatusOK, gin.H{"message": "workflow eliminado"})
 }
+

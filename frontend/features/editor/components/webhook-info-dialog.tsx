@@ -7,6 +7,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,6 +41,7 @@ export function WebhookInfoDialog({
   const [copiedCurl, setCopiedCurl] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
+  const [showRegenerateAlert, setShowRegenerateAlert] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
@@ -62,16 +73,18 @@ export function WebhookInfoDialog({
   };
 
   const handleRegenerate = () => {
-    if (!confirm("Tem a certeza que deseja regenerar o segredo? Todos os sistemas que enviam webhooks atualmente irão falhar com erro 401 até serem atualizados.")) {
-      return;
-    }
-    
+    setShowRegenerateAlert(true);
+  };
+
+  const confirmRegenerate = () => {
     startTransition(async () => {
       const res = await regenerateWebhookSecretAction(workflow.id);
       if (res.success) {
         toast.success("Segredo de Webhook regenerado com sucesso.");
+        setShowRegenerateAlert(false);
       } else {
         toast.error(res.error || "Erro ao regenerar o segredo.");
+        setShowRegenerateAlert(false);
       }
     });
   };
@@ -198,6 +211,23 @@ console.log("X-Autoyetu-Signature:", signature);`}
 
         </div>
       </DialogContent>
+      <AlertDialog open={showRegenerateAlert} onOpenChange={setShowRegenerateAlert}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Regenerar Segredo</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tem a certeza que deseja regenerar o segredo? Todos os sistemas que enviam webhooks atualmente irão falhar com erro 401 até serem atualizados.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmRegenerate} disabled={isPending} className="bg-destructive hover:bg-destructive/90 text-destructive-foreground">
+              {isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
+              Regenerar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }

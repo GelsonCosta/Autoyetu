@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useSuspenseQuery, useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { clientFetchApi } from "@/lib/client-api";
@@ -133,8 +133,8 @@ export function usePublishWorkflow() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ id }: { id: string }) => {
-      const res = await publishWorkflowAction(id);
+    mutationFn: async ({ id, version }: { id: string; version?: number }) => {
+      const res = await publishWorkflowAction(id, version);
       if (!res.success) {
         throw new Error(res.error || "Erro ao publicar workflow");
       }
@@ -164,6 +164,42 @@ export function useWorkflows({ page = 1, limit = 10 } = {}) {
         throw new Error("Falha ao buscar workflows");
       }
       return res;
+    },
+  });
+}
+
+export function useWorkflowVersions(workflowId: string) {
+  return useQuery({
+    queryKey: ["workflow", workflowId, "versions"],
+    queryFn: async () => {
+      const res = await clientFetchApi(`/workflows/${workflowId}/versions`);
+      if (!res) {
+        throw new Error("Falha ao buscar versões do workflow");
+      }
+      return res as { versions: import("../types/workflow.types").WorkflowVersion[] };
+    },
+  });
+}
+
+export function useRestoreWorkflowVersion() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id, versionId }: { id: string; versionId: string }) => {
+      const { restoreWorkflowVersionAction } = await import("../actions/workflow.actions");
+      const res = await restoreWorkflowVersionAction(id, versionId);
+      if (!res.success) {
+        throw new Error(res.error || "Erro ao restaurar versão");
+      }
+      return res.data;
+    },
+    onSuccess: (_, variables) => {
+      toast.success("Versão restaurada com sucesso!");
+      queryClient.invalidateQueries({ queryKey: ["workflow", variables.id] });
+      queryClient.invalidateQueries({ queryKey: ["workflow", variables.id, "versions"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Erro ao restaurar versão");
     },
   });
 }

@@ -93,3 +93,18 @@ export interface UpdateWorkflowInput {
   nodes?: WorkflowNode[];
   connections?: WorkflowConnection[];
 }
+
+export interface WorkflowVersion {
+  id: string;
+  workflow_id: string;
+  version: number;
+  author_id: number;
+  message: string;
+  snapshot: WorkflowSnapshot;
+  created_at: string;
+}
+
+export interface WorkflowSnapshot {
+  nodes: WorkflowNode[];
+  connections: WorkflowConnection[];
+}

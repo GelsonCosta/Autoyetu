@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -51,10 +52,18 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         version = workflow.ActiveVersion
     }
 
-    var nodes []model.Node
-    var connections []model.Connection
-    h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Find(&nodes)
-    h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Find(&connections)
+     // NOVA LÓGICA: Ler a versão e desserializar o Snapshot
+    var wv model.WorkflowVersion
+    if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Order("created_at DESC").First(&wv).Error; err != nil {
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
+        return
+    }
+
+    var snapshot model.WorkflowSnapshot
+    json.Unmarshal(wv.Snapshot, &snapshot)
+
+    nodes := snapshot.Nodes
+    connections := snapshot.Connections
 
     var hasTrigger bool
     for _, node := range nodes {

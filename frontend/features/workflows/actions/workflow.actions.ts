@@ -73,16 +73,41 @@ export async function testWebhookAction(id: string, payload?: any) {
   }
 }
 
+export async function getWorkflowVersionsAction(id: string) {
+  try {
+    const res = await fetchApi(`/workflows/${id}/versions`, {
+      method: "GET",
+      cache: "no-store",
+    });
+    return { success: true, data: res };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function restoreWorkflowVersionAction(id: string, versionId: string) {
+  try {
+    const res = await fetchApi(`/workflows/${id}/versions/${versionId}/restore`, {
+      method: "POST",
+    });
+    revalidatePath("/workflows");
+    return { success: true, data: res };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
 export async function getWorkflowAction(id: string) {
   return await fetchApi(`/workflows/${id}`, {
     cache: "no-store",
   });
 }
 
-export async function publishWorkflowAction(id: string) {
+export async function publishWorkflowAction(id: string, version?: number) {
   try {
     const res = await fetchApi(`/workflows/${id}/publish`, {
       method: "POST",
+      body: version ? JSON.stringify({ version }) : undefined,
     });
 
     revalidatePath("/workflows");
@@ -91,4 +116,3 @@ export async function publishWorkflowAction(id: string) {
     return { success: false, error: error.message };
   }
 }
-

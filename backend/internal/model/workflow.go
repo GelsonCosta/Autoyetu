@@ -7,31 +7,29 @@ import (
 	"time"
 )
 
+
 type Workflow struct {
     ID              string       `json:"id" gorm:"type:uuid;primaryKey"`
     Name            string       `json:"name" gorm:"size:255;not null"`
-    
-    // Mudança deownership
     WorkspaceID     string       `json:"workspace_id" gorm:"type:uuid;not null;index"`
     Workspace       Workspace    `json:"-" gorm:"foreignKey:WorkspaceID;constraint:OnDelete:CASCADE"`
     CreatedByUserID uint         `json:"created_by_user_id" gorm:"not null"`
     User            User         `json:"user,omitempty" gorm:"foreignKey:CreatedByUserID;constraint:OnDelete:SET NULL"`
-    
     FolderID        *string      `json:"folder_id,omitempty" gorm:"type:uuid;index"`
     Folder          *Folder      `json:"folder,omitempty" gorm:"foreignKey:FolderID;constraint:OnDelete:SET NULL"`
-    
-    Nodes           []Node       `json:"nodes" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
-    Connections     []Connection `json:"connections" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
     WebhookSecret   string       `json:"webhook_secret,omitempty" gorm:"type:varchar(255)"`
     
     ActiveVersion   int          `json:"active_version" gorm:"default:0"`
     DraftVersion    int          `json:"draft_version" gorm:"default:1"`
     
+    // Transitório (não guardado na BD, vem do Snapshot)
+    Nodes           []Node       `json:"nodes,omitempty" gorm:"-"`
+    Connections     []Connection `json:"connections,omitempty" gorm:"-"`
+    
     CreatedAt       time.Time    `json:"created_at"`
     UpdatedAt       time.Time    `json:"updated_at"`
 }
 
-// ... (O resto do ficheiro: Node, Connection, JSON mantém-se exatamente igual)
 type Node struct {
     ID           string      `json:"id" gorm:"type:uuid;primaryKey"`
     WorkflowID   string      `json:"workflow_id" gorm:"type:uuid;not null"`

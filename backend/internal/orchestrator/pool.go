@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"sync"
 	"time"
@@ -181,20 +182,31 @@ func (p *WorkerPool) processJob(job *redis.Job) {
             version = workflow.DraftVersion
         }
     }
+// NOVA LÓGICA: Ler a versão e desserializar o Snapshot
+    var wv model.WorkflowVersion
+    if err := p.db.Where("workflow_id = ? AND version = ?", workflow.ID, version).Order("created_at DESC").First(&wv).Error; err != nil {
+        log.Printf("Worker: versão %d do workflow %s não encontrada - %v", version, workflow.ID, err)
+        if p.wsHub != nil {
+            p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
+                Type:        "execution-completed",
+                ExecutionID: job.ExecutionID,
+                Status:      "failed",
+                Message:     "Versão do workflow não encontrada",
+            })
+        }
+        return
+    }
 
-    var dbNodes []model.Node
-    p.db.Where("workflow_id = ? AND version = ?", workflow.ID, version).Find(&dbNodes)
+    var snapshot model.WorkflowSnapshot
+    json.Unmarshal(wv.Snapshot, &snapshot)
 
     var nodes []NodeData
-    for _, n := range dbNodes {
+    for _, n := range snapshot.Nodes {
         nodes = append(nodes, NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
     }
 
-    var dbConns []model.Connection
-    p.db.Where("workflow_id = ? AND version = ?", workflow.ID, version).Find(&dbConns)
-
     var conns []ConnectionData
-    for _, c := range dbConns {
+    for _, c := range snapshot.Connections {
         fp := c.FromOutput
         if fp == "" {
             fp = "main"

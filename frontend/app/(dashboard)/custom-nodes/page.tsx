@@ -8,16 +8,39 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
+import { useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 export default function CustomNodesPage() {
   const { data: nodes, isLoading } = useCustomNodes();
   const deleteMutation = useDeleteCustomNode();
 
+  const [nodeToDelete, setNodeToDelete] = useState<string | null>(null);
+
   const handleDelete = (id: string) => {
-    if (confirm("Tem a certeza que deseja eliminar este custom node?")) {
-      deleteMutation.mutate(id, {
-        onSuccess: () => toast.success("Custom node eliminado com sucesso"),
-        onError: () => toast.error("Erro ao eliminar custom node"),
+    setNodeToDelete(id);
+  };
+
+  const confirmDelete = () => {
+    if (nodeToDelete) {
+      deleteMutation.mutate(nodeToDelete, {
+        onSuccess: () => {
+          toast.success("Custom node eliminado com sucesso");
+          setNodeToDelete(null);
+        },
+        onError: () => {
+          toast.error("Erro ao eliminar custom node");
+          setNodeToDelete(null);
+        },
       });
     }
   };
@@ -105,6 +128,23 @@ export default function CustomNodesPage() {
           </div>
         )}
       </div>
+
+      <AlertDialog open={!!nodeToDelete} onOpenChange={(open) => !open && setNodeToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Eliminar Custom Node</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tem a certeza que deseja eliminar este custom node?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDelete} disabled={deleteMutation.isPending} className="bg-destructive hover:bg-destructive/90 text-destructive-foreground">
+              Eliminar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

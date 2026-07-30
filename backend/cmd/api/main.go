@@ -52,8 +52,7 @@ func main() {
         &model.WorkspaceMember{},
         &model.Folder{},
         &model.Workflow{},
-        &model.Node{},
-        &model.Connection{},
+        &model.WorkflowVersion{},
         &model.Credential{},
         &model.OAuthApp{},
         &model.Execution{},
@@ -236,6 +235,11 @@ func main() {
         auth.DELETE("/workflows/:id", workflowHandler.Delete)
         auth.POST("/workflows/:id/publish", workflowHandler.Publish)
 
+        // NOVAS ROTAS DE VERSIONAMENTO
+        auth.GET("/workflows/:id/versions", workflowHandler.ListVersions)
+        auth.POST("/workflows/:id/versions/:versionId/restore", workflowHandler.RestoreVersion)
+
+        
         auth.POST("/workflows/:id/execute", executeHandler.Execute)
         auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
         auth.POST("/webhooks/:workflowId/test", webhookHandler.TestTrigger)

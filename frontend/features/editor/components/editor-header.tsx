@@ -37,6 +37,8 @@ import { Workflow, NodeType } from "@/features/workflows/types/workflow.types";
 import { ExecuteWorkflowButton } from "./execute-workflow-button";
 import { ScheduleDialog } from "@/features/schedules/components/schedule-dialog";
 import { WebhookInfoDialog } from "./webhook-info-dialog";
+import { VersionHistoryDialog } from "./version-history-dialog";
+import { History } from "lucide-react";
 
 export const EditorActions = ({ workflowId, initialData }: { workflowId: string, initialData?: Workflow }) => {
   const { data: workflow } = useSuspenseWorkflow(workflowId, initialData);
@@ -48,6 +50,7 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
 
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
   const [isWebhookOpen, setIsWebhookOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const hasTrigger = useMemo(() => {
     return nodes.some(
@@ -155,6 +158,10 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
           <MoreVertical className="h-4 w-4" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          <DropdownMenuItem className="gap-2 cursor-pointer" onClick={() => setIsHistoryOpen(true)}>
+            <History className="h-4 w-4" />
+            <span>Histórico de Versões</span>
+          </DropdownMenuItem>
           <DropdownMenuItem className="gap-2 cursor-pointer" onClick={() => setIsScheduleOpen(true)}>
             <CalendarClock className="h-4 w-4" />
             <span>Agendar</span>
@@ -176,6 +183,12 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         workflow={workflow}
         open={isWebhookOpen}
         onOpenChange={setIsWebhookOpen}
+      />
+      
+      <VersionHistoryDialog
+        workflowId={workflowId}
+        open={isHistoryOpen}
+        onOpenChange={setIsHistoryOpen}
       />
     </div>
   );

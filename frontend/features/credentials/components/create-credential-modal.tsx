@@ -23,6 +23,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -54,6 +64,7 @@ export function CreateCredentialModal() {
   const [oauthApps, setOauthApps] = useState<OAuthApp[]>([]);
   const [showRegisterApp, setShowRegisterApp] = useState(false);
   const [editingAppId, setEditingAppId] = useState<string | null>(null);
+  const [appToDelete, setAppToDelete] = useState<{ id: string; name: string } | null>(null);
 
   // Preset Selection & Form State
   const [selectedPresetId, setSelectedPresetId] = useState<string>("google");
@@ -198,17 +209,21 @@ export function CreateCredentialModal() {
   };
 
   const handleDeleteApp = (appId: string, appName: string) => {
-    if (!confirm(`Tem a certeza que deseja eliminar a aplicação '${appName}'?`)) {
-      return;
-    }
+    setAppToDelete({ id: appId, name: appName });
+  };
 
+  const confirmDeleteApp = () => {
+    if (!appToDelete) return;
+    const { id, name } = appToDelete;
     startTransition(async () => {
-      const res = await deleteOAuthAppAction(appId);
+      const res = await deleteOAuthAppAction(id);
       if (res.success) {
-        toast.success(`Aplicação '${appName}' eliminada com sucesso.`);
+        toast.success(`Aplicação '${name}' eliminada com sucesso.`);
         loadOAuthApps();
+        setAppToDelete(null);
       } else {
         toast.error(res.error || "Falha ao eliminar aplicação OAuth2");
+        setAppToDelete(null);
       }
     });
   };
@@ -603,6 +618,22 @@ export function CreateCredentialModal() {
           </TabsContent>
         </Tabs>
       </DialogContent>
+      <AlertDialog open={!!appToDelete} onOpenChange={(open) => !open && setAppToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Eliminar Aplicação</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tem a certeza que deseja eliminar a aplicação '{appToDelete?.name}'? Esta ação não pode ser desfeita e pode quebrar conexões ativas.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDeleteApp} disabled={isPending} className="bg-destructive hover:bg-destructive/90 text-destructive-foreground">
+              Eliminar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }
