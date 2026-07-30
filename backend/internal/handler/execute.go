@@ -37,16 +37,15 @@ func NewExecuteHandler(
 
 func (h *ExecuteHandler) Execute(c *gin.Context) {
     userID := c.GetUint("userID")
+    workspaceID := c.GetString("workspaceID") // NOVO
     workflowID := c.Param("id")
 
     var workflow model.Workflow
-    if err := h.db.Where("id = ? AND user_id = ?", workflowID, userID).First(&workflow).Error; err != nil {
+    if err := h.db.Where("id = ? AND workspace_id = ?", workflowID, workspaceID).First(&workflow).Error; err != nil {
         c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
         return
     }
 
-    // Por defeito, a execução manual via UI usa o Rascunho (DraftVersion).
-    // Se o user passar ?version=active, usa a publicada.
     version := workflow.DraftVersion
     if c.Query("version") == "active" && workflow.ActiveVersion > 0 {
         version = workflow.ActiveVersion
@@ -57,7 +56,6 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
     h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Find(&nodes)
     h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Find(&connections)
 
-    // Validar se o trigger está conectado a pelo menos um node
     var hasTrigger bool
     for _, node := range nodes {
         if isTriggerNode(node.Type) {
@@ -100,6 +98,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         ExecutionID:    execution.ID,
         WorkflowID:     workflowID,
         UserID:         userID,
+        WorkspaceID:    workspaceID, // NOVO
         Version:        version,
         InitialContext: initialCtx,
     }
@@ -139,7 +138,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         }
 
         go func() {
-            _, err := h.engine.ExecuteWithInitialContext(context.Background(), workflowID, execution.ID, engineNodes, engineConns, userID, h.sseHub, initialCtx)
+            _, err := h.engine.ExecuteWithInitialContext(context.Background(), workflowID, execution.ID, engineNodes, engineConns, userID, workspaceID, h.sseHub, initialCtx)
             if err != nil && h.sseHub != nil {
                 h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
             } else if h.sseHub != nil {

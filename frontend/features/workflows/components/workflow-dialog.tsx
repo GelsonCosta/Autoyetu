@@ -18,12 +18,14 @@ interface WorkflowDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workflowToEdit?: Workflow | null;
+  currentFolderId?: string | null;
 }
 
 export function WorkflowDialog({
   open,
   onOpenChange,
   workflowToEdit,
+  currentFolderId,
 }: WorkflowDialogProps) {
   const [name, setName] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -53,7 +55,7 @@ export function WorkflowDialog({
           toast.error(res.error || "Erro ao atualizar workflow");
         }
       } else {
-        const res = await createWorkflowAction({ name });
+        const res = await createWorkflowAction({ name, folder_id: currentFolderId });
         if (res.success) {
           toast.success("Workflow criado com sucesso");
           onOpenChange(false);

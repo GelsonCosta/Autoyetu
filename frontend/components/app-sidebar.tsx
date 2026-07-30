@@ -21,12 +21,16 @@ import {
 } from "@/components/ui/sidebar"
 import { logoutAction } from "@/features/auth/actions/auth.actions"
 import Image from "next/image"
+import { WorkspaceSwitcher } from "@/features/workspaces/components/workspace-switcher"
+import { Workspace } from "@/features/workspaces/types"
 
 interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
   userRole: string | null;
+  workspaces: Workspace[];
+  activeWorkspaceId: string;
 }
 
-export function AppSidebar({ userRole, ...props }: AppSidebarProps) {
+export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }: AppSidebarProps) {
   const pathname = usePathname();
 
   const handleLogout = async () => {
@@ -36,11 +40,14 @@ export function AppSidebar({ userRole, ...props }: AppSidebarProps) {
 
   return (
     <Sidebar collapsible="icon" {...props}>
-      <SidebarHeader className="flex-row items-center justify-between border-b px-3 py-4 group-data-[collapsible=icon]:justify-center">
-        <Link href="/dashboard" className="flex items-center transition-opacity hover:opacity-90 group-data-[collapsible=icon]:hidden">
-          <Image src="/logo.png" alt="Autoyetu" width={130} height={38} className="h-auto max-h-9 w-auto object-contain" priority />
-        </Link>
-        <SidebarTrigger className="hidden md:flex shrink-0" />
+      <SidebarHeader className="flex-col gap-4 border-b px-3 py-4">
+        <div className="flex flex-row items-center justify-between group-data-[collapsible=icon]:justify-center">
+          <Link href="/dashboard" className="flex items-center transition-opacity hover:opacity-90 group-data-[collapsible=icon]:hidden">
+            <Image src="/logo.png" alt="Autoyetu" width={130} height={38} className="h-auto max-h-9 w-auto object-contain" priority />
+          </Link>
+          <SidebarTrigger className="hidden md:flex shrink-0" />
+        </div>
+        <WorkspaceSwitcher workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} />
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>

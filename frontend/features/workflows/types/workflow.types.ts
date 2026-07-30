@@ -62,6 +62,8 @@ export interface Workflow {
   id: string;
   name: string;
   user_id: number;
+  workspace_id?: string;
+  folder_id?: string | null;
   nodes?: WorkflowNode[];
   connections?: WorkflowConnection[];
   webhook_secret?: string;
@@ -77,14 +79,17 @@ export interface WorkflowListResponse {
   limit: number;
   total: number;
   totalPages: number;
+  folder_paths?: Record<string, string>;
 }
 
 export interface CreateWorkflowInput {
   name: string;
+  folder_id?: string | null;
 }
 
 export interface UpdateWorkflowInput {
   name?: string;
+  folder_id?: string | null;
   nodes?: WorkflowNode[];
   connections?: WorkflowConnection[];
 }

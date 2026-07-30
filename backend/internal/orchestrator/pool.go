@@ -20,6 +20,7 @@ type Job struct {
     ExecutionID    string
     WorkflowID     string
     UserID         uint
+    WorkspaceID    string // NOVO
     Version        int
     InitialContext map[string]any
 }
@@ -68,6 +69,7 @@ func (p *WorkerPool) Submit(job Job) bool {
         ExecutionID:    job.ExecutionID,
         WorkflowID:     job.WorkflowID,
         UserID:         job.UserID,
+        WorkspaceID:    job.WorkspaceID, // NOVO
         Version:        job.Version,
         InitialContext: job.InitialContext,
     }
@@ -131,14 +133,12 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         return
     }
 
-    // 1. Restaura o contexto do Trace a partir do mapa que veio do Redis
     ctx := context.Background()
     if job.TraceContext != nil {
         carrier := propagation.MapCarrier(job.TraceContext)
         ctx = otel.GetTextMapPropagator().Extract(ctx, carrier)
     }
 
-    // Cria um span principal para a execução no Worker
     tracer := otel.Tracer("autoyetu")
     ctx, span := tracer.Start(ctx, "WorkerPool.processJob", trace.WithAttributes(
         attribute.String("execution_id", job.ExecutionID),
@@ -146,7 +146,6 @@ func (p *WorkerPool) processJob(job *redis.Job) {
     ))
     defer span.End()
 
-    // Proteção contra reviver jobs já concluídos
     var exec model.Execution
     if err := p.db.WithContext(ctx).First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
         if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
@@ -158,7 +157,6 @@ func (p *WorkerPool) processJob(job *redis.Job) {
     var workflow model.Workflow
     if err := p.db.First(&workflow, "id = ?", job.WorkflowID).Error; err != nil {
         log.Printf("Worker: workflow %s não encontrado - %v", job.WorkflowID, err)
-        // Mesmo em caso de falha de lookup, avisamos o frontend
         if p.wsHub != nil {
             p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
                 Type:        "execution-completed",
@@ -168,6 +166,12 @@ func (p *WorkerPool) processJob(job *redis.Job) {
             })
         }
         return
+    }
+
+    // Pega o WorkspaceID do Job, ou do Workflow como fallback
+    wsID := job.WorkspaceID
+    if wsID == "" {
+        wsID = workflow.WorkspaceID
     }
 
     version := job.Version
@@ -205,9 +209,8 @@ func (p *WorkerPool) processJob(job *redis.Job) {
     ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
     defer cancel()
 
-    _, err := p.engine.ExecuteWithInitialContext(ctx, workflow.ID, job.ExecutionID, nodes, conns, job.UserID, p.wsHub, job.InitialContext)
+    _, err := p.engine.ExecuteWithInitialContext(ctx, workflow.ID, job.ExecutionID, nodes, conns, job.UserID, wsID, p.wsHub, job.InitialContext)
     
-    // 🔴 CORREÇÃO PRINCIPAL: Avisar o frontend que a execução terminou
     if p.wsHub != nil {
         if err != nil {
             log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)

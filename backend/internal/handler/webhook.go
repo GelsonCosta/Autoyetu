@@ -77,7 +77,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
     execution := model.Execution{
         ID:         uuid.New().String(),
         WorkflowID: workflowID,
-        UserID:     workflow.UserID,
+        UserID:     workflow.CreatedByUserID,
         Version:    workflow.ActiveVersion,
         Status:     "QUEUED",
         StartedAt:  time.Now(),
@@ -100,7 +100,8 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
         submitted := h.pool.Submit(orchestrator.Job{
             ExecutionID:    execution.ID,
             WorkflowID:     workflowID,
-            UserID:         workflow.UserID,
+            UserID:         workflow.CreatedByUserID,
+            WorkspaceID:    workflow.WorkspaceID, // NOVO
             Version:        workflow.ActiveVersion,
             InitialContext: webhookData,
         })
@@ -109,18 +110,15 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
             return
         }
     } else {
-        // Fallback em memória se o pool não existir
         var nodes []orchestrator.NodeData
         var connections []orchestrator.ConnectionData
-        // Em modo fallback, não carregamos os nodes aqui porque o engine não está a ser chamado pelo pool.
-        // Apenas passamos o contexto inicial.
         go func() {
-            _, err := h.engine.ExecuteWithInitialContext(context.Background(), workflowID, execution.ID, nodes, connections, workflow.UserID, h.wsHub, webhookData)
+            _, err := h.engine.ExecuteWithInitialContext(context.Background(), workflowID, execution.ID, nodes, connections, workflow.CreatedByUserID, workflow.WorkspaceID, h.wsHub, webhookData)
             if err != nil {
-                h.wsHub.BroadcastToUser(workflow.UserID, realtime.Event{Type: "execution-completed", Status: "failed"})
+                h.wsHub.BroadcastToUser(workflow.CreatedByUserID, realtime.Event{Type: "execution-completed", Status: "failed"})
                 return
             }
-            h.wsHub.BroadcastToUser(workflow.UserID, realtime.Event{Type: "execution-completed", Status: "success"})
+            h.wsHub.BroadcastToUser(workflow.CreatedByUserID, realtime.Event{Type: "execution-completed", Status: "success"})
         }()
     }
 
@@ -130,13 +128,13 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
     })
 }
 
-// TestTrigger executa o webhook no rascunho (DraftVersion) para testes no editor sem requerer HMAC
 func (h *WebhookHandler) TestTrigger(c *gin.Context) {
     userID := c.GetUint("userID")
+    workspaceID := c.GetString("workspaceID")
     workflowID := c.Param("workflowId")
 
     var workflow model.Workflow
-    if err := h.db.Where("id = ? AND user_id = ?", workflowID, userID).First(&workflow).Error; err != nil {
+    if err := h.db.Where("id = ? AND workspace_id = ?", workflowID, workspaceID).First(&workflow).Error; err != nil {
         c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
         return
     }
@@ -179,6 +177,7 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
             ExecutionID:    execution.ID,
             WorkflowID:     workflowID,
             UserID:         userID,
+            WorkspaceID:    workspaceID, // NOVO
             Version:        version,
             InitialContext: webhookData,
         })
@@ -190,7 +189,7 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
         var nodes []orchestrator.NodeData
         var connections []orchestrator.ConnectionData
         go func() {
-            _, err := h.engine.ExecuteWithInitialContext(context.Background(), workflowID, execution.ID, nodes, connections, userID, h.wsHub, webhookData)
+            _, err := h.engine.ExecuteWithInitialContext(context.Background(), workflowID, execution.ID, nodes, connections, userID, workspaceID, h.wsHub, webhookData)
             if err != nil {
                 h.wsHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
                 return

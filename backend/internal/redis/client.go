@@ -32,12 +32,11 @@ func Init(addr string) error {
     return nil
 }
 
-// === FILA DE JOBS ===
-
 type Job struct {
     ExecutionID    string            `json:"execution_id"`
     WorkflowID     string            `json:"workflow_id"`
     UserID         uint              `json:"user_id"`
+    WorkspaceID    string            `json:"workspace_id"` // NOVO
     Version        int               `json:"version,omitempty"`
     InitialContext map[string]any    `json:"initial_context,omitempty"`
     TraceContext   map[string]string `json:"trace_context,omitempty"`
@@ -48,7 +47,6 @@ func EnqueueJob(ctx context.Context, job Job) error {
         return fmt.Errorf("redis não inicializado")
     }
 
-    // Injeta o contexto do trace atual no mapa para enviar pelo Redis
     carrier := propagation.MapCarrier{}
     otel.GetTextMapPropagator().Inject(ctx, carrier)
     job.TraceContext = carrier
@@ -110,11 +108,6 @@ func QueueSize(ctx context.Context) int64 {
     return size
 }
 
-// === LOCK COM HEARTBEAT ===
-
-// AcquireLock adquire um lock distribuído e retorna um token único.
-// Se o Redis estiver em baixo (Client == nil), retorna um token vazio e nil erro,
-// permitindo que o sistema degradado continue (sem proteção contra concorrência, mas a funcionar).
 func AcquireLock(ctx context.Context, key string, ttl time.Duration) (string, error) {
     if Client == nil {
         return "", nil 
@@ -161,8 +154,6 @@ func ReleaseLock(ctx context.Context, key, token string) {
     `
     Client.Eval(ctx, script, []string{"lock:" + key}, token)
 }
-
-// === METRICAS ===
 
 func IncrMetric(ctx context.Context, name string) {
     if Client == nil {

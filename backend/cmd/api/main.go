@@ -45,8 +45,12 @@ func main() {
         log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
     }
 
+    // AutoMigrate com os novos modelos de Workspace e Folder
     err = db.AutoMigrate(
         &model.User{},
+        &model.Workspace{},
+        &model.WorkspaceMember{},
+        &model.Folder{},
         &model.Workflow{},
         &model.Node{},
         &model.Connection{},
@@ -129,7 +133,7 @@ func main() {
         execution := model.Execution{
             ID:         uuid.New().String(),
             WorkflowID: workflowID,
-            UserID:     wf.UserID,
+            UserID:     wf.CreatedByUserID, // Atualizado para o novo modelo
             Status:     "QUEUED",
             StartedAt:  time.Now(),
         }
@@ -140,7 +144,8 @@ func main() {
         if !pool.Submit(orchestrator.Job{
             ExecutionID: execution.ID,
             WorkflowID:  workflowID,
-            UserID:      wf.UserID,
+            UserID:      wf.CreatedByUserID,
+            WorkspaceID: wf.WorkspaceID, // Atualizado para o novo modelo
         }) {
             return fmt.Errorf("fila cheia ou redis indisponível")
         }
@@ -154,7 +159,8 @@ func main() {
     r.Use(func(c *gin.Context) {
         c.Header("Access-Control-Allow-Origin", "*")
         c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        // Adicionado X-Workspace-ID aos headers permitidos
+        c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Workspace-ID")
         if c.Request.Method == "OPTIONS" {
             c.AbortWithStatus(204)
             return
@@ -166,7 +172,7 @@ func main() {
     userHandler := handler.NewUserHandler(db)
     workflowHandler := handler.NewWorkflowHandler(db, sched)
     credentialHandler := handler.NewCredentialHandler(db)
-    executionHandler := handler.NewExecutionHandler(db,pool)
+    executionHandler := handler.NewExecutionHandler(db, pool)
     executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
     scheduleHandler := handler.NewScheduleHandler(sched)
     logHandler := handler.NewLogHandler(db)
@@ -176,6 +182,9 @@ func main() {
     customNodeHandler := handler.NewCustomNodeHandler(db, nodeRegistry, engine)
     oauthHandler := handler.NewOAuthHandler(db, wsHub)
 
+    // Novos Handlers
+    workspaceHandler := handler.NewWorkspaceHandler(db)
+    folderHandler := handler.NewFolderHandler(db)
 
     r.POST("/api/auth/register", authHandler.Register)
     r.POST("/api/auth/login", authHandler.Login)
@@ -193,8 +202,10 @@ func main() {
 
     r.GET("/api/oauth/callback", oauthHandler.Callback)
 
+    // Grupo Autenticado COM Workspace Resolver
     auth := r.Group("/api")
     auth.Use(middleware.AuthRequired(cfg.JWTSecret))
+    auth.Use(middleware.WorkspaceResolver(db))
     {
         adminUsers := auth.Group("/admin/users")
         adminUsers.Use(middleware.AdminRequired())
@@ -205,6 +216,18 @@ func main() {
             adminUsers.PUT("/:id", userHandler.Update)
             adminUsers.DELETE("/:id", userHandler.Delete)
         }
+
+        // Rotas de Workspaces e Folders
+        auth.GET("/workspaces", workspaceHandler.List)
+        auth.POST("/workspaces", workspaceHandler.Create)
+        auth.GET("/workspaces/:id/members", workspaceHandler.ListMembers)
+        auth.POST("/workspaces/:id/invite", workspaceHandler.Invite)
+        auth.PUT("/workspaces/:id/members/:userId", workspaceHandler.UpdateMemberRole)
+
+        auth.GET("/folders", folderHandler.List)
+        auth.POST("/folders", folderHandler.Create)
+        auth.PUT("/folders/:id", folderHandler.Update)
+        auth.DELETE("/folders/:id", folderHandler.Delete)
 
         auth.POST("/workflows", workflowHandler.Create)
         auth.GET("/workflows", workflowHandler.List)

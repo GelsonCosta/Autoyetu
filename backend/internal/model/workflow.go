@@ -5,41 +5,33 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
-
-	"gorm.io/gorm"
 )
 
-// User - Utilizador do sistema
-type User struct {
-    ID           uint           `json:"id" gorm:"primaryKey"`
-    Name         string         `json:"name" gorm:"size:100;not null"`
-    Email        string         `json:"email" gorm:"size:255;uniqueIndex;not null"`
-    PasswordHash string         `json:"-" gorm:"size:255;not null"`
-    Role         string         `json:"role" gorm:"size:20;default:user"`
-    CreatedAt    time.Time      `json:"created_at"`
-    UpdatedAt    time.Time      `json:"updated_at"`
-    DeletedAt    gorm.DeletedAt `json:"-" gorm:"index"`
-}
-
-// Workflow - Um fluxo de automação
 type Workflow struct {
-    ID            string       `json:"id" gorm:"type:uuid;primaryKey"`
-    Name          string       `json:"name" gorm:"size:255;not null"`
-    UserID        uint         `json:"user_id" gorm:"not null"`
-    User          User         `json:"user,omitempty" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
-    Nodes         []Node       `json:"nodes" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
-    Connections   []Connection `json:"connections" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
-    WebhookSecret string       `json:"webhook_secret,omitempty" gorm:"type:varchar(255)"`
+    ID              string       `json:"id" gorm:"type:uuid;primaryKey"`
+    Name            string       `json:"name" gorm:"size:255;not null"`
     
-    // Versionamento
-    ActiveVersion int `json:"active_version" gorm:"default:0"` // 0 significa não publicado
-    DraftVersion  int `json:"draft_version" gorm:"default:1"`
+    // Mudança deownership
+    WorkspaceID     string       `json:"workspace_id" gorm:"type:uuid;not null;index"`
+    Workspace       Workspace    `json:"-" gorm:"foreignKey:WorkspaceID;constraint:OnDelete:CASCADE"`
+    CreatedByUserID uint         `json:"created_by_user_id" gorm:"not null"`
+    User            User         `json:"user,omitempty" gorm:"foreignKey:CreatedByUserID;constraint:OnDelete:SET NULL"`
     
-    CreatedAt     time.Time    `json:"created_at"`
-    UpdatedAt     time.Time    `json:"updated_at"`
+    FolderID        *string      `json:"folder_id,omitempty" gorm:"type:uuid;index"`
+    Folder          *Folder      `json:"folder,omitempty" gorm:"foreignKey:FolderID;constraint:OnDelete:SET NULL"`
+    
+    Nodes           []Node       `json:"nodes" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
+    Connections     []Connection `json:"connections" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
+    WebhookSecret   string       `json:"webhook_secret,omitempty" gorm:"type:varchar(255)"`
+    
+    ActiveVersion   int          `json:"active_version" gorm:"default:0"`
+    DraftVersion    int          `json:"draft_version" gorm:"default:1"`
+    
+    CreatedAt       time.Time    `json:"created_at"`
+    UpdatedAt       time.Time    `json:"updated_at"`
 }
 
-// Node - Um step dentro do workflow
+// ... (O resto do ficheiro: Node, Connection, JSON mantém-se exatamente igual)
 type Node struct {
     ID           string      `json:"id" gorm:"type:uuid;primaryKey"`
     WorkflowID   string      `json:"workflow_id" gorm:"type:uuid;not null"`
@@ -50,12 +42,11 @@ type Node struct {
     Data         JSON        `json:"data" gorm:"type:jsonb"`
     CredentialID *string     `json:"credential_id" gorm:"type:uuid"`
     Credential   *Credential `json:"credential,omitempty" gorm:"foreignKey:CredentialID;constraint:OnDelete:SET NULL"`
-    Version      int         `json:"version" gorm:"default:0"` // A que versão do workflow pertence
+    Version      int         `json:"version" gorm:"default:0"`
     CreatedAt    time.Time   `json:"created_at"`
     UpdatedAt    time.Time   `json:"updated_at"`
 }
 
-// Custom UnmarshalJSON para suportar tanto position_x/position_y quanto objeto position {x, y}
 func (n *Node) UnmarshalJSON(data []byte) error {
     type Alias Node
     aux := &struct {
@@ -67,20 +58,16 @@ func (n *Node) UnmarshalJSON(data []byte) error {
     }{
         Alias: (*Alias)(n),
     }
-
     if err := json.Unmarshal(data, &aux); err != nil {
         return err
     }
-
     if aux.Position != nil {
         n.PositionX = aux.Position.X
         n.PositionY = aux.Position.Y
     }
-
     return nil
 }
 
-// Custom MarshalJSON para serializar tanto position_x/position_y quanto objeto position {x, y}
 func (n Node) MarshalJSON() ([]byte, error) {
     type Alias Node
     return json.Marshal(&struct {
@@ -95,7 +82,6 @@ func (n Node) MarshalJSON() ([]byte, error) {
     })
 }
 
-// Connection - Conexão entre dois nodes
 type Connection struct {
     ID         string    `json:"id" gorm:"type:uuid;primaryKey"`
     WorkflowID string    `json:"workflow_id" gorm:"type:uuid;not null"`
@@ -103,14 +89,12 @@ type Connection struct {
     ToNodeID   string    `json:"to_node_id" gorm:"type:uuid;not null"`
     FromOutput string    `json:"from_output" gorm:"default:main"`
     ToInput    string    `json:"to_input" gorm:"default:main"`
-    Version    int       `json:"version" gorm:"default:0"` // A que versão do workflow pertence
+    Version    int       `json:"version" gorm:"default:0"`
     CreatedAt  time.Time `json:"created_at"`
 }
 
-// JSON - Tipo customizado para campos JSON no Gorm
 type JSON map[string]any
 
-// Scan - Implementa a interface sql.Scanner para ler do banco
 func (j *JSON) Scan(value interface{}) error {
     if value == nil {
         *j = make(JSON)
@@ -132,7 +116,6 @@ func (j *JSON) Scan(value interface{}) error {
     return nil
 }
 
-// Value - Implementa a interface driver.Valuer para salvar no banco
 func (j JSON) Value() (driver.Value, error) {
     if j == nil {
         return "{}", nil

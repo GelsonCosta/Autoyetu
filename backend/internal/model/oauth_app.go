@@ -12,7 +12,11 @@ import (
 type OAuthApp struct {
     ID           string    `json:"id" gorm:"type:uuid;primaryKey"`
     UserID       uint      `json:"user_id" gorm:"not null"`
-    User         User      `json:"user,omitempty" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+    User         User      `json:"user,omitempty" gorm:"foreignKey:UserID;constraint:OnDelete:SET NULL"` // Se o user for apagado, a app fica no workspace
+    
+    WorkspaceID  string    `json:"workspace_id" gorm:"type:uuid;not null;index"`
+    Workspace    Workspace `json:"-" gorm:"foreignKey:WorkspaceID;constraint:OnDelete:CASCADE"`
+    
     Name         string    `json:"name" gorm:"size:255;not null"` // Ex: "Minha App do Notion"
     
     ClientID     string    `json:"client_id" gorm:"type:text;not null"`
@@ -26,7 +30,7 @@ type OAuthApp struct {
     UpdatedAt    time.Time `json:"updated_at"`
 }
 
-// BeforeCreate hook para encriptar o ClientSecret antes de salvar no banco
+// BeforeCreate hook para gerar UUID e encriptar o ClientSecret antes de salvar no banco
 func (oa *OAuthApp) BeforeCreate(tx *gorm.DB) error {
     if oa.ID == "" {
         oa.ID = uuid.New().String()

@@ -19,9 +19,9 @@ func NewExecutionHandler(db *gorm.DB, pool *orchestrator.WorkerPool) *ExecutionH
     return &ExecutionHandler{db: db, pool: pool}
 }
 
-// List - Lista apenas as execuções do próprio utilizador autenticado
+// List - Lista apenas as execuções do Workspace atual
 func (h *ExecutionHandler) List(c *gin.Context) {
-    userID := c.GetUint("userID")
+    workspaceID := c.GetString("workspaceID")
 
     page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
     limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
@@ -34,9 +34,11 @@ func (h *ExecutionHandler) List(c *gin.Context) {
     offset := (page - 1) * limit
 
     var executions []model.Execution
+    // Filtra execuções indiretamente pelo WorkspaceID do Workflow ao qual pertencem
     h.db.
         Preload("Workflow").
-        Where("user_id = ?", userID).
+        Joins("JOIN workflows ON workflows.id = executions.workflow_id").
+        Where("workflows.workspace_id = ?", workspaceID).
         Order("started_at DESC").
         Limit(limit).
         Offset(offset).
@@ -45,7 +47,8 @@ func (h *ExecutionHandler) List(c *gin.Context) {
     var total int64
     h.db.
         Model(&model.Execution{}).
-        Where("user_id = ?", userID).
+        Joins("JOIN workflows ON workflows.id = executions.workflow_id").
+        Where("workflows.workspace_id = ?", workspaceID).
         Count(&total)
 
     c.JSON(http.StatusOK, gin.H{
@@ -61,6 +64,7 @@ func (h *ExecutionHandler) List(c *gin.Context) {
 func (h *ExecutionHandler) Get(c *gin.Context) {
     userID := c.GetUint("userID")
     role, _ := c.Get("userRole")
+    workspaceID := c.GetString("workspaceID")
     id := c.Param("id")
 
     var execution model.Execution
@@ -68,6 +72,12 @@ func (h *ExecutionHandler) Get(c *gin.Context) {
         Preload("Workflow").
         Where("id = ?", id).
         First(&execution).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
+        return
+    }
+
+    // Verificação de posse por Workspace
+    if execution.Workflow.WorkspaceID != workspaceID {
         c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
         return
     }
@@ -90,10 +100,18 @@ func (h *ExecutionHandler) Get(c *gin.Context) {
 func (h *ExecutionHandler) Resume(c *gin.Context) {
     userID := c.GetUint("userID")
     role, _ := c.Get("userRole")
+    workspaceID := c.GetString("workspaceID")
     id := c.Param("id")
 
     var execution model.Execution
     if err := h.db.Where("id = ?", id).First(&execution).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
+        return
+    }
+
+    // Acesso restrito ao Workspace
+    var wf model.Workflow
+    if err := h.db.First(&wf, "id = ?", execution.WorkflowID).Error; err != nil || wf.WorkspaceID != workspaceID {
         c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
         return
     }
@@ -131,6 +149,7 @@ func (h *ExecutionHandler) Resume(c *gin.Context) {
         ExecutionID: execution.ID,
         WorkflowID:  execution.WorkflowID,
         UserID:      execution.UserID,
+        WorkspaceID: workspaceID,
     })
     if !submitted {
         c.JSON(http.StatusServiceUnavailable, gin.H{"error": "fila Redis cheia ou indisponível"})

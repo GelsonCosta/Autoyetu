@@ -5,6 +5,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api";
 export async function fetchApi(endpoint: string, options: RequestInit = {}) {
   const cookieStore = await cookies();
   const token = cookieStore.get("token")?.value;
+  const workspaceId = cookieStore.get("x-workspace-id")?.value;
 
   const headers = new Headers(options.headers);
   if (!headers.has("Content-Type")) {
@@ -13,6 +14,10 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
 
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
+  }
+  
+  if (workspaceId) {
+    headers.set("X-Workspace-ID", workspaceId);
   }
 
   const response = await fetch(`${API_URL}${endpoint}`, {

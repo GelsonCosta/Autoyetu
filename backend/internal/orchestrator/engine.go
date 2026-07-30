@@ -31,6 +31,7 @@ type ExecutorParams struct {
     Data           map[string]any
     InputItems     []map[string]any
     UserID         uint
+    WorkspaceID    string // NOVO
     Context        WorkflowContext
     WorkflowID     string
     SSEHub         *realtime.Hub
@@ -190,9 +191,10 @@ func (e *Engine) Execute(
     nodes []NodeData,
     connections []ConnectionData,
     userID uint,
+    workspaceID string, // NOVO
     sseHub *realtime.Hub,
 ) (WorkflowContext, error) {
-    return e.ExecuteWithInitialContext(ctx, workflowID, execID, nodes, connections, userID, sseHub, nil)
+    return e.ExecuteWithInitialContext(ctx, workflowID, execID, nodes, connections, userID, workspaceID, sseHub, nil)
 }
 
 func (e *Engine) ExecuteWithInitialContext(
@@ -202,6 +204,7 @@ func (e *Engine) ExecuteWithInitialContext(
     nodes []NodeData,
     connections []ConnectionData,
     userID uint,
+    workspaceID string, // NOVO
     sseHub *realtime.Hub,
     initialContext WorkflowContext,
 ) (WorkflowContext, error) {
@@ -256,7 +259,6 @@ func (e *Engine) ExecuteWithInitialContext(
     ))
     defer span.End()
 
-    // Carregar a execução atual para saber se estamos a retomar de um Pause/Sub-workflow
     var currentExec model.Execution
     if execID != "" {
         e.db.First(&currentExec, "id = ?", execID)
@@ -330,7 +332,6 @@ func (e *Engine) ExecuteWithInitialContext(
             }()
 
             for task := range queue {
-                
                 select {
                 case <-ctx.Done():
                     errMu.Lock()
@@ -415,6 +416,7 @@ func (e *Engine) ExecuteWithInitialContext(
                         Data:           node.Data,
                         InputItems:     inputItems,
                         UserID:         userID,
+                        WorkspaceID:    workspaceID, // PASSADO PARA CÁ
                         Context:        execContext,
                         WorkflowID:     workflowID,
                         SSEHub:         sseHub,
@@ -674,7 +676,6 @@ func (e *Engine) ExecuteWithInitialContext(
     wg.Wait()
     close(queue)
 
-    // Função helper para retomar o pai
     resumeParent := func() {
         if execID != "" && currentExec.ParentExecutionID != nil && *currentExec.ParentExecutionID != "" {
             parentExecID := *currentExec.ParentExecutionID
@@ -688,6 +689,7 @@ func (e *Engine) ExecuteWithInitialContext(
                     ExecutionID: parentExec.ID,
                     WorkflowID:  parentExec.WorkflowID,
                     UserID:      userID,
+                    WorkspaceID: workspaceID, // NOVO
                     Version:     parentExec.Version,
                 })
             }
@@ -733,7 +735,6 @@ func (e *Engine) ExecuteWithInitialContext(
     return wfContext, nil
 }
 
-// Helpers locais para ler node.Data com segurança no engine
 func getStr(m map[string]any, key, fallback string) string {
     if m == nil {
         return fallback
@@ -756,6 +757,18 @@ func getBool(m map[string]any, key string) bool {
         }
     }
     return false
+}
+
+func getBoolDefault(m map[string]any, key string, def bool) bool {
+    if m == nil {
+        return def
+    }
+    if v, ok := m[key]; ok {
+        if b, ok := v.(bool); ok {
+            return b
+        }
+    }
+    return def
 }
 
 func getFloat(m map[string]any, key string, fallback float64) float64 {

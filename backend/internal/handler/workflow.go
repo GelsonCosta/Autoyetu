@@ -14,19 +14,21 @@ import (
 )
 
 type WorkflowHandler struct {
-	db        *gorm.DB
-	scheduler *scheduler.Scheduler
+    db        *gorm.DB
+    scheduler *scheduler.Scheduler
 }
 
 func NewWorkflowHandler(db *gorm.DB, sched *scheduler.Scheduler) *WorkflowHandler {
-	return &WorkflowHandler{db: db, scheduler: sched}
+    return &WorkflowHandler{db: db, scheduler: sched}
 }
 
 func (h *WorkflowHandler) Create(c *gin.Context) {
     userID := c.GetUint("userID")
+    workspaceID := c.GetString("workspaceID")
 
     var req struct {
-        Name string `json:"name" binding:"required,min=2,max=255"`
+        Name     string  `json:"name" binding:"required,min=2,max=255"`
+        FolderID *string `json:"folder_id"`
     }
     if err := c.ShouldBindJSON(&req); err != nil {
         c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -34,12 +36,14 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
     }
 
     workflow := model.Workflow{
-        ID:            uuid.New().String(),
-        Name:          req.Name,
-        UserID:        userID,
-        WebhookSecret: uuid.New().String(),
-        ActiveVersion: 0,
-        DraftVersion:  1,
+        ID:              uuid.New().String(),
+        Name:            req.Name,
+        WorkspaceID:     workspaceID,
+        CreatedByUserID: userID,
+        FolderID:        req.FolderID,
+        WebhookSecret:   uuid.New().String(),
+        ActiveVersion:   0,
+        DraftVersion:    1,
     }
 
     if err := h.db.Create(&workflow).Error; err != nil {
@@ -51,11 +55,12 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 }
 
 func (h *WorkflowHandler) List(c *gin.Context) {
-    userID := c.GetUint("userID")
+    workspaceID := c.GetString("workspaceID")
 
     page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
     limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
     search := strings.TrimSpace(c.Query("search"))
+    folderID := c.Query("folder_id")
 
     if page < 1 {
         page = 1
@@ -65,11 +70,46 @@ func (h *WorkflowHandler) List(c *gin.Context) {
     }
     offset := (page - 1) * limit
 
-    query := h.db.Model(&model.Workflow{}).Where("user_id = ?", userID)
+    query := h.db.Model(&model.Workflow{}).Where("workspace_id = ?", workspaceID)
 
     if search != "" {
         searchTerm := "%" + strings.ToLower(search) + "%"
         query = query.Where("LOWER(name) LIKE ?", searchTerm)
+
+        if folderID != "" {
+            // Get all folders to build hierarchy and find descendants
+            var allFolders []model.Folder
+            h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
+
+            childrenMap := make(map[string][]string)
+            for _, f := range allFolders {
+                if f.ParentFolderID != nil {
+                    childrenMap[*f.ParentFolderID] = append(childrenMap[*f.ParentFolderID], f.ID)
+                }
+            }
+
+            var descendantIDs []string
+            descendantIDs = append(descendantIDs, folderID)
+            
+            queue := []string{folderID}
+            for len(queue) > 0 {
+                curr := queue[0]
+                queue = queue[1:]
+                for _, childID := range childrenMap[curr] {
+                    descendantIDs = append(descendantIDs, childID)
+                    queue = append(queue, childID)
+                }
+            }
+
+            query = query.Where("folder_id IN ?", descendantIDs)
+        }
+        // Se folderID for "", pesquisa em todo o workspace (não filtra por folder_id)
+    } else {
+        if folderID != "" {
+            query = query.Where("folder_id = ?", folderID)
+        } else {
+            query = query.Where("folder_id IS NULL")
+        }
     }
 
     var total int64
@@ -83,22 +123,59 @@ func (h *WorkflowHandler) List(c *gin.Context) {
         h.db.Where("workflow_id = ? AND version = ?", workflows[i].ID, workflows[i].DraftVersion).Find(&workflows[i].Connections)
     }
 
+    // Construir caminhos das pastas para a pesquisa
+    folderPaths := make(map[string]string)
+    if search != "" {
+        var allFolders []model.Folder
+        h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
+        
+        folderMap := make(map[string]model.Folder)
+        for _, f := range allFolders {
+            folderMap[f.ID] = f
+        }
+
+        for _, wf := range workflows {
+            if wf.FolderID != nil && folderPaths[*wf.FolderID] == "" {
+                path := ""
+                currID := *wf.FolderID
+                // Limitar profundidade
+                for depth := 0; depth < 20 && currID != ""; depth++ {
+                    if f, ok := folderMap[currID]; ok {
+                        if path == "" {
+                            path = f.Name
+                        } else {
+                            path = f.Name + " / " + path
+                        }
+                        if f.ParentFolderID != nil {
+                            currID = *f.ParentFolderID
+                        } else {
+                            currID = ""
+                        }
+                    } else {
+                        break
+                    }
+                }
+                folderPaths[*wf.FolderID] = path
+            }
+        }
+    }
+
     c.JSON(http.StatusOK, gin.H{
         "workflows":  workflows,
         "page":       page,
         "limit":      limit,
         "total":      total,
         "totalPages": (total + int64(limit) - 1) / int64(limit),
+        "folder_paths": folderPaths,
     })
 }
 
-
 func (h *WorkflowHandler) Get(c *gin.Context) {
-    userID := c.GetUint("userID")
+    workspaceID := c.GetString("workspaceID")
     id := c.Param("id")
 
     var workflow model.Workflow
-    if err := h.db.Where("id = ? AND user_id = ?", id, userID).First(&workflow).Error; err != nil {
+    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
         c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
         return
     }
@@ -116,10 +193,11 @@ func (h *WorkflowHandler) Get(c *gin.Context) {
 
 func (h *WorkflowHandler) Update(c *gin.Context) {
     userID := c.GetUint("userID")
+    workspaceID := c.GetString("workspaceID")
     id := c.Param("id")
 
     var workflow model.Workflow
-    if err := h.db.Where("id = ? AND user_id = ?", id, userID).First(&workflow).Error; err != nil {
+    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
         c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
         return
     }
@@ -129,6 +207,7 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
         WebhookSecret *string            `json:"webhook_secret"`
         Nodes         []model.Node       `json:"nodes"`
         Connections   []model.Connection `json:"connections"`
+        FolderID      *string            `json:"folder_id"`
     }
     if err := c.ShouldBindJSON(&req); err != nil {
         c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -137,10 +216,8 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 
     tx := h.db.Begin()
 
-    // Mapeamento de IDs antigos para novos (se criarmos nova versão de rascunho)
     nodeIDMap := make(map[string]string)
 
-    // Se o rascunho for igual à versão publicada, criamos uma nova versão de rascunho
     if workflow.ActiveVersion > 0 && workflow.ActiveVersion == workflow.DraftVersion {
         newDraft := workflow.DraftVersion + 1
 
@@ -171,17 +248,16 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
         tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Find(&existingConns)
         
         var newConns []model.Connection
-        for _, c := range existingConns {
-            c.ID = uuid.New().String()
-            c.Version = newDraft
-            // Mapear os IDs das conexões para os novos IDs dos nodes clonados
-            if newFromID, ok := nodeIDMap[c.FromNodeID]; ok {
-                c.FromNodeID = newFromID
+        for _, conn := range existingConns {
+            conn.ID = uuid.New().String()
+            conn.Version = newDraft
+            if newFromID, ok := nodeIDMap[conn.FromNodeID]; ok {
+                conn.FromNodeID = newFromID
             }
-            if newToID, ok := nodeIDMap[c.ToNodeID]; ok {
-                c.ToNodeID = newToID
+            if newToID, ok := nodeIDMap[conn.ToNodeID]; ok {
+                conn.ToNodeID = newToID
             }
-            newConns = append(newConns, c)
+            newConns = append(newConns, conn)
         }
         if len(newConns) > 0 {
             if err := tx.Create(&newConns).Error; err != nil {
@@ -200,6 +276,9 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
     if req.WebhookSecret != nil && *req.WebhookSecret != "" {
         workflow.WebhookSecret = *req.WebhookSecret
     }
+    if req.FolderID != nil {
+        workflow.FolderID = req.FolderID
+    }
 
     if err := tx.Save(&workflow).Error; err != nil {
         tx.Rollback()
@@ -209,10 +288,8 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 
     if req.Nodes != nil {
         tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Delete(&model.Connection{})
-        // Deleta os nodes anteriores da versão de rascunho
         tx.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Delete(&model.Node{})
 
-        // Verifica IDs de versões publicadas para evitar colisão de PK
         var activeNodeIDs []string
         tx.Model(&model.Node{}).Where("workflow_id = ? AND version != ?", id, workflow.DraftVersion).Pluck("id", &activeNodeIDs)
         activeIDMap := make(map[string]bool)
@@ -243,7 +320,6 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
         }
 
         for i := range req.Connections {
-            // Atualiza os IDs das conexões para os novos IDs dos nodes
             if newFromID, ok := nodeIDMap[req.Connections[i].FromNodeID]; ok {
                 req.Connections[i].FromNodeID = newFromID
             }
@@ -266,18 +342,19 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 
     tx.Commit()
 
+    _ = userID // Mantido para auditoria futura
+
     h.db.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Find(&workflow.Nodes)
     h.db.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Find(&workflow.Connections)
     c.JSON(http.StatusOK, workflow)
 }
 
-// Publish - Promove o rascunho atual a versão publicada
 func (h *WorkflowHandler) Publish(c *gin.Context) {
-    userID := c.GetUint("userID")
+    workspaceID := c.GetString("workspaceID")
     id := c.Param("id")
 
     var workflow model.Workflow
-    if err := h.db.Where("id = ? AND user_id = ?", id, userID).First(&workflow).Error; err != nil {
+    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
         c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
         return
     }
@@ -288,7 +365,6 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
         return
     }
 
-    // Sincroniza agendamentos automáticos dos triggers (POLLING_TRIGGER / CRON_TRIGGER)
     h.syncWorkflowSchedules(&workflow)
 
     c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
@@ -357,11 +433,11 @@ func (h *WorkflowHandler) syncWorkflowSchedules(workflow *model.Workflow) {
 }
 
 func (h *WorkflowHandler) Delete(c *gin.Context) {
-    userID := c.GetUint("userID")
+    workspaceID := c.GetString("workspaceID")
     id := c.Param("id")
 
     var workflow model.Workflow
-    if err := h.db.Where("id = ? AND user_id = ?", id, userID).First(&workflow).Error; err != nil {
+    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
         c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
         return
     }
