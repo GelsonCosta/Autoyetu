@@ -15,14 +15,15 @@ import (
 )
 
 type Event struct {
-    Type    string `json:"type"`
-    NodeID  string `json:"nodeId,omitempty"`
-    Status  string `json:"status,omitempty"`
-    Step    string `json:"step,omitempty"`
-    Retry   int    `json:"retry,omitempty"`
-    Message string `json:"message,omitempty"`
-    Output  any    `json:"output,omitempty"`
-    Data    any    `json:"data,omitempty"`
+    Type        string `json:"type"`
+    ExecutionID string `json:"executionId,omitempty"`
+    NodeID      string `json:"nodeId,omitempty"`
+    Status      string `json:"status,omitempty"`
+    Step        string `json:"step,omitempty"`
+    Retry       int    `json:"retry,omitempty"`
+    Message     string `json:"message,omitempty"`
+    Output      any    `json:"output,omitempty"`
+    Data        any    `json:"data,omitempty"`
 }
 
 type Client struct {

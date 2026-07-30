@@ -164,7 +164,7 @@ func main() {
 
     authHandler := handler.NewAuthHandler(db, cfg)
     userHandler := handler.NewUserHandler(db)
-    workflowHandler := handler.NewWorkflowHandler(db)
+    workflowHandler := handler.NewWorkflowHandler(db, sched)
     credentialHandler := handler.NewCredentialHandler(db)
     executionHandler := handler.NewExecutionHandler(db,pool)
     executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
@@ -215,6 +215,7 @@ func main() {
 
         auth.POST("/workflows/:id/execute", executeHandler.Execute)
         auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
+        auth.POST("/webhooks/:workflowId/test", webhookHandler.TestTrigger)
 
         auth.POST("/credentials", credentialHandler.Create)
         auth.GET("/credentials", credentialHandler.List)

@@ -83,6 +83,27 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 		}, nil
 	}
 
+	isTest, _ := params.Context["$isTest"].(bool)
+	if isTest {
+		log.Printf("Polling Trigger (%s): Modo de teste ativo (isTest=true). Retornando todos os %d itens sem filtrar via Redis.", params.NodeID, len(items))
+		var testItems []map[string]any
+		for _, item := range items {
+			var itemMap map[string]any
+			if err := json.Unmarshal([]byte(item.Raw), &itemMap); err == nil {
+				testItems = append(testItems, itemMap)
+			}
+		}
+		return orchestrator.WorkflowContext{
+			"__activePorts": []string{"main"},
+			"polling_items": testItems,
+			"count":         len(testItems),
+			varName: map[string]any{
+				"polling_items": testItems,
+				"count":         len(testItems),
+			},
+		}, nil
+	}
+
 	// 4. Verificar Redis para filtrar quais IDs já foram processados
 	redisKey := fmt.Sprintf("polling:%s:%s", params.WorkflowID, params.NodeID)
 

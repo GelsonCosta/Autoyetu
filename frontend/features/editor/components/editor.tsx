@@ -5,7 +5,7 @@ import { useSuspenseWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { Loader2Icon, AlertCircleIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { editorAtom, nodesAtom, edgesAtom } from "../store/atoms";
+import { editorAtom, nodesAtom, edgesAtom, editorModeAtom } from "../store/atoms";
 import {
   type Node,
   type NodeChange,
@@ -63,6 +63,8 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   const editor = useAtomValue(editorAtom);
   const [nodes, setNodes] = useAtom(nodesAtom);
   const [edges, setEdges] = useAtom(edgesAtom);
+  const editorMode = useAtomValue(editorModeAtom);
+  const isEditingAllowed = editorMode === "EDIT_MODE";
 
   useWorkflowWebSocket();
   useKeyboardShortcuts(workflowId);
@@ -105,17 +107,22 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   );
 
   const onNodesChange = useCallback(
-    (changes: NodeChange[]) =>
-      setNodes((nodesSnapshot) => applyNodeChanges(changes, nodesSnapshot)),
-    [setNodes],
+    (changes: NodeChange[]) => {
+      if (!isEditingAllowed) return;
+      setNodes((nodesSnapshot) => applyNodeChanges(changes, nodesSnapshot));
+    },
+    [setNodes, isEditingAllowed],
   );
   const onEdgesChange = useCallback(
-    (changes: EdgeChange[]) =>
-      setEdges((edgesSnapshot) => applyEdgeChanges(changes, edgesSnapshot)),
-    [setEdges],
+    (changes: EdgeChange[]) => {
+      if (!isEditingAllowed) return;
+      setEdges((edgesSnapshot) => applyEdgeChanges(changes, edgesSnapshot));
+    },
+    [setEdges, isEditingAllowed],
   );
   const onConnect = useCallback(
-    (params: Connection) =>
+    (params: Connection) => {
+      if (!isEditingAllowed) return;
       setEdges((edgesSnapshot) => {
         const edgeStyleConfig = getEdgeLabelConfig(params.sourceHandle);
         const edgeParam = {
@@ -124,31 +131,41 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
           ...edgeStyleConfig,
         };
         return addEdge(edgeParam, edgesSnapshot);
-      }),
-    [setEdges],
+      });
+    },
+    [setEdges, isEditingAllowed],
   );
-  const hasManualTrigger = useMemo(() => {
-    return nodes.some((node) => node.type === NodeType.MANUAL_TRIGGER);
+  const hasTrigger = useMemo(() => {
+    return nodes.some(
+      (node) =>
+        node.type === NodeType.MANUAL_TRIGGER ||
+        node.type === NodeType.WEBHOOK_TRIGGER ||
+        node.type === NodeType.POLLING_TRIGGER ||
+        node.type === NodeType.CRON_TRIGGER ||
+        (node.type && node.type.includes("TRIGGER")),
+    );
   }, [nodes]);
 
   const onPaneContextMenu = useCallback(
     (event: MouseEvent | React.MouseEvent) => {
+      if (!isEditingAllowed) return;
       const ctxMenu = (window as any).__editorContextMenu;
       if (ctxMenu) {
         ctxMenu.handleCanvasContextMenu(event);
       }
     },
-    [],
+    [isEditingAllowed],
   );
 
   const onNodeContextMenu = useCallback(
     (event: MouseEvent | React.MouseEvent, node: Node) => {
+      if (!isEditingAllowed) return;
       const ctxMenu = (window as any).__editorContextMenu;
       if (ctxMenu) {
         ctxMenu.handleNodeContextMenu(event, node);
       }
     },
-    [],
+    [isEditingAllowed],
   );
 
   const edgeTypes = useMemo(() => ({ smart: SmartEdge }), []);
@@ -167,6 +184,9 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         onConnect={onConnect}
         onPaneContextMenu={onPaneContextMenu}
         onNodeContextMenu={onNodeContextMenu}
+        nodesDraggable={isEditingAllowed}
+        nodesConnectable={isEditingAllowed}
+        elementsSelectable={isEditingAllowed}
         fitView
         snapGrid={[10, 10]}
         snapToGrid
@@ -187,7 +207,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
             <AddNodeButton />
           </div>
         </Panel>
-        {hasManualTrigger && (
+        {hasTrigger && (
           <Panel position="bottom-center">
             <ExecuteWorkflowButton workflowId={workflowId} />
           </Panel>

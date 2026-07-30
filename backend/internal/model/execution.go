@@ -12,7 +12,7 @@ type Execution struct {
     Workflow       Workflow       `json:"workflow,omitempty" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
     UserID         uint           `json:"user_id" gorm:"not null"`
     Version        int            `json:"version" gorm:"default:0"`
-    Status         string         `json:"status" gorm:"size:20;default:QUEUED"`
+    Status         string         `json:"status" gorm:"size:20;default:QUEUED;index:idx_exec_waiting"`
     Error          *string        `json:"error,omitempty" gorm:"type:text"`
     Output         datatypes.JSON `json:"output,omitempty" gorm:"type:jsonb"`
     StartedAt      time.Time      `json:"started_at"`
@@ -21,7 +21,7 @@ type Execution struct {
     // Human-in-the-loop & Stateful Wait
     PausedNodeID   string     `json:"paused_node_id,omitempty" gorm:"size:255"`
     ResumeApproved bool       `json:"resume_approved" gorm:"default:false"`
-    ResumeAt       *time.Time `json:"resume_at,omitempty" gorm:"index"`
+    ResumeAt       *time.Time `json:"resume_at,omitempty" gorm:"index:idx_exec_waiting"`
 
     // Sub-workflows (Call Workflow) - Usamos ponteiros (*string) para que possam ser NULL na base de dados
     ParentExecutionID *string `json:"parent_execution_id,omitempty" gorm:"type:uuid;index"`

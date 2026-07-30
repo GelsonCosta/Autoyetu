@@ -161,9 +161,10 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         // Mesmo em caso de falha de lookup, avisamos o frontend
         if p.wsHub != nil {
             p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-                Type:    "execution-completed",
-                Status:  "failed",
-                Message: "Workflow não encontrado",
+                Type:        "execution-completed",
+                ExecutionID: job.ExecutionID,
+                Status:      "failed",
+                Message:     "Workflow não encontrado",
             })
         }
         return
@@ -211,14 +212,24 @@ func (p *WorkerPool) processJob(job *redis.Job) {
         if err != nil {
             log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)
             p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-                Type:    "execution-completed",
-                Status:  "failed",
-                Message: err.Error(),
+                Type:        "execution-completed",
+                ExecutionID: job.ExecutionID,
+                Status:      "failed",
+                Message:     err.Error(),
             })
         } else {
+            var currentExec model.Execution
+            if p.db.First(&currentExec, "id = ?", job.ExecutionID).Error == nil {
+                if currentExec.Status == "WAITING" || currentExec.Status == "PAUSED" {
+                    log.Printf("Worker: execução %s suspensa (%s). Não dispara execution-completed: success.", job.ExecutionID, currentExec.Status)
+                    return
+                }
+            }
+
             p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-                Type:   "execution-completed",
-                Status: "success",
+                Type:        "execution-completed",
+                ExecutionID: job.ExecutionID,
+                Status:      "success",
             })
         }
     }

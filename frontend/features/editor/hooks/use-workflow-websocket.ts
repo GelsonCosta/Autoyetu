@@ -1,9 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useCallback } from "react";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { toast } from "sonner";
-import { nodesAtom, edgesAtom, nodeIODataAtom } from "../store/atoms";
+import {
+  nodesAtom,
+  edgesAtom,
+  nodeIODataAtom,
+  activeExecutionIdAtom,
+  editorModeAtom,
+} from "../store/atoms";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { getWsToken } from "@/features/auth/actions/get-ws-token";
 
@@ -12,6 +18,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 interface WsEvent {
   type: string;
+  executionId?: string;
   nodeId?: string;
   status?: string;
   step?: string;
@@ -25,6 +32,10 @@ export function useWorkflowWebSocket() {
   const [, setNodes] = useAtom(nodesAtom);
   const [, setEdges] = useAtom(edgesAtom);
   const [, setNodeIOData] = useAtom(nodeIODataAtom);
+  const activeExecutionId = useAtomValue(activeExecutionIdAtom);
+  const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
+  const setEditorMode = useSetAtom(editorModeAtom);
+
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const reconnectAttempts = useRef(0);
@@ -52,6 +63,17 @@ export function useWorkflowWebSocket() {
   const handleMessage = useCallback(
     (data: WsEvent) => {
       console.log("[Editor WebSocket Event]", data);
+
+      // Regra de Ouro: Ignora eventos de nodes se o evento tiver um executionId diferente do activeExecutionId.
+      // Se não houver activeExecutionId definido (EDIT_MODE), ignoramos atualizações visuais de execuções em background.
+      if (
+        data.type === "node-status" ||
+        data.type === "node-input" ||
+        data.type === "node-output"
+      ) {
+        if (!activeExecutionId) return;
+        if (data.executionId && data.executionId !== activeExecutionId) return;
+      }
 
       switch (data.type) {
         case "node-status": {
@@ -143,13 +165,17 @@ export function useWorkflowWebSocket() {
 
         case "execution-completed": {
           console.log(`[WS Execution Completed] Status: ${data.status}`, data.message);
-          executionStartedRef.current = false;
-          setEdges((prev) =>
-            prev.map((edge) => ({
-              ...edge,
-              animated: false,
-            })),
-          );
+          if (!data.executionId || !activeExecutionId || data.executionId === activeExecutionId) {
+            executionStartedRef.current = false;
+            setEdges((prev) =>
+              prev.map((edge) => ({
+                ...edge,
+                animated: false,
+              })),
+            );
+            setActiveExecutionId(null);
+            setEditorMode("EDIT_MODE");
+          }
           break;
         }
 
@@ -160,7 +186,7 @@ export function useWorkflowWebSocket() {
         }
       }
     },
-    [setNodes, setEdges, setNodeIOData, resetNodesToInitial],
+    [setNodes, setEdges, setNodeIOData, resetNodesToInitial, activeExecutionId, setActiveExecutionId, setEditorMode],
   );
 
   const connect = useCallback(async () => {

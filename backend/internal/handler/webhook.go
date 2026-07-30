@@ -130,6 +130,81 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
     })
 }
 
+// TestTrigger executa o webhook no rascunho (DraftVersion) para testes no editor sem requerer HMAC
+func (h *WebhookHandler) TestTrigger(c *gin.Context) {
+    userID := c.GetUint("userID")
+    workflowID := c.Param("workflowId")
+
+    var workflow model.Workflow
+    if err := h.db.Where("id = ? AND user_id = ?", workflowID, userID).First(&workflow).Error; err != nil {
+        c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+        return
+    }
+
+    c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
+    body, err := io.ReadAll(c.Request.Body)
+    if err != nil {
+        c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload excede o limite máximo de 10MB"})
+        return
+    }
+    defer c.Request.Body.Close()
+
+    version := workflow.DraftVersion
+
+    execution := model.Execution{
+        ID:         uuid.New().String(),
+        WorkflowID: workflowID,
+        UserID:     userID,
+        Version:    version,
+        Status:     "QUEUED",
+        StartedAt:  time.Now(),
+    }
+    if err := h.db.Create(&execution).Error; err != nil {
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao registrar execução de teste"})
+        return
+    }
+
+    webhookData := map[string]any{
+        "$isTest": true,
+        "webhook": map[string]any{
+            "method":  c.Request.Method,
+            "headers": c.Request.Header,
+            "body":    parseBody(body, c.GetHeader("Content-Type")),
+            "path":    c.Request.URL.Path,
+        },
+    }
+
+    if h.pool != nil {
+        submitted := h.pool.Submit(orchestrator.Job{
+            ExecutionID:    execution.ID,
+            WorkflowID:     workflowID,
+            UserID:         userID,
+            Version:        version,
+            InitialContext: webhookData,
+        })
+        if !submitted {
+            c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
+            return
+        }
+    } else {
+        var nodes []orchestrator.NodeData
+        var connections []orchestrator.ConnectionData
+        go func() {
+            _, err := h.engine.ExecuteWithInitialContext(context.Background(), workflowID, execution.ID, nodes, connections, userID, h.wsHub, webhookData)
+            if err != nil {
+                h.wsHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
+                return
+            }
+            h.wsHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "success"})
+        }()
+    }
+
+    c.JSON(http.StatusOK, gin.H{
+        "message":      "webhook de teste recebido, execução do rascunho iniciada",
+        "execution_id": execution.ID,
+    })
+}
+
 func parseBody(body []byte, contentType string) any {
     if len(body) == 0 {
         return nil

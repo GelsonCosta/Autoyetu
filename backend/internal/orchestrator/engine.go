@@ -377,9 +377,9 @@ func (e *Engine) ExecuteWithInitialContext(
                 }
 
                 if sseHub != nil {
-                    sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", NodeID: node.ID, Status: "loading"})
+                    sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "loading"})
                     if len(inputItems) > 0 {
-                        sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-input", NodeID: node.ID, Data: inputItems})
+                        sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-input", ExecutionID: execID, NodeID: node.ID, Data: inputItems})
                     }
                 }
 
@@ -499,8 +499,11 @@ func (e *Engine) ExecuteWithInitialContext(
                     if newContext != nil && newContext["__waitSuspended"] == true {
                         delete(newContext, "__waitSuspended")
                         if logEntry != nil {
-                            e.updateLog(logEntry.ID, "success", "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
+                            e.updateLog(logEntry.ID, "paused", "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
                         }
+                        errMu.Lock()
+                        hasPausedNode = true
+                        errMu.Unlock()
                         wg.Done()
                         continue
                     }
@@ -519,7 +522,7 @@ func (e *Engine) ExecuteWithInitialContext(
                             e.updateLog(logEntry.ID, "error", "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, nil, execErr.Error())
                         }
                         if sseHub != nil {
-                            sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", NodeID: node.ID, Status: "error"})
+                            sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "error"})
                         }
 
                         errOutput := make(WorkflowContext)
@@ -585,7 +588,7 @@ func (e *Engine) ExecuteWithInitialContext(
                         e.updateLog(logEntry.ID, "paused", "info", "Aguardando aprovação/manual resume ou sub-workflow", duration, nil, "")
                     }
                     if sseHub != nil {
-                        sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", NodeID: node.ID, Status: "paused"})
+                        sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "paused"})
                     }
                     if execID != "" {
                         _ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, newContext, "paused", "")
@@ -659,8 +662,8 @@ func (e *Engine) ExecuteWithInitialContext(
                 }
 
                 if sseHub != nil {
-                    sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", NodeID: node.ID, Status: "success"})
-                    sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-output", NodeID: node.ID, Data: newContext})
+                    sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "success"})
+                    sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-output", ExecutionID: execID, NodeID: node.ID, Data: newContext})
                 }
 
                 wg.Done()

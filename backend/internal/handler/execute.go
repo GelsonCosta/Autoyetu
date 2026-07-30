@@ -93,11 +93,15 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         return
     }
 
+    isTest := c.Query("test") == "true"
+    initialCtx := map[string]any{"$isTest": isTest}
+
     job := orchestrator.Job{
-        ExecutionID: execution.ID,
-        WorkflowID:  workflowID,
-        UserID:      userID,
-        Version:     version,
+        ExecutionID:    execution.ID,
+        WorkflowID:     workflowID,
+        UserID:         userID,
+        Version:        version,
+        InitialContext: initialCtx,
     }
 
     if h.pool != nil {
@@ -135,11 +139,11 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
         }
 
         go func() {
-            _, err := h.engine.Execute(context.Background(), workflowID, execution.ID, engineNodes, engineConns, userID, h.sseHub)
+            _, err := h.engine.ExecuteWithInitialContext(context.Background(), workflowID, execution.ID, engineNodes, engineConns, userID, h.sseHub, initialCtx)
             if err != nil && h.sseHub != nil {
-                h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", Status: "failed"})
+                h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
             } else if h.sseHub != nil {
-                h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", Status: "success"})
+                h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "success"})
             }
         }()
     }

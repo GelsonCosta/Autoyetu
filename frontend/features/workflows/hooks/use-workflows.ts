@@ -8,7 +8,7 @@ import {
   mapReactFlowNodesToDBNodes,
   mapReactFlowEdgesToDBConnections,
 } from "@/features/editor/config/node-types";
-import { executeWorkflowAction, updateWorkflowAction, publishWorkflowAction } from "../actions/workflow.actions";
+import { executeWorkflowAction, updateWorkflowAction, publishWorkflowAction, testWebhookAction } from "../actions/workflow.actions";
 import { toast } from "sonner";
 
 export function useSuspenseWorkflow(workflowId: string, initialData?: Workflow) {
@@ -91,8 +91,8 @@ export function useExecuteWorkflow() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ id }: { id: string }) => {
-      const res = await executeWorkflowAction(id);
+    mutationFn: async ({ id, test }: { id: string; test?: boolean }) => {
+      const res = await executeWorkflowAction(id, test);
       if (!res.success) {
         throw new Error(res.error || "Erro ao executar workflow");
       }
@@ -104,6 +104,27 @@ export function useExecuteWorkflow() {
     },
     onError: (err: any) => {
       toast.error(err?.message || "Erro ao executar workflow");
+    },
+  });
+}
+
+export function useTestWebhook() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id, payload }: { id: string; payload?: any }) => {
+      const res = await testWebhookAction(id, payload);
+      if (!res.success) {
+        throw new Error(res.error || "Erro ao disparar webhook de teste");
+      }
+      return res.data;
+    },
+    onSuccess: () => {
+      toast.success("Webhook de teste disparado com sucesso!");
+      queryClient.invalidateQueries({ queryKey: ["executions"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Erro ao disparar webhook de teste");
     },
   });
 }

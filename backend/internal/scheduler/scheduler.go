@@ -20,9 +20,10 @@ type Scheduler struct {
 }
 
 func NewScheduler(db *gorm.DB, executor func(ctx context.Context, workflowID string) error) *Scheduler {
+	parser := cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 	return &Scheduler{
 		db:       db,
-		cron:     cron.New(),
+		cron:     cron.New(cron.WithParser(parser)),
 		executor: executor,
 		entryMap: make(map[string]cron.EntryID),
 	}
@@ -45,7 +46,48 @@ func (s *Scheduler) Start() {
 	})
 
 	s.cron.Start()
-	log.Printf("Agendador iniciado com %d jobs", len(scheduled))
+	log.Printf("Agendador iniciado com %d jobs ativos", len(scheduled))
+}
+
+func (s *Scheduler) SyncWorkflowSchedule(workflowID, cronExpr string, enabled bool) error {
+	if s.db == nil {
+		return gorm.ErrInvalidDB
+	}
+
+	// 1. Remove agendamento antigo em memória se existir
+	if entryID, ok := s.entryMap[workflowID]; ok {
+		s.cron.Remove(entryID)
+		delete(s.entryMap, workflowID)
+		log.Printf("Scheduler: Removido agendamento em memória antigo para workflow %s", workflowID)
+	}
+
+	if !enabled || cronExpr == "" {
+		s.db.Where("workflow_id = ?", workflowID).Delete(&model.ScheduledWorkflow{})
+		return nil
+	}
+
+	// 2. Atualiza ou cria na base de dados
+	var sched model.ScheduledWorkflow
+	err := s.db.Where("workflow_id = ?", workflowID).First(&sched).Error
+	if err == nil {
+		sched.CronExpr = cronExpr
+		sched.Enabled = enabled
+		s.db.Save(&sched)
+	} else {
+		sched = model.ScheduledWorkflow{
+			ID:         uuid.New().String(),
+			WorkflowID: workflowID,
+			CronExpr:   cronExpr,
+			Enabled:    enabled,
+			CreatedAt:  time.Now(),
+		}
+		s.db.Create(&sched)
+	}
+
+	// 3. Adiciona imediatamente ao cron runner em memória
+	s.addJob(sched)
+	log.Printf("Scheduler: Novo agendamento '%s' ativado em memória para workflow %s", cronExpr, workflowID)
+	return nil
 }
 
 func (s *Scheduler) checkWaitingExecutions() {
@@ -54,7 +96,7 @@ func (s *Scheduler) checkWaitingExecutions() {
 	}
 	var waiting []model.Execution
 	now := time.Now()
-	if err := s.db.Where("status = ? AND resume_at IS NOT NULL AND resume_at <= ?", "WAITING", now).Find(&waiting).Error; err != nil || len(waiting) == 0 {
+	if err := s.db.Select("id", "workflow_id", "user_id", "version").Where("status = ? AND resume_at <= ?", "WAITING", now).Limit(50).Find(&waiting).Error; err != nil || len(waiting) == 0 {
 		return
 	}
 
@@ -87,22 +129,11 @@ func (s *Scheduler) Stop() {
 }
 
 func (s *Scheduler) AddSchedule(workflowID, cronExpr string) (*model.ScheduledWorkflow, error) {
-	if s.db == nil {
-		return nil, gorm.ErrInvalidDB
-	}
-	sched := model.ScheduledWorkflow{
-		ID:         uuid.New().String(),
-		WorkflowID: workflowID,
-		CronExpr:   cronExpr,
-		Enabled:    true,
-		CreatedAt:  time.Now(),
-	}
-
-	if err := s.db.Create(&sched).Error; err != nil {
+	if err := s.SyncWorkflowSchedule(workflowID, cronExpr, true); err != nil {
 		return nil, err
 	}
-
-	s.addJob(sched)
+	var sched model.ScheduledWorkflow
+	s.db.Where("workflow_id = ?", workflowID).First(&sched)
 	return &sched, nil
 }
 
@@ -110,37 +141,42 @@ func (s *Scheduler) RemoveSchedule(id string) error {
 	if s.db == nil {
 		return gorm.ErrInvalidDB
 	}
-	if entryID, ok := s.entryMap[id]; ok {
-		s.cron.Remove(entryID)
-		delete(s.entryMap, id)
+	var sched model.ScheduledWorkflow
+	if err := s.db.Where("id = ? OR workflow_id = ?", id, id).First(&sched).Error; err == nil {
+		if entryID, ok := s.entryMap[sched.WorkflowID]; ok {
+			s.cron.Remove(entryID)
+			delete(s.entryMap, sched.WorkflowID)
+		}
+		s.db.Delete(&sched)
 	}
-	return s.db.Where("id = ?", id).Delete(&model.ScheduledWorkflow{}).Error
+	return nil
 }
 
 func (s *Scheduler) addJob(sched model.ScheduledWorkflow) {
 	entryID, err := s.cron.AddFunc(sched.CronExpr, func() {
-		log.Printf("Executando workflow agendado: %s", sched.WorkflowID)
+		log.Printf("⏰ Scheduler: Executando workflow agendado: %s (%s)", sched.WorkflowID, sched.CronExpr)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 
 		if s.executor != nil {
 			if err := s.executor(ctx, sched.WorkflowID); err != nil {
-				log.Printf("Erro ao executar workflow agendado %s: %v", sched.WorkflowID, err)
+				log.Printf("❌ Scheduler: Erro ao executar workflow agendado %s: %v", sched.WorkflowID, err)
 			}
 		}
 
 		now := time.Now()
 		if s.db != nil {
-			s.db.Model(&sched).Updates(map[string]any{
-				"last_run": now,
-			})
+			s.db.Model(&model.ScheduledWorkflow{}).Where("id = ?", sched.ID).Update("last_run", now)
 		}
 	})
 
-	if err == nil {
-		s.entryMap[sched.ID] = entryID
+	if err != nil {
+		log.Printf("⚠️ Scheduler: Falha ao adicionar expressão cron '%s' para workflow %s: %v", sched.CronExpr, sched.WorkflowID, err)
+		return
 	}
+
+	s.entryMap[sched.WorkflowID] = entryID
 }
 
 func (s *Scheduler) ListSchedules() []model.ScheduledWorkflow {

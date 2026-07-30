@@ -7,17 +7,19 @@ import (
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 type WorkflowHandler struct {
-    db *gorm.DB
+	db        *gorm.DB
+	scheduler *scheduler.Scheduler
 }
 
-func NewWorkflowHandler(db *gorm.DB) *WorkflowHandler {
-    return &WorkflowHandler{db: db}
+func NewWorkflowHandler(db *gorm.DB, sched *scheduler.Scheduler) *WorkflowHandler {
+	return &WorkflowHandler{db: db, scheduler: sched}
 }
 
 func (h *WorkflowHandler) Create(c *gin.Context) {
@@ -287,18 +289,18 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
     }
 
     // Sincroniza agendamentos automáticos dos triggers (POLLING_TRIGGER / CRON_TRIGGER)
-    syncWorkflowSchedules(h.db, &workflow)
+    h.syncWorkflowSchedules(&workflow)
 
     c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
 }
 
-func syncWorkflowSchedules(db *gorm.DB, workflow *model.Workflow) {
+func (h *WorkflowHandler) syncWorkflowSchedules(workflow *model.Workflow) {
     if workflow.ActiveVersion == 0 {
         return
     }
 
     var nodes []model.Node
-    if err := db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).Find(&nodes).Error; err != nil {
+    if err := h.db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).Find(&nodes).Error; err != nil {
         return
     }
 
@@ -349,23 +351,8 @@ func syncWorkflowSchedules(db *gorm.DB, workflow *model.Workflow) {
         }
     }
 
-    if cronExpr != "" {
-        var existing model.ScheduledWorkflow
-        err := db.Where("workflow_id = ?", workflow.ID).First(&existing).Error
-        if err == nil {
-            existing.CronExpr = cronExpr
-            existing.Enabled = true
-            db.Save(&existing)
-        } else {
-            sched := model.ScheduledWorkflow{
-                ID:         uuid.New().String(),
-                WorkflowID: workflow.ID,
-                CronExpr:   cronExpr,
-                Enabled:    true,
-                CreatedAt:  time.Now(),
-            }
-            db.Create(&sched)
-        }
+    if h.scheduler != nil {
+        h.scheduler.SyncWorkflowSchedule(workflow.ID, cronExpr, cronExpr != "")
     }
 }
 

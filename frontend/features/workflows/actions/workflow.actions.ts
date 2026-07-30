@@ -45,10 +45,25 @@ export async function deleteWorkflowAction(id: string) {
   }
 }
 
-export async function executeWorkflowAction(id: string) {
+export async function executeWorkflowAction(id: string, test?: boolean) {
   try {
-    const res = await fetchApi(`/workflows/${id}/execute`, {
+    const url = test ? `/workflows/${id}/execute?test=true` : `/workflows/${id}/execute`;
+    const res = await fetchApi(url, {
       method: "POST",
+    });
+
+    revalidatePath("/executions");
+    return { success: true, data: res };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function testWebhookAction(id: string, payload?: any) {
+  try {
+    const res = await fetchApi(`/webhooks/${id}/test`, {
+      method: "POST",
+      body: JSON.stringify(payload || { test: true, timestamp: new Date().toISOString() }),
     });
 
     revalidatePath("/executions");
