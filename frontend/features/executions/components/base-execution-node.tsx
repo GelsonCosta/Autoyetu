@@ -21,6 +21,7 @@ interface BaseExecutionNodeProps extends NodeProps {
   outputs?: PortDef[];
   onSettings?: () => void;
   onDoubleClick?: () => void;
+  hasWarning?: boolean;
 }
 
 export const BaseExecutionNode = memo(
@@ -35,6 +36,7 @@ export const BaseExecutionNode = memo(
     outputs = [],
     onSettings,
     onDoubleClick,
+    hasWarning,
   }: BaseExecutionNodeProps) => {
     const { setNodes, setEdges } = useReactFlow();
 
@@ -55,6 +57,7 @@ export const BaseExecutionNode = memo(
         <NodeStatusIndicator status={status} variant="border">
           <BaseNode
             status={status}
+            hasWarning={hasWarning}
             onDoubleClick={onDoubleClick}
             className="relative group"
           >

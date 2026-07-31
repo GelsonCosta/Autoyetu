@@ -20,6 +20,7 @@ interface BaseTriggerNodeProps extends NodeProps {
   outputs?: PortDef[];
   onSettings?: () => void;
   onDoubleClick?: () => void;
+  hasWarning?: boolean;
 }
 
 export const BaseTriggerNode = memo(
@@ -33,6 +34,7 @@ export const BaseTriggerNode = memo(
     outputs = [],
     onSettings,
     onDoubleClick,
+    hasWarning,
   }: BaseTriggerNodeProps) => {
     const { setNodes, setEdges } = useReactFlow();
 
@@ -57,6 +59,7 @@ export const BaseTriggerNode = memo(
         >
           <BaseNode
             status={status}
+            hasWarning={hasWarning}
             onDoubleClick={onDoubleClick}
             className="rounded-l-2xl relative group"
           >

@@ -13,6 +13,7 @@ export async function loginAction(data: LoginFormValues) {
 
     if (res.token) {
       const cookieStore = await cookies();
+      cookieStore.delete("x-workspace-id");
       cookieStore.set("token", res.token, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
@@ -42,6 +43,7 @@ export async function registerAction(data: RegisterFormValues) {
 
     if (res.token) {
       const cookieStore = await cookies();
+      cookieStore.delete("x-workspace-id");
       cookieStore.set("token", res.token, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",

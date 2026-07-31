@@ -63,6 +63,11 @@ func TestRender(t *testing.T) {
 			input:    "Hello {{my.httpResponse.data.name}} with ID {{my.httpResponse.data.id}}",
 			expected: "Hello Alice with ID 15",
 		},
+		{
+			name:     "Missing variable or nil path returns empty string without error",
+			input:    "https://jsonplaceholder.typicode.com/todos/{{ httpRequestss.httpResponse.data.id }}",
+			expected: "https://jsonplaceholder.typicode.com/todos/",
+		},
 	}
 
 	for _, tt := range tests {

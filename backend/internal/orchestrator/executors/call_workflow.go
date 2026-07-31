@@ -39,6 +39,8 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
         if childExec.Status == "SUCCESS" {
             var childOutput map[string]any
             if err := json.Unmarshal(childExec.Output, &childOutput); err == nil {
+                // FASE 1: Remover o __byNode do filho para não sobrescrever o do pai
+                delete(childOutput, "__byNode")
                 return childOutput, nil
             }
             return orchestrator.WorkflowContext{}, nil
@@ -102,11 +104,11 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
     
     // Passar o contexto atual do pai como input para o filho
     for k, v := range params.Context {
-        if k != "self" && k != "$runIndex" && k != "$executionID" && k != "$resumeApproved" && k != "$childExecutionID" && k != "__callStack" {
+        // FASE 1: Garantir que o __byNode do pai não vaze para o filho
+        if k != "self" && k != "$runIndex" && k != "$executionID" && k != "$resumeApproved" && k != "$childExecutionID" && k != "__callStack" && k != "__byNode" {
             childInitialContext[k] = v
         }
     }
-
     // Enfileirar o filho no Redis
     if err := redis.EnqueueJob(ctx, redis.Job{
         ExecutionID:    childExec.ID,

@@ -27,6 +27,7 @@ import { getOAuthPresetByApp } from "@/features/credentials/config/oauth-presets
 import { ExpressionEditorModal } from "./expression-editor-modal";
 import { useWorkflows } from "@/features/workflows/hooks/use-workflows";
 import { Workflow } from "@/features/workflows/types/workflow.types";
+import { toast } from "sonner";
 
 interface DynamicNodeFormProps {
   descriptor: NodeDescriptor;
@@ -227,16 +228,29 @@ function StringField({
       {property.typeOptions?.rows ? (
         <Textarea
           value={value ?? property.default ?? ""}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            if (property.name === "variableName" && /^__/.test(e.target.value)) {
+              toast.error("Variáveis não podem começar com '__'");
+              return;
+            }
+            onChange(e.target.value);
+          }}
           placeholder={property.placeholder}
           rows={property.typeOptions.rows as number}
-          className="font-mono text-xs resize-y"
+          className={`font-mono text-xs resize-y ${property.name === "variableName" && /^__/.test(value ?? "") ? "border-red-500 focus-visible:ring-red-500" : ""}`}
         />
       ) : (
         <Input
           value={value ?? property.default ?? ""}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            if (property.name === "variableName" && /^__/.test(e.target.value)) {
+              toast.error("Variáveis não podem começar com '__'");
+              return;
+            }
+            onChange(e.target.value);
+          }}
           placeholder={property.placeholder}
+          className={property.name === "variableName" && /^__/.test(value ?? "") ? "border-red-500 focus-visible:ring-red-500" : ""}
         />
       )}
       {property.description && (

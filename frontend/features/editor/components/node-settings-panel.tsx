@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useMemo, useEffect, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { useAtomValue } from "jotai";
 import { DynamicNodeForm } from "./dynamic-node-form";
@@ -14,7 +14,8 @@ import {
   SparklesIcon,
   MessageCircleIcon,
   HashIcon,
-  FileTextIcon,
+  CopyIcon,
+  ClipboardIcon,
   GitBranchIcon,
   GitCommitIcon,
   RepeatIcon,
@@ -22,21 +23,32 @@ import {
   GitPullRequestIcon,
   Workflow,
   type LucideIcon,
+  FileTextIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 // Helper to extract the actual payload from the full context, to make visualization cleaner like n8n
-function extractPayload(contextData: any, variableName: string, nodeType: string) {
+function extractPayload(
+  contextData: any,
+  variableName: string,
+  nodeType: string,
+) {
   if (!contextData || typeof contextData !== "object") return contextData;
 
   // Search for variableName in context, fallback to contextData itself if not found or if contextData is already unpacked
-  const nodeOutput = contextData[variableName] !== undefined ? contextData[variableName] : contextData;
+  const nodeOutput =
+    contextData[variableName] !== undefined
+      ? contextData[variableName]
+      : contextData;
   if (!nodeOutput || typeof nodeOutput !== "object") return nodeOutput;
 
   // Unpack HTTP_REQUEST response structure (.httpResponse.data)
   if (nodeType === "HTTP_REQUEST" && nodeOutput.httpResponse) {
-    return nodeOutput.httpResponse.data !== undefined ? nodeOutput.httpResponse.data : nodeOutput.httpResponse;
+    return nodeOutput.httpResponse.data !== undefined
+      ? nodeOutput.httpResponse.data
+      : nodeOutput.httpResponse;
   }
-  
+
   // Unpack EXPR_TRANSFORM result structure
   if (nodeType === "EXPR_TRANSFORM" && nodeOutput.result !== undefined) {
     return nodeOutput.result;
@@ -87,51 +99,136 @@ export function NodeSettingsPanel({
   const nodeIOData = useAtomValue(nodeIODataAtom);
 
   const node = getNode(nodeId);
-  const nodeData = (node?.data ?? {}) as Record<string, any>;
-
-  const handleValuesChange = useCallback(
-    (newValues: Record<string, any>) => {
-      setNodes((nodes) =>
-        nodes.map((n) => {
-          if (n.id === nodeId) {
-            return {
-              ...n,
-              data: { ...n.data, ...newValues },
-            };
-          }
-          return n;
-        }),
-      );
-    },
-    [nodeId, setNodes],
+  const nodeData = useMemo(
+    () => (node?.data ?? {}) as Record<string, any>,
+    [node?.data],
   );
 
-  const handleSubmit = useCallback(() => {
+  const [draftValues, setDraftValues] = useState<Record<string, any>>(nodeData);
+
+  useEffect(() => {
+    if (open) {
+      setDraftValues(nodeData);
+    }
+  }, [open, nodeId, nodeData]);
+
+  const handleValuesChange = useCallback((newValues: Record<string, any>) => {
+    setDraftValues((prev) => ({ ...prev, ...newValues }));
+  }, []);
+
+  const handleDiscard = useCallback(() => {
+    setDraftValues(nodeData);
     onOpenChange(false);
-  }, [onOpenChange]);
+  }, [nodeData, onOpenChange]);
+
+  const handleSubmit = useCallback(() => {
+    const oldName = nodeData.variableName as string;
+    const newName = draftValues.variableName as string;
+
+    setNodes((nodes) => {
+      let updatedNodes = nodes.map((n) => {
+        if (n.id === nodeId) {
+          return {
+            ...n,
+            data: { ...n.data, ...draftValues },
+          };
+        }
+        return n;
+      });
+
+      // Check if variableName changed to propagate rename
+      if (oldName && newName && oldName !== newName && newName.trim() !== "") {
+        let replacedCount = 0;
+        const replaceInString = (str: string) => {
+          if (!str || typeof str !== "string" || !str.includes(oldName)) {
+            return str;
+          }
+          return str.replace(
+            /\{\{([\s\S]*?)\}\}/g,
+            (match, templateContent) => {
+              const wordRegex = new RegExp(`\\b${oldName}\\b`);
+              if (wordRegex.test(templateContent)) {
+                replacedCount++;
+                const updatedContent = templateContent.replace(
+                  new RegExp(`\\b${oldName}\\b`, "g"),
+                  newName,
+                );
+                return `{{${updatedContent}}}`;
+              }
+              return match;
+            },
+          );
+        };
+
+        const traverse = (obj: any): any => {
+          if (typeof obj === "string") return replaceInString(obj);
+          if (Array.isArray(obj)) return obj.map(traverse);
+          if (obj !== null && typeof obj === "object") {
+            const newObj: any = {};
+            for (const key in obj) {
+              if (key === "variableName") {
+                newObj[key] = obj[key];
+              } else {
+                newObj[key] = traverse(obj[key]);
+              }
+            }
+            return newObj;
+          }
+          return obj;
+        };
+
+        updatedNodes = updatedNodes.map((n) => {
+          if (n.id === nodeId) return n;
+          return { ...n, data: traverse(n.data) };
+        });
+
+        if (replacedCount > 0) {
+          toast.success(
+            `${replacedCount} referências de '${oldName}' atualizadas para '${newName}'.`,
+          );
+        }
+      }
+
+      return updatedNodes;
+    });
+
+    onOpenChange(false);
+  }, [nodeId, nodeData, draftValues, setNodes, onOpenChange]);
 
   const ioData = nodeIOData[nodeId];
 
   // Process Output Data
   const nodeType = descriptor.type;
-  const variableName = (nodeData?.variableName as string) || (nodeType === "HTTP_REQUEST" ? "httpRequest" : nodeType);
-  const visualOutputData = extractPayload(ioData?.output, variableName, nodeType);
+  const variableName =
+    (nodeData?.variableName as string) ||
+    (nodeType === "HTTP_REQUEST" ? "httpRequest" : nodeType);
+  const visualOutputData = extractPayload(
+    ioData?.output,
+    variableName,
+    nodeType,
+  );
 
   // Process Input Data
   let visualInputData = ioData?.input;
   if (Array.isArray(ioData?.input) && ioData.input.length > 0) {
     const edges = getEdges();
-    const incomingEdges = edges.filter(e => e.target === nodeId);
-    
+    const incomingEdges = edges.filter((e) => e.target === nodeId);
+
     visualInputData = incomingEdges.map((edge, index) => {
       const sourceNode = getNode(edge.source);
       if (!sourceNode) return ioData.input[index];
-      
-      const sourceVarName = (sourceNode.data?.variableName as string) || (sourceNode.type === "HTTP_REQUEST" ? "httpRequest" : sourceNode.type);
-      const sourceContext = ioData.input[index] || ioData.input[0]; 
-      return extractPayload(sourceContext, sourceVarName as string, sourceNode.type as string);
+
+      const sourceVarName =
+        (sourceNode.data?.variableName as string) ||
+        (sourceNode.type === "HTTP_REQUEST" ? "httpRequest" : sourceNode.type);
+      const sourceContext = ioData.input[index] || ioData.input[0];
+      return extractPayload(
+        sourceContext,
+        sourceVarName as string,
+        sourceNode.type as string,
+      );
     });
-    
+
     if (visualInputData.length === 1) {
       visualInputData = visualInputData[0];
     }
@@ -158,13 +255,13 @@ export function NodeSettingsPanel({
       onExecuteStep={() => {
         console.log("Execute Step");
       }}
-      onDiscard={() => onOpenChange(false)}
+      onDiscard={handleDiscard}
       settingsContent={
         hasSettings ? (
           <div className="space-y-4">
             <DynamicNodeForm
               descriptor={descriptor}
-              values={nodeData}
+              values={draftValues}
               onChange={handleValuesChange}
               onSubmit={handleSubmit}
               formId={`form-settings-${nodeId}`}
@@ -175,11 +272,30 @@ export function NodeSettingsPanel({
         ) : undefined
       }
     >
+      <div className="mb-4 p-2 bg-muted/30 rounded-md border flex items-center justify-between">
+        <div className="flex flex-col">
+          <span className="text-xs text-muted-foreground uppercase font-semibold">
+            Node ID
+          </span>
+          <span className="font-mono text-xs">{nodeId}</span>
+        </div>
+        <button
+          type="button"
+          className="p-1.5 hover:bg-muted rounded-md text-muted-foreground hover:text-foreground transition-colors"
+          onClick={() => {
+            navigator.clipboard.writeText(nodeId);
+            toast.success("Node ID copiado");
+          }}
+        >
+          <CopyIcon className="w-4 h-4" />
+        </button>
+      </div>
+
       {/* Parameters form — only shows properties with group="parameter" (or no group) */}
       <div className="space-y-4">
         <DynamicNodeForm
           descriptor={descriptor}
-          values={nodeData}
+          values={draftValues}
           onChange={handleValuesChange}
           onSubmit={handleSubmit}
           formId={`form-${nodeId}`}

@@ -170,10 +170,37 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
 
   const edgeTypes = useMemo(() => ({ smart: SmartEdge }), []);
 
+  const nodesWithWarnings = useMemo(() => {
+    const nameCounts = new Map<string, number>();
+    nodes.forEach(n => {
+      const varName = n.data?.variableName as string;
+      if (varName && varName.trim()) {
+        nameCounts.set(varName, (nameCounts.get(varName) || 0) + 1);
+      }
+    });
+
+    return nodes.map(n => {
+      const varName = n.data?.variableName as string;
+      const hasWarning = varName ? nameCounts.get(varName)! > 1 : false;
+      
+      // Only create a new object if hasWarning actually changed compared to what's already in data
+      if (n.data?.hasWarning !== hasWarning) {
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            hasWarning
+          }
+        };
+      }
+      return n;
+    });
+  }, [nodes]);
+
   return (
     <div className="w-full h-full flex-1 relative bg-slate-50/80 dark:bg-slate-950/80">
       <ReactFlow
-        nodes={nodes}
+        nodes={nodesWithWarnings}
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}

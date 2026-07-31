@@ -30,12 +30,33 @@ var (
 	}
 	exprRegex      = regexp.MustCompile(`\{\{\s*([^\}]+?)\s*\}\}`)
 	pathTokenRegex = regexp.MustCompile(`([a-zA-Z_$%][a-zA-Z0-9_$%]*)|\[(\d+)\]`)
+	nodeRefRegex   = regexp.MustCompile(`\{\{\s*node\.([0-9a-fA-F\-]{36})\.(.+?)\s*\}\}`)
 )
 
 type pathToken struct {
 	isIndex bool
 	strVal  string
 	numVal  int
+}
+
+// NOVO: normalizeNodeRefs converte a sintaxe amigável para UUIDs em uma sintaxe que o text/template do Go entende.
+// Ex: {{node.550e8400-e29b-41d4-a716-446655440000.httpResponse.data}} 
+// -> {{(index .__byNode "550e8400-e29b-41d4-a716-446655440000").httpResponse.data}}
+func normalizeNodeRefs(tmpl string) string {
+    return nodeRefRegex.ReplaceAllStringFunc(tmpl, func(match string) string {
+        sub := nodeRefRegex.FindStringSubmatch(match)
+        if len(sub) < 3 {
+            return match
+        }
+        uuid := sub[1]
+        path := sub[2]
+        
+        if strings.Contains(path, " ") {
+            return match
+        }
+        
+        return fmt.Sprintf(`{{get . "__byNode.%s.%s"}}`, uuid, path)
+    })
 }
 
 func parsePathTokens(pathStr string) []pathToken {
@@ -98,22 +119,7 @@ func convertPathToTemplate(expr string) string {
 		return "." + cleanExpr
 	}
 
-	tokens := parsePathTokens(cleanExpr)
-	if len(tokens) == 0 {
-		return "." + cleanExpr
-	}
-
-	var buf strings.Builder
-	buf.WriteString("index .")
-	for _, tok := range tokens {
-		if tok.isIndex {
-			buf.WriteString(fmt.Sprintf(" %d", tok.numVal))
-		} else {
-			buf.WriteString(fmt.Sprintf(" %q", tok.strVal))
-		}
-	}
-
-	return buf.String()
+	return fmt.Sprintf("get . %q", cleanExpr)
 }
 
 // normalizeTemplate garante suporte a JSONPath ($.users.data[0].id) e notação de ponto (my.var)
@@ -132,11 +138,15 @@ func normalizeTemplate(tmpl string) string {
 
 // Render processa um template com os dados do context
 func Render(templateStr string, context map[string]any) (string, error) {
-	if templateStr == "" {
-		return "", nil
-	}
+    if templateStr == "" {
+        return "", nil
+    }
 
-	normalizedStr := normalizeTemplate(templateStr)
+    // FASE 2: Normaliza referências explícitas por UUID primeiro
+    templateStr = normalizeNodeRefs(templateStr)
+
+    // Normaliza JSONPath e notação de ponto flat (código existente)
+    normalizedStr := normalizeTemplate(templateStr)
 
 	funcMap := template.FuncMap{
 		"json": func(v any) string {
@@ -214,19 +224,30 @@ func Render(templateStr string, context map[string]any) (string, error) {
 			return value
 		},
 		"get": func(m any, path string) any {
-			parts := strings.Split(path, ".")
+			tokens := parsePathTokens(path)
 			var current any = m
-			for _, part := range parts {
-				if part == "" {
-					continue
+			for _, tok := range tokens {
+				if current == nil {
+					return ""
 				}
-				if valMap, ok := current.(map[string]any); ok {
-					current = valMap[part]
-				} else if valMapAny, ok := current.(map[any]any); ok {
-					current = valMapAny[part]
+				if tok.isIndex {
+					if arr, ok := current.([]any); ok && tok.numVal >= 0 && tok.numVal < len(arr) {
+						current = arr[tok.numVal]
+					} else {
+						return ""
+					}
 				} else {
-					return nil
+					if valMap, ok := current.(map[string]any); ok {
+						current = valMap[tok.strVal]
+					} else if valMapAny, ok := current.(map[any]any); ok {
+						current = valMapAny[tok.strVal]
+					} else {
+						return ""
+					}
 				}
+			}
+			if current == nil {
+				return ""
 			}
 			return current
 		},

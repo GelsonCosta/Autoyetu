@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useSuspenseQuery, useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { clientFetchApi } from "@/lib/client-api";
@@ -74,11 +74,20 @@ export function useUpdateWorkflow() {
       if (!res.success) {
         throw new Error(res.error || "Erro ao salvar o workflow");
       }
-      return res.data as Workflow;
+      return res.data;
     },
-    onSuccess: (data, variables) => {
+    onSuccess: (data: any, variables) => {
       toast.success("Workflow salvo com sucesso!");
-      queryClient.setQueryData(["workflow", variables.id], data);
+      
+      if (data.warnings && data.warnings.length > 0) {
+        data.warnings.forEach((warning: string) => {
+           toast.warning(warning, { duration: 8000 });
+        });
+      }
+
+      const updatedWorkflow = data.workflow || data;
+
+      queryClient.setQueryData(["workflow", variables.id], updatedWorkflow);
       queryClient.invalidateQueries({ queryKey: ["workflow", variables.id] });
     },
     onError: (err: any) => {

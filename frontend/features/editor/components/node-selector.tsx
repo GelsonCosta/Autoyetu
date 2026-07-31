@@ -15,6 +15,7 @@ import { NodeType } from "@/features/workflows/types/workflow.types";
 import { Separator } from "@/components/ui/separator";
 import { useNodeDescriptors } from "../hooks/use-node-descriptors";
 import type { NodeDescriptor } from "../types/node-descriptor.types";
+import { generateUniqueVariableName } from "../utils/naming";
 import {
   GlobeIcon,
   MousePointerIcon,
@@ -117,9 +118,24 @@ export function NodeSelector({
           y: centerY + (Math.random() - 0.5) * 200,
         });
 
+        const hasVariableName = descriptor.properties?.some(
+          (p) => p.name === "variableName",
+        );
+
+        const nodeData: Record<string, any> = { name: descriptor.displayName };
+        if (hasVariableName) {
+          const effectiveNodes = hasInitialTrigger
+            ? nodes.filter((n) => n.type !== NodeType.INITIAL)
+            : nodes;
+          nodeData.variableName = generateUniqueVariableName(
+            descriptor.type,
+            effectiveNodes,
+          );
+        }
+
         const newNode = {
           id: crypto.randomUUID(),
-          data: { name: descriptor.displayName },
+          data: nodeData,
           position: flowPosition,
           type: descriptor.type,
         };

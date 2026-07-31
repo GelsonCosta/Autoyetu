@@ -220,6 +220,7 @@ func (h *WorkflowHandler) Get(c *gin.Context) {
     c.JSON(http.StatusOK, workflow)
 }
 
+// Substitua o início da função Update por este bloco:
 func (h *WorkflowHandler) Update(c *gin.Context) {
     userID := c.GetUint("userID")
     workspaceID := c.GetString("workspaceID")
@@ -241,6 +242,18 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
     if err := c.ShouldBindJSON(&req); err != nil {
         c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
         return
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // FASE 0: Validação de chaves reservadas em variableName
+    // ──────────────────────────────────────────────────────────────────────────
+    for _, node := range req.Nodes {
+        if varName, ok := node.Data["variableName"].(string); ok && strings.HasPrefix(varName, "__") {
+            c.JSON(http.StatusBadRequest, gin.H{
+                "error": fmt.Sprintf("O nome da variável '%s' no node '%s' não pode começar com '__' (prefixo reservado do sistema).", varName, node.Name),
+            })
+            return
+        }
     }
 
     tx := h.db.Begin()
@@ -302,18 +315,30 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
         tx.Where("id IN ?", versionsToDelete).Delete(&model.WorkflowVersion{})
     }
 
+
     if err := tx.Save(&workflow).Error; err != nil {
         tx.Rollback()
         c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao actualizar workflow"})
         return
     }
 
-    tx.Commit()
+  tx.Commit()
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // FASE 3: Validação estática de conflitos (Avisos não bloqueantes)
+    // ──────────────────────────────────────────────────────────────────────────
+    warnings := detectNamingConflicts(req.Nodes, req.Connections)
 
     // Retornar o workflow com os dados recebidos para o frontend não precisar de fazer refresh
     workflow.Nodes = req.Nodes
     workflow.Connections = req.Connections
-    c.JSON(http.StatusOK, workflow)
+    
+    // Se houver warnings, retornamos HTTP 200 com a chave "warnings". 
+    // O frontend deve exibi-los como um toast amarelo de alerta.
+    c.JSON(http.StatusOK, gin.H{
+        "workflow": workflow,
+        "warnings": warnings,
+    })
 }
 
 func (h *WorkflowHandler) Publish(c *gin.Context) {
@@ -506,3 +531,71 @@ func (h *WorkflowHandler) Delete(c *gin.Context) {
     c.JSON(http.StatusOK, gin.H{"message": "workflow eliminado"})
 }
 
+// hasPath verifica se existe um caminho de A para B no grafo do workflow
+func hasPath(nodes []model.Node, conns []model.Connection, from, to string) bool {
+    adj := make(map[string][]string)
+    for _, c := range conns {
+        adj[c.FromNodeID] = append(adj[c.FromNodeID], c.ToNodeID)
+    }
+
+    visited := make(map[string]bool)
+    queue := []string{from}
+
+    for len(queue) > 0 {
+        curr := queue[0]
+        queue = queue[1:]
+
+        if curr == to {
+            return true
+        }
+        if visited[curr] {
+            continue
+        }
+        visited[curr] = true
+
+        queue = append(queue, adj[curr]...)
+    }
+    return false
+}
+
+// detectNamingConflicts analisa o grafo e retorna avisos de colisão de variableName
+func detectNamingConflicts(nodes []model.Node, conns []model.Connection) []string {
+    var conflicts []string
+    byName := make(map[string][]model.Node)
+
+    for _, n := range nodes {
+        if varName, ok := n.Data["variableName"].(string); ok && varName != "" {
+            byName[varName] = append(byName[varName], n)
+        }
+    }
+
+    for name, group := range byName {
+        if len(group) < 2 {
+            continue
+        }
+
+        // Verifica todas as combinações no mesmo nome
+        for i := 0; i < len(group); i++ {
+            for j := i + 1; j < len(group); j++ {
+                nodeA := group[i]
+                nodeB := group[j]
+
+                // Se não há caminho entre A -> B nem B -> A, eles são concorrentes/paralelos
+                if !hasPath(nodes, conns, nodeA.ID, nodeB.ID) && !hasPath(nodes, conns, nodeB.ID, nodeA.ID) {
+                    conflicts = append(conflicts, fmt.Sprintf(
+                        "Os nodes '%s' e '%s' rodam em paralelo e usam o mesmo VariableName '%s'. Isso pode causar sobrescrita não-determinística. Considere renomear ou usar {{node.UUID.campo}}.",
+                        nodeA.Name, nodeB.Name, name,
+                    ))
+                } else {
+                    // Aviso mais leve para nomes duplicados em sequência (sobrescrita garantida, mas determinística)
+                    conflicts = append(conflicts, fmt.Sprintf(
+                        "Os nodes '%s' e '%s' compartilham o VariableName '%s'. O segundo irá sobrescrever os dados do primeiro.",
+                        nodeA.Name, nodeB.Name, name,
+                    ))
+                }
+            }
+        }
+    }
+
+    return conflicts
+}

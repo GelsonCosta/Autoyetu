@@ -5,14 +5,16 @@ import { CheckCircle2Icon, Loader2Icon, XCircleIcon } from "lucide-react";
 
 interface BaseNodeProps extends HTMLAttributes<HTMLDivElement> {
   status?: NodeStatus;
+  hasWarning?: boolean;
 }
 
 export const BaseNode = forwardRef<HTMLDivElement, BaseNodeProps>(
-  ({ className, status, children, ...props }, ref) => (
+  ({ className, status, hasWarning, children, ...props }, ref) => (
     <div
       ref={ref}
       className={cn(
-        "relative rounded-sm border border-muted-foreground bg-card text-card-foreground hover:bg-accent",
+        "relative rounded-sm border bg-card text-card-foreground hover:bg-accent",
+        hasWarning ? "border-yellow-500 border-2" : "border-muted-foreground",
         className,
       )}
       tabIndex={0}

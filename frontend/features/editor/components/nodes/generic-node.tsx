@@ -70,6 +70,7 @@ const GenericNodeInner = memo(
     const nodeData = props.data as Record<string, any>;
     const nodeName = nodeData?.name || descriptor.displayName;
     const nodeStatus = (nodeData?.status as NodeStatus) || "initial";
+    const hasWarning = nodeData?.hasWarning === true;
     const icon = resolveIcon(descriptor.icon);
 
     // Build description from node data
@@ -123,6 +124,7 @@ const GenericNodeInner = memo(
           outputs={descriptor.outputs}
           onSettings={handleOpenSettings}
           onDoubleClick={handleOpenSettings}
+          hasWarning={hasWarning}
         />
       </>
     );

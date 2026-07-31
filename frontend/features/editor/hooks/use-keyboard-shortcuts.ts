@@ -6,6 +6,7 @@ import { useReactFlow } from "@xyflow/react";
 import { nodesAtom, edgesAtom } from "../store/atoms";
 import { useUpdateWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { toast } from "sonner";
+import { generateUniqueVariableName } from "../utils/naming";
 
 export function useKeyboardShortcuts(workflowId: string) {
   const { getNodes, getEdges, setNodes, addNodes, addEdges, deleteElements } =
@@ -60,15 +61,27 @@ export function useKeyboardShortcuts(workflowId: string) {
         return;
       }
 
-      const newNodes = clipboardData.nodes.map((node: any) => ({
-        ...node,
-        id: crypto.randomUUID(),
-        position: {
-          x: node.position.x + 50,
-          y: node.position.y + 50,
-        },
-        selected: false,
-      }));
+      const currentNodes = getNodes();
+      const accumNodes = [...currentNodes];
+
+      const newNodes = clipboardData.nodes.map((node: any) => {
+        const nodeData = { ...(node.data || {}) };
+        if (nodeData.variableName && node.type) {
+          nodeData.variableName = generateUniqueVariableName(node.type, accumNodes);
+        }
+        const createdNode = {
+          ...node,
+          id: crypto.randomUUID(),
+          position: {
+            x: node.position.x + 50,
+            y: node.position.y + 50,
+          },
+          data: nodeData,
+          selected: false,
+        };
+        accumNodes.push(createdNode);
+        return createdNode;
+      });
 
       const newEdges = (clipboardData.edges || []).map((edge: any) => ({
         ...edge,
@@ -84,7 +97,7 @@ export function useKeyboardShortcuts(workflowId: string) {
     } catch {
       // Clipboard doesn't contain valid JSON or not accessible
     }
-  }, [addNodes, addEdges]);
+  }, [addNodes, addEdges, getNodes]);
 
   // Ctrl+A - Select all
   const handleSelectAll = useCallback(() => {

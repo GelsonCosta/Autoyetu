@@ -271,6 +271,9 @@ func (e *Engine) ExecuteWithInitialContext(
         }
     }
 
+    wfContext["__byNode"] = make(map[string]any)
+
+
     nodeMap := make(map[string]NodeData)
     triggerNodes := []string{}
     inDegree := make(map[string]int)
@@ -517,6 +520,7 @@ func (e *Engine) ExecuteWithInitialContext(
                         delete(newContext, "$resumeApproved")
                         delete(newContext, "$childExecutionID")
                         delete(newContext, "__callStack")
+                        delete(newContext, "__byNode")
                     }
 
                     if execErr != nil {
@@ -527,12 +531,10 @@ func (e *Engine) ExecuteWithInitialContext(
                             sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "error"})
                         }
 
-                        errOutput := make(WorkflowContext)
-                        for k, v := range params.Context {
-                            errOutput[k] = v
+                        errOutput := WorkflowContext{
+                            "error":        true,
+                            "errorMessage": execErr.Error(),
                         }
-                        errOutput["error"] = true
-                        errOutput["errorMessage"] = execErr.Error()
 
                         contextMu.Lock()
                         nodeOutputs[node.ID] = errOutput
@@ -542,7 +544,15 @@ func (e *Engine) ExecuteWithInitialContext(
                             }
                         }
 
-                        var hasErrorBranch bool
+                            // FASE 1: Indexar erro por Node ID e VariableName
+                            if byNode, ok := wfContext["__byNode"].(map[string]any); ok {
+                                byNode[node.ID] = errOutput
+                                if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
+                                    byNode[varName] = errOutput
+                                }
+                            }
+
+                            var hasErrorBranch bool
                         for _, conn := range connections {
                             if conn.FromNodeID == node.ID && conn.FromPort == "error" {
                                 hasErrorBranch = true
@@ -629,6 +639,14 @@ func (e *Engine) ExecuteWithInitialContext(
                 delete(wfContext, "__pause")
                 nodeOutputs[node.ID] = newContext
 
+                // FASE 1: Indexar sucesso por Node ID e VariableName
+                if byNode, ok := wfContext["__byNode"].(map[string]any); ok {
+                    byNode[node.ID] = newContext
+                    if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
+                        byNode[varName] = newContext
+                    }
+                }
+
                 for _, conn := range connections {
                     if conn.FromNodeID == node.ID {
                         isActive := false
@@ -709,7 +727,6 @@ func (e *Engine) ExecuteWithInitialContext(
     if hasPausedNode {
         return wfContext, nil
     }
-
     if hasFailedNode {
         errMsg := "Workflow concluído com falhas em um ou mais nodes"
         sm.ToFailed(errMsg)
@@ -722,7 +739,18 @@ func (e *Engine) ExecuteWithInitialContext(
     }
 
     sm.ToSuccess()
-    outputBytes, _ := json.Marshal(wfContext)
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // FASE 0: Filtrar chaves reservadas antes de salvar no banco
+    // ──────────────────────────────────────────────────────────────────────────
+    outputCtx := make(WorkflowContext)
+    for k, v := range wfContext {
+        if !strings.HasPrefix(k, "__") {
+            outputCtx[k] = v
+        }
+    }
+    outputBytes, _ := json.Marshal(outputCtx)
+
     e.updateExecutionState(execID, sm.Status, nil, outputBytes)
 
     if execID != "" {

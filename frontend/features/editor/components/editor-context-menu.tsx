@@ -22,8 +22,9 @@ import {
 import { toast } from "sonner";
 import { useNodeDescriptors } from "../hooks/use-node-descriptors";
 import type { NodeDescriptor } from "../types/node-descriptor.types";
+import { generateUniqueVariableName } from "../utils/naming";
 
-type MenuType = "canvas" | "node" | null;
+type MenuType = "canvas" | "node" | "edge" | null;
 
 const ICON_MAP: Record<string, LucideIcon> = {
   globe: GlobeIcon,
@@ -41,11 +42,12 @@ export const EditorContextMenu = () => {
   const [menuType, setMenuType] = useState<MenuType>(null);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [selectedNode, setSelectedNode] = useState<Node | null>(null);
+  const [edgeData, setEdgeData] = useState<any>(null);
   const [isRenaming, setIsRenaming] = useState(false);
   const [newName, setNewName] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const { getNodes, setNodes, addNodes, deleteElements, screenToFlowPosition } =
+  const { getNodes, setNodes, addNodes, deleteElements, setEdges, screenToFlowPosition, flowToScreenPosition } =
     useReactFlow();
   const { data: descriptors } = useNodeDescriptors();
 
@@ -58,6 +60,7 @@ export const EditorContextMenu = () => {
   const handleClose = useCallback(() => {
     setMenuType(null);
     setSelectedNode(null);
+    setEdgeData(null);
     setIsRenaming(false);
   }, []);
 
@@ -82,15 +85,27 @@ export const EditorContextMenu = () => {
     []
   );
 
+  const handleEdgeContextMenu = useCallback(
+    (edgeInfo: any) => {
+      const screenPos = flowToScreenPosition(edgeInfo.position);
+      setPosition({ x: screenPos.x, y: screenPos.y });
+      setEdgeData(edgeInfo);
+      setMenuType("edge");
+    },
+    [flowToScreenPosition]
+  );
+
   useEffect(() => {
     (window as any).__editorContextMenu = {
       handleCanvasContextMenu,
       handleNodeContextMenu,
     };
+    (window as any).__editorAddNodeAtEdge = handleEdgeContextMenu;
     return () => {
       delete (window as any).__editorContextMenu;
+      delete (window as any).__editorAddNodeAtEdge;
     };
-  }, [handleCanvasContextMenu, handleNodeContextMenu]);
+  }, [handleCanvasContextMenu, handleNodeContextMenu, handleEdgeContextMenu]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -144,16 +159,75 @@ export const EditorContextMenu = () => {
         }
       }
 
+      const hasVariableName = descriptor.properties?.some((p) => p.name === "variableName");
+      
+      const nodeData: Record<string, any> = { name: descriptor.displayName };
+      if (hasVariableName) {
+        nodeData.variableName = generateUniqueVariableName(descriptor.type, getNodes());
+      }
+
       addNodes({
         id: crypto.randomUUID(),
         type: descriptor.type,
         position: flowPosition,
-        data: { name: descriptor.displayName },
+        data: nodeData,
       });
 
+      addNodes(newNode);
       handleClose();
     },
     [position, screenToFlowPosition, addNodes, getNodes, descriptors, handleClose]
+  );
+
+  const handleAddNodeFromEdge = useCallback(
+    (descriptor: NodeDescriptor) => {
+      if (!edgeData) return;
+      
+      const newNodeId = crypto.randomUUID();
+      let variableName;
+      if (descriptor.properties?.some((p) => p.name === "variableName")) {
+        const allNodes = getNodes();
+        variableName = generateUniqueVariableName(descriptor.type, allNodes);
+      }
+
+      const newNode: Node = {
+        id: newNodeId,
+        type: descriptor.type,
+        position: edgeData.position,
+        data: {
+          name: descriptor.displayName,
+          status: "initial",
+          ...(variableName ? { variableName } : {}),
+        },
+      };
+
+      setEdges((edges) => {
+        const filtered = edges.filter((e) => e.id !== edgeData.edgeId);
+        return [
+          ...filtered,
+          {
+            id: `edge-${edgeData.source}-${newNodeId}`,
+            source: edgeData.source,
+            sourceHandle: edgeData.sourceHandle,
+            target: newNodeId,
+            targetHandle: "target",
+            type: "smart",
+          },
+          {
+            id: `edge-${newNodeId}-${edgeData.target}`,
+            source: newNodeId,
+            sourceHandle: "source",
+            target: edgeData.target,
+            targetHandle: edgeData.targetHandle,
+            type: "smart",
+          },
+        ];
+      });
+
+      addNodes(newNode);
+      handleClose();
+    },
+    [edgeData, getNodes, addNodes, setEdges, handleClose]
   );
 
   // Node actions
@@ -192,6 +266,13 @@ export const EditorContextMenu = () => {
 
   const handleDuplicate = useCallback(() => {
     if (!selectedNode) return;
+    const nodeData = { ...selectedNode.data };
+    if (nodeData.variableName && selectedNode.type) {
+      nodeData.variableName = generateUniqueVariableName(
+        selectedNode.type,
+        getNodes(),
+      );
+    }
     const newNode = {
       ...selectedNode,
       id: crypto.randomUUID(),
@@ -199,13 +280,13 @@ export const EditorContextMenu = () => {
         x: selectedNode.position.x + 50,
         y: selectedNode.position.y + 50,
       },
-      data: { ...selectedNode.data },
+      data: nodeData,
       selected: false,
     };
     addNodes(newNode);
     toast.success("Node duplicado");
     handleClose();
-  }, [selectedNode, addNodes, handleClose]);
+  }, [selectedNode, addNodes, getNodes, handleClose]);
 
   const handleCopy = useCallback(() => {
     if (!selectedNode) return;
@@ -222,7 +303,7 @@ export const EditorContextMenu = () => {
       className="fixed z-50 min-w-[180px] bg-popover border border-border rounded-lg shadow-lg py-1"
       style={{ left: position.x, top: position.y }}
     >
-      {menuType === "canvas" && (
+      {(menuType === "canvas" || menuType === "edge") && (
         <>
           <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
             Adicionar node
@@ -233,7 +314,7 @@ export const EditorContextMenu = () => {
             return (
               <button
                 key={desc.type}
-                onClick={() => addNodeToCanvas(desc)}
+                onClick={() => menuType === "canvas" ? addNodeToCanvas(desc) : handleAddNodeFromEdge(desc)}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent transition-colors cursor-pointer"
               >
                 {isImgIcon ? (
