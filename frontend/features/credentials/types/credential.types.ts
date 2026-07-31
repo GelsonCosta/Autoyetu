@@ -20,6 +20,7 @@ export interface Credential {
   oauth_app?: OAuthApp;
   token_expiry?: string;
   user_id: number;
+  usage_count?: number;
   created_at: string;
   updated_at: string;
 }

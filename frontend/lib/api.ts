@@ -12,11 +12,11 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
     headers.set("Content-Type", "application/json");
   }
 
-  if (token) {
+  if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
   
-  if (workspaceId) {
+  if (!headers.has("X-Workspace-ID") && workspaceId) {
     headers.set("X-Workspace-ID", workspaceId);
   }
 

@@ -7,8 +7,13 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
+    const workspaceIdHeader = request.headers.get("x-workspace-id") || request.headers.get("X-Workspace-ID");
+    const reqHeaders: Record<string, string> = {};
+    if (workspaceIdHeader) reqHeaders["X-Workspace-ID"] = workspaceIdHeader;
+
     const res = await fetchApi(`/workflows/${id}`, {
       cache: "no-store",
+      headers: reqHeaders,
     });
     return NextResponse.json(res);
   } catch (error: any) {
@@ -26,8 +31,13 @@ export async function PUT(
   try {
     const { id } = await params;
     const body = await request.json();
+    const workspaceIdHeader = request.headers.get("x-workspace-id") || request.headers.get("X-Workspace-ID");
+    const reqHeaders: Record<string, string> = {};
+    if (workspaceIdHeader) reqHeaders["X-Workspace-ID"] = workspaceIdHeader;
+
     const res = await fetchApi(`/workflows/${id}`, {
       method: "PUT",
+      headers: reqHeaders,
       body: JSON.stringify(body),
     });
     return NextResponse.json(res);

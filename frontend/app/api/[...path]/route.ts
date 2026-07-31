@@ -19,8 +19,15 @@ async function handleProxy(
       }
     }
 
+    const requestHeaders: Record<string, string> = {};
+    const workspaceIdHeader = request.headers.get("x-workspace-id") || request.headers.get("X-Workspace-ID");
+    if (workspaceIdHeader) {
+      requestHeaders["X-Workspace-ID"] = workspaceIdHeader;
+    }
+
     const res = await fetchApi(endpoint, {
       method: request.method,
+      headers: requestHeaders,
       body,
     });
 

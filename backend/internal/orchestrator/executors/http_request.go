@@ -36,7 +36,8 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
     if credentialID != "" && params.DB != nil {
         var cred model.Credential
         // Busca a credencial para verificar o tipo
-       if err := params.DB.Where("id = ? AND workspace_id = ?", credentialID, params.WorkspaceID).First(&cred).Error; err == nil {
+       // Usamos Unscoped para ignorar o Soft Delete, caso a credencial tenha sido arquivada mas uma versão antiga publicada a esteja a usar
+       if err := params.DB.Unscoped().Where("id = ? AND workspace_id = ?", credentialID, params.WorkspaceID).First(&cred).Error; err == nil {
             
             if cred.Type == "oauth2" {
                 // ── Fluxo OAuth2 ──

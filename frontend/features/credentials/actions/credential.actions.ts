@@ -42,12 +42,12 @@ export async function updateCredentialAction(id: string, data: { name?: string; 
 
 export async function deleteCredentialAction(id: string) {
   try {
-    await fetchApi(`/credentials/${id}`, {
+    const res = await fetchApi(`/credentials/${id}`, {
       method: "DELETE",
     });
     
     revalidatePath("/credentials");
-    return { success: true };
+    return { success: true, message: (res as any)?.message };
   } catch (error: any) {
     return { success: false, error: error.message };
   }
@@ -140,5 +140,18 @@ export async function deleteOAuthAppAction(id: string) {
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message || "Falha ao eliminar app OAuth2" };
+  }
+}
+
+export async function restoreCredentialAction(id: string) {
+  try {
+    const res = await fetchApi(`/credentials/${id}/restore`, {
+      method: "POST",
+    });
+    
+    revalidatePath("/credentials");
+    return { success: true, message: (res as any)?.message };
+  } catch (error: any) {
+    return { success: false, error: error.message };
   }
 }

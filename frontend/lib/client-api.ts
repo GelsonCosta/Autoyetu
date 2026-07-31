@@ -8,6 +8,13 @@ export async function clientFetchApi(endpoint: string, options: RequestInit = {}
     headers.set("Content-Type", "application/json");
   }
 
+  if (!isServer) {
+    const match = document.cookie.match(/(?:^|; )x-workspace-id=([^;]*)/);
+    if (match && match[1]) {
+      headers.set("X-Workspace-ID", decodeURIComponent(match[1]));
+    }
+  }
+
   const res = await fetch(url, {
     ...options,
     headers,

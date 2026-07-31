@@ -249,6 +249,7 @@ func main() {
         auth.GET("/credentials/:id", credentialHandler.Get)
         auth.PUT("/credentials/:id", credentialHandler.Update)
         auth.DELETE("/credentials/:id", credentialHandler.Delete)
+        auth.POST("/credentials/:id/restore", credentialHandler.Restore)
 
         auth.POST("/oauth-apps", oauthHandler.RegisterApp)
         auth.GET("/oauth-apps", oauthHandler.ListApps)

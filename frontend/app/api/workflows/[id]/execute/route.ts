@@ -7,8 +7,13 @@ export async function POST(
 ) {
   try {
     const { id } = await params;
+    const workspaceIdHeader = request.headers.get("x-workspace-id") || request.headers.get("X-Workspace-ID");
+    const reqHeaders: Record<string, string> = {};
+    if (workspaceIdHeader) reqHeaders["X-Workspace-ID"] = workspaceIdHeader;
+
     const res = await fetchApi(`/workflows/${id}/execute`, {
       method: "POST",
+      headers: reqHeaders,
     });
     return NextResponse.json(res ?? { success: true });
   } catch (error: any) {
