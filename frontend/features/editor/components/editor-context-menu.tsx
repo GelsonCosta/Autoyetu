@@ -173,7 +173,6 @@ export const EditorContextMenu = () => {
         data: nodeData,
       });
 
-      addNodes(newNode);
       handleClose();
     },
     [position, screenToFlowPosition, addNodes, getNodes, descriptors, handleClose]

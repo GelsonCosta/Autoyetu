@@ -346,7 +346,7 @@ export const ExpressionEditorModal = ({
             // Extract the last space-delimited token before dot (handles "add httpRequest1" -> "httpRequest1")
             const tokens = textBeforeDot.split(/\s+/);
             const targetPath = tokens[tokens.length - 1] || "";
-            const parts = targetPath.split(".").map((p) => p.trim());
+            const parts = targetPath.split(".").map((p: string) => p.trim());
 
             let targetNode: any = null;
             let subpath: string[] = [];
@@ -485,13 +485,14 @@ export const ExpressionEditorModal = ({
                   </div>
                 ) : (
                   nodes.map((n) => {
-                    const varName =
-                      (n.data?.variableName as string) || n.data?.name || n.type;
-                    const rawOutput = ioData[n.id]?.output;
+                    const varName: string = String(
+                      (n.data?.variableName as string) || (n.data?.name as string) || n.type,
+                    );
+                    const rawOutput = (ioData as Record<string, any>)[n.id]?.output;
                     // Unwrap variableName wrapper if rawOutput contains it
                     const nodeOutput =
-                      rawOutput && varName && rawOutput[varName]
-                        ? rawOutput[varName]
+                      rawOutput && typeof rawOutput === "object" && varName in rawOutput
+                        ? (rawOutput as Record<string, any>)[varName]
                         : rawOutput || {
                             httpResponse: { data: {}, statusCode: 200 },
                           };

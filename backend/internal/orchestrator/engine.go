@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -265,10 +266,8 @@ func (e *Engine) ExecuteWithInitialContext(
     }
 
     wfContext := make(WorkflowContext)
-    if initialContext != nil {
-        for k, v := range initialContext {
-            wfContext[k] = v
-        }
+    for k, v := range initialContext {
+        wfContext[k] = v
     }
 
     wfContext["__byNode"] = make(map[string]any)
@@ -735,7 +734,7 @@ func (e *Engine) ExecuteWithInitialContext(
             _ = idempotencyMgr.CleanupStepResults(ctx, execID)
         }
         resumeParent()
-        return nil, fmt.Errorf(errMsg)
+        return nil, errors.New(errMsg)
     }
 
     sm.ToSuccess()
