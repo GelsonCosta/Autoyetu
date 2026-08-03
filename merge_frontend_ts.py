@@ -92,6 +92,6 @@ def merge_frontend_files(frontend_dir: str, output_file: str):
 if __name__ == "__main__":
     current_dir = Path(__file__).parent.resolve()
     frontend_folder = current_dir / "frontend"
-    output_markdown = current_dir / "frontend_code.md"
+    output_markdown = current_dir / "frontend_code_v2.md"
     
     merge_frontend_files(str(frontend_folder), str(output_markdown))

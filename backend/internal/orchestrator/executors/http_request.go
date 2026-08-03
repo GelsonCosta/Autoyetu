@@ -101,11 +101,11 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
             return nil, fmt.Errorf("URL is required")
         }
 
-        // ── Render URL template ──────────────────────────────────
         renderedURL, err := template.Render(rawURL, params.Context)
         if err != nil {
             return nil, fmt.Errorf("failed to render URL template '%s': %w", rawURL, err)
         }
+        renderedURL = strings.TrimSpace(renderedURL)
 
         log.Printf("[HTTP_REQUEST] Node: %s, Method: %s, Executing URL: %s", params.NodeID, method, renderedURL)
 

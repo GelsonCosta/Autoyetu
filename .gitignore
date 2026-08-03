@@ -7,6 +7,7 @@ Desktop.ini
 *.swp
 *.swo
 *~
+/temp
 .vscode/
 .idea/
 *.iml

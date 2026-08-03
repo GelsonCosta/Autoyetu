@@ -39,24 +39,22 @@ type pathToken struct {
 	numVal  int
 }
 
-// NOVO: normalizeNodeRefs converte a sintaxe amigável para UUIDs em uma sintaxe que o text/template do Go entende.
-// Ex: {{node.550e8400-e29b-41d4-a716-446655440000.httpResponse.data}} 
-// -> {{(index .__byNode "550e8400-e29b-41d4-a716-446655440000").httpResponse.data}}
+// normalizeNodeRefs converte a sintaxe amigável para UUIDs em uma sintaxe que o text/template do Go entende.
 func normalizeNodeRefs(tmpl string) string {
-    return nodeRefRegex.ReplaceAllStringFunc(tmpl, func(match string) string {
-        sub := nodeRefRegex.FindStringSubmatch(match)
-        if len(sub) < 3 {
-            return match
-        }
-        uuid := sub[1]
-        path := sub[2]
-        
-        if strings.Contains(path, " ") {
-            return match
-        }
-        
-        return fmt.Sprintf(`{{get . "__byNode.%s.%s"}}`, uuid, path)
-    })
+	return nodeRefRegex.ReplaceAllStringFunc(tmpl, func(match string) string {
+		sub := nodeRefRegex.FindStringSubmatch(match)
+		if len(sub) < 3 {
+			return match
+		}
+		uuid := sub[1]
+		path := sub[2]
+
+		if strings.Contains(path, " ") {
+			return match
+		}
+
+		return fmt.Sprintf(`{{get . "__byNode.%s.%s"}}`, uuid, path)
+	})
 }
 
 func parsePathTokens(pathStr string) []pathToken {
@@ -91,22 +89,29 @@ func isOnlyDigits(s string) bool {
 	return true
 }
 
-func convertPathToTemplate(expr string) string {
-	expr = strings.TrimSpace(expr)
+func isNumber(s string) bool {
+	if s == "" {
+		return false
+	}
+	var f float64
+	_, err := fmt.Sscanf(s, "%f", &f)
+	return err == nil
+}
 
-	if expr == "" {
+func normalizeToken(token string) string {
+	token = strings.TrimSpace(token)
+	if token == "" {
 		return ""
 	}
-
-	parts := strings.Fields(expr)
-	if len(parts) > 0 {
-		firstToken := parts[0]
-		if builtins[firstToken] {
-			return expr
-		}
+	// Literal strings, numbers, booleans, or grouped expressions
+	if isNumber(token) ||
+		strings.HasPrefix(token, `"`) || strings.HasPrefix(token, `'`) ||
+		token == "true" || token == "false" || token == "nil" ||
+		strings.HasPrefix(token, "(") {
+		return token
 	}
 
-	cleanExpr := expr
+	cleanExpr := token
 	if strings.HasPrefix(cleanExpr, "$.") {
 		cleanExpr = cleanExpr[2:]
 	} else if strings.HasPrefix(cleanExpr, "$") && len(cleanExpr) > 1 && cleanExpr[1] != '{' {
@@ -115,11 +120,29 @@ func convertPathToTemplate(expr string) string {
 		cleanExpr = cleanExpr[1:]
 	}
 
-	if !strings.ContainsAny(cleanExpr, ".[") {
-		return "." + cleanExpr
+	return fmt.Sprintf(`(get . %q)`, cleanExpr)
+}
+
+func convertPathToTemplate(expr string) string {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return ""
 	}
 
-	return fmt.Sprintf("get . %q", cleanExpr)
+	parts := strings.Fields(expr)
+	if len(parts) > 0 {
+		firstToken := parts[0]
+		if builtins[firstToken] {
+			var normParts []string
+			normParts = append(normParts, firstToken)
+			for _, arg := range parts[1:] {
+				normParts = append(normParts, normalizeToken(arg))
+			}
+			return strings.Join(normParts, " ")
+		}
+	}
+
+	return normalizeToken(expr)
 }
 
 // normalizeTemplate garante suporte a JSONPath ($.users.data[0].id) e notação de ponto (my.var)
@@ -138,15 +161,63 @@ func normalizeTemplate(tmpl string) string {
 
 // Render processa um template com os dados do context
 func Render(templateStr string, context map[string]any) (string, error) {
-    if templateStr == "" {
-        return "", nil
-    }
+	if templateStr == "" {
+		return "", nil
+	}
 
-    // FASE 2: Normaliza referências explícitas por UUID primeiro
-    templateStr = normalizeNodeRefs(templateStr)
+	// FASE 2: Normaliza referências explícitas por UUID primeiro
+	templateStr = normalizeNodeRefs(templateStr)
 
-    // Normaliza JSONPath e notação de ponto flat (código existente)
-    normalizedStr := normalizeTemplate(templateStr)
+	// Normaliza JSONPath e notação de ponto flat
+	normalizedStr := normalizeTemplate(templateStr)
+
+	toFloat := func(v any) float64 {
+		if v == nil {
+			return 0
+		}
+		switch val := v.(type) {
+		case float64:
+			return val
+		case float32:
+			return float64(val)
+		case int:
+			return float64(val)
+		case int64:
+			return float64(val)
+		case int32:
+			return float64(val)
+		case string:
+			var f float64
+			fmt.Sscanf(val, "%f", &f)
+			return f
+		default:
+			var f float64
+			fmt.Sscanf(fmt.Sprintf("%v", val), "%f", &f)
+			return f
+		}
+	}
+
+	toNumOp := func(a, b any, op string) any {
+		fa, fb := toFloat(a), toFloat(b)
+		var res float64
+		switch op {
+		case "+":
+			res = fa + fb
+		case "-":
+			res = fa - fb
+		case "*":
+			res = fa * fb
+		case "/":
+			if fb == 0 {
+				return 0
+			}
+			res = fa / fb
+		}
+		if res == float64(int64(res)) {
+			return int64(res)
+		}
+		return res
+	}
 
 	funcMap := template.FuncMap{
 		"json": func(v any) string {
@@ -185,15 +256,10 @@ func Render(templateStr string, context map[string]any) (string, error) {
 		"contains":  strings.Contains,
 		"hasPrefix": strings.HasPrefix,
 		"hasSuffix": strings.HasSuffix,
-		"add": func(a, b float64) float64 { return a + b },
-		"sub": func(a, b float64) float64 { return a - b },
-		"mul": func(a, b float64) float64 { return a * b },
-		"div": func(a, b float64) float64 {
-			if b == 0 {
-				return 0
-			}
-			return a / b
-		},
+		"add": func(a, b any) any { return toNumOp(a, b, "+") },
+		"sub": func(a, b any) any { return toNumOp(a, b, "-") },
+		"mul": func(a, b any) any { return toNumOp(a, b, "*") },
+		"div": func(a, b any) any { return toNumOp(a, b, "/") },
 		"ternary": func(cond bool, a, b any) any {
 			if cond {
 				return a
@@ -263,12 +329,15 @@ func Render(templateStr string, context map[string]any) (string, error) {
 		return "", fmt.Errorf("falha ao executar template: %w", err)
 	}
 
-	return buf.String(), nil
+	return strings.TrimSpace(buf.String()), nil
 }
 
 // ExtractVariables retorna nomes das variáveis disponíveis no nível raiz do context
 func ExtractVariables(context map[string]any) []string {
 	var vars []string
+	if context == nil {
+		return vars
+	}
 	for k := range context {
 		vars = append(vars, k)
 	}
