@@ -3,18 +3,28 @@ package node_definition
 // NodeDescriptor defines a node type declaratively — its UI, inputs, outputs, and configurable properties.
 // This is the single source of truth for both backend validation and frontend rendering.
 type NodeDescriptor struct {
-	Type        string          `json:"type"`                  // e.g. "HTTP_REQUEST"
-	DisplayName string          `json:"displayName"`           // e.g. "HTTP Request"
-	Description string          `json:"description"`           // Human-readable description
-	Icon        string          `json:"icon"`                  // Lucide icon name or path to SVG
-	Category    string          `json:"category"`              // "trigger" | "action" | "transform"
-	Version     int             `json:"version"`               // Node version for migrations
-	Inputs      []PortDef       `json:"inputs"`                // Input connection ports
-	Outputs     []PortDef       `json:"outputs"`               // Output connection ports
-	Credentials []CredentialRef `json:"credentials,omitempty"` // Accepted credential types
-	Properties  []NodeProperty  `json:"properties"`            // Configurable fields
-	Defaults    map[string]any  `json:"defaults,omitempty"`    // Default data values
-	ComingSoon  bool            `json:"comingSoon,omitempty"`  // Nodes shown but not yet functional
+	Type        string `json:"type"`        // e.g. "HTTP_REQUEST"
+	DisplayName string `json:"displayName"` // e.g. "HTTP Request"
+	Description string `json:"description"` // Human-readable description
+	Icon        string `json:"icon"`        // Lucide icon name or path to SVG
+	Category    string `json:"category"`    // "trigger" | "action" | "transform"
+	Version     int    `json:"version"`     // Node version for migrations
+
+	RootCategoryID string   `json:"rootCategoryId,omitempty"` // NÍVEL 0: ex: "action"
+	IntegrationID  string   `json:"integrationId,omitempty"`  // NÍVEL 1: ex: "google_gemini"
+	GroupID        string   `json:"groupId,omitempty"`        // NÍVEL 2: ex: "text_actions"
+	Tags           []string `json:"tags,omitempty"`           // Para busca: ["ai","gemini","text"]
+
+	// Campos auxiliares para UI
+	Author           string          `json:"author,omitempty"`
+	DocumentationURL string          `json:"documentationUrl,omitempty"`
+	Beta             bool            `json:"beta,omitempty"`
+	Inputs           []PortDef       `json:"inputs"`                // Input connection ports
+	Outputs          []PortDef       `json:"outputs"`               // Output connection ports
+	Credentials      []CredentialRef `json:"credentials,omitempty"` // Accepted credential types
+	Properties       []NodeProperty  `json:"properties"`            // Configurable fields
+	Defaults         map[string]any  `json:"defaults,omitempty"`    // Default data values
+	ComingSoon       bool            `json:"comingSoon,omitempty"`  // Nodes shown but not yet functional
 }
 
 // PortDef defines a connection port on a node.

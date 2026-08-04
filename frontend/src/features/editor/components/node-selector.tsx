@@ -1,7 +1,7 @@
 "use client";
 
 import { useReactFlow } from "@xyflow/react";
-import { useCallback, useMemo } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import {
   Sheet,
@@ -11,54 +11,30 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { NodeType } from "@/features/workflows/types/workflow.types";
-import { Separator } from "@/components/ui/separator";
-import { useNodeDescriptors } from "../hooks/use-node-descriptors";
-import type { NodeDescriptor } from "../types/node-descriptor.types";
-import { generateUniqueVariableName } from "../utils/naming";
 import {
-  GlobeIcon,
-  MousePointerIcon,
-  WebhookIcon,
-  SparklesIcon,
-  MessageCircleIcon,
-  HashIcon,
-  FileTextIcon,
-  GitBranchIcon,
-  GitCommitIcon,
-  RepeatIcon,
-  GitMergeIcon,
-  GitPullRequestIcon,
-  Workflow,
-  type LucideIcon,
+  useNodeDescriptors,
+  useNodeHierarchy,
+  useSearchNodeTypes,
+} from "../hooks/use-node-descriptors";
+import type {
+  NodeDescriptor,
+  GroupWithNodes,
+  IntegrationWithGroups,
+  RootCategoryWithIntegrations,
+} from "../types/node-descriptor.types";
+import { generateUniqueVariableName } from "../utils/naming";
+import { NodeIcon } from "./node-icon-helper";
+import {
+  Search,
+  X,
+  ChevronRight,
+  ArrowLeft,
+  Layers,
 } from "lucide-react";
-
-// Map icon names from descriptors to Lucide icons
-const ICON_MAP: Record<string, LucideIcon> = {
-  globe: GlobeIcon,
-  "mouse-pointer": MousePointerIcon,
-  webhook: WebhookIcon,
-  sparkles: SparklesIcon,
-  "message-circle": MessageCircleIcon,
-  hash: HashIcon,
-  "file-text": FileTextIcon,
-  "git-branch": GitBranchIcon,
-  "git-commit": GitCommitIcon,
-  repeat: RepeatIcon,
-  "git-merge": GitMergeIcon,
-  "git-pull-request": GitPullRequestIcon,
-  workflow: Workflow,
-};
-
-function getNodeIcon(
-  descriptor: NodeDescriptor,
-): React.ComponentType<{ className?: string }> | string {
-  const icon = descriptor.icon;
-  // If it starts with "/" it's a path to an SVG
-  if (icon.startsWith("/")) return icon;
-  // Try to find in icon map
-  return ICON_MAP[icon] || GlobeIcon;
-}
 
 interface NodeSelectorProps {
   open: boolean;
@@ -73,26 +49,62 @@ export function NodeSelector({
 }: NodeSelectorProps) {
   const { setNodes, getNodes, screenToFlowPosition } = useReactFlow();
   const { data: descriptors } = useNodeDescriptors();
+  const { data: hierarchyData, isLoading: isLoadingHierarchy } = useNodeHierarchy();
 
-  const triggerDescriptors = useMemo(
-    () => (descriptors ?? []).filter((d) => d.category === "trigger"),
-    [descriptors],
-  );
-  const actionDescriptors = useMemo(
-    () => (descriptors ?? []).filter((d) => d.category === "action"),
-    [descriptors],
-  );
-  const flowDescriptors = useMemo(
-    () => (descriptors ?? []).filter((d) => d.category === "flow"),
-    [descriptors],
-  );
-  const transformDescriptors = useMemo(
-    () => (descriptors ?? []).filter((d) => d.category === "transform"),
-    [descriptors],
-  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const { data: searchResults, isLoading: isLoadingSearch } = useSearchNodeTypes(searchQuery);
+
+  // Drill-down navigation stack with animation direction
+  const [selectedRootCategory, setSelectedRootCategory] = useState<RootCategoryWithIntegrations | null>(null);
+  const [selectedIntegration, setSelectedIntegration] = useState<IntegrationWithGroups | null>(null);
+  const [navDirection, setNavDirection] = useState<"forward" | "backward">("forward");
+
+  const rootCategories = hierarchyData?.hierarchy?.rootCategories ?? [];
+
+  const handleOpenChange = (isOpen: boolean) => {
+    if (!isOpen) {
+      // Reset stack on close
+      setSearchQuery("");
+      setSelectedRootCategory(null);
+      setSelectedIntegration(null);
+      setNavDirection("forward");
+    }
+    onOpenChange(isOpen);
+  };
+
+  const handleSelectRootCategory = (rootCat: RootCategoryWithIntegrations) => {
+    setNavDirection("forward");
+    setSelectedRootCategory(rootCat);
+  };
+
+  const handleSelectIntegration = (integ: IntegrationWithGroups) => {
+    const allNodes = integ.groups?.flatMap((g) => g.nodes) ?? [];
+
+    if (allNodes.length === 1 && !integ.isComingSoon) {
+      handleNodeSelect(allNodes[0]);
+      return;
+    }
+
+    setNavDirection("forward");
+    setSelectedIntegration(integ);
+  };
+
+  const handleBack = () => {
+    setNavDirection("backward");
+    if (selectedIntegration) {
+      setSelectedIntegration(null);
+    } else if (selectedRootCategory) {
+      setSelectedRootCategory(null);
+    }
+  };
 
   const handleNodeSelect = useCallback(
     (descriptor: NodeDescriptor) => {
+      if (descriptor.comingSoon) {
+        toast.info(`O nó "${descriptor.displayName}" estará disponível em breve!`);
+        return;
+      }
+
       // Restrict to max 1 MANUAL_TRIGGER per workflow
       if (descriptor.type === NodeType.MANUAL_TRIGGER) {
         const nodes = getNodes();
@@ -147,143 +159,392 @@ export function NodeSelector({
         return [...nodes, newNode];
       });
 
-      onOpenChange(false);
+      handleOpenChange(false);
     },
-    [setNodes, getNodes, onOpenChange, screenToFlowPosition, descriptors],
+    [setNodes, getNodes, screenToFlowPosition],
   );
 
+  const isSearching = searchQuery.trim().length > 0;
+
+  // Header Title & Subtitle based on drill-down level
+  let headerTitle = "Adicionar Nó";
+  let headerSubTitle = "Explore os nós disponíveis por categoria ou pesquise diretamente.";
+
+  if (selectedIntegration) {
+    headerTitle = formatDisplayName(selectedIntegration.displayName);
+    headerSubTitle = "Selecione uma ação para adicionar ao fluxo.";
+  } else if (selectedRootCategory) {
+    headerTitle = formatDisplayName(selectedRootCategory.displayName);
+    headerSubTitle = "Selecione uma integração ou grupo.";
+  }
+
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetTrigger render={children as React.ReactElement} />
-      <SheetContent side="right" className="w-full sm:max-w-md overflow-y-auto">
-        <SheetHeader>
-          <SheetTitle>What triggers this workflow?</SheetTitle>
-          <SheetDescription>
-            A trigger is a step that starts your workflow.
-          </SheetDescription>
-        </SheetHeader>
+      <SheetContent side="right" className="w-full sm:max-w-md p-0 flex flex-col h-full bg-background border-l shadow-2xl">
+        {/* Submenu Header with Back Button */}
+        <SheetHeader className="p-4 border-b shrink-0 space-y-3 bg-muted/20">
+          <div className="flex items-center gap-2">
+            {(selectedRootCategory || selectedIntegration) && !isSearching && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={handleBack}
+                className="size-8 hover:bg-muted shrink-0 text-foreground"
+              >
+                <ArrowLeft className="size-4" />
+              </Button>
+            )}
 
-        {/* Triggers */}
-        <div>
-          {triggerDescriptors.map((desc) => (
-            <NodeTypeItem
-              key={desc.type}
-              descriptor={desc}
-              onClick={() => handleNodeSelect(desc)}
-            />
-          ))}
-        </div>
-
-        <Separator />
-
-        {/* Actions */}
-        <SheetHeader className="mt-2">
-          <SheetTitle>Actions</SheetTitle>
-          <SheetDescription>
-            Add an action to execute after the trigger.
-          </SheetDescription>
-        </SheetHeader>
-        <div>
-          {actionDescriptors.map((desc) => (
-            <NodeTypeItem
-              key={desc.type}
-              descriptor={desc}
-              onClick={() => handleNodeSelect(desc)}
-            />
-          ))}
-        </div>
-
-        {flowDescriptors.length > 0 && (
-          <>
-            <Separator />
-            <SheetHeader className="mt-2">
-              <SheetTitle>Flow Control</SheetTitle>
-              <SheetDescription>
-                Manage the execution flow (If, Switch, Loop, etc).
+            <div className="min-w-0 flex-1">
+              <SheetTitle className="text-base font-bold truncate">
+                {headerTitle}
+              </SheetTitle>
+              <SheetDescription className="text-xs text-muted-foreground truncate">
+                {headerSubTitle}
               </SheetDescription>
-            </SheetHeader>
-            <div>
-              {flowDescriptors.map((desc) => (
-                <NodeTypeItem
-                  key={desc.type}
-                  descriptor={desc}
-                  onClick={() => handleNodeSelect(desc)}
+            </div>
+          </div>
+
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+            <Input
+              placeholder="Pesquisar nós ou integrações..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-9 pr-8 h-9 text-sm font-sans"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-4" />
+              </button>
+            )}
+          </div>
+        </SheetHeader>
+
+        {/* Submenu Content Area */}
+        <div className="flex-1 overflow-y-auto p-3">
+          {isSearching ? (
+            /* Search Results (Flat List) */
+            <div className="space-y-2 animate-in fade-in duration-200">
+              <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-2 py-1 flex items-center justify-between">
+                <span>Resultados da Pesquisa</span>
+                <Badge variant="outline" className="text-[10px]">
+                  {searchResults?.length ?? 0}
+                </Badge>
+              </div>
+
+              {isLoadingSearch ? (
+                <div className="p-8 text-center text-sm text-muted-foreground animate-pulse">
+                  A pesquisar nós...
+                </div>
+              ) : searchResults && searchResults.length > 0 ? (
+                <div className="space-y-1">
+                  {searchResults.map((node) => (
+                    <NodeItem
+                      key={node.type}
+                      node={node}
+                      onClick={() => handleNodeSelect(node)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="p-8 text-center space-y-2">
+                  <p className="text-sm text-muted-foreground">
+                    Nenhum nó encontrado para "{searchQuery}".
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : isLoadingHierarchy ? (
+            <div className="p-8 text-center text-sm text-muted-foreground animate-pulse">
+              A carregar categorias...
+            </div>
+          ) : selectedIntegration ? (
+            /* Level 2 View: Action Groups and Nodes for Selected Integration */
+            <div
+              key={selectedIntegration.id}
+              className={`space-y-4 animate-in fade-in ${
+                navDirection === "forward"
+                  ? "slide-in-from-right-6"
+                  : "slide-in-from-left-6"
+              } duration-200 ease-out`}
+            >
+              {selectedIntegration.groups.map((group) => (
+                <ActionGroupList
+                  key={group.id}
+                  group={group}
+                  hideHeader={selectedIntegration.groups.length === 1}
+                  onNodeSelect={handleNodeSelect}
                 />
               ))}
             </div>
-          </>
-        )}
-
-        {transformDescriptors.length > 0 && (
-          <>
-            <Separator />
-            <SheetHeader className="mt-2">
-              <SheetTitle>Data Transformation</SheetTitle>
-              <SheetDescription>
-                Transform and parse data formats.
-              </SheetDescription>
-            </SheetHeader>
-            <div>
-              {transformDescriptors.map((desc) => (
-                <NodeTypeItem
-                  key={desc.type}
-                  descriptor={desc}
-                  onClick={() => handleNodeSelect(desc)}
+          ) : selectedRootCategory ? (
+            /* Level 1 View: Integrations list inside selected Root Category */
+            <div
+              key={selectedRootCategory.id}
+              className={`space-y-1.5 animate-in fade-in ${
+                navDirection === "forward"
+                  ? "slide-in-from-right-6"
+                  : "slide-in-from-left-6"
+              } duration-200 ease-out`}
+            >
+              {selectedRootCategory.integrations.map((integration) => (
+                <IntegrationSubmenuItem
+                  key={integration.id}
+                  integration={integration}
+                  onClick={() => handleSelectIntegration(integration)}
                 />
               ))}
             </div>
-          </>
-        )}
+          ) : rootCategories.length > 0 ? (
+            /* Level 0 View: Root Categories List */
+            <div
+              key="root-view"
+              className={`space-y-1.5 animate-in fade-in ${
+                navDirection === "backward"
+                  ? "slide-in-from-left-6"
+                  : "slide-in-from-right-6"
+              } duration-200 ease-out`}
+            >
+              {rootCategories.map((rootCat) => (
+                <RootCategorySubmenuItem
+                  key={rootCat.id}
+                  rootCategory={rootCat}
+                  onClick={() => handleSelectRootCategory(rootCat)}
+                />
+              ))}
+            </div>
+          ) : (
+            /* Fallback if hierarchy API returns empty */
+            <FallbackFlatList
+              descriptors={descriptors ?? []}
+              onNodeSelect={handleNodeSelect}
+            />
+          )}
+        </div>
       </SheetContent>
     </Sheet>
   );
 }
 
-// ── Single Node Type Item ──────────────────────────────────────
+function formatDisplayName(str: string): string {
+  if (!str) return "";
+  if (!str.includes("_")) return str;
+  return str
+    .split("_")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(" ");
+}
 
-function NodeTypeItem({
-  descriptor,
+// ── Submenu Level 0: Root Category Item ─────────────────────────────
+
+function RootCategorySubmenuItem({
+  rootCategory,
   onClick,
 }: {
-  descriptor: NodeDescriptor;
+  rootCategory: RootCategoryWithIntegrations;
   onClick: () => void;
 }) {
-  const Icon = getNodeIcon(descriptor);
-  const isComingSoon = descriptor.comingSoon;
-
   return (
     <div
-      className={`w-full justify-start h-auto py-5 px-4 rounded-none border-l-2 border-transparent hover:border-l-primary transition-colors ${
-        isComingSoon
-          ? "opacity-50 cursor-not-allowed"
-          : "cursor-pointer"
-      }`}
-      onClick={isComingSoon ? undefined : onClick}
+      onClick={onClick}
+      className="w-full flex items-center justify-between p-3 rounded-lg border border-border/70 bg-card hover:bg-accent/60 hover:border-primary/50 cursor-pointer transition-all group text-left"
     >
-      <div className="flex items-center gap-6 w-full overflow-hidden">
-        {typeof Icon === "string" ? (
-          <img
-            src={Icon}
-            alt={descriptor.displayName}
-            className="size-5 object-contain rounded-sm"
-          />
-        ) : (
-          <Icon className="size-5" />
-        )}
-        <div className="flex flex-col items-start text-left">
-          <span className="font-medium text-sm">
-            {descriptor.displayName}
-            {isComingSoon && (
-              <span className="ml-2 text-[10px] font-semibold uppercase bg-muted text-muted-foreground px-1.5 py-0.5 rounded">
-                Soon
-              </span>
-            )}
+      <div className="flex items-center gap-3">
+        <div className="p-2 rounded-md bg-muted/60 group-hover:bg-primary/10 transition-colors">
+          <NodeIcon icon={rootCategory.icon} className="size-4 text-foreground group-hover:text-primary" />
+        </div>
+        <div>
+          <span className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors block">
+            {formatDisplayName(rootCategory.displayName)}
           </span>
           <span className="text-xs text-muted-foreground">
-            {descriptor.description}
+            {rootCategory.integrations.length} {rootCategory.integrations.length === 1 ? "integração" : "integrações"}
           </span>
         </div>
       </div>
+
+      <ChevronRight className="size-4 text-muted-foreground group-hover:text-primary transition-transform group-hover:translate-x-0.5" />
+    </div>
+  );
+}
+
+// ── Submenu Level 1: Integration Item ──────────────────────────────
+
+function IntegrationSubmenuItem({
+  integration,
+  onClick,
+}: {
+  integration: IntegrationWithGroups;
+  onClick: () => void;
+}) {
+  const isComingSoon = integration.isComingSoon;
+  const allNodes = integration.groups?.flatMap((g) => g.nodes) ?? [];
+  const singleNode = allNodes.length === 1 ? allNodes[0] : null;
+
+  const handleDragStart = (e: React.DragEvent) => {
+    if (isComingSoon || !singleNode) return;
+    e.dataTransfer.setData("application/reactflow", singleNode.type);
+    e.dataTransfer.effectAllowed = "move";
+  };
+
+  return (
+    <div
+      draggable={!isComingSoon && !!singleNode}
+      onDragStart={handleDragStart}
+      onClick={onClick}
+      className={`w-full flex items-center justify-between p-3 rounded-lg border border-border/70 bg-card hover:bg-accent/60 hover:border-primary/50 transition-all group text-left ${
+        isComingSoon
+          ? "opacity-60 cursor-not-allowed bg-muted/20"
+          : singleNode
+            ? "cursor-grab active:cursor-grabbing hover:shadow-xs"
+            : "cursor-pointer"
+      }`}
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="p-2 rounded-md bg-muted/60 group-hover:bg-primary/10 transition-colors shrink-0">
+          <NodeIcon icon={integration.icon} className="size-4" alt={integration.displayName} />
+        </div>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors truncate">
+              {formatDisplayName(singleNode ? singleNode.displayName : integration.displayName)}
+            </span>
+            {isComingSoon && (
+              <Badge variant="secondary" className="text-[9px] px-1.5 py-0 uppercase font-semibold">
+                Em breve
+              </Badge>
+            )}
+          </div>
+          <span className="text-xs text-muted-foreground line-clamp-1 block">
+            {singleNode?.description || integration.description || "Clique para ver as ações disponíveis"}
+          </span>
+        </div>
+      </div>
+
+      {singleNode && !isComingSoon ? (
+        <span className="text-xs font-semibold text-primary opacity-0 group-hover:opacity-100 transition-opacity shrink-0 ml-2">
+          + Adicionar
+        </span>
+      ) : (
+        <ChevronRight className="size-4 text-muted-foreground group-hover:text-primary transition-transform group-hover:translate-x-0.5 shrink-0" />
+      )}
+    </div>
+  );
+}
+
+// ── Submenu Level 2: Action Group & Nodes ───────────────────────────
+
+function ActionGroupList({
+  group,
+  hideHeader = false,
+  onNodeSelect,
+}: {
+  group: GroupWithNodes;
+  hideHeader?: boolean;
+  onNodeSelect: (node: NodeDescriptor) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      {!hideHeader && (
+        <div className="flex items-center gap-1.5 px-1 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          <Layers className="size-3" />
+          <span>{formatDisplayName(group.displayName)}</span>
+        </div>
+      )}
+
+      <div className="space-y-1">
+        {group.nodes.map((node) => (
+          <NodeItem
+            key={node.type}
+            node={node}
+            onClick={() => onNodeSelect(node)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Level 3 / Search Item Component ────────────────────────────────
+
+function NodeItem({
+  node,
+  onClick,
+}: {
+  node: NodeDescriptor;
+  onClick: () => void;
+}) {
+  const isComingSoon = node.comingSoon;
+
+  const handleDragStart = (e: React.DragEvent) => {
+    if (isComingSoon) {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.setData("application/reactflow", node.type);
+    e.dataTransfer.effectAllowed = "move";
+  };
+
+  return (
+    <div
+      draggable={!isComingSoon}
+      onDragStart={handleDragStart}
+      onClick={isComingSoon ? undefined : onClick}
+      className={`group w-full p-2.5 rounded-lg border border-border/60 bg-card hover:bg-accent/50 hover:border-primary/50 transition-all flex items-start gap-3 text-left ${
+        isComingSoon
+          ? "opacity-60 cursor-not-allowed bg-muted/20"
+          : "cursor-grab active:cursor-grabbing hover:shadow-xs"
+      }`}
+    >
+      <div className="p-1.5 rounded-md bg-muted/60 group-hover:bg-primary/10 transition-colors shrink-0 mt-0.5">
+        <NodeIcon icon={node.icon} className="size-4 text-foreground group-hover:text-primary" alt={node.displayName} />
+      </div>
+
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-xs text-foreground group-hover:text-primary transition-colors truncate">
+            {node.displayName}
+          </span>
+          {isComingSoon && (
+            <Badge variant="outline" className="text-[9px] px-1.5 py-0 uppercase font-semibold text-amber-500 border-amber-500/30 bg-amber-500/10">
+              Em breve
+            </Badge>
+          )}
+        </div>
+        {node.description && (
+          <p className="text-[11px] text-muted-foreground line-clamp-2 mt-0.5 leading-snug">
+            {node.description}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Fallback Flat List (If hierarchy API returns empty) ────────────
+
+function FallbackFlatList({
+  descriptors,
+  onNodeSelect,
+}: {
+  descriptors: NodeDescriptor[];
+  onNodeSelect: (node: NodeDescriptor) => void;
+}) {
+  return (
+    <div className="space-y-1">
+      {descriptors.map((desc) => (
+        <NodeItem
+          key={desc.type}
+          node={desc}
+          onClick={() => onNodeSelect(desc)}
+        />
+      ))}
     </div>
   );
 }

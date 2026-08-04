@@ -1,6 +1,48 @@
 // Node Descriptor types — mirrors the backend Go types exactly.
 // These are fetched from GET /api/node-types and used to dynamically render node UIs.
 
+export interface RootCategory {
+  id: string;
+  displayName: string;
+  icon: string;
+  order: number;
+}
+
+export interface RootCategoryWithIntegrations extends RootCategory {
+  integrations: IntegrationWithGroups[];
+}
+
+export interface Integration {
+  id: string;
+  rootCategoryId: string;
+  displayName: string;
+  description?: string;
+  icon: string;
+  color?: string;
+  order: number;
+  isComingSoon?: boolean;
+}
+
+export interface IntegrationWithGroups extends Integration {
+  groups: GroupWithNodes[];
+}
+
+export interface ActionGroup {
+  id: string;
+  integrationId: string;
+  displayName: string;
+  icon?: string;
+  order: number;
+}
+
+export interface GroupWithNodes extends ActionGroup {
+  nodes: NodeDescriptor[];
+}
+
+export interface HierarchyTree {
+  rootCategories: RootCategoryWithIntegrations[];
+}
+
 export interface NodeDescriptor {
   type: string;
   displayName: string;
@@ -8,6 +50,10 @@ export interface NodeDescriptor {
   icon: string;
   category: "trigger" | "action" | "transform" | "flow";
   version: number;
+  rootCategoryId?: string;
+  integrationId?: string;
+  groupId?: string;
+  tags?: string[];
   inputs: PortDef[];
   outputs: PortDef[];
   credentials?: CredentialRef[];
@@ -60,6 +106,9 @@ export interface DisplayRule {
 }
 
 export interface NodeTypesResponse {
+  hierarchy?: HierarchyTree;
   nodeTypes: NodeDescriptor[];
-  grouped: Record<string, NodeDescriptor[]>;
+  totalNodes?: number;
+  total?: number;
+  grouped?: Record<string, NodeDescriptor[]>;
 }

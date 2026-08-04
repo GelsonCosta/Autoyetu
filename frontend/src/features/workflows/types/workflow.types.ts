@@ -16,6 +16,13 @@ export const BUILTIN_NODE_TYPES = {
   CALL_WORKFLOW: "CALL_WORKFLOW",
   WAIT_APPROVAL: "WAIT_APPROVAL",
   WAIT: "WAIT",
+  EDIT_FIELDS: "EDIT_FIELDS",
+  FILTER: "FILTER",
+  AGGREGATE: "AGGREGATE",
+  SORT: "SORT",
+  LIMIT: "LIMIT",
+  REMOVE_DUPLICATES: "REMOVE_DUPLICATES",
+  DATE_TIME: "DATE_TIME",
 } as const;
 
 // Re-export as "NodeType" object for backward compat with code using NodeType.MANUAL_TRIGGER etc.

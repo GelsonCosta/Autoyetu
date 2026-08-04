@@ -35,7 +35,9 @@ import { useWorkflowWebSocket } from "../hooks/use-workflow-websocket";
 import { useKeyboardShortcuts } from "../hooks/use-keyboard-shortcuts";
 import { WorkflowImportExport } from "./workflow-import-export";
 import { EditorContextMenu } from "./editor-context-menu";
-import { useNodeDescriptors } from "../hooks/use-node-descriptors";
+import { useNodeDescriptors, findDescriptor } from "../hooks/use-node-descriptors";
+import { generateUniqueVariableName } from "../utils/naming";
+import { toast } from "sonner";
 import SmartEdge from "./smart-edge";
 
 export const EditorLoading = () => {
@@ -135,6 +137,68 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
     },
     [setEdges, isEditingAllowed],
   );
+
+  const onDragOver = useCallback((event: React.DragEvent) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  }, []);
+
+  const onDrop = useCallback(
+    (event: React.DragEvent) => {
+      event.preventDefault();
+      if (!isEditingAllowed) return;
+      const type = event.dataTransfer.getData("application/reactflow");
+      if (!type || !descriptors) return;
+
+      const descriptor = findDescriptor(descriptors, type);
+      if (!descriptor || descriptor.comingSoon) return;
+
+      if (descriptor.type === NodeType.MANUAL_TRIGGER) {
+        if (nodes.some((n: Node) => n.type === NodeType.MANUAL_TRIGGER)) {
+          toast.error("Apenas 1 Manual Trigger é permitido por workflow");
+          return;
+        }
+      }
+
+      const position = editor?.screenToFlowPosition
+        ? editor.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+        : { x: event.clientX, y: event.clientY };
+
+      const hasVariableName = descriptor.properties?.some(
+        (p) => p.name === "variableName",
+      );
+
+      const nodeData: Record<string, any> = { name: descriptor.displayName };
+      if (hasVariableName) {
+        const hasInitialTrigger = nodes.some(
+          (node: Node) => node.type === NodeType.INITIAL,
+        );
+        const effectiveNodes = hasInitialTrigger
+          ? nodes.filter((n: Node) => n.type !== NodeType.INITIAL)
+          : nodes;
+        nodeData.variableName = generateUniqueVariableName(
+          descriptor.type,
+          effectiveNodes,
+        );
+      }
+
+      const newNode = {
+        id: crypto.randomUUID(),
+        data: nodeData,
+        position,
+        type: descriptor.type,
+      };
+
+      setNodes((prevNodes: Node[]) => {
+        const hasInitialTrigger = prevNodes.some(
+          (node: Node) => node.type === NodeType.INITIAL,
+        );
+        if (hasInitialTrigger) return [newNode];
+        return [...prevNodes, newNode];
+      });
+    },
+    [descriptors, isEditingAllowed, nodes, editor, setNodes],
+  );
   const hasTrigger = useMemo(() => {
     return nodes.some(
       (node) =>
@@ -209,6 +273,8 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
         onPaneContextMenu={onPaneContextMenu}
         onNodeContextMenu={onNodeContextMenu}
         nodesDraggable={isEditingAllowed}

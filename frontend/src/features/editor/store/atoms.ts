@@ -4,6 +4,8 @@ import { Node, Edge } from "@xyflow/react";
 export interface EditorInstance {
   getNodes: () => Node[];
   getEdges: () => Edge[];
+  screenToFlowPosition?: (position: { x: number; y: number }) => { x: number; y: number };
+  [key: string]: any;
 }
 
 export const editorAtom = atom<EditorInstance | null>(null);

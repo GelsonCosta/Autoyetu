@@ -49,7 +49,7 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
             if childExec.Error != nil {
                 errMsg = *childExec.Error
             }
-            return nil, fmt.Errorf(errMsg)
+            return nil, fmt.Errorf("%s", errMsg)
         }
     }
 

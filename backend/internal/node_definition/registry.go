@@ -2,6 +2,8 @@ package node_definition
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -102,7 +104,7 @@ func (r *NodeRegistry) AllExecutors() map[string]orchestrator.Executor {
 	return result
 }
 
-// DescriptorsByCategory groups descriptors by category.
+// DescriptorsByCategory groups descriptors by category (legacy/compat).
 func (r *NodeRegistry) DescriptorsByCategory() map[string][]NodeDescriptor {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -111,4 +113,121 @@ func (r *NodeRegistry) DescriptorsByCategory() map[string][]NodeDescriptor {
 		result[desc.Category] = append(result[desc.Category], desc)
 	}
 	return result
+}
+
+func formatTitleCase(s string) string {
+	if s == "" {
+		return ""
+	}
+	words := strings.Split(s, "_")
+	for i, w := range words {
+		if len(w) > 0 {
+			words[i] = strings.ToUpper(w[:1]) + strings.ToLower(w[1:])
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// GetHierarchyTree constrói a árvore completa de 4 níveis para o frontend.
+func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	// Mapa: rootCatID -> integID -> groupID -> []nodes
+	tree := make(map[string]map[string]map[string][]NodeDescriptor)
+
+	for _, desc := range r.descriptors {
+		rootID := desc.RootCategoryID
+		if rootID == "" {
+			rootID = "action" // fallback
+		}
+		integID := desc.IntegrationID
+		if integID == "" {
+			integID = rootID + "_default"
+		}
+		groupID := desc.GroupID
+		if groupID == "" {
+			groupID = integID + "_default"
+		}
+
+		if tree[rootID] == nil {
+			tree[rootID] = make(map[string]map[string][]NodeDescriptor)
+		}
+		if tree[rootID][integID] == nil {
+			tree[rootID][integID] = make(map[string][]NodeDescriptor)
+		}
+		tree[rootID][integID][groupID] = append(tree[rootID][integID][groupID], desc)
+	}
+
+	var rootCats []RootCategoryWithIntegrations
+
+	for rootID, integrations := range tree {
+		rootCat, ok := RootCategoriesCatalog[rootID]
+		if !ok {
+			rootCat = RootCategory{ID: rootID, DisplayName: formatTitleCase(rootID), Order: 999}
+		}
+
+		var integrationsList []IntegrationWithGroups
+		for integID, groups := range integrations {
+			integ, ok := IntegrationsCatalog[integID]
+			if !ok {
+				integ = Integration{ID: integID, RootCategoryID: rootID, DisplayName: formatTitleCase(integID), Order: 999}
+			}
+
+			var groupsList []GroupWithNodes
+			for groupID, nodes := range groups {
+				group, ok := ActionGroupsCatalog[groupID]
+				if !ok {
+					group = ActionGroup{ID: groupID, IntegrationID: integID, DisplayName: formatTitleCase(groupID), Order: 999}
+				}
+				groupsList = append(groupsList, GroupWithNodes{
+					ActionGroup: group,
+					Nodes:       nodes,
+				})
+			}
+			sort.Slice(groupsList, func(i, j int) bool { return groupsList[i].Order < groupsList[j].Order })
+
+			integrationsList = append(integrationsList, IntegrationWithGroups{
+				Integration: integ,
+				Groups:      groupsList,
+			})
+		}
+		sort.Slice(integrationsList, func(i, j int) bool { return integrationsList[i].Order < integrationsList[j].Order })
+
+		rootCats = append(rootCats, RootCategoryWithIntegrations{
+			RootCategory: rootCat,
+			Integrations: integrationsList,
+		})
+	}
+
+	sort.Slice(rootCats, func(i, j int) bool { return rootCats[i].Order < rootCats[j].Order })
+
+	return HierarchyTree{RootCategories: rootCats}
+}
+
+// SearchNodes permite buscar nodes por texto (para o autocomplete do frontend).
+func (r *NodeRegistry) SearchNodes(query string) []NodeDescriptor {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" {
+		return r.AllDescriptors()
+	}
+
+	var results []NodeDescriptor
+	for _, desc := range r.descriptors {
+		haystack := strings.ToLower(
+			desc.DisplayName + " " +
+				desc.Description + " " +
+				desc.Type + " " +
+				desc.IntegrationID + " " +
+				desc.GroupID + " " +
+				strings.Join(desc.Tags, " "),
+		)
+		if strings.Contains(haystack, query) {
+			results = append(results, desc)
+		}
+	}
+	return results
 }
