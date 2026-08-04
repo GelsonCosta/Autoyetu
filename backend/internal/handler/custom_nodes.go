@@ -2,7 +2,10 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"regexp"
+	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
@@ -42,13 +45,45 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		return
 	}
 
+	var desc node_definition.NodeDescriptor
+	if bDesc, err := json.Marshal(input.Descriptor); err == nil {
+		_ = json.Unmarshal(bDesc, &desc)
+	}
+
+	targetType := desc.Type
+	if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" {
+		slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(input.Name, "_"))
+		if slug == "" {
+			slug = "NODE"
+		}
+		shortID := strings.ToUpper(uuid.New().String()[:8])
+		targetType = fmt.Sprintf("CUSTOM_%s_%s", slug, shortID)
+	} else if !strings.HasPrefix(targetType, "CUSTOM_") {
+		targetType = "CUSTOM_" + strings.ToUpper(strings.ReplaceAll(targetType, " ", "_"))
+	}
+
+	// Check collision with built-in system nodes
+	if _, isBuiltin := h.registry.GetDescriptor(strings.TrimPrefix(targetType, "CUSTOM_")); isBuiltin {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Identificador reservado por nós nativos do sistema"})
+		return
+	}
+
+	desc.Type = targetType
+	desc.IsCustom = true
+	if desc.RootCategoryID == "" {
+		desc.RootCategoryID = "custom"
+	}
+	bDescUpdated, _ := json.Marshal(desc)
+	var mapDesc model.JSON
+	_ = json.Unmarshal(bDescUpdated, &mapDesc)
+
 	customNode := model.CustomNode{
 		ID:              uuid.New().String(),
 		UserID:          userID,
-		WorkspaceID:     workspaceID, // ADICIONADO
+		WorkspaceID:     workspaceID,
 		Name:            input.Name,
 		Type:            input.Type,
-		Descriptor:      input.Descriptor,
+		Descriptor:      mapDesc,
 		ExecutionConfig: input.ExecutionConfig,
 		IsPublic:        input.IsPublic,
 		IntegrationID:   input.IntegrationID,
@@ -65,10 +100,9 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 }
 
 func (h *CustomNodeHandler) List(c *gin.Context) {
-	workspaceID := c.GetString("workspaceID") // ADICIONADO
+	workspaceID := c.GetString("workspaceID")
 
 	var customNodes []model.CustomNode
-	// Filtra por Workspace ou se for público
 	if err := h.db.Where("workspace_id = ? OR is_public = ?", workspaceID, true).Find(&customNodes).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao listar custom nodes"})
 		return
@@ -79,7 +113,7 @@ func (h *CustomNodeHandler) List(c *gin.Context) {
 
 func (h *CustomNodeHandler) Get(c *gin.Context) {
 	id := c.Param("id")
-	workspaceID := c.GetString("workspaceID") // ADICIONADO
+	workspaceID := c.GetString("workspaceID")
 
 	var customNode model.CustomNode
 	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_public = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
@@ -92,7 +126,7 @@ func (h *CustomNodeHandler) Get(c *gin.Context) {
 
 func (h *CustomNodeHandler) Update(c *gin.Context) {
 	id := c.Param("id")
-	workspaceID := c.GetString("workspaceID") // ADICIONADO
+	workspaceID := c.GetString("workspaceID")
 
 	var customNode model.CustomNode
 	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
@@ -121,7 +155,23 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 		updates["type"] = input.Type
 	}
 	if input.Descriptor != nil {
-		updates["descriptor"] = input.Descriptor
+		var desc node_definition.NodeDescriptor
+		if bDesc, err := json.Marshal(input.Descriptor); err == nil {
+			_ = json.Unmarshal(bDesc, &desc)
+			if !strings.HasPrefix(desc.Type, "CUSTOM_") && desc.Type != "" {
+				desc.Type = "CUSTOM_" + desc.Type
+			}
+			desc.IsCustom = true
+			if desc.RootCategoryID == "" {
+				desc.RootCategoryID = "custom"
+			}
+			bDescUpdated, _ := json.Marshal(desc)
+			var mapDesc model.JSON
+			_ = json.Unmarshal(bDescUpdated, &mapDesc)
+			updates["descriptor"] = mapDesc
+		} else {
+			updates["descriptor"] = input.Descriptor
+		}
 	}
 	if input.ExecutionConfig != nil {
 		updates["execution_config"] = input.ExecutionConfig
@@ -140,7 +190,7 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 
 func (h *CustomNodeHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
-	workspaceID := c.GetString("workspaceID") // ADICIONADO
+	workspaceID := c.GetString("workspaceID")
 
 	var customNode model.CustomNode
 	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
@@ -170,11 +220,20 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 	b, _ := json.Marshal(cn.Descriptor)
 	_ = json.Unmarshal(b, &desc)
 
+	if !strings.HasPrefix(desc.Type, "CUSTOM_") && desc.Type != "" {
+		desc.Type = "CUSTOM_" + desc.Type
+	}
+	desc.IsCustom = true
+	if desc.RootCategoryID == "" {
+		desc.RootCategoryID = "custom"
+	}
+
 	// Injeta hierarquia do custom node
-	if desc.IntegrationID == "" {
+	if desc.IntegrationID == "" || desc.IntegrationID == "custom" || desc.IntegrationID == "custom_integration" {
 		desc.IntegrationID = cn.IntegrationID
-		if desc.IntegrationID == "" {
-			desc.IntegrationID = "custom_" + cn.WorkspaceID // default
+		if desc.IntegrationID == "" || desc.IntegrationID == "custom_integration" || desc.IntegrationID == "custom" {
+			slug := strings.ToLower(regexp.MustCompile(`[^a-zA-Z0-9_]+`).ReplaceAllString(cn.Name, "_"))
+			desc.IntegrationID = "custom_" + slug
 		}
 	}
 	if desc.GroupID == "" {

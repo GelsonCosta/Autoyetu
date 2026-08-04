@@ -27,6 +27,7 @@ import type {
   RootCategoryWithIntegrations,
 } from "../types/node-descriptor.types";
 import { generateUniqueVariableName } from "../utils/naming";
+import { useNavigate } from "@tanstack/react-router";
 import { NodeIcon } from "./node-icon-helper";
 import {
   Search,
@@ -34,6 +35,7 @@ import {
   ChevronRight,
   ArrowLeft,
   Layers,
+  Plus,
 } from "lucide-react";
 
 interface NodeSelectorProps {
@@ -47,6 +49,7 @@ export function NodeSelector({
   onOpenChange,
   children,
 }: NodeSelectorProps) {
+  const navigate = useNavigate();
   const { setNodes, getNodes, screenToFlowPosition } = useReactFlow();
   const { data: descriptors } = useNodeDescriptors();
   const { data: hierarchyData, isLoading: isLoadingHierarchy } = useNodeHierarchy();
@@ -293,13 +296,33 @@ export function NodeSelector({
                   : "slide-in-from-left-6"
               } duration-200 ease-out`}
             >
-              {selectedRootCategory.integrations.map((integration) => (
-                <IntegrationSubmenuItem
-                  key={integration.id}
-                  integration={integration}
-                  onClick={() => handleSelectIntegration(integration)}
-                />
-              ))}
+              {selectedRootCategory.integrations.length > 0 ? (
+                selectedRootCategory.integrations.map((integration) => (
+                  <IntegrationSubmenuItem
+                    key={integration.id}
+                    integration={integration}
+                    onClick={() => handleSelectIntegration(integration)}
+                  />
+                ))
+              ) : (
+                <div className="p-6 text-center space-y-3 border border-dashed rounded-lg bg-card/40 my-4">
+                  <p className="text-xs text-muted-foreground">
+                    Nenhum nó customizado criado nesta organização.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-xs gap-1.5"
+                    onClick={() => {
+                      onOpenChange(false);
+                      navigate({ to: "/custom-nodes/new" });
+                    }}
+                  >
+                    <Plus className="size-3.5" />
+                    Criar Custom Node
+                  </Button>
+                </div>
+              )}
             </div>
           ) : rootCategories.length > 0 ? (
             /* Level 0 View: Root Categories List */
@@ -363,9 +386,6 @@ function RootCategorySubmenuItem({
           <span className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors block">
             {formatDisplayName(rootCategory.displayName)}
           </span>
-          <span className="text-xs text-muted-foreground">
-            {rootCategory.integrations.length} {rootCategory.integrations.length === 1 ? "integração" : "integrações"}
-          </span>
         </div>
       </div>
 
@@ -393,11 +413,19 @@ function IntegrationSubmenuItem({
     e.dataTransfer.effectAllowed = "move";
   };
 
+  const handleClick = () => {
+    if (isComingSoon) {
+      toast.info(`A integração "${integration.displayName}" estará disponível em breve!`);
+      return;
+    }
+    onClick();
+  };
+
   return (
     <div
       draggable={!isComingSoon && !!singleNode}
       onDragStart={handleDragStart}
-      onClick={onClick}
+      onClick={handleClick}
       className={`w-full flex items-center justify-between p-3 rounded-lg border border-border/70 bg-card hover:bg-accent/60 hover:border-primary/50 transition-all group text-left ${
         isComingSoon
           ? "opacity-60 cursor-not-allowed bg-muted/20"
@@ -415,6 +443,11 @@ function IntegrationSubmenuItem({
             <span className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors truncate">
               {formatDisplayName(singleNode ? singleNode.displayName : integration.displayName)}
             </span>
+            {singleNode && formatDisplayName(singleNode.displayName) !== formatDisplayName(integration.displayName) && (
+              <Badge variant="outline" className="text-[9px] px-1.5 py-0 uppercase font-semibold text-muted-foreground border-border/80">
+                {formatDisplayName(integration.displayName)}
+              </Badge>
+            )}
             {isComingSoon && (
               <Badge variant="secondary" className="text-[9px] px-1.5 py-0 uppercase font-semibold">
                 Em breve
@@ -511,11 +544,15 @@ function NodeItem({
           <span className="font-medium text-xs text-foreground group-hover:text-primary transition-colors truncate">
             {node.displayName}
           </span>
-          {isComingSoon && (
+          {isComingSoon ? (
             <Badge variant="outline" className="text-[9px] px-1.5 py-0 uppercase font-semibold text-amber-500 border-amber-500/30 bg-amber-500/10">
               Em breve
             </Badge>
-          )}
+          ) : (node.isCustom || node.type.startsWith("CUSTOM_")) ? (
+            <Badge variant="outline" className="text-[9px] px-1.5 py-0 uppercase font-semibold text-purple-600 border-purple-500/30 bg-purple-500/10">
+              Custom
+            </Badge>
+          ) : null}
         </div>
         {node.description && (
           <p className="text-[11px] text-muted-foreground line-clamp-2 mt-0.5 leading-snug">

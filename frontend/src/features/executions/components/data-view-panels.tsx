@@ -1,8 +1,8 @@
-"use client";
-
 import { useState } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import Editor from "@monaco-editor/react";
+import { setupAutoyetuMonaco, AUTOYETU_LIGHT_THEME_NAME, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
 
 // ── Shared Types ──────────────────────────────────────────────
 
@@ -100,9 +100,25 @@ export function JsonView({ data, emptyMessage }: DataViewProps) {
   }
 
   return (
-    <pre className="font-mono text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap break-all">
-      {formatted}
-    </pre>
+    <div className="h-full min-h-[300px] border rounded-lg overflow-hidden bg-muted/20">
+      <Editor
+        height="100%"
+        defaultLanguage="json"
+        value={formatted}
+        theme={AUTOYETU_LIGHT_THEME_NAME}
+        beforeMount={setupAutoyetuMonaco}
+        options={{
+          ...COMMON_MONACO_OPTIONS,
+          readOnly: true,
+          minimap: { enabled: false },
+          wordWrap: "on",
+          folding: true,
+          lineNumbersMinChars: 3,
+          scrollBeyondLastLine: false,
+          domReadOnly: true,
+        }}
+      />
+    </div>
   );
 }
 

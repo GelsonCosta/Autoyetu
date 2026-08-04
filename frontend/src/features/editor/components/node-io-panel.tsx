@@ -1,8 +1,8 @@
-"use client";
-
 import { useState } from "react";
 import { CopyIcon, CheckIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import Editor from "@monaco-editor/react";
+import { setupAutoyetuMonaco, AUTOYETU_LIGHT_THEME_NAME, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
 
 interface NodeIOPanelProps {
   data: any;
@@ -80,9 +80,25 @@ export function NodeIOPanel({ data, emptyMessage }: NodeIOPanelProps) {
 
       {/* JSON View */}
       {viewMode === "json" && (
-        <pre className="p-3 bg-muted rounded-lg text-xs font-mono overflow-auto max-h-[60vh] whitespace-pre-wrap break-all">
-          {jsonString}
-        </pre>
+        <div className="h-[320px] border rounded-lg overflow-hidden bg-muted/20">
+          <Editor
+            height="100%"
+            defaultLanguage="json"
+            value={jsonString}
+            theme={AUTOYETU_LIGHT_THEME_NAME}
+            beforeMount={setupAutoyetuMonaco}
+            options={{
+              ...COMMON_MONACO_OPTIONS,
+              readOnly: true,
+              minimap: { enabled: false },
+              wordWrap: "on",
+              folding: true,
+              lineNumbersMinChars: 3,
+              scrollBeyondLastLine: false,
+              domReadOnly: true,
+            }}
+          />
+        </div>
       )}
 
       {/* Table View */}

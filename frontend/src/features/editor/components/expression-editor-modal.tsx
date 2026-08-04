@@ -14,6 +14,7 @@ import { ChevronRight, ChevronDown } from "lucide-react";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import Editor from "@monaco-editor/react";
+import { setupAutoyetuMonaco, AUTOYETU_LIGHT_THEME_NAME, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
 
 interface ExpressionEditorModalProps {
   open: boolean;
@@ -327,8 +328,8 @@ export const ExpressionEditorModal = ({
     editorRef.current = editor;
 
     if (!providerRef.current) {
-      providerRef.current = monaco.languages.registerCompletionItemProvider("go", {
-        triggerCharacters: ["{", ".", "$"],
+      const completionProvider = {
+        triggerCharacters: ["{", ".", "$", " ", "(", "["],
         provideCompletionItems: async function (model: any, position: any) {
           const textUntilPosition = model.getValueInRange({
             startLineNumber: position.lineNumber,
@@ -337,16 +338,15 @@ export const ExpressionEditorModal = ({
             endColumn: position.column,
           });
 
-          // Check if cursor is inside {{ ... }}
+          const currentLang = model.getLanguageId();
           const inTemplateMatch = textUntilPosition.match(/\{\{([^{}]*)$/);
-          if (!inTemplateMatch) {
+          
+          // In expr mode, allow completions anywhere; in go mode, allow inside {{ ... }}
+          if (currentLang !== "expr" && !inTemplateMatch) {
             return { suggestions: [] };
           }
 
-          const exprText = inTemplateMatch[1];
-          if (exprText.endsWith(" ") && exprText.lastIndexOf(".") === -1) {
-            return { suggestions: [] };
-          }
+          const exprText = inTemplateMatch ? inTemplateMatch[1] : textUntilPosition;
           const word = model.getWordUntilPosition(position);
           const range = {
             startLineNumber: position.lineNumber,
@@ -474,7 +474,16 @@ export const ExpressionEditorModal = ({
 
           return { suggestions };
         },
-      });
+      };
+
+      const p1 = monaco.languages.registerCompletionItemProvider("expr", completionProvider);
+      const p2 = monaco.languages.registerCompletionItemProvider("go", completionProvider);
+      providerRef.current = {
+        dispose: () => {
+          p1.dispose();
+          p2.dispose();
+        },
+      };
     }
   };
 
@@ -557,12 +566,14 @@ export const ExpressionEditorModal = ({
               >
                 <Editor
                   height="100%"
-                  defaultLanguage="go"
+                  defaultLanguage="expr"
                   value={value}
                   onChange={(val) => onChange(val || "")}
+                  beforeMount={setupAutoyetuMonaco}
                   onMount={handleEditorDidMount}
-                  theme="vs-dark"
+                  theme={AUTOYETU_LIGHT_THEME_NAME}
                   options={{
+                    ...COMMON_MONACO_OPTIONS,
                     minimap: { enabled: false },
                     wordWrap: "on",
                     formatOnPaste: true,

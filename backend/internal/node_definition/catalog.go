@@ -17,6 +17,9 @@ var RootCategoriesCatalog = map[string]RootCategory{
 	"human_review": {
 		ID: "human_review", DisplayName: "Human Review", Icon: "user-check", Order: 4,
 	},
+	"custom": {
+		ID: "custom", DisplayName: "Custom Nodes", Icon: "sparkles", Order: 5,
+	},
 }
 
 // === CATÁLOGO NÍVEL 1 (Integrações) ===
@@ -42,6 +45,9 @@ var IntegrationsCatalog = map[string]Integration{
 	},
 	"slack": {
 		ID: "slack", RootCategoryID: "action", DisplayName: "Slack", Icon: "/logos/slack.svg", Color: "#4A154B", Order: 20, IsComingSoon: true,
+	},
+	"discord": {
+		ID: "discord", RootCategoryID: "action", DisplayName: "Discord", Icon: "/logos/discord.svg", Color: "#5865F2", Order: 21, IsComingSoon: true,
 	},
 
 	// Data Transformation

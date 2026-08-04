@@ -60,6 +60,7 @@ export interface NodeDescriptor {
   properties: NodeProperty[];
   defaults?: Record<string, any>;
   comingSoon?: boolean;
+  isCustom?: boolean;
 }
 
 export interface PortDef {

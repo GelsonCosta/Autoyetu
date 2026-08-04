@@ -138,6 +138,11 @@ func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
 
 	for _, desc := range r.descriptors {
 		rootID := desc.RootCategoryID
+		if desc.IsCustom || strings.HasPrefix(desc.Type, "CUSTOM_") {
+			if rootID == "" || rootID == "action" {
+				rootID = "custom"
+			}
+		}
 		if rootID == "" {
 			rootID = "action" // fallback
 		}
@@ -159,26 +164,63 @@ func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
 		tree[rootID][integID][groupID] = append(tree[rootID][integID][groupID], desc)
 	}
 
+	allRootIDs := make(map[string]bool)
+	for id := range RootCategoriesCatalog {
+		allRootIDs[id] = true
+	}
+	for id := range tree {
+		allRootIDs[id] = true
+	}
+
 	var rootCats []RootCategoryWithIntegrations
 
-	for rootID, integrations := range tree {
+	for rootID := range allRootIDs {
 		rootCat, ok := RootCategoriesCatalog[rootID]
 		if !ok {
 			rootCat = RootCategory{ID: rootID, DisplayName: formatTitleCase(rootID), Order: 999}
 		}
 
+		integrations := tree[rootID]
 		var integrationsList []IntegrationWithGroups
 		for integID, groups := range integrations {
 			integ, ok := IntegrationsCatalog[integID]
 			if !ok {
-				integ = Integration{ID: integID, RootCategoryID: rootID, DisplayName: formatTitleCase(integID), Order: 999}
+				displayName := formatTitleCase(integID)
+				if strings.HasPrefix(integID, "custom_") {
+					cleanID := strings.TrimPrefix(integID, "custom_")
+					if cleanID != "" {
+						displayName = formatTitleCase(cleanID)
+					}
+				}
+				integ = Integration{ID: integID, RootCategoryID: rootID, DisplayName: displayName, Order: 999}
+			}
+
+			// If all nodes in this integration are coming soon, mark integration as coming soon
+			hasNodes := false
+			allComing := true
+			for _, gNodes := range groups {
+				for _, n := range gNodes {
+					hasNodes = true
+					if !n.ComingSoon {
+						allComing = false
+					}
+				}
+			}
+			if hasNodes && allComing {
+				integ.IsComingSoon = true
 			}
 
 			var groupsList []GroupWithNodes
 			for groupID, nodes := range groups {
 				group, ok := ActionGroupsCatalog[groupID]
 				if !ok {
-					group = ActionGroup{ID: groupID, IntegrationID: integID, DisplayName: formatTitleCase(groupID), Order: 999}
+					cleanGroupID := groupID
+					if strings.HasPrefix(cleanGroupID, integID+"_") {
+						cleanGroupID = strings.TrimPrefix(cleanGroupID, integID+"_")
+					} else if strings.HasPrefix(cleanGroupID, "custom_") {
+						cleanGroupID = strings.TrimPrefix(cleanGroupID, "custom_")
+					}
+					group = ActionGroup{ID: groupID, IntegrationID: integID, DisplayName: formatTitleCase(cleanGroupID), Order: 999}
 				}
 				groupsList = append(groupsList, GroupWithNodes{
 					ActionGroup: group,
