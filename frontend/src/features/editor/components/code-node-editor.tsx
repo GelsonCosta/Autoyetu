@@ -1,0 +1,396 @@
+import { useEffect, useRef, useMemo, useState } from "react";
+import Editor, { useMonaco } from "@monaco-editor/react";
+import { useReactFlow, type Node, type Edge } from "@xyflow/react";
+import { Maximize2, Minimize2, Play, Code, ArrowRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useAppTheme } from "@/lib/theme-store";
+import { setupAutoyetuMonaco, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
+import { JsonView, SchemaView, TableView } from "@/features/executions/components/data-view-panels";
+
+interface CodeNodeEditorProps {
+  value: string;
+  onChange: (value: string) => void;
+  height?: string;
+  className?: string;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  inputData?: any;
+  outputData?: any;
+  nodeName?: string;
+  nodeId?: string;
+  onExecuteStep?: () => void;
+}
+
+const STATIC_TYPES = `
+/** The data of the current item when run in "Each Item" mode. */
+declare const $input: {
+    /** Returns all items received as input */
+    all(): any[];
+    /** Returns the first item received as input */
+    first(): any;
+    /** Returns the last item received as input */
+    last(): any;
+    /** The current item being processed (only valid in Each Item mode) */
+    item: any;
+    /** Total number of items received */
+    length: number;
+};
+
+/** Makes an HTTP request via the backend sandbox proxy */
+declare const $http: {
+    /** Perform an HTTP request */
+    request(config: {
+        method?: string;
+        url: string;
+        headers?: Record<string, string>;
+        body?: any;
+        timeout?: number;
+    }): any;
+};
+
+/** Returns the current ISO timestamp */
+declare function $now(): string;
+
+/** Returns a generated UUID v4 */
+declare function $uuid(): string;
+
+/** Workflow metadata */
+declare const $workflow: {
+    id: string;
+};
+
+/** Execution metadata */
+declare const $execution: {
+    id: string;
+};
+`;
+
+/**
+ * Helper to recursively extract a TypeScript-like structure from a JS object,
+ * to provide basic types based on current node data output if it was available.
+ * (For now we'll just declare them as 'any' or generate generic types, 
+ * because we don't know the exact output shape without executing the node).
+ */
+function generateNodeTypes(nodes: Node[], edges: Edge[]): string {
+  let declarations = "";
+  
+  for (const node of nodes) {
+    const varName = node.data?.variableName as string;
+    if (!varName) continue;
+
+    // Se o nó é HTTP_REQUEST, tem uma forma conhecida
+    if (node.type === "HTTP_REQUEST") {
+      declarations += `
+/** Output of node ${node.data.name || node.type} */
+declare const ${varName}: {
+    httpResponse?: {
+        statusCode: number;
+        headers: Record<string, string>;
+        data: any;
+    };
+    error?: string;
+};\n`;
+    } else {
+       // Tipagem genérica para outros nós
+       declarations += `
+/** Output of node ${node.data.name || node.type} */
+declare const ${varName}: any;\n`;
+    }
+  }
+
+  return declarations;
+}
+
+export function CodeNodeEditor({
+  value,
+  onChange,
+  height = "300px",
+  className,
+  isFullscreen,
+  onToggleFullscreen,
+  inputData,
+  outputData,
+  nodeName,
+  nodeId,
+  onExecuteStep,
+}: CodeNodeEditorProps) {
+  const monaco = useMonaco();
+  const editorRef = useRef<any>(null);
+  const { monacoThemeName } = useAppTheme();
+  const { getNodes } = useReactFlow();
+  const libUri = "ts:filename/sandbox-context.d.ts";
+  const disposableRef = useRef<any>(null);
+
+  const [leftTab, setLeftTab] = useState<"schema" | "table" | "json">("json");
+  const [rightTab, setRightTab] = useState<"schema" | "table" | "json">("json");
+
+  // Re-generate types ONLY when node names or graph structure actually change,
+  // preventing addExtraLib from firing on every keystroke which resets the cursor position.
+  const nodes = getNodes();
+  const nodeSignature = useMemo(() => {
+    return nodes.map((n) => `${n.id}:${n.type}:${n.data?.variableName || ""}`).join("|");
+  }, [nodes]);
+
+  const dynamicTypes = useMemo(() => {
+    return generateNodeTypes(nodes, []);
+  }, [nodeSignature]);
+
+  // Handle external value changes safely (e.g. node switching or reset),
+  // avoiding calling setValue when the change originated from local typing.
+  useEffect(() => {
+    if (editorRef.current) {
+      const currentValue = editorRef.current.getValue();
+      if (value !== currentValue) {
+        editorRef.current.setValue(value);
+      }
+    }
+  }, [value]);
+
+  useEffect(() => {
+    if (monaco) {
+      setupAutoyetuMonaco(monaco);
+
+      const ts = (monaco.languages as any).typescript;
+      if (ts) {
+        // Configurar o compilador TypeScript/JavaScript do Monaco
+        ts.javascriptDefaults.setDiagnosticsOptions({
+          noSemanticValidation: false,
+          noSyntaxValidation: false,
+        });
+
+        ts.javascriptDefaults.setCompilerOptions({
+          target: ts.ScriptTarget?.ES2020 || 7,
+          allowNonTsExtensions: true,
+          allowJs: true,
+        });
+
+        // Limpar typings antigos antes de injetar os novos
+        if (disposableRef.current) {
+          disposableRef.current.dispose();
+        }
+
+        const fullDeclarations = STATIC_TYPES + "\n" + dynamicTypes;
+        
+        disposableRef.current = ts.javascriptDefaults.addExtraLib(
+          fullDeclarations,
+          libUri
+        );
+      }
+    }
+
+    return () => {
+      if (disposableRef.current) {
+        disposableRef.current.dispose();
+      }
+    };
+  }, [monaco, dynamicTypes]);
+
+  const handleEditorMount = (editor: any) => {
+    editorRef.current = editor;
+  };
+
+  // Fullscreen IDE Mode Layout
+  if (isFullscreen) {
+    return (
+      <div className="fixed inset-0 z-50 bg-background flex flex-col overflow-hidden text-foreground">
+        {/* Top Header / IDE Toolbar */}
+        <header className="h-14 border-b border-border bg-card px-4 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded bg-primary/20 flex items-center justify-center text-primary">
+              <Code className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-sm">{nodeName || "Code in JavaScript"}</span>
+                <span className="text-[10px] bg-primary/15 text-primary px-2 py-0.5 rounded font-mono font-semibold">
+                  IDE Mode
+                </span>
+              </div>
+              {nodeId && <span className="text-[11px] text-muted-foreground font-mono">Node ID: {nodeId}</span>}
+            </div>
+          </div>
+
+          {/* Center: Play Button / Execute Step */}
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              onClick={onExecuteStep}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold gap-2 text-xs px-4 h-9 shadow-sm"
+            >
+              <Play className="w-4 h-4 fill-white" />
+              Execute Step
+            </Button>
+          </div>
+
+          {/* Right: Exit IDE View */}
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onToggleFullscreen}
+              className="gap-1 text-xs"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              Sair do Modo IDE
+            </Button>
+          </div>
+        </header>
+
+        {/* 3-Column IDE Layout */}
+        <div className="flex-1 flex overflow-hidden min-h-0">
+          {/* Left Column: Input (24%) */}
+          <aside className="w-[24%] shrink-0 border-r border-border flex flex-col bg-muted/10">
+            <div className="p-3 border-b border-border flex items-center justify-between bg-muted/20">
+              <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
+                Input <ArrowRight className="w-3 h-3 text-muted-foreground" />
+              </span>
+              <div className="flex gap-1">
+                {["schema", "table", "json"].map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setLeftTab(tab as any)}
+                    className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all ${
+                      leftTab === tab ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex-1 relative overflow-hidden bg-background">
+              {leftTab === "json" && <JsonView data={inputData} emptyMessage="No input data" />}
+              {leftTab === "schema" && (
+                <div className="p-3 overflow-y-auto h-full">
+                  <SchemaView data={inputData} emptyMessage="No input data" />
+                </div>
+              )}
+              {leftTab === "table" && (
+                <div className="p-3 overflow-y-auto h-full">
+                  <TableView data={inputData} emptyMessage="No input data" />
+                </div>
+              )}
+            </div>
+          </aside>
+
+          {/* Center Column: Monaco Editor (Main Workspace) */}
+          <main className="flex-1 flex flex-col min-w-0 bg-background relative">
+            <div className="flex-1 w-full h-full min-h-0">
+              <Editor
+                height="100%"
+                width="100%"
+                defaultLanguage="javascript"
+                theme={monacoThemeName}
+                defaultValue={value}
+                onChange={(v) => onChange(v || "")}
+                onMount={handleEditorMount}
+                options={{
+                  ...COMMON_MONACO_OPTIONS,
+                  minimap: { enabled: false },
+                  fontSize: 13.5,
+                  lineNumbers: "on",
+                  scrollBeyondLastLine: false,
+                  wordWrap: "on",
+                  automaticLayout: true,
+                  padding: { top: 16, bottom: 16 },
+                  suggestOnTriggerCharacters: true,
+                  quickSuggestions: { other: true, comments: true, strings: true },
+                  acceptSuggestionOnCommitCharacter: true,
+                  acceptSuggestionOnEnter: "on",
+                  tabCompletion: "on",
+                  formatOnPaste: false,
+                }}
+              />
+            </div>
+            <div className="p-2.5 border-t border-border bg-muted/20 text-[11px] text-muted-foreground font-mono flex items-center justify-between shrink-0">
+              <span>Dica: Digite <code className="text-primary font-bold">$</code> para autocompletar variáveis especiais ($input, $http, $now, etc).</span>
+              <span>JavaScript (ES2020)</span>
+            </div>
+          </main>
+
+          {/* Right Column: Output (24%) */}
+          <section className="w-[24%] shrink-0 border-l border-border flex flex-col bg-muted/10">
+            <div className="p-3 border-b border-border flex items-center justify-between bg-muted/20">
+              <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
+                Output <ArrowRight className="w-3 h-3 text-muted-foreground rotate-180" />
+              </span>
+              <div className="flex gap-1">
+                {["schema", "table", "json"].map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setRightTab(tab as any)}
+                    className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all ${
+                      rightTab === tab ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex-1 relative overflow-hidden bg-background">
+              {rightTab === "json" && <JsonView data={outputData} emptyMessage="No output data yet" />}
+              {rightTab === "schema" && (
+                <div className="p-3 overflow-y-auto h-full">
+                  <SchemaView data={outputData} emptyMessage="No output data yet" />
+                </div>
+              )}
+              {rightTab === "table" && (
+                <div className="p-3 overflow-y-auto h-full">
+                  <TableView data={outputData} emptyMessage="No output data yet" />
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  // Normal Inline Form Mode
+  return (
+    <div className={`relative border rounded-md overflow-hidden ${className || ""}`}>
+      {onToggleFullscreen && (
+        <div className="absolute top-2 right-4 z-10 flex gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 text-muted-foreground hover:text-foreground bg-background/50 hover:bg-background/80 backdrop-blur-sm"
+            onClick={onToggleFullscreen}
+            type="button"
+            title="Expandir para o Modo IDE"
+          >
+            <Maximize2 size={14} />
+          </Button>
+        </div>
+      )}
+      <Editor
+        height={height}
+        defaultLanguage="javascript"
+        theme={monacoThemeName}
+        defaultValue={value}
+        onChange={(v) => onChange(v || "")}
+        onMount={handleEditorMount}
+        options={{
+          ...COMMON_MONACO_OPTIONS,
+          minimap: { enabled: false },
+          fontSize: 13,
+          lineNumbers: "on",
+          scrollBeyondLastLine: false,
+          wordWrap: "on",
+          automaticLayout: true,
+          padding: { top: 12, bottom: 12 },
+          suggestOnTriggerCharacters: true,
+          quickSuggestions: { other: true, comments: true, strings: true },
+          acceptSuggestionOnCommitCharacter: true,
+          acceptSuggestionOnEnter: "on",
+          tabCompletion: "on",
+          formatOnPaste: false,
+        }}
+      />
+    </div>
+  );
+}

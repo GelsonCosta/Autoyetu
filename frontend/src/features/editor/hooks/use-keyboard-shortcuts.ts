@@ -121,29 +121,65 @@ export function useKeyboardShortcuts(workflowId: string) {
   }, [getNodes, getEdges, deleteElements]);
 
   useEffect(() => {
+    const shouldIgnoreCanvasShortcut = (e: KeyboardEvent): boolean => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return false;
+
+      const tagName = target.tagName;
+      const isInputOrTextArea =
+        tagName === "INPUT" ||
+        tagName === "TEXTAREA" ||
+        tagName === "SELECT" ||
+        target.isContentEditable ||
+        target.getAttribute("contenteditable") === "true";
+
+      if (isInputOrTextArea) return true;
+
+      // Ignorar se o foco estiver dentro do Editor Monaco, Modais/Dialogs do Radix, Formulários ou Sidebars
+      const isInsideInteractiveOverlay =
+        target.closest(".monaco-editor") !== null ||
+        target.closest("[role='dialog']") !== null ||
+        target.closest("[data-radix-portal]") !== null ||
+        target.closest("form") !== null ||
+        target.closest("aside") !== null;
+
+      if (isInsideInteractiveOverlay) return true;
+
+      // Se houver texto selecionado no ecrã (ex: copiando Node ID ou um texto qualquer)
+      const selection = window.getSelection();
+      if (selection && selection.toString().length > 0) {
+        const isCtrl = e.ctrlKey || e.metaKey;
+        const key = e.key.toLowerCase();
+        if (isCtrl && (key === "c" || key === "x")) {
+          return true; // Deixa o browser copiar/cortar o texto nativamente!
+        }
+      }
+
+      return false;
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignorar se estiver num input/textarea
-      const target = e.target as HTMLElement;
-      if (
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable
-      ) {
+      const isCtrl = e.ctrlKey || e.metaKey;
+
+      // Ctrl+S (Salvar) funciona sempre, independentemente do foco
+      if (isCtrl && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        handleSave();
         return;
       }
 
-      const isCtrl = e.ctrlKey || e.metaKey;
+      // Para todos os outros atalhos do canvas (Copiar, Colar, Selecionar Tudo, Apagar), ignora se estiver em inputs/modais
+      if (shouldIgnoreCanvasShortcut(e)) {
+        return;
+      }
 
-      if (isCtrl && e.key === "s") {
-        e.preventDefault();
-        handleSave();
-      } else if (isCtrl && e.key === "c") {
+      if (isCtrl && e.key.toLowerCase() === "c") {
         e.preventDefault();
         handleCopy();
-      } else if (isCtrl && e.key === "v") {
+      } else if (isCtrl && e.key.toLowerCase() === "v") {
         e.preventDefault();
         handlePaste();
-      } else if (isCtrl && e.key === "a") {
+      } else if (isCtrl && e.key.toLowerCase() === "a") {
         e.preventDefault();
         handleSelectAll();
       } else if (e.key === "Delete" || e.key === "Backspace") {

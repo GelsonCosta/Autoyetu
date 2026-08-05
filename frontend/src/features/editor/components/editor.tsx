@@ -81,24 +81,13 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
 
   useEffect(() => {
     if (!workflow) return;
-    const newNodes = mapWorkflowNodesToReactFlowNodes(workflow.nodes);
-    
-    setNodes((prevNodes) => {
-      if (!prevNodes || prevNodes.length === 0) return newNodes;
-      const statusMap = new Map(prevNodes.map((n) => [n.id, n.data?.status]));
-      return newNodes.map((n) => {
-        const existingStatus = statusMap.get(n.id);
-        if (existingStatus && existingStatus !== "initial") {
-          return {
-            ...n,
-            data: { ...n.data, status: existingStatus },
-          };
-        }
-        return n;
-      });
-    });
 
-    setEdges(mapWorkflowConnectionsToReactFlowEdges(workflow.connections));
+    // Apenas carrega os nós do backend se mudarmos de workflow (ou primeira carga)
+    if (loadedWorkflowIdRef.current !== workflow.id) {
+      loadedWorkflowIdRef.current = workflow.id;
+      setNodes(mapWorkflowNodesToReactFlowNodes(workflow.nodes));
+      setEdges(mapWorkflowConnectionsToReactFlowEdges(workflow.connections));
+    }
   }, [workflow, setNodes, setEdges]);
 
   const onInit = useCallback(

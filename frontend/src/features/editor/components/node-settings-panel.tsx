@@ -120,9 +120,20 @@ export function NodeSettingsPanel({
     }
   }, [open, nodeId, nodeData]);
 
-  const handleValuesChange = useCallback((newValues: Record<string, any>) => {
-    setDraftValues((prev) => ({ ...prev, ...newValues }));
-  }, []);
+  const handleValuesChange = useCallback(
+    (newValues: Record<string, any>) => {
+      setDraftValues((prev) => {
+        const updated = { ...prev, ...newValues };
+        setNodes((nodes) =>
+          nodes.map((n) =>
+            n.id === nodeId ? { ...n, data: { ...n.data, ...updated } } : n,
+          ),
+        );
+        return updated;
+      });
+    },
+    [nodeId, setNodes],
+  );
 
   const handleDiscard = useCallback(() => {
     setDraftValues(nodeData);
@@ -369,6 +380,13 @@ export function NodeSettingsPanel({
           formId={`form-${nodeId}`}
           hideSubmitButton={true}
           filterGroup="parameter"
+          inputData={visualInputData}
+          outputData={visualOutputData}
+          nodeName={activeDescriptor.displayName}
+          nodeId={nodeId}
+          onExecuteStep={() => {
+            console.log("Execute Step");
+          }}
         />
       </div>
     </ExecutionNodeDialog>

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -11,7 +12,6 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
 	escapedContextJSON := jsEscape(contextJSON)
 
 	// 2. Bloqueio básico de palavras perigosas (defesa em profundidade)
-	// O QuickJS puro já não tem módulos 'fs' ou 'os', mas isto previne confusões.
 	blockList := []string{
 		"import(",
 		"require(",
@@ -27,8 +27,11 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
 	// 3. Escapa o código do usuário para ser injetado como string no new Function()
 	escapedUserCode := jsEscape(userCode)
 
-	// 4. Constrói o wrapper
-	return `(function() {
+	// Calcula o tempo limite em milissegundos para injetar no JS
+	timeoutMs := int(opts.Timeout.Milliseconds())
+
+	// 4. Constrói o wrapper (Agora como async function para suportar await)
+	return `(async function() {
         "use strict";
         
         // Envolve tudo num try/catch gigante para garantir que devolvemos sempre um JSON válido ao Go
@@ -98,13 +101,44 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
 
             // ─── 7. Executa o código do usuário isolado ───
             var __result;
+            
+            // CORREÇÃO: Timeout em JS para evitar que Promises infinitas segurem a thread C para sempre
+            var __executionTimeoutMs = ` + strconv.Itoa(timeoutMs) + `;
+            
             try {
-                // O código do usuário é injetado aqui como uma STRING segura para o construtor Function
-                var userFn = new Function(
-                    "$input", "$context", "$workflow", "$execution", "console", "$http", "$now", "$uuid",
-                    "` + escapedUserCode + `"
-                );
-                __result = userFn($input, $context, $workflow, $execution, console, $http, $now, $uuid);
+                // Desempacota variáveis de contexto (ex: httpRequest1) para o scope da função
+                var __contextKeys = [];
+                var __contextValues = [];
+                if (__context && typeof __context === "object") {
+                    for (var __k in __context) {
+                        if (Object.prototype.hasOwnProperty.call(__context, __k) && /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(__k)) {
+                            __contextKeys.push(__k);
+                            __contextValues.push(__context[__k]);
+                        }
+                    }
+                }
+
+                var __paramNames = ["$input", "$context", "$workflow", "$execution", "console", "$http", "$now", "$uuid"].concat(__contextKeys);
+                var __paramValues = [$input, $context, $workflow, $execution, console, $http, $now, $uuid].concat(__contextValues);
+
+                // Obter o construtor de AsyncFunction para permitir 'await' no código do utilizador
+                var AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+                
+                // Usar AsyncFunction em vez de Function
+                var userFn = AsyncFunction.apply(null, __paramNames.concat(["` + escapedUserCode + `"]));
+                
+                // Criar uma Promise que rejeita ao fim do tempo limite
+                var __timeoutPromise = new Promise(function(resolve, reject) {
+                    setTimeout(function() {
+                        reject(new Error("Code execution timed out after " + __executionTimeoutMs + "ms (Promise hang detected)"));
+                    }, __executionTimeoutMs);
+                });
+
+                // Correr a função do utilizador contra a Promise de timeout
+                __result = await Promise.race([
+                    userFn.apply(null, __paramValues),
+                    __timeoutPromise
+                ]);
             } catch(e) {
                 __error = (e && e.message) ? e.message : String(e);
                 __result = null;

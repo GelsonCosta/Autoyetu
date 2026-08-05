@@ -1,6 +1,9 @@
 package orchestrator
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 var ErrCycleDetected = errors.New("ciclo detectado no workflow")
 
@@ -19,9 +22,13 @@ type ConnectionData struct {
 
 // isTriggerNode retorna true se o tipo do node é um trigger.
 func isTriggerNode(nodeType string) bool {
+    if strings.HasSuffix(nodeType, "_TRIGGER") || strings.Contains(nodeType, "TRIGGER") {
+        return true
+    }
     switch nodeType {
     case "MANUAL_TRIGGER", "GOOGLE_FORM_TRIGGER", "STRIPE_TRIGGER",
-        "SCHEDULE_TRIGGER", "WEBHOOK_TRIGGER", "EMAIL_TRIGGER":
+        "SCHEDULE_TRIGGER", "WEBHOOK_TRIGGER", "EMAIL_TRIGGER",
+        "POLLING_TRIGGER", "CRON_TRIGGER":
         return true
     }
     return false

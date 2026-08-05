@@ -82,6 +82,7 @@ export interface NodeProperty {
     | "boolean"
     | "options"
     | "json"
+    | "javascript"
     | "keyValuePairs"
     | "collection";
   default?: any;

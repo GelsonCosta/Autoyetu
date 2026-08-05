@@ -86,37 +86,37 @@
 }
 
 .dark {
-  --background: #0b1326;
-  --foreground: #dae2fd;
-  --card: #171f33;
-  --card-foreground: #dae2fd;
-  --popover: #131b2e;
-  --popover-foreground: #dae2fd;
-  --primary: #d0bcff;
-  --primary-foreground: #3c0091;
-  --secondary: #adc6ff;
-  --secondary-foreground: #002e6a;
-  --muted: #171f33;
-  --muted-foreground: #cbc3d7;
-  --accent: #222a3d;
-  --accent-foreground: #dae2fd;
-  --destructive: #ffb4ab;
-  --border: #2d3449;
-  --input: #2d3449;
-  --ring: #a078ff;
-  --chart-1: #d0bcff;
-  --chart-2: #adc6ff;
-  --chart-3: #4edea3;
-  --chart-4: #00a572;
-  --chart-5: #6ffbbe;
-  --sidebar: #060e20;
-  --sidebar-foreground: #dae2fd;
-  --sidebar-primary: #d0bcff;
-  --sidebar-primary-foreground: #3c0091;
-  --sidebar-accent: #131b2e;
-  --sidebar-accent-foreground: #dae2fd;
-  --sidebar-border: #2d3449;
-  --sidebar-ring: #a078ff;
+  --background: #2e3440;
+  --foreground: #d8dee9;
+  --card: #3b4252;
+  --card-foreground: #d8dee9;
+  --popover: #2e3440;
+  --popover-foreground: #eceff4;
+  --primary: #88c0d0;
+  --primary-foreground: #2e3440;
+  --secondary: #434c5e;
+  --secondary-foreground: #eceff4;
+  --muted: #3b4252;
+  --muted-foreground: #98a2b3;
+  --accent: #434c5e;
+  --accent-foreground: #eceff4;
+  --destructive: #bf616a;
+  --border: #434c5e;
+  --input: #3b4252;
+  --ring: #88c0d0;
+  --chart-1: #88c0d0;
+  --chart-2: #81a1c1;
+  --chart-3: #a3be8c;
+  --chart-4: #ebcb8b;
+  --chart-5: #b48ead;
+  --sidebar: #242933;
+  --sidebar-foreground: #d8dee9;
+  --sidebar-primary: #88c0d0;
+  --sidebar-primary-foreground: #2e3440;
+  --sidebar-accent: #3b4252;
+  --sidebar-accent-foreground: #eceff4;
+  --sidebar-border: #3b4252;
+  --sidebar-ring: #88c0d0;
 }
 
 @layer base {
@@ -153,11 +153,11 @@
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: oklch(0.556 0 0 / 40%);
+  background: #4c566a;
 }
 
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: oklch(0.708 0 0 / 60%);
+  background: #88c0d0;
 }
 
 /* Firefox */
@@ -167,5 +167,5 @@
 }
 
 .dark * {
-  scrollbar-color: oklch(0.556 0 0 / 40%) transparent;
+  scrollbar-color: #4c566a transparent;
 }

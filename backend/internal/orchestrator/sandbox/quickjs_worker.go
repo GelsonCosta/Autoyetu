@@ -32,6 +32,7 @@ type quickjsWorker struct {
 
 	currentHTTPFunc HTTPRequestFunc
 	currentContext  map[string]any
+	currentCtx      context.Context // NOVIDADE: Guardar o contexto do job atual
 }
 
 type jobRequest struct {
@@ -46,7 +47,6 @@ type jobResponse struct {
 }
 
 func newQuickJSWorker(id, maxUses, queueSize int) (*quickjsWorker, error) {
-	// Apenas inicializamos a estrutura base. O Runtime QuickJS será criado DENTRO da goroutine run()
 	w := &quickjsWorker{
 		id:      id,
 		jobs:    make(chan jobRequest, queueSize),
@@ -58,10 +58,8 @@ func newQuickJSWorker(id, maxUses, queueSize int) (*quickjsWorker, error) {
 func (w *quickjsWorker) run(wg *sync.WaitGroup) {
 	defer wg.Done()
 
-	// ─── 1. Criar o Runtime e Contexto AQUI, dentro da goroutine dona ───
 	rt := quickjs.NewRuntime()
 	if rt == nil {
-		// Logar erro crítico: não foi possível iniciar o runtime
 		return
 	}
 	defer rt.Close()
@@ -76,7 +74,7 @@ func (w *quickjsWorker) run(wg *sync.WaitGroup) {
 	}
 	defer ctx.Close()
 
-	// ─── 2. Registrar a função HTTP Bridge ───
+	// Registra a função HTTP Bridge
 	httpFn := ctx.NewFunction(func(qctx *quickjs.Context, this *quickjs.Value, args []*quickjs.Value) *quickjs.Value {
 		if w.currentHTTPFunc == nil {
 			return qctx.NewString(`{"error":"HTTP engine not available in this context"}`)
@@ -90,7 +88,8 @@ func (w *quickjsWorker) run(wg *sync.WaitGroup) {
 			return qctx.NewString(fmt.Sprintf(`{"error":"invalid config: %s"}`, err.Error()))
 		}
 
-		res, err := w.currentHTTPFunc(context.Background(), httpConfig, w.currentContext)
+		// CORREÇÃO: Usar w.currentCtx para permitir cancelamento se o workflow for abortado
+		res, err := w.currentHTTPFunc(w.currentCtx, httpConfig, w.currentContext)
 		if err != nil {
 			return qctx.NewString(fmt.Sprintf(`{"error":"HTTP call failed: %s"}`, err.Error()))
 		}
@@ -107,7 +106,6 @@ func (w *quickjsWorker) run(wg *sync.WaitGroup) {
 		}
 	}
 
-	// ─── 3. Loop principal de processamento de jobs ───
 	for job := range w.jobs {
 		select {
 		case <-job.ctx.Done():
@@ -133,7 +131,6 @@ func (w *quickjsWorker) ShouldBeRecycled() bool {
 		atomic.LoadInt32(&w.closed) == 1
 }
 
-// Note que agora passamos o ctx e rt como parâmetros, pois pertencem à goroutine run()
 func (w *quickjsWorker) execute(ctx *quickjs.Context, rt *quickjs.Runtime, jobCtx context.Context, opts ExecOptions) (ExecutionResult, error) {
 	atomic.AddInt32(&w.uses, 1)
 
@@ -152,6 +149,7 @@ func (w *quickjsWorker) execute(ctx *quickjs.Context, rt *quickjs.Runtime, jobCt
 	w.mu.Lock()
 	w.currentHTTPFunc = opts.NativeHTTPRequest
 	w.currentContext = opts.Context
+	w.currentCtx = jobCtx // NOVIDADE: Guardar o contexto
 	w.mu.Unlock()
 
 	timeout := opts.Timeout
@@ -179,13 +177,15 @@ func (w *quickjsWorker) execute(ctx *quickjs.Context, rt *quickjs.Runtime, jobCt
 			w.mu.Lock()
 			w.currentHTTPFunc = nil
 			w.currentContext = nil
+			w.currentCtx = nil // Limpar o contexto
 			w.mu.Unlock()
 		}()
 
 		contextBytes, _ := json.Marshal(opts.Context)
 		wrapper := buildJSWrapper(opts.Code, string(inputBytes), string(contextBytes), opts)
 
-		val := ctx.Eval(wrapper)
+		// CORREÇÃO: EvalAwait(true) diz ao QuickJS para aguardar Promises (async/await)
+		val := ctx.Eval(wrapper, quickjs.EvalAwait(true))
 		if val == nil {
 			execErr = fmt.Errorf("quickjs eval returned nil pointer (context might be closed)")
 			return

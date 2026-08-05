@@ -25,6 +25,7 @@ import { listCredentialsAction } from "@/features/credentials/actions/credential
 import { CreateCredentialModal } from "@/features/credentials/components/create-credential-modal";
 import { getOAuthPresetByApp } from "@/features/credentials/config/oauth-presets";
 import { ExpressionEditorModal } from "./expression-editor-modal";
+import { CodeNodeEditor } from "./code-node-editor";
 import { useWorkflows } from "@/features/workflows/hooks/use-workflows";
 import { Workflow } from "@/features/workflows/types/workflow.types";
 import { toast } from "sonner";
@@ -37,6 +38,11 @@ interface DynamicNodeFormProps {
   formId?: string;
   hideSubmitButton?: boolean;
   filterGroup?: "parameter" | "setting"; // Only render properties matching this group. If omitted, renders all.
+  inputData?: any;
+  outputData?: any;
+  nodeName?: string;
+  nodeId?: string;
+  onExecuteStep?: () => void;
 }
 
 /**
@@ -52,6 +58,11 @@ export function DynamicNodeForm({
   formId,
   hideSubmitButton,
   filterGroup,
+  inputData,
+  outputData,
+  nodeName,
+  nodeId,
+  onExecuteStep,
 }: DynamicNodeFormProps) {
   const [credentials, setCredentials] = useState<Credential[]>([]);
 
@@ -103,6 +114,11 @@ export function DynamicNodeForm({
             allValues={values}
             onChange={(val) => handleChange(prop.name, val)}
             credentials={credentials}
+            inputData={inputData}
+            outputData={outputData}
+            nodeName={nodeName || descriptor.displayName}
+            nodeId={nodeId}
+            onExecuteStep={onExecuteStep}
           />
         ))}
       {onSubmit && !hideSubmitButton && (
@@ -124,6 +140,11 @@ interface PropertyFieldProps {
   allValues: Record<string, any>;
   onChange: (value: any) => void;
   credentials?: Credential[];
+  inputData?: any;
+  outputData?: any;
+  nodeName?: string;
+  nodeId?: string;
+  onExecuteStep?: () => void;
 }
 
 function PropertyField({
@@ -132,6 +153,11 @@ function PropertyField({
   allValues,
   onChange,
   credentials,
+  inputData,
+  outputData,
+  nodeName,
+  nodeId,
+  onExecuteStep,
 }: PropertyFieldProps) {
   // Check displayOptions visibility
   if (!isPropertyVisible(property.displayOptions, allValues)) {
@@ -177,6 +203,19 @@ function PropertyField({
     case "options":
       return (
         <OptionsField property={property} value={value} onChange={onChange} />
+      );
+    case "javascript":
+      return (
+        <JavascriptField
+          property={property}
+          value={value}
+          onChange={onChange}
+          inputData={inputData}
+          outputData={outputData}
+          nodeName={nodeName}
+          nodeId={nodeId}
+          onExecuteStep={onExecuteStep}
+        />
       );
     case "json":
       return (
@@ -439,6 +478,51 @@ function JsonField({
         onChange={onChange}
         title={`Expression for ${property.displayName}`}
       />
+    </Field>
+  );
+}
+
+function JavascriptField({
+  property,
+  value,
+  onChange,
+  inputData,
+  outputData,
+  nodeName,
+  nodeId,
+  onExecuteStep,
+}: {
+  property: NodeProperty;
+  value: any;
+  onChange: (v: any) => void;
+  inputData?: any;
+  outputData?: any;
+  nodeName?: string;
+  nodeId?: string;
+  onExecuteStep?: () => void;
+}) {
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  return (
+    <Field>
+      <div className="flex justify-between items-center mb-1">
+        <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
+      </div>
+      <CodeNodeEditor
+        value={value ?? property.default ?? ""}
+        onChange={onChange}
+        height="300px"
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={() => setIsFullscreen(!isFullscreen)}
+        inputData={inputData}
+        outputData={outputData}
+        nodeName={nodeName}
+        nodeId={nodeId}
+        onExecuteStep={onExecuteStep}
+      />
+      {property.description && !isFullscreen && (
+        <FieldDescription>{property.description}</FieldDescription>
+      )}
     </Field>
   );
 }

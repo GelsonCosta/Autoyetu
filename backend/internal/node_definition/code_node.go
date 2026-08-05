@@ -44,7 +44,7 @@ var CodeNodeDescriptor = NodeDescriptor{
 		{
 			DisplayName: "JavaScript Code",
 			Name:        "code",
-			Type:        "json", // Frontend renders as Monaco code editor
+			Type:        "javascript", // Frontend renders as Monaco code editor
 			Required:    true,
 			Placeholder: `// Available: $input, $context, $workflow, $execution, console
 // Use 'return' to output items

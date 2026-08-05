@@ -56,11 +56,11 @@ export const ExecutionNodeDialog = ({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-[95vw] sm:max-w-[95vw] md:max-w-[90vw] lg:max-w-7xl h-[85vh] p-0 flex overflow-hidden gap-0 bg-background"
+        className="max-w-[98vw] sm:max-w-[98vw] md:max-w-[95vw] lg:max-w-[95vw] h-[90vh] p-0 flex overflow-hidden gap-0 bg-background"
         showCloseButton={false}
       >
-        {/* Left Column: Input */}
-        <aside className="w-1/4 border-r border-border flex flex-col bg-muted/20">
+        {/* Left Column: Input (28%) */}
+        <aside className="w-[28%] shrink-0 border-r border-border flex flex-col bg-muted/20">
           <div className="p-4 border-b border-border flex justify-between items-center">
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">
@@ -86,15 +86,19 @@ export const ExecutionNodeDialog = ({
               ))}
             </div>
           </div>
-          <div className="grow overflow-y-auto p-4 bg-background">
+          <div className="flex-1 relative overflow-hidden bg-background flex flex-col min-h-0">
             {leftTab === "json" && (
               <JsonView data={inputData} emptyMessage="No input data" />
             )}
             {leftTab === "schema" && (
-              <SchemaView data={inputData} emptyMessage="No input data" />
+              <div className="p-4 overflow-y-auto h-full">
+                <SchemaView data={inputData} emptyMessage="No input data" />
+              </div>
             )}
             {leftTab === "table" && (
-              <TableView data={inputData} emptyMessage="No input data" />
+              <div className="p-4 overflow-y-auto h-full">
+                <TableView data={inputData} emptyMessage="No input data" />
+              </div>
             )}
           </div>
         </aside>
@@ -148,7 +152,7 @@ export const ExecutionNodeDialog = ({
                 </TabsTrigger>
               </TabsList>
             </nav>
-            <div className="flex-grow overflow-y-auto p-8 relative">
+            <div className="flex-grow overflow-y-auto p-5 relative">
               <TabsContent
                 value="parameters"
                 className="h-full m-0 border-0 outline-none"
@@ -190,8 +194,8 @@ export const ExecutionNodeDialog = ({
           </footer>
         </main>
 
-        {/* Right Column: Output */}
-        <section className="w-1/4 border-l border-border flex flex-col bg-muted/20">
+        {/* Right Column: Output (28%) */}
+        <section className="w-[28%] shrink-0 border-l border-border flex flex-col bg-muted/20">
           <div className="p-4 border-b border-border flex justify-between items-center">
             <div className="flex items-center gap-2">
               <span
@@ -238,18 +242,22 @@ export const ExecutionNodeDialog = ({
               </button>
             </div>
           </div>
-          <div className="grow overflow-y-auto p-4 bg-background">
+          <div className="flex-1 relative overflow-hidden bg-background flex flex-col min-h-0">
             {rightTab === "json" && (
               <JsonView data={outputData} emptyMessage="No output data yet" />
             )}
             {rightTab === "schema" && (
-              <SchemaView data={outputData} emptyMessage="No output data yet" />
+              <div className="p-4 overflow-y-auto h-full">
+                <SchemaView data={outputData} emptyMessage="No output data yet" />
+              </div>
             )}
             {rightTab === "table" && (
-              <TableView data={outputData} emptyMessage="No output data yet" />
+              <div className="p-4 overflow-y-auto h-full">
+                <TableView data={outputData} emptyMessage="No output data yet" />
+              </div>
             )}
             {rightTab === "error" && (
-              <div className="space-y-4">
+              <div className="p-4 overflow-y-auto h-full space-y-4">
                 {hasError ? (
                   <>
                     <div className="flex items-center gap-2 text-destructive bg-destructive/10 p-3 rounded border border-destructive/20">

@@ -97,7 +97,7 @@ export function JsonView({ data, emptyMessage }: DataViewProps) {
 
   if (!formatted) {
     return (
-      <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
+      <div className="flex items-center justify-center h-full text-muted-foreground text-sm p-4">
         {emptyMessage || "No data available"}
       </div>
     );
@@ -106,30 +106,24 @@ export function JsonView({ data, emptyMessage }: DataViewProps) {
   return (
     <div
       className={cn(
-        "border rounded-lg overflow-hidden bg-muted/20 flex flex-col transition-all duration-200",
-        isMaximized
-          ? "fixed inset-4 z-50 bg-background shadow-2xl"
-          : "h-full min-h-[300px]",
+        "relative flex-1 w-full h-full min-h-0 overflow-hidden flex flex-col",
+        isMaximized && "fixed inset-4 z-50 bg-background shadow-2xl border rounded-lg p-2"
       )}
     >
-      <div className="flex items-center justify-between px-3 py-1.5 border-b bg-muted/30 shrink-0">
-        <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-          JSON Viewer
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={() => setIsMaximized((prev) => !prev)}
-          className="h-6 w-6"
-          title={isMaximized ? "Minimizar Visualizador" : "Maximizar Visualizador"}
-        >
-          {isMaximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-        </Button>
-      </div>
-      <div className="flex-1 min-h-0">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={() => setIsMaximized((prev) => !prev)}
+        className="absolute top-2 right-4 z-10 h-6 w-6 text-muted-foreground hover:text-foreground bg-background/50 hover:bg-background/80 backdrop-blur-sm"
+        title={isMaximized ? "Minimizar Visualizador" : "Maximizar Visualizador"}
+      >
+        {isMaximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+      </Button>
+      <div className="flex-1 w-full h-full min-h-0">
         <Editor
           height="100%"
+          width="100%"
           defaultLanguage="json"
           value={formatted}
           theme={monacoThemeName}
