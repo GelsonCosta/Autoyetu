@@ -16,6 +16,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/sandbox"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
@@ -41,6 +42,9 @@ func main() {
 	logger.Setup(logger.LogLevelInfo)
 	log.Printf("Autoyetu API iniciando na porta %s", cfg.Port)
 
+	// NOVA LINHA: Inicializa o Pool de QuickJS para o Node CODE
+	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig())
+	defer executors.ShutdownCodeSandboxPool() // Garante o fechamento gracioso
 	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{})
 	if err != nil {
 		log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
@@ -164,7 +168,7 @@ func main() {
 		} else {
 			c.Header("Access-Control-Allow-Origin", "*")
 		}
-		
+
 		c.Header("Access-Control-Allow-Credentials", "true")
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		// Adicionado X-Workspace-ID aos headers permitidos
