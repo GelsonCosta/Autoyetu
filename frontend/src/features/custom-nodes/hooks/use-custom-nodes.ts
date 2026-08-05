@@ -1,6 +1,17 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getCustomNodes, getCustomNode, createCustomNode, updateCustomNode, deleteCustomNode } from "../actions/custom-node.actions";
-import { CustomNode } from "../types/custom-node.types";
+import {
+  getCustomNodes,
+  getCustomNode,
+  createCustomNode,
+  updateCustomNode,
+  deleteCustomNode,
+  getCustomNodeVersions,
+  publishCustomNodeVersion,
+  restoreCustomNodeVersion,
+  setPublishedCustomNodeVersion,
+  getPublishedVersionDescriptors,
+} from "../actions/custom-node.actions";
+import { CustomNode, CustomNodeVersion, PublishedVersionDescriptor } from "../types/custom-node.types";
 
 export const useCustomNodes = () => {
   return useQuery({
@@ -14,6 +25,22 @@ export const useCustomNode = (id: string) => {
     queryKey: ["custom-nodes", id],
     queryFn: () => getCustomNode(id),
     enabled: !!id,
+  });
+};
+
+export const useCustomNodeVersions = (id: string) => {
+  return useQuery<CustomNodeVersion[]>({
+    queryKey: ["custom-nodes", id, "versions"],
+    queryFn: () => getCustomNodeVersions(id),
+    enabled: !!id,
+  });
+};
+
+export const useCustomNodePublishedVersions = (type: string, enabled: boolean = true) => {
+  return useQuery<PublishedVersionDescriptor[]>({
+    queryKey: ["custom-nodes", "by-type", type, "published-versions"],
+    queryFn: () => getPublishedVersionDescriptors(type),
+    enabled: !!type && enabled,
   });
 };
 
@@ -35,8 +62,57 @@ export const useUpdateCustomNode = () => {
 
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: Partial<CustomNode> }) => updateCustomNode(id, data),
-    onSuccess: () => {
+    onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id] });
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id, "versions"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
+    },
+  });
+};
+
+export const usePublishCustomNodeVersion = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: string) => publishCustomNodeVersion(id),
+    onSuccess: (_, id) => {
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes", id] });
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes", id, "versions"] });
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes", "by-type"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
+    },
+  });
+};
+
+export const useRestoreCustomNodeVersion = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, version }: { id: string; version: number }) => restoreCustomNodeVersion(id, version),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id] });
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id, "versions"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
+    },
+  });
+};
+
+export const useSetPublishedCustomNodeVersion = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, version }: { id: string; version: number }) => setPublishedCustomNodeVersion(id, version),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id] });
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id, "versions"] });
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes", "by-type"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },

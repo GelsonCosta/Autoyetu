@@ -56,6 +56,13 @@ func (r *NodeRegistry) RegisterCustom(desc NodeDescriptor, exec orchestrator.Exe
 	if exec != nil {
 		r.executors[desc.Type] = exec
 	}
+	if desc.Version > 0 {
+		versionKey := fmt.Sprintf("%s:v%d", desc.Type, desc.Version)
+		r.descriptors[versionKey] = desc
+		if exec != nil {
+			r.executors[versionKey] = exec
+		}
+	}
 }
 
 // UnregisterCustom removes a custom node type.
@@ -64,12 +71,33 @@ func (r *NodeRegistry) UnregisterCustom(nodeType string) {
 	defer r.mu.Unlock()
 	delete(r.descriptors, nodeType)
 	delete(r.executors, nodeType)
+	for k := range r.descriptors {
+		if strings.HasPrefix(k, nodeType+":v") {
+			delete(r.descriptors, k)
+			delete(r.executors, k)
+		}
+	}
 }
 
 // GetDescriptor returns the descriptor for a node type.
 func (r *NodeRegistry) GetDescriptor(nodeType string) (NodeDescriptor, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	desc, ok := r.descriptors[nodeType]
+	return desc, ok
+}
+
+// GetDescriptorVersion returns the descriptor for a specific node type and version.
+func (r *NodeRegistry) GetDescriptorVersion(nodeType string, version int) (NodeDescriptor, bool) {
+	if version <= 0 {
+		return r.GetDescriptor(nodeType)
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	versionKey := fmt.Sprintf("%s:v%d", nodeType, version)
+	if desc, ok := r.descriptors[versionKey]; ok {
+		return desc, ok
+	}
 	desc, ok := r.descriptors[nodeType]
 	return desc, ok
 }
@@ -87,8 +115,10 @@ func (r *NodeRegistry) AllDescriptors() []NodeDescriptor {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	result := make([]NodeDescriptor, 0, len(r.descriptors))
-	for _, desc := range r.descriptors {
-		result = append(result, desc)
+	for key, desc := range r.descriptors {
+		if !strings.Contains(key, ":v") {
+			result = append(result, desc)
+		}
 	}
 	return result
 }
@@ -109,8 +139,10 @@ func (r *NodeRegistry) DescriptorsByCategory() map[string][]NodeDescriptor {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	result := make(map[string][]NodeDescriptor)
-	for _, desc := range r.descriptors {
-		result[desc.Category] = append(result[desc.Category], desc)
+	for key, desc := range r.descriptors {
+		if !strings.Contains(key, ":v") {
+			result[desc.Category] = append(result[desc.Category], desc)
+		}
 	}
 	return result
 }
@@ -136,7 +168,10 @@ func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
 	// Mapa: rootCatID -> integID -> groupID -> []nodes
 	tree := make(map[string]map[string]map[string][]NodeDescriptor)
 
-	for _, desc := range r.descriptors {
+	for key, desc := range r.descriptors {
+		if strings.Contains(key, ":v") {
+			continue
+		}
 		rootID := desc.RootCategoryID
 		if desc.IsCustom || strings.HasPrefix(desc.Type, "CUSTOM_") {
 			if rootID == "" || rootID == "action" {

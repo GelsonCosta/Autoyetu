@@ -21,7 +21,12 @@ import {
   LayersIcon,
   Maximize2,
   Minimize2,
+  History,
+  Send,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { usePublishCustomNodeVersion } from "../hooks/use-custom-nodes";
+import { VersionHistoryDialog } from "./version-history-dialog";
 import {
   NodeDescriptor,
   NodeProperty,
@@ -63,8 +68,10 @@ export const CustomNodeEditor = ({
   const navigate = useNavigate();
   const createMutation = useCreateCustomNode();
   const updateMutation = useUpdateCustomNode();
+  const publishMutation = usePublishCustomNodeVersion();
   const { monacoThemeName } = useAppTheme();
   const [maximizedEditor, setMaximizedEditor] = useState<"descriptor" | "config" | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
 
   const [name, setName] = useState(initialData?.name || "");
   const [integrationName, setIntegrationName] = useState(
@@ -218,6 +225,19 @@ export const CustomNodeEditor = ({
     }
   };
 
+  const handlePublish = async () => {
+    if (isNew || !initialData?.id) {
+      toast.error("Guarde primeiro o nó antes de publicar uma versão.");
+      return;
+    }
+    try {
+      await publishMutation.mutateAsync(initialData.id);
+      toast.success("Nova versão publicada com sucesso!");
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao publicar versão");
+    }
+  };
+
   return (
     <div className="flex flex-col h-full overflow-hidden bg-background">
       {/* Header Bar */}
@@ -232,20 +252,38 @@ export const CustomNodeEditor = ({
             <ArrowLeftIcon className="size-4" />
           </Button>
           <div>
-            <h1 className="text-base font-bold flex items-center gap-2">
-              {isNew
-                ? "Criar Novo Custom Node"
-                : `Editar: ${initialData?.name}`}
-              <SparklesIcon className="size-4 text-primary" />
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-base font-bold flex items-center gap-2">
+                {isNew
+                  ? "Criar Novo Custom Node"
+                  : `Editar: ${initialData?.name}`}
+                <SparklesIcon className="size-4 text-primary" />
+              </h1>
+              {!isNew && initialData && (
+                <div className="flex items-center gap-1.5 ml-2">
+                  <Badge variant="secondary" className="text-[10px] font-mono">
+                    Rascunho v{initialData.draft_version || 1}
+                  </Badge>
+                  {initialData.active_version && initialData.active_version > 0 ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] font-mono">
+                      Publicada v{initialData.active_version}
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="text-amber-600 dark:text-amber-400 border-amber-500/30 text-[10px]">
+                      Sem Versão Publicada
+                    </Badge>
+                  )}
+                </div>
+              )}
+            </div>
             <p className="text-xs text-muted-foreground">
               Configure metadados, formulário visual e regras de execução.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 mr-2">
             <Label htmlFor="public-toggle" className="text-xs cursor-pointer">
               Público
             </Label>
@@ -255,13 +293,39 @@ export const CustomNodeEditor = ({
               onCheckedChange={setIsPublic}
             />
           </div>
+
+          {!isNew && initialData?.id && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowHistory(true)}
+                className="gap-1.5 text-xs h-9"
+              >
+                <History className="size-3.5 text-muted-foreground" />
+                Histórico
+              </Button>
+
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handlePublish}
+                disabled={publishMutation.isPending}
+                className="gap-1.5 text-xs h-9 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20"
+              >
+                <Send className="size-3.5" />
+                Publicar Versão
+              </Button>
+            </>
+          )}
+
           <Button
             onClick={handleSave}
             disabled={createMutation.isPending || updateMutation.isPending}
-            className="gap-2 text-xs"
+            className="gap-2 text-xs h-9"
           >
             <SaveIcon className="size-4" />
-            Guardar Node
+            Guardar Rascunho
           </Button>
         </div>
       </div>
@@ -570,6 +634,15 @@ export const CustomNodeEditor = ({
           <CustomNodePreview descriptor={descriptorObj} />
         </div>
       </div>
+
+      {!isNew && initialData?.id && (
+        <VersionHistoryDialog
+          customNodeId={initialData.id}
+          activeVersion={initialData.active_version}
+          open={showHistory}
+          onOpenChange={setShowHistory}
+        />
+      )}
     </div>
   );
 };

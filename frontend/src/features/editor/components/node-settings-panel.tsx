@@ -25,6 +25,14 @@ import {
   type LucideIcon,
   FileTextIcon,
 } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useCustomNodePublishedVersions } from "@/features/custom-nodes/hooks/use-custom-nodes";
 import { toast } from "sonner";
 
 // Helper to extract the actual payload from the full context, to make visualization cleaner like n8n
@@ -234,19 +242,73 @@ export function NodeSettingsPanel({
     }
   }
 
-  // Check if descriptor has any setting-group properties
-  const hasSettings = descriptor.properties.some(
+  const isCustomNode =
+    descriptor.isCustom || descriptor.type.startsWith("CUSTOM_");
+  const { data: publishedVersions } = useCustomNodePublishedVersions(
+    descriptor.type,
+    isCustomNode
+  );
+
+  const activeDescriptor = useMemo(() => {
+    const selectedVersion = draftValues.version || descriptor.version;
+    if (publishedVersions && publishedVersions.length > 0 && selectedVersion) {
+      const match = publishedVersions.find(
+        (pv) => pv.version === Number(selectedVersion),
+      );
+      if (match) return match.descriptor;
+    }
+    return descriptor;
+  }, [descriptor, draftValues.version, publishedVersions]);
+
+  const hasSettings = activeDescriptor.properties.some(
     (p) => (p.group || "parameter") === "setting",
   );
+
+  const versionSelectorElement =
+    publishedVersions && publishedVersions.length > 1 ? (
+      <div className="mb-4 p-2.5 bg-primary/5 rounded-md border border-primary/20 flex items-center justify-between">
+        <div className="flex flex-col">
+          <span className="text-xs font-semibold text-foreground uppercase tracking-wider">
+            Versão do Nó
+          </span>
+          <span className="text-[11px] text-muted-foreground">
+            Escolha a versão específica para este nó no workflow
+          </span>
+        </div>
+        <Select
+          value={String(
+            draftValues.version ||
+              descriptor.version ||
+              publishedVersions[0].version,
+          )}
+          onValueChange={(val) => handleValuesChange({ version: Number(val) })}
+        >
+          <SelectTrigger className="w-[160px] h-8 text-xs bg-background border-primary/30">
+            <SelectValue placeholder="Selecione versão" />
+          </SelectTrigger>
+          <SelectContent>
+            {publishedVersions.map((pv) => (
+              <SelectItem
+                key={pv.version}
+                value={String(pv.version)}
+                className="text-xs"
+              >
+                Versão {pv.version} {pv.is_active ? "(Ativa Default)" : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    ) : null;
 
   return (
     <ExecutionNodeDialog
       open={open}
       onOpenChange={onOpenChange}
-      nodeName={descriptor.displayName}
-      nodeIcon={resolveIcon(descriptor.icon)}
+      nodeName={activeDescriptor.displayName}
+      nodeIcon={resolveIcon(activeDescriptor.icon)}
       nodeId={nodeId}
-      nodeVersion={String(descriptor.version)}
+      nodeVersion={String(activeDescriptor.version || 1)}
       formId={`form-${nodeId}`}
       inputData={visualInputData}
       outputData={visualOutputData}
@@ -257,10 +319,11 @@ export function NodeSettingsPanel({
       }}
       onDiscard={handleDiscard}
       settingsContent={
-        hasSettings ? (
-          <div className="space-y-4">
+        <div className="space-y-4">
+          {versionSelectorElement}
+          {hasSettings ? (
             <DynamicNodeForm
-              descriptor={descriptor}
+              descriptor={activeDescriptor}
               values={draftValues}
               onChange={handleValuesChange}
               onSubmit={handleSubmit}
@@ -268,10 +331,15 @@ export function NodeSettingsPanel({
               hideSubmitButton={true}
               filterGroup="setting"
             />
-          </div>
-        ) : undefined
+          ) : !versionSelectorElement ? (
+            <div className="text-sm text-muted-foreground flex items-center justify-center h-20">
+              No settings available for this node.
+            </div>
+          ) : null}
+        </div>
       }
     >
+
       <div className="mb-4 p-2 bg-muted/30 rounded-md border flex items-center justify-between">
         <div className="flex flex-col">
           <span className="text-xs text-muted-foreground uppercase font-semibold">
@@ -294,7 +362,7 @@ export function NodeSettingsPanel({
       {/* Parameters form — only shows properties with group="parameter" (or no group) */}
       <div className="space-y-4">
         <DynamicNodeForm
-          descriptor={descriptor}
+          descriptor={activeDescriptor}
           values={draftValues}
           onChange={handleValuesChange}
           onSubmit={handleSubmit}

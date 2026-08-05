@@ -37,3 +37,39 @@ export const deleteCustomNode = async (id: string): Promise<void> => {
   });
   if (response?.error) throw new Error(response.error);
 };
+
+export const getCustomNodeVersions = async (id: string) => {
+  const response = await clientFetchApi(`/custom-nodes/${id}/versions`);
+  if (response?.error) throw new Error(response.error);
+  return response;
+};
+
+export const publishCustomNodeVersion = async (id: string) => {
+  const response = await clientFetchApi(`/custom-nodes/${id}/publish`, {
+    method: "POST",
+  });
+  if (response?.error) throw new Error(response.error);
+  return response;
+};
+
+export const restoreCustomNodeVersion = async (id: string, version: number) => {
+  const response = await clientFetchApi(`/custom-nodes/${id}/versions/${version}/restore`, {
+    method: "POST",
+  });
+  if (response?.error) throw new Error(response.error);
+  return response;
+};
+
+export const setPublishedCustomNodeVersion = async (id: string, version: number) => {
+  const response = await clientFetchApi(`/custom-nodes/${id}/versions/${version}/publish`, {
+    method: "POST",
+  });
+  if (response?.error) throw new Error(response.error);
+  return response;
+};
+
+export const getPublishedVersionDescriptors = async (type: string) => {
+  const response = await clientFetchApi(`/custom-nodes/by-type/${type}/published-versions`);
+  if (response?.error) throw new Error(response.error);
+  return response;
+};

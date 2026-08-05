@@ -21,6 +21,10 @@ type CustomNode struct {
 	ExecutionConfig JSON           `json:"execution_config" gorm:"type:jsonb;not null"`
 	IsPublic        bool           `json:"is_public" gorm:"default:false"`
 
+	// === CAMPOS DE VERSIONAMENTO ===
+	ActiveVersion int `json:"active_version" gorm:"default:0"`
+	DraftVersion  int `json:"draft_version" gorm:"default:1"`
+
 	// === NOVOS CAMPOS HIERÁRQUICOS ===
 	IntegrationID string `json:"integration_id" gorm:"type:varchar(100);index"` // ex: "custom_http_my_api"
 	GroupID       string `json:"group_id" gorm:"type:varchar(100)"`             // ex: "custom_actions"

@@ -88,12 +88,25 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		IsPublic:        input.IsPublic,
 		IntegrationID:   input.IntegrationID,
 		GroupID:         input.GroupID,
+		DraftVersion:    1,
+		ActiveVersion:   0,
 	}
 
 	if err := h.db.Create(&customNode).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar custom node"})
 		return
 	}
+
+	draftVer := model.CustomNodeVersion{
+		CustomNodeID:    customNode.ID,
+		Version:         1,
+		Status:          model.CustomNodeVersionDraft,
+		Name:            customNode.Name,
+		Descriptor:      customNode.Descriptor,
+		ExecutionConfig: customNode.ExecutionConfig,
+		AuthorID:        userID,
+	}
+	_ = h.db.Create(&draftVer)
 
 	h.registerCustomNode(customNode)
 	c.JSON(http.StatusCreated, customNode)
@@ -122,6 +135,226 @@ func (h *CustomNodeHandler) Get(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, customNode)
+}
+
+func (h *CustomNodeHandler) ListVersions(c *gin.Context) {
+	id := c.Param("id")
+	workspaceID := c.GetString("workspaceID")
+
+	var customNode model.CustomNode
+	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_public = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
+		return
+	}
+
+	var versions []model.CustomNodeVersion
+	if err := h.db.Where("custom_node_id = ?", id).Order("version desc").Find(&versions).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao carregar histórico de versões"})
+		return
+	}
+
+	c.JSON(http.StatusOK, versions)
+}
+
+func (h *CustomNodeHandler) PublishVersion(c *gin.Context) {
+	id := c.Param("id")
+	workspaceID := c.GetString("workspaceID")
+	userID := c.GetUint("userID")
+
+	var customNode model.CustomNode
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
+		return
+	}
+
+	newVersionNum := customNode.ActiveVersion + 1
+	if newVersionNum <= 0 {
+		newVersionNum = 1
+	}
+
+	tx := h.db.Begin()
+
+	var existingVer model.CustomNodeVersion
+	if err := tx.Where("custom_node_id = ? AND version = ?", customNode.ID, newVersionNum).First(&existingVer).Error; err == nil {
+		// Atualizar registo existente para PUBLISHED
+		if err := tx.Model(&existingVer).Updates(map[string]interface{}{
+			"status":           model.CustomNodeVersionPublished,
+			"name":             customNode.Name,
+			"descriptor":       customNode.Descriptor,
+			"execution_config": customNode.ExecutionConfig,
+			"author_id":        userID,
+		}).Error; err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar versão publicada"})
+			return
+		}
+	} else {
+		pubVersion := model.CustomNodeVersion{
+			CustomNodeID:    customNode.ID,
+			Version:         newVersionNum,
+			Status:          model.CustomNodeVersionPublished,
+			Name:            customNode.Name,
+			Descriptor:      customNode.Descriptor,
+			ExecutionConfig: customNode.ExecutionConfig,
+			AuthorID:        userID,
+		}
+		if err := tx.Create(&pubVersion).Error; err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao publicar versão"})
+			return
+		}
+	}
+
+	customNode.ActiveVersion = newVersionNum
+	customNode.DraftVersion = newVersionNum + 1
+
+	if err := tx.Model(&customNode).Select("ActiveVersion", "DraftVersion").Updates(map[string]interface{}{
+		"active_version": customNode.ActiveVersion,
+		"draft_version":  customNode.DraftVersion,
+	}).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar versão ativa do nó"})
+		return
+	}
+
+	tx.Commit()
+	h.registerCustomNode(customNode)
+	c.JSON(http.StatusOK, gin.H{
+		"message":     fmt.Sprintf("Versão %d publicada com sucesso", newVersionNum),
+		"custom_node": customNode,
+	})
+}
+
+func (h *CustomNodeHandler) RestoreVersion(c *gin.Context) {
+	id := c.Param("id")
+	versionStr := c.Param("version")
+	workspaceID := c.GetString("workspaceID")
+
+	var customNode model.CustomNode
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
+		return
+	}
+
+	var targetVer model.CustomNodeVersion
+	if err := h.db.Where("custom_node_id = ? AND version = ?", id, versionStr).First(&targetVer).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Versão não encontrada"})
+		return
+	}
+
+	customNode.Descriptor = targetVer.Descriptor
+	customNode.ExecutionConfig = targetVer.ExecutionConfig
+
+	if err := h.db.Model(&customNode).Select("Descriptor", "ExecutionConfig").Updates(map[string]interface{}{
+		"descriptor":       targetVer.Descriptor,
+		"execution_config": targetVer.ExecutionConfig,
+	}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao restaurar versão no rascunho"})
+		return
+	}
+
+	h.registerCustomNode(customNode)
+	c.JSON(http.StatusOK, gin.H{
+		"message":     fmt.Sprintf("Versão %s restaurada no rascunho com sucesso", versionStr),
+		"custom_node": customNode,
+	})
+}
+
+func (h *CustomNodeHandler) SetPublishedVersion(c *gin.Context) {
+	id := c.Param("id")
+	versionStr := c.Param("version")
+	workspaceID := c.GetString("workspaceID")
+
+	var customNode model.CustomNode
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
+		return
+	}
+
+	var targetVer model.CustomNodeVersion
+	if err := h.db.Where("custom_node_id = ? AND version = ?", id, versionStr).First(&targetVer).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Versão não encontrada"})
+		return
+	}
+
+	verNum := targetVer.Version
+	if err := h.db.Model(&customNode).Update("active_version", verNum).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar versão publicada"})
+		return
+	}
+
+	customNode.ActiveVersion = verNum
+	h.registerCustomNode(customNode)
+	c.JSON(http.StatusOK, gin.H{
+		"message":     fmt.Sprintf("Versão %d definida como publicada", verNum),
+		"custom_node": customNode,
+	})
+}
+
+func (h *CustomNodeHandler) GetPublishedVersionDescriptors(c *gin.Context) {
+	nodeType := c.Param("type")
+	workspaceID := c.GetString("workspaceID")
+
+	var customNode model.CustomNode
+	query := h.db.Where("type = ? OR id::text = ? OR descriptor->>'type' = ?", nodeType, nodeType, nodeType)
+	if workspaceID != "" {
+		query = query.Where("workspace_id = ? OR is_public = ?", workspaceID, true)
+	}
+	if err := query.First(&customNode).Error; err != nil {
+		c.JSON(http.StatusOK, []interface{}{})
+		return
+	}
+
+	var versions []model.CustomNodeVersion
+	h.db.Where("custom_node_id = ?", customNode.ID).Order("version desc").Find(&versions)
+
+	type PublishedVerDesc struct {
+		Version    int                            `json:"version"`
+		IsActive   bool                           `json:"is_active"`
+		Status     string                         `json:"status"`
+		Descriptor node_definition.NodeDescriptor `json:"descriptor"`
+	}
+
+	var result []PublishedVerDesc
+	for _, v := range versions {
+		var desc node_definition.NodeDescriptor
+		b, _ := json.Marshal(v.Descriptor)
+		_ = json.Unmarshal(b, &desc)
+		desc.Version = v.Version
+
+		result = append(result, PublishedVerDesc{
+			Version:    v.Version,
+			IsActive:   v.Version == customNode.ActiveVersion,
+			Status:     string(v.Status),
+			Descriptor: desc,
+		})
+	}
+
+	if len(result) == 0 {
+		maxVer := customNode.DraftVersion
+		if customNode.ActiveVersion > maxVer {
+			maxVer = customNode.ActiveVersion
+		}
+		var baseDesc node_definition.NodeDescriptor
+		b, _ := json.Marshal(customNode.Descriptor)
+		_ = json.Unmarshal(b, &baseDesc)
+
+		if maxVer < 1 {
+			maxVer = 1
+		}
+		for v := maxVer; v >= 1; v-- {
+			d := baseDesc
+			d.Version = v
+			result = append(result, PublishedVerDesc{
+				Version:    v,
+				IsActive:   v == customNode.ActiveVersion || (customNode.ActiveVersion == 0 && v == 1),
+				Status:     "PUBLISHED",
+				Descriptor: d,
+			})
+		}
+	}
+
+	c.JSON(http.StatusOK, result)
 }
 
 func (h *CustomNodeHandler) Update(c *gin.Context) {
@@ -228,7 +461,6 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 		desc.RootCategoryID = "custom"
 	}
 
-	// Injeta hierarquia do custom node
 	if desc.IntegrationID == "" || desc.IntegrationID == "custom" || desc.IntegrationID == "custom_integration" {
 		desc.IntegrationID = cn.IntegrationID
 		if desc.IntegrationID == "" || desc.IntegrationID == "custom_integration" || desc.IntegrationID == "custom" {
@@ -252,5 +484,25 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 	h.registry.RegisterCustom(desc, exec)
 	if h.engine != nil {
 		h.engine.Register(desc.Type, exec)
+	}
+
+	// Regista todas as versões publicadas deste nó no registry
+	var pubVersions []model.CustomNodeVersion
+	h.db.Where("custom_node_id = ? AND status = ?", cn.ID, model.CustomNodeVersionPublished).Find(&pubVersions)
+	for _, pv := range pubVersions {
+		var pDesc node_definition.NodeDescriptor
+		pb, _ := json.Marshal(pv.Descriptor)
+		_ = json.Unmarshal(pb, &pDesc)
+		pDesc.Version = pv.Version
+		pDesc.IsCustom = true
+
+		pvConfig, _ := json.Marshal(pv.ExecutionConfig)
+		var pvExec orchestrator.Executor
+		if cn.Type == model.CustomNodeExpr {
+			pvExec = executors.NewExprTransformExecutor(pvConfig)
+		} else {
+			pvExec = executors.NewCustomHTTPExecutor(pvConfig)
+		}
+		h.registry.RegisterCustom(pDesc, pvExec)
 	}
 }

@@ -60,6 +60,7 @@ func main() {
 		&model.ScheduledWorkflow{},
 		&model.NodeIOData{},
 		&model.CustomNode{},
+		&model.CustomNodeVersion{},
 		&orchestrator.StepResult{},
 	)
 	if err != nil {
@@ -260,9 +261,14 @@ func main() {
 
 		auth.POST("/custom-nodes", customNodeHandler.Create)
 		auth.GET("/custom-nodes", customNodeHandler.List)
+		auth.GET("/custom-nodes/by-type/:type/published-versions", customNodeHandler.GetPublishedVersionDescriptors)
 		auth.GET("/custom-nodes/:id", customNodeHandler.Get)
 		auth.PUT("/custom-nodes/:id", customNodeHandler.Update)
 		auth.DELETE("/custom-nodes/:id", customNodeHandler.Delete)
+		auth.GET("/custom-nodes/:id/versions", customNodeHandler.ListVersions)
+		auth.POST("/custom-nodes/:id/publish", customNodeHandler.PublishVersion)
+		auth.POST("/custom-nodes/:id/versions/:version/restore", customNodeHandler.RestoreVersion)
+		auth.POST("/custom-nodes/:id/versions/:version/publish", customNodeHandler.SetPublishedVersion)
 
 		auth.GET("/executions", executionHandler.List)
 		auth.GET("/executions/:id", executionHandler.Get)
