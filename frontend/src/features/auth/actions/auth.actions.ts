@@ -53,6 +53,10 @@ export async function registerAction(data: RegisterFormValues) {
 }
 
 export async function logoutAction() {
-  Cookies.remove("token");
+  try {
+    await fetchApi("/auth/logout", { method: "POST" });
+  } catch (error) {
+    console.error("Erro ao efetuar logout:", error);
+  }
   Cookies.remove("x-workspace-id");
 }

@@ -65,6 +65,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
+	c.SetCookie("token", token, 3600*24, "/", "", false, true)
 	c.JSON(http.StatusCreated, gin.H{"token": token, "user": user})
 }
 
@@ -92,5 +93,34 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
+	c.SetCookie("token", token, 3600*24, "/", "", false, true)
 	c.JSON(http.StatusOK, gin.H{"token": token, "user": user})
+}
+
+func (h *AuthHandler) Me(c *gin.Context) {
+	userID, exists := c.Get("userID")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "não autorizado"})
+		return
+	}
+	var user model.User
+	if err := h.db.First(&user, userID).Error; err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "utilizador não encontrado"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"user": user})
+}
+
+func (h *AuthHandler) WsToken(c *gin.Context) {
+	cookie, err := c.Cookie("token")
+	if err != nil || cookie == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "cookie não encontrado"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"token": cookie})
+}
+
+func (h *AuthHandler) Logout(c *gin.Context) {
+	c.SetCookie("token", "", -1, "/", "", false, true)
+	c.JSON(http.StatusOK, gin.H{"message": "sucesso"})
 }

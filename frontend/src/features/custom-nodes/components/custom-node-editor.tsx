@@ -81,7 +81,6 @@ export const CustomNodeEditor = ({
     initialData?.descriptor?.groupId?.split("_").pop() || "",
   );
   const [type, setType] = useState<CustomNodeType>(initialData?.type || "HTTP");
-  const [isPublic, setIsPublic] = useState(initialData?.is_public || false);
   const [activeTab, setActiveTab] = useState<
     "visual" | "json_descriptor" | "config"
   >("visual");
@@ -195,7 +194,6 @@ export const CustomNodeEditor = ({
     const payload = {
       name,
       type,
-      is_public: isPublic,
       descriptor: parsedDescriptor,
       execution_config: parsedConfig,
       integration_id: slugInteg,
@@ -283,17 +281,6 @@ export const CustomNodeEditor = ({
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 mr-2">
-            <Label htmlFor="public-toggle" className="text-xs cursor-pointer">
-              Público
-            </Label>
-            <Switch
-              id="public-toggle"
-              checked={isPublic}
-              onCheckedChange={setIsPublic}
-            />
-          </div>
-
           {!isNew && initialData?.id && (
             <>
               <Button

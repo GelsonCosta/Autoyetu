@@ -134,28 +134,31 @@ func (h *Hub) BroadcastToUser(userID uint, event Event) {
 }
 
 func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
-    conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
-    if err != nil {
-        log.Printf("Erro ao fazer upgrade WebSocket: %v", err)
-        return
-    }
+	token := c.Query("token")
+	if token == "" {
+		if cookie, err := c.Request.Cookie("token"); err == nil {
+			token = cookie.Value
+		}
+	}
 
-    _ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-    _, message, err := conn.ReadMessage()
-    if err != nil {
-        log.Printf("Erro ao ler mensagem de auth do WebSocket: %v", err)
-        conn.Close()
-        return
-    }
+	if token == "" {
+		log.Printf("Token cookie ou query param não encontrado no WebSocket")
+		c.AbortWithStatusJSON(401, gin.H{"error": "não autenticado"})
+		return
+	}
 
-    token := string(message)
-    claims, err := jwt.ValidateToken(token, jwtSecret)
-    if err != nil {
-        log.Printf("Token JWT inválido no WebSocket: %v", err)
-        _ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "token inválido"))
-        conn.Close()
-        return
-    }
+	claims, err := jwt.ValidateToken(token, jwtSecret)
+	if err != nil {
+		log.Printf("Token JWT inválido no WebSocket: %v", err)
+		c.AbortWithStatusJSON(401, gin.H{"error": "token inválido"})
+		return
+	}
+
+	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		log.Printf("Erro ao fazer upgrade WebSocket: %v", err)
+		return
+	}
 
     client := &Client{
         ID:     generateID(),

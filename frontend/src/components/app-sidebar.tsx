@@ -34,7 +34,7 @@ export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }
 
   const handleLogout = async () => {
     await logoutAction();
-    window.location.href = "/login";
+    window.location.href = "/app/login";
   };
 
   return (

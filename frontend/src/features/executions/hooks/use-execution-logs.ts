@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { ExecutionLog } from "../types/execution.types";
-import { getWsToken } from "@/features/auth/actions/get-ws-token";
+
+
+import { fetchApi } from "@/lib/api";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 const WS_BASE = API_BASE.replace(/^http/, "ws");
@@ -31,16 +33,22 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
   }, [initialLogs]);
 
   const connect = useCallback(async () => {
-    const token = await getWsToken();
+    let token = "";
+    try {
+      const res = await fetchApi("/auth/ws-token");
+      token = res.token;
+    } catch {
+      return;
+    }
     if (!token) return;
 
-    const url = `${WS_BASE}/api/ws`;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${protocol}//${window.location.host}/api/ws?token=${encodeURIComponent(token)}`;
     const ws = new WebSocket(url);
     wsRef.current = ws;
 
     ws.onopen = () => {
       reconnectAttempts.current = 0;
-      ws.send(token);
     };
 
     ws.onmessage = (event) => {

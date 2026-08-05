@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
@@ -157,7 +158,14 @@ func main() {
 	r := gin.Default()
 
 	r.Use(func(c *gin.Context) {
-		c.Header("Access-Control-Allow-Origin", "*")
+		origin := c.Request.Header.Get("Origin")
+		if origin != "" {
+			c.Header("Access-Control-Allow-Origin", origin)
+		} else {
+			c.Header("Access-Control-Allow-Origin", "*")
+		}
+		
+		c.Header("Access-Control-Allow-Credentials", "true")
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		// Adicionado X-Workspace-ID aos headers permitidos
 		c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Workspace-ID")
@@ -166,6 +174,19 @@ func main() {
 			return
 		}
 		c.Next()
+	})
+
+	r.LoadHTMLGlob("templates/*.html")
+
+	r.GET("/", func(c *gin.Context) {
+		c.HTML(http.StatusOK, "home.html", gin.H{})
+	})
+
+	r.GET("/app", func(c *gin.Context) {
+		c.Redirect(http.StatusTemporaryRedirect, "http://localhost:3000/app/")
+	})
+	r.GET("/app/*filepath", func(c *gin.Context) {
+		c.Redirect(http.StatusTemporaryRedirect, "http://localhost:3000"+c.Request.RequestURI)
 	})
 
 	authHandler := handler.NewAuthHandler(db, cfg)
@@ -188,6 +209,7 @@ func main() {
 
 	r.POST("/api/auth/register", authHandler.Register)
 	r.POST("/api/auth/login", authHandler.Login)
+	r.POST("/api/auth/logout", authHandler.Logout)
 
 	webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
 	r.POST("/api/webhooks/:workflowId", webhookHandler.Trigger)
@@ -209,6 +231,8 @@ func main() {
 	auth.Use(middleware.AuthRequired(cfg.JWTSecret))
 	auth.Use(middleware.WorkspaceResolver(db))
 	{
+		auth.GET("/auth/me", authHandler.Me)
+		auth.GET("/auth/ws-token", authHandler.WsToken)
 		adminUsers := auth.Group("/admin/users")
 		adminUsers.Use(middleware.AdminRequired())
 		{

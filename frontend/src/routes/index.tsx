@@ -1,10 +1,10 @@
 import { createFileRoute, redirect } from '@tanstack/react-router';
-import Cookies from 'js-cookie';
+import { checkAuth } from '@/lib/session';
 
 export const Route = createFileRoute('/')({
-  beforeLoad: () => {
-    const token = Cookies.get('token');
-    if (token) {
+  beforeLoad: async () => {
+    const user = await checkAuth();
+    if (user) {
       throw redirect({ to: '/dashboard' });
     } else {
       throw redirect({ to: '/login' });

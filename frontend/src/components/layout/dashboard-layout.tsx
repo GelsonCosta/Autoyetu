@@ -1,13 +1,16 @@
 import React from "react";
 import { AppSidebar } from "@/components/app-sidebar";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { getSessionRole } from "@/lib/session";
+import { getRouteApi } from "@tanstack/react-router";
 import { getWorkspaces } from "@/features/workspaces/actions/workspace.actions";
 import Cookies from "js-cookie";
 import { useQuery } from "@tanstack/react-query";
 
+const routeApi = getRouteApi('/_dashboard');
+
 export function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const role = getSessionRole();
+  const { user } = routeApi.useRouteContext();
+  const role = user?.role || "user";
 
   const { data: workspaces = [] } = useQuery({
     queryKey: ["workspaces"],

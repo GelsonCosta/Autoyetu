@@ -9,7 +9,6 @@ export interface CustomNode {
   type: CustomNodeType;
   descriptor: NodeDescriptor;
   execution_config: Record<string, any>;
-  is_public: boolean;
   active_version?: number;
   draft_version?: number;
   integration_id?: string;

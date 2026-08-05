@@ -5,18 +5,14 @@ const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8080/api";
 
 export const api = axios.create({
   baseURL: API_URL,
+  withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
 });
 
 api.interceptors.request.use((config) => {
-  const token = Cookies.get("token");
   const workspaceId = Cookies.get("x-workspace-id");
-
-  if (token && !config.headers.Authorization) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
 
   if (workspaceId && !config.headers["X-Workspace-ID"]) {
     config.headers["X-Workspace-ID"] = workspaceId;

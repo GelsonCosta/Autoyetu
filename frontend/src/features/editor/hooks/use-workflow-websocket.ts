@@ -11,7 +11,9 @@ import {
   editorModeAtom,
 } from "../store/atoms";
 import { NodeStatus } from "@/components/node-status-indicator";
-import { getWsToken } from "@/features/auth/actions/get-ws-token";
+
+
+import { fetchApi } from "@/lib/api";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 const WS_BASE = API_BASE.replace(/^http/, "ws");
@@ -33,8 +35,13 @@ export function useWorkflowWebSocket() {
   const [, setEdges] = useAtom(edgesAtom);
   const [, setNodeIOData] = useAtom(nodeIODataAtom);
   const activeExecutionId = useAtomValue(activeExecutionIdAtom);
+  const activeExecutionIdRef = useRef(activeExecutionId);
   const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
   const setEditorMode = useSetAtom(editorModeAtom);
+
+  useEffect(() => {
+    activeExecutionIdRef.current = activeExecutionId;
+  }, [activeExecutionId]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -71,69 +78,62 @@ export function useWorkflowWebSocket() {
         data.type === "node-input" ||
         data.type === "node-output"
       ) {
-        if (!activeExecutionId) return;
-        if (data.executionId && data.executionId !== activeExecutionId) return;
+        if (!activeExecutionIdRef.current) return;
+        if (data.executionId && data.executionId !== activeExecutionIdRef.current) return;
       }
 
       switch (data.type) {
         case "node-status": {
           if (!data.nodeId || !data.status) return;
           const status = data.status as NodeStatus;
+          const nodeId = data.nodeId;
 
-          console.log(`[WS Node Status] Node: ${data.nodeId} -> ${status}`);
+          console.log(`[WS Node Status] Node: ${nodeId} -> ${status}`);
 
           if (!executionStartedRef.current && status === "loading") {
             executionStartedRef.current = true;
             resetNodesToInitial();
           }
 
-          setNodes((prev) =>
-            prev.map((node) => {
-              if (node.id === data.nodeId) {
-                return {
-                  ...node,
-                  data: { ...node.data, status },
-                };
-              }
-              return node;
-            }),
-          );
-
-          setEdges((prev) =>
-            prev.map((edge) => {
-              if (edge.target === data.nodeId) {
-                if (status === "loading") {
-                  return {
-                    ...edge,
-                    animated: true,
-                    style: { ...edge.style, stroke: "#3b82f6", strokeWidth: 2 },
-                  };
-                }
-                if (status === "success") {
-                  return {
-                    ...edge,
-                    animated: false,
-                    style: { ...edge.style, stroke: "#16a34a", strokeWidth: 2 },
-                  };
-                }
-                if (status === "error") {
-                  return {
-                    ...edge,
-                    animated: false,
-                    style: { ...edge.style, stroke: "#dc2626", strokeWidth: 2 },
-                  };
-                }
-                if (status === "paused") {
-                  return {
-                    ...edge,
-                    animated: false,
-                    style: { ...edge.style, stroke: "#f59e0b", strokeWidth: 2 },
-                  };
-                }
-              }
-              return edge;
-            }),
-          );
+          if (status === "loading") {
+            setNodes((prev) =>
+              prev.map((node) =>
+                node.id === nodeId ? { ...node, data: { ...node.data, status: "loading" } } : node
+              )
+            );
+            setEdges((prev) =>
+              prev.map((edge) =>
+                edge.target === nodeId
+                  ? { ...edge, animated: true, style: { ...edge.style, stroke: "#3b82f6", strokeWidth: 2 } }
+                  : edge
+              )
+            );
+          } else {
+            // Garantir que a animação de "loading" fica visível por pelo menos 300ms
+            setTimeout(() => {
+              setNodes((prev) =>
+                prev.map((node) =>
+                  node.id === nodeId ? { ...node, data: { ...node.data, status } } : node
+                )
+              );
+              setEdges((prev) =>
+                prev.map((edge) => {
+                  if (edge.target === nodeId) {
+                    if (status === "success") {
+                      return { ...edge, animated: false, style: { ...edge.style, stroke: "#16a34a", strokeWidth: 2 } };
+                    }
+                    if (status === "error") {
+                      return { ...edge, animated: false, style: { ...edge.style, stroke: "#dc2626", strokeWidth: 2 } };
+                    }
+                    if (status === "paused") {
+                      return { ...edge, animated: false, style: { ...edge.style, stroke: "#f59e0b", strokeWidth: 2 } };
+                    }
+                  }
+                  return edge;
+                })
+              );
+            }, 300);
+          }
           break;
         }
 
@@ -165,16 +165,18 @@ export function useWorkflowWebSocket() {
 
         case "execution-completed": {
           console.log(`[WS Execution Completed] Status: ${data.status}`, data.message);
-          if (!data.executionId || !activeExecutionId || data.executionId === activeExecutionId) {
-            executionStartedRef.current = false;
-            setEdges((prev) =>
-              prev.map((edge) => ({
-                ...edge,
-                animated: false,
-              })),
-            );
-            setActiveExecutionId(null);
-            setEditorMode("EDIT_MODE");
+          if (!data.executionId || !activeExecutionIdRef.current || data.executionId === activeExecutionIdRef.current) {
+            setTimeout(() => {
+              executionStartedRef.current = false;
+              setEdges((prev) =>
+                prev.map((edge) => ({
+                  ...edge,
+                  animated: false,
+                })),
+              );
+              setActiveExecutionId(null);
+              setEditorMode("EDIT_MODE");
+            }, 700);
           }
           break;
         }
@@ -186,22 +188,28 @@ export function useWorkflowWebSocket() {
         }
       }
     },
-    [setNodes, setEdges, setNodeIOData, resetNodesToInitial, activeExecutionId, setActiveExecutionId, setEditorMode],
+    [setNodes, setEdges, setNodeIOData, resetNodesToInitial, setActiveExecutionId, setEditorMode],
   );
 
   const connect = useCallback(async () => {
-    const token = await getWsToken();
+    let token = "";
+    try {
+      const res = await fetchApi("/auth/ws-token");
+      token = res.token;
+    } catch {
+      return;
+    }
     if (!token) return;
 
-    const url = `${WS_BASE}/api/ws`;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${protocol}//${window.location.host}/api/ws?token=${encodeURIComponent(token)}`;
     const ws = new WebSocket(url);
     wsRef.current = ws;
 
     ws.onopen = () => {
-      console.log("[WS] Editor WebSocket connected successfully, sending auth token...");
+      console.log("[WS] Editor WebSocket connected successfully!");
       reconnectAttempts.current = 0;
       executionStartedRef.current = false;
-      ws.send(token);
     };
 
     ws.onmessage = (event) => {

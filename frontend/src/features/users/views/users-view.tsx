@@ -10,15 +10,17 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { getSessionRole } from "@/lib/session";
+import { Link, useNavigate, useSearch, getRouteApi } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 
+const routeApi = getRouteApi('/_dashboard');
+
 export function UsersView() {
   useDocumentTitle("Gestão de Utilizadores");
-  const role = getSessionRole();
+  const { user } = routeApi.useRouteContext();
+  const role = user?.role || "user";
   const navigate = useNavigate();
 
   useEffect(() => {

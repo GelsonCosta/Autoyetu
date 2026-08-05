@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Home - Autoyetu</title>
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+    <script type="module" src="http://localhost:3000/app/@vite/client"></script>
+    <script type="module" src="http://localhost:3000/app/src/globals.css"></script>
+</head>
+<body class="bg-background text-foreground antialiased min-h-screen flex flex-col">
+    <nav class="border-b border-border/40 p-4 flex items-center justify-between bg-card text-card-foreground">
+        <div class="font-bold text-xl">Autoyetu</div>
+        <div class="space-x-4 text-sm font-medium">
+            <a href="/" class="hover:text-primary transition-colors">Home</a>
+            <a href="http://localhost:3000/app/" class="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm hover:bg-primary/90 transition-colors inline-block">Ir para a App</a>
+        </div>
+    </nav>
+    <main class="flex-1 flex flex-col items-center justify-center p-8">
+        <h1 class="text-5xl font-extrabold tracking-tight mb-4 text-primary">Esta é a Home</h1>
+        <p class="text-muted-foreground text-lg mb-8 max-w-2xl text-center">
+            Bem-vindo ao Autoyetu SSR. Páginas públicas rápidas renderizadas por Go e interativas com HTMX, partilhando o mesmo Tailwind CSS.
+        </p>
+    </main>
+</body>
+</html>

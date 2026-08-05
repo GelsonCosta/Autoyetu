@@ -53,7 +53,7 @@ export function WorkspaceSwitcher({
 
   const handleSelectWorkspace = async (id: string) => {
     await setActiveWorkspace(id);
-    window.location.href = "/dashboard";
+    window.location.href = "/app/dashboard";
   };
 
   const handleCreateWorkspace = async () => {
@@ -68,7 +68,7 @@ export function WorkspaceSwitcher({
       // Select the new workspace
       if (res.data && res.data.id) {
         await setActiveWorkspace(res.data.id);
-        window.location.href = "/dashboard";
+        window.location.href = "/app/dashboard";
       }
     } else {
       toast.error(res.error || "Falha ao criar workspace");

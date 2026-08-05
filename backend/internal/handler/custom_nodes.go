@@ -35,7 +35,6 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		Type            model.CustomNodeType `json:"type" binding:"required"`
 		Descriptor      model.JSON           `json:"descriptor" binding:"required"`
 		ExecutionConfig model.JSON           `json:"execution_config" binding:"required"`
-		IsPublic        bool                 `json:"is_public"`
 		IntegrationID   string               `json:"integration_id"`
 		GroupID         string               `json:"group_id"`
 	}
@@ -85,7 +84,6 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		Type:            input.Type,
 		Descriptor:      mapDesc,
 		ExecutionConfig: input.ExecutionConfig,
-		IsPublic:        input.IsPublic,
 		IntegrationID:   input.IntegrationID,
 		GroupID:         input.GroupID,
 		DraftVersion:    1,
@@ -116,7 +114,7 @@ func (h *CustomNodeHandler) List(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 
 	var customNodes []model.CustomNode
-	if err := h.db.Where("workspace_id = ? OR is_public = ?", workspaceID, true).Find(&customNodes).Error; err != nil {
+	if err := h.db.Where("workspace_id = ?", workspaceID).Find(&customNodes).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao listar custom nodes"})
 		return
 	}
@@ -129,7 +127,7 @@ func (h *CustomNodeHandler) Get(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 
 	var customNode model.CustomNode
-	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_public = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
 		return
 	}
@@ -142,7 +140,7 @@ func (h *CustomNodeHandler) ListVersions(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 
 	var customNode model.CustomNode
-	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_public = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
 		return
 	}
@@ -298,7 +296,7 @@ func (h *CustomNodeHandler) GetPublishedVersionDescriptors(c *gin.Context) {
 	var customNode model.CustomNode
 	query := h.db.Where("type = ? OR id::text = ? OR descriptor->>'type' = ?", nodeType, nodeType, nodeType)
 	if workspaceID != "" {
-		query = query.Where("workspace_id = ? OR is_public = ?", workspaceID, true)
+		query = query.Where("workspace_id = ?", workspaceID)
 	}
 	if err := query.First(&customNode).Error; err != nil {
 		c.JSON(http.StatusOK, []interface{}{})
@@ -372,7 +370,6 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 		Type            model.CustomNodeType `json:"type"`
 		Descriptor      model.JSON           `json:"descriptor"`
 		ExecutionConfig model.JSON           `json:"execution_config"`
-		IsPublic        bool                 `json:"is_public"`
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -409,7 +406,6 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 	if input.ExecutionConfig != nil {
 		updates["execution_config"] = input.ExecutionConfig
 	}
-	updates["is_public"] = input.IsPublic
 
 	if err := h.db.Model(&customNode).Updates(updates).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar custom node"})

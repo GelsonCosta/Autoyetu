@@ -19,7 +19,6 @@ type CustomNode struct {
 	Type            CustomNodeType `json:"type" gorm:"type:varchar(50);not null"`
 	Descriptor      JSON           `json:"descriptor" gorm:"type:jsonb;not null"`
 	ExecutionConfig JSON           `json:"execution_config" gorm:"type:jsonb;not null"`
-	IsPublic        bool           `json:"is_public" gorm:"default:false"`
 
 	// === CAMPOS DE VERSIONAMENTO ===
 	ActiveVersion int `json:"active_version" gorm:"default:0"`

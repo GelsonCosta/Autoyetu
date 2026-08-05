@@ -1,4 +1,4 @@
-import Cookies from "js-cookie";
+import { fetchApi } from "./api";
 
 export interface SessionPayload {
   user_id?: number;
@@ -8,31 +8,19 @@ export interface SessionPayload {
   iat: number;
 }
 
-export function decodeJwt(token: string): SessionPayload | null {
+export async function checkAuth(): Promise<any> {
   try {
-    const base64Url = token.split('.')[1];
-    if (!base64Url) return null;
-    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-    const jsonPayload = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join('')
-    );
-    return JSON.parse(jsonPayload) as SessionPayload;
+    const data = await fetchApi('/auth/me');
+    return data.user;
   } catch (error) {
     return null;
   }
 }
 
-export function getSessionRole(): string | null {
-  const token = Cookies.get("token");
-  if (!token) return null;
-  
-  const payload = decodeJwt(token);
-  return payload?.role || null;
-}
-
-export function getSessionToken(): string | null {
-  return Cookies.get("token") || null;
+export async function logout(): Promise<void> {
+  try {
+    await fetchApi('/auth/logout', { method: 'POST' });
+  } catch (error) {
+    console.error("Logout error", error);
+  }
 }
