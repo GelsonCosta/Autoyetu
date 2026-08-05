@@ -1,11 +1,18 @@
 import { useEffect, useRef, useMemo, useState } from "react";
 import Editor, { useMonaco } from "@monaco-editor/react";
 import { useReactFlow, type Node, type Edge } from "@xyflow/react";
-import { Maximize2, Minimize2, Play, Code, ArrowRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Maximize2, Minimize2, Play, Code, ArrowRight, PinIcon, ChevronDownIcon, PlaySquareIcon, StepForwardIcon, Loader2, CheckCircle2 } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { useAppTheme } from "@/lib/theme-store";
 import { setupAutoyetuMonaco, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
 import { JsonView, SchemaView, TableView } from "@/features/executions/components/data-view-panels";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 interface CodeNodeEditorProps {
   value: string;
@@ -18,7 +25,10 @@ interface CodeNodeEditorProps {
   outputData?: any;
   nodeName?: string;
   nodeId?: string;
-  onExecuteStep?: () => void;
+  onExecuteStep?: (mode: "single" | "upto") => void;
+  onPinData?: () => void;
+  isExecuting?: boolean;
+  isSuccess?: boolean;
 }
 
 const STATIC_TYPES = `
@@ -113,6 +123,9 @@ export function CodeNodeEditor({
   nodeName,
   nodeId,
   onExecuteStep,
+  onPinData,
+  isExecuting,
+  isSuccess,
 }: CodeNodeEditorProps) {
   const monaco = useMonaco();
   const editorRef = useRef<any>(null);
@@ -213,13 +226,57 @@ export function CodeNodeEditor({
           {/* Center: Play Button / Execute Step */}
           <div className="flex items-center gap-2">
             <Button
+              variant="outline"
+              size="sm"
+              onClick={onPinData}
+              className="flex items-center gap-2 border-emerald-600/30 text-emerald-600 hover:bg-emerald-600/10 hover:text-emerald-700 bg-emerald-600/5"
               type="button"
-              onClick={onExecuteStep}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold gap-2 text-xs px-4 h-9 shadow-sm"
+              title="Pin Data for this node"
             >
-              <Play className="w-4 h-4 fill-white" />
-              Execute Step
+              <PinIcon className="w-4 h-4" />
+              Pin Data
             </Button>
+            <div className="flex items-center">
+              <Button
+                type="button"
+                onClick={() => !isExecuting && onExecuteStep?.("single")}
+                disabled={isExecuting}
+                className={cn(
+                  "font-bold gap-2 text-xs px-4 h-9 shadow-sm rounded-r-none transition-colors",
+                  isSuccess && !isExecuting ? "bg-emerald-600 hover:bg-emerald-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                )}
+              >
+                {isExecuting ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                ) : isSuccess ? (
+                  <CheckCircle2 className="w-4 h-4 text-white" />
+                ) : (
+                  <Play className="w-4 h-4 fill-white" />
+                )}
+                Execute Step
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  disabled={isExecuting}
+                  className={cn(
+                    buttonVariants({ size: "sm" }),
+                    "bg-emerald-600 hover:bg-emerald-700 text-white px-2 h-9 rounded-l-none border-l border-emerald-500"
+                  )}
+                >
+                  <ChevronDownIcon className="w-4 h-4" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => onExecuteStep?.("single")}>
+                    <PlaySquareIcon className="w-4 h-4 mr-2" />
+                    Execute this node
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onExecuteStep?.("upto")}>
+                    <StepForwardIcon className="w-4 h-4 mr-2" />
+                    Execute up to here
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
 
           {/* Right: Exit IDE View */}

@@ -42,7 +42,9 @@ interface DynamicNodeFormProps {
   outputData?: any;
   nodeName?: string;
   nodeId?: string;
-  onExecuteStep?: () => void;
+  onExecuteStep?: (mode: "single" | "upto") => void;
+  isExecuting?: boolean;
+  isSuccess?: boolean;
 }
 
 /**
@@ -63,6 +65,8 @@ export function DynamicNodeForm({
   nodeName,
   nodeId,
   onExecuteStep,
+  isExecuting,
+  isSuccess,
 }: DynamicNodeFormProps) {
   const [credentials, setCredentials] = useState<Credential[]>([]);
 
@@ -119,6 +123,8 @@ export function DynamicNodeForm({
             nodeName={nodeName || descriptor.displayName}
             nodeId={nodeId}
             onExecuteStep={onExecuteStep}
+            isExecuting={isExecuting}
+            isSuccess={isSuccess}
           />
         ))}
       {onSubmit && !hideSubmitButton && (
@@ -144,7 +150,9 @@ interface PropertyFieldProps {
   outputData?: any;
   nodeName?: string;
   nodeId?: string;
-  onExecuteStep?: () => void;
+  onExecuteStep?: (mode: "single" | "upto") => void;
+  isExecuting?: boolean;
+  isSuccess?: boolean;
 }
 
 function PropertyField({
@@ -158,6 +166,8 @@ function PropertyField({
   nodeName,
   nodeId,
   onExecuteStep,
+  isExecuting,
+  isSuccess,
 }: PropertyFieldProps) {
   // Check displayOptions visibility
   if (!isPropertyVisible(property.displayOptions, allValues)) {
@@ -215,6 +225,8 @@ function PropertyField({
           nodeName={nodeName}
           nodeId={nodeId}
           onExecuteStep={onExecuteStep}
+          isExecuting={isExecuting}
+          isSuccess={isSuccess}
         />
       );
     case "json":
@@ -491,6 +503,8 @@ function JavascriptField({
   nodeName,
   nodeId,
   onExecuteStep,
+  isExecuting,
+  isSuccess,
 }: {
   property: NodeProperty;
   value: any;
@@ -499,7 +513,9 @@ function JavascriptField({
   outputData?: any;
   nodeName?: string;
   nodeId?: string;
-  onExecuteStep?: () => void;
+  onExecuteStep?: (mode: "single" | "upto") => void;
+  isExecuting?: boolean;
+  isSuccess?: boolean;
 }) {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -509,7 +525,7 @@ function JavascriptField({
         <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
       </div>
       <CodeNodeEditor
-        value={value ?? property.default ?? ""}
+        value={value || ""}
         onChange={onChange}
         height="300px"
         isFullscreen={isFullscreen}
@@ -519,6 +535,8 @@ function JavascriptField({
         nodeName={nodeName}
         nodeId={nodeId}
         onExecuteStep={onExecuteStep}
+        isExecuting={isExecuting}
+        isSuccess={isSuccess}
       />
       {property.description && !isFullscreen && (
         <FieldDescription>{property.description}</FieldDescription>

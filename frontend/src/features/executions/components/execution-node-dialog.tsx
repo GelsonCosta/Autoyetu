@@ -3,15 +3,27 @@
 import { ReactNode, useState } from "react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   PlayIcon,
   AlertCircleIcon,
   ArrowRightIcon,
   ArrowLeftIcon,
+  ChevronDownIcon,
+  PlaySquareIcon,
+  StepForwardIcon,
+  Loader2Icon,
+  CheckCircle2Icon,
+  PinIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SchemaView, TableView, JsonView } from "./data-view-panels";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 interface ExecutionNodeDialogProps {
   open: boolean;
@@ -24,8 +36,11 @@ interface ExecutionNodeDialogProps {
   inputData?: any;
   outputData?: any;
   hasError?: boolean;
+  isExecuting?: boolean;
+  isSuccess?: boolean;
   errorData?: any;
-  onExecuteStep?: () => void;
+  onExecuteStep?: (mode: "single" | "upto") => void;
+  onPinData?: () => void;
   onDiscard?: () => void;
   children: ReactNode;
   settingsContent?: ReactNode; // Content for the Settings tab
@@ -44,8 +59,11 @@ export const ExecutionNodeDialog = ({
   inputData,
   outputData,
   hasError,
+  isExecuting,
+  isSuccess,
   errorData,
   onExecuteStep,
+  onPinData,
   onDiscard,
   children,
   settingsContent,
@@ -119,14 +137,66 @@ export const ExecutionNodeDialog = ({
                 </span>
               </div>
             </div>
-            <Button
-              onClick={onExecuteStep}
-              className="flex items-center gap-2 font-bold"
-              type="button"
-            >
-              <PlayIcon className="w-4 h-4" />
-              Execute Step
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onPinData}
+                className="flex items-center gap-2"
+                type="button"
+                title="Pin Data for this node"
+              >
+                <PinIcon className="w-4 h-4" />
+                Pin Data
+              </Button>
+              <div className="flex items-center">
+                <Button
+                  onClick={() => !isExecuting && onExecuteStep?.("single")}
+                  className={cn(
+                    "flex items-center gap-2 font-bold rounded-r-none transition-colors",
+                    isSuccess && !isExecuting && "bg-emerald-600 hover:bg-emerald-700 text-white",
+                    hasError && !isExecuting && "bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+                  )}
+                  type="button"
+                  size="sm"
+                  disabled={isExecuting}
+                >
+                  {isExecuting ? (
+                    <Loader2Icon className="w-4 h-4 animate-spin" />
+                  ) : isSuccess ? (
+                    <CheckCircle2Icon className="w-4 h-4" />
+                  ) : hasError ? (
+                    <AlertCircleIcon className="w-4 h-4" />
+                  ) : (
+                    <PlayIcon className="w-4 h-4" />
+                  )}
+                  Execute Step
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    className={cn(
+                      buttonVariants({ size: "sm" }),
+                      "px-2 rounded-l-none border-l border-primary/20",
+                      isSuccess && !isExecuting && "bg-emerald-600 hover:bg-emerald-700 border-emerald-500",
+                      hasError && !isExecuting && "bg-destructive hover:bg-destructive/90 border-destructive-foreground/20"
+                    )}
+                    disabled={isExecuting}
+                  >
+                    <ChevronDownIcon className="w-4 h-4" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => onExecuteStep?.("single")}>
+                      <PlaySquareIcon className="w-4 h-4 mr-2" />
+                      Execute this node
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onExecuteStep?.("upto")}>
+                      <StepForwardIcon className="w-4 h-4 mr-2" />
+                      Execute up to here
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </div>
           </header>
 
           <Tabs

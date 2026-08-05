@@ -39,11 +39,30 @@ export async function deleteWorkflowAction(id: string) {
   }
 }
 
-export async function executeWorkflowAction(id: string, test?: boolean) {
+export interface ExecuteWorkflowOptions {
+  test?: boolean;
+  mode?: "single" | "upto";
+  nodeId?: string;
+  pinnedData?: Record<string, any>;
+}
+
+export async function executeWorkflowAction(id: string, options?: ExecuteWorkflowOptions) {
   try {
-    const url = test ? `/workflows/${id}/execute?test=true` : `/workflows/${id}/execute`;
+    let url = `/workflows/${id}/execute`;
+    const params = new URLSearchParams();
+    
+    if (options?.test) params.append("test", "true");
+    if (options?.mode) params.append("mode", options.mode);
+    if (options?.nodeId) params.append("nodeId", options.nodeId);
+    
+    const queryString = params.toString();
+    if (queryString) {
+      url += `?${queryString}`;
+    }
+
     const res = await fetchApi(url, {
       method: "POST",
+      body: options?.pinnedData ? JSON.stringify({ pinnedData: options.pinnedData }) : undefined,
     });
 
     return { success: true, data: res };

@@ -5,8 +5,12 @@ import { useReactFlow } from "@xyflow/react";
 import { useAtomValue } from "jotai";
 import { DynamicNodeForm } from "./dynamic-node-form";
 import type { NodeDescriptor } from "../types/node-descriptor.types";
-import { nodeIODataAtom } from "../store/atoms";
+import { nodeIODataAtom, activeExecutionIdAtom, editorModeAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import { ExecutionNodeDialog } from "@/features/executions/components/execution-node-dialog";
+import { useParams } from "@tanstack/react-router";
+import { useExecuteWorkflow, useUpdateWorkflow } from "@/features/workflows/hooks/use-workflows";
+import { useSetAtom } from "jotai";
+import { PinDataModal } from "./pin-data-modal";
 import {
   GlobeIcon,
   MousePointerIcon,
@@ -112,6 +116,16 @@ export function NodeSettingsPanel({
     [node?.data],
   );
 
+  const params = useParams({ strict: false }) as Record<string, string>;
+  const workflowId = params?.workflowId;
+  const executeWorkflow = useExecuteWorkflow();
+  const saveWorkflow = useUpdateWorkflow();
+  const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
+  const setEditorMode = useSetAtom(editorModeAtom);
+  const nodes = useAtomValue(nodesAtom);
+  const edges = useAtomValue(edgesAtom);
+
+  const [isPinDataModalOpen, setIsPinDataModalOpen] = useState(false);
   const [draftValues, setDraftValues] = useState<Record<string, any>>(nodeData);
 
   useEffect(() => {
@@ -324,10 +338,40 @@ export function NodeSettingsPanel({
       inputData={visualInputData}
       outputData={visualOutputData}
       hasError={nodeData?.status === "error"}
+      isExecuting={nodeData?.status === "running"}
+      isSuccess={nodeData?.status === "success"}
       errorData={nodeData?.error}
-      onExecuteStep={() => {
-        console.log("Execute Step");
+      onExecuteStep={async (mode) => {
+        if (!workflowId) {
+          toast.error("Erro: Workflow ID não encontrado.");
+          return;
+        }
+        try {
+          const toastId = toast.loading("A iniciar execução...");
+          // Auto-save antes de executar
+          await saveWorkflow.mutateAsync({
+            id: workflowId,
+            nodes,
+            edges,
+          });
+          const res = await executeWorkflow.mutateAsync({
+            id: workflowId,
+            options: { mode, nodeId },
+          });
+          if (res?.execution_id) {
+            setActiveExecutionId(res.execution_id);
+            setEditorMode("EXECUTION_MODE");
+            // onOpenChange(false); // Mantemos o modal aberto para ver os resultados
+            toast.success("Execução iniciada", { id: toastId });
+          } else {
+            toast.dismiss(toastId);
+          }
+        } catch (err: any) {
+          console.error("Execute step failed", err);
+          toast.error(err.message || "Falha ao iniciar a execução");
+        }
       }}
+      onPinData={() => setIsPinDataModalOpen(true)}
       onDiscard={handleDiscard}
       settingsContent={
         <div className="space-y-4">
@@ -350,6 +394,13 @@ export function NodeSettingsPanel({
         </div>
       }
     >
+      <PinDataModal
+        open={isPinDataModalOpen}
+        onOpenChange={setIsPinDataModalOpen}
+        nodeId={nodeId}
+        initialData={nodeData.pinnedData}
+        onSave={(data) => handleValuesChange({ pinnedData: data })}
+      />
 
       <div className="mb-4 p-2 bg-muted/30 rounded-md border flex items-center justify-between">
         <div className="flex flex-col">

@@ -103,7 +103,7 @@ export const ExecuteWorkflowButton = ({
       } else {
         res = await executeWorkflow.mutateAsync({
           id: workflowId,
-          test: buttonConfig.isTest,
+          options: { test: buttonConfig.isTest },
         });
       }
 

@@ -100,8 +100,8 @@ export function useExecuteWorkflow() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ id, test }: { id: string; test?: boolean }) => {
-      const res = await executeWorkflowAction(id, test);
+    mutationFn: async ({ id, options }: { id: string; options?: any }) => {
+      const res = await executeWorkflowAction(id, options);
       if (!res.success) {
         throw new Error(res.error || "Erro ao executar workflow");
       }
