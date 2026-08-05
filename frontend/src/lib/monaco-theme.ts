@@ -1,6 +1,7 @@
 import type { Monaco } from "@monaco-editor/react";
 
 export const AUTOYETU_LIGHT_THEME_NAME = "autoyetu-light";
+export const AUTOYETU_DARK_THEME_NAME = "autoyetu-dark";
 
 export const DEFAULT_FONT_FAMILY = "'Fira Code', 'JetBrains Mono', 'Geist Mono', 'Source Code Pro', Menlo, Monaco, Consolas, monospace";
 
@@ -59,6 +60,52 @@ export function setupAutoyetuMonaco(monaco: Monaco) {
       "list.activeSelectionBackground": "#d6deeb",
       "list.activeSelectionForeground": "#1e1b4b",
       "list.highlightForeground": "#0284c7",
+    },
+  });
+
+  // 2. Define Nord Dark theme for Monaco in dark mode
+  monaco.editor.defineTheme(AUTOYETU_DARK_THEME_NAME, {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "", foreground: "d8dee9", background: "2e3440" },
+      { token: "string", foreground: "a3be8c" },
+      { token: "string.key.json", foreground: "88c0d0" },
+      { token: "string.value.json", foreground: "a3be8c" },
+      { token: "number", foreground: "b48ead" },
+      { token: "keyword", foreground: "81a1c1" },
+      { token: "identifier", foreground: "d8dee9" },
+      { token: "variable", foreground: "88c0d0" },
+      { token: "function", foreground: "88c0d0" },
+      { token: "operator", foreground: "81a1c1" },
+      { token: "comment", foreground: "616e88", fontStyle: "italic" },
+    ],
+    colors: {
+      "editor.background": "#2e3440",
+      "editor.foreground": "#d8dee9",
+      "editorLineNumber.foreground": "#4c566a",
+      "editorLineNumber.activeForeground": "#88c0d0",
+      "editor.lineHighlightBackground": "#3b4252",
+      "editor.selectionBackground": "#434c5e",
+      "editorCursor.foreground": "#d8dee9",
+      "editorWidget.background": "#2e3440",
+      "editorWidget.foreground": "#d8dee9",
+      "editorWidget.border": "#4c566a",
+      "editorSuggestWidget.background": "#3b4252",
+      "editorSuggestWidget.foreground": "#d8dee9",
+      "editorSuggestWidget.border": "#4c566a",
+      "editorSuggestWidget.selectedBackground": "#434c5e",
+      "editorSuggestWidget.selectedForeground": "#eceff4",
+      "editorSuggestWidget.highlightForeground": "#88c0d0",
+      "editorSuggestWidget.focusHighlightForeground": "#8fbcbb",
+      "editorHoverWidget.background": "#3b4252",
+      "editorHoverWidget.foreground": "#d8dee9",
+      "editorHoverWidget.border": "#4c566a",
+      "list.hoverBackground": "#3b4252",
+      "list.hoverForeground": "#d8dee9",
+      "list.activeSelectionBackground": "#434c5e",
+      "list.activeSelectionForeground": "#eceff4",
+      "list.highlightForeground": "#88c0d0",
     },
   });
 

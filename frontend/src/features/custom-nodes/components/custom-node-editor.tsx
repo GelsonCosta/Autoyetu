@@ -19,6 +19,8 @@ import {
   Code2Icon,
   SlidersIcon,
   LayersIcon,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import {
   NodeDescriptor,
@@ -26,6 +28,7 @@ import {
 } from "@/features/editor/types/node-descriptor.types";
 import Editor from "@monaco-editor/react";
 import { setupAutoyetuMonaco, AUTOYETU_LIGHT_THEME_NAME, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
+import { useAppTheme } from "@/lib/theme-store";
 import { NODE_DESCRIPTOR_SCHEMA } from "../utils/descriptor-schema";
 import { VisualPropertyBuilder } from "./visual-property-builder";
 import { CustomNodePreview } from "./custom-node-preview";
@@ -60,6 +63,8 @@ export const CustomNodeEditor = ({
   const navigate = useNavigate();
   const createMutation = useCreateCustomNode();
   const updateMutation = useUpdateCustomNode();
+  const { monacoThemeName } = useAppTheme();
+  const [maximizedEditor, setMaximizedEditor] = useState<"descriptor" | "config" | null>(null);
 
   const [name, setName] = useState(initialData?.name || "");
   const [integrationName, setIntegrationName] = useState(
@@ -421,14 +426,48 @@ export const CustomNodeEditor = ({
             </TabsContent>
 
             <TabsContent value="json_descriptor" className="mt-4">
-              <Card className="border shadow-xs">
-                <CardHeader className="p-3 border-b bg-muted/20">
+              <Card
+                className={
+                  maximizedEditor === "descriptor"
+                    ? "fixed inset-4 z-50 bg-background border shadow-2xl flex flex-col p-0 rounded-xl overflow-hidden"
+                    : "border shadow-xs"
+                }
+              >
+                <CardHeader className="p-3 border-b bg-muted/20 flex flex-row items-center justify-between">
                   <CardTitle className="text-xs font-semibold text-muted-foreground uppercase">
                     Edição Direta do Node Descriptor (JSON)
                   </CardTitle>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() =>
+                      setMaximizedEditor((prev) =>
+                        prev === "descriptor" ? null : "descriptor",
+                      )
+                    }
+                    className="h-7 w-7"
+                    title={
+                      maximizedEditor === "descriptor"
+                        ? "Minimizar Editor"
+                        : "Maximizar Editor"
+                    }
+                  >
+                    {maximizedEditor === "descriptor" ? (
+                      <Minimize2 className="h-4 w-4" />
+                    ) : (
+                      <Maximize2 className="h-4 w-4" />
+                    )}
+                  </Button>
                 </CardHeader>
-                <CardContent className="p-0">
-                  <div className="h-[420px] overflow-hidden">
+                <CardContent className="p-0 flex-1 min-h-0">
+                  <div
+                    className={
+                      maximizedEditor === "descriptor"
+                        ? "h-full w-full"
+                        : "h-[420px] overflow-hidden"
+                    }
+                  >
                     <Editor
                       height="100%"
                       defaultLanguage="json"
@@ -436,7 +475,7 @@ export const CustomNodeEditor = ({
                       onChange={(value) =>
                         handleDescriptorJsonChange(value || "")
                       }
-                      theme={AUTOYETU_LIGHT_THEME_NAME}
+                      theme={monacoThemeName}
                       beforeMount={setupAutoyetuMonaco}
                       onMount={(editor, monaco) => {
                         monaco.languages.json.jsonDefaults.setDiagnosticsOptions(
@@ -464,20 +503,54 @@ export const CustomNodeEditor = ({
             </TabsContent>
 
             <TabsContent value="config" className="mt-4">
-              <Card className="border shadow-xs">
-                <CardHeader className="p-3 border-b bg-muted/20">
+              <Card
+                className={
+                  maximizedEditor === "config"
+                    ? "fixed inset-4 z-50 bg-background border shadow-2xl flex flex-col p-0 rounded-xl overflow-hidden"
+                    : "border shadow-xs"
+                }
+              >
+                <CardHeader className="p-3 border-b bg-muted/20 flex flex-row items-center justify-between">
                   <CardTitle className="text-xs font-semibold text-muted-foreground uppercase">
                     Configuração de Execução Backend ({type})
                   </CardTitle>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() =>
+                      setMaximizedEditor((prev) =>
+                        prev === "config" ? null : "config",
+                      )
+                    }
+                    className="h-7 w-7"
+                    title={
+                      maximizedEditor === "config"
+                        ? "Minimizar Editor"
+                        : "Maximizar Editor"
+                    }
+                  >
+                    {maximizedEditor === "config" ? (
+                      <Minimize2 className="h-4 w-4" />
+                    ) : (
+                      <Maximize2 className="h-4 w-4" />
+                    )}
+                  </Button>
                 </CardHeader>
-                <CardContent className="p-0">
-                  <div className="h-[420px] overflow-hidden">
+                <CardContent className="p-0 flex-1 min-h-0">
+                  <div
+                    className={
+                      maximizedEditor === "config"
+                        ? "h-full w-full"
+                        : "h-[420px] overflow-hidden"
+                    }
+                  >
                     <Editor
                       height="100%"
                       defaultLanguage={type === "EXPR" ? "expr" : "json"}
                       value={configJson}
                       onChange={(value) => setConfigJson(value || "")}
-                      theme={AUTOYETU_LIGHT_THEME_NAME}
+                      theme={monacoThemeName}
                       beforeMount={setupAutoyetuMonaco}
                       options={{
                         ...COMMON_MONACO_OPTIONS,

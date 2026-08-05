@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, Maximize2, Minimize2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import Editor from "@monaco-editor/react";
-import { setupAutoyetuMonaco, AUTOYETU_LIGHT_THEME_NAME, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
+import { setupAutoyetuMonaco, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
+import { useAppTheme } from "@/lib/theme-store";
 
 // ── Shared Types ──────────────────────────────────────────────
 
@@ -89,6 +91,8 @@ function getTypeColor(type: string): string {
 // ── JSON View ─────────────────────────────────────────────────
 
 export function JsonView({ data, emptyMessage }: DataViewProps) {
+  const { monacoThemeName } = useAppTheme();
+  const [isMaximized, setIsMaximized] = useState(false);
   const formatted = data ? formatData(data) : null;
 
   if (!formatted) {
@@ -100,24 +104,48 @@ export function JsonView({ data, emptyMessage }: DataViewProps) {
   }
 
   return (
-    <div className="h-full min-h-[300px] border rounded-lg overflow-hidden bg-muted/20">
-      <Editor
-        height="100%"
-        defaultLanguage="json"
-        value={formatted}
-        theme={AUTOYETU_LIGHT_THEME_NAME}
-        beforeMount={setupAutoyetuMonaco}
-        options={{
-          ...COMMON_MONACO_OPTIONS,
-          readOnly: true,
-          minimap: { enabled: false },
-          wordWrap: "on",
-          folding: true,
-          lineNumbersMinChars: 3,
-          scrollBeyondLastLine: false,
-          domReadOnly: true,
-        }}
-      />
+    <div
+      className={cn(
+        "border rounded-lg overflow-hidden bg-muted/20 flex flex-col transition-all duration-200",
+        isMaximized
+          ? "fixed inset-4 z-50 bg-background shadow-2xl"
+          : "h-full min-h-[300px]",
+      )}
+    >
+      <div className="flex items-center justify-between px-3 py-1.5 border-b bg-muted/30 shrink-0">
+        <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+          JSON Viewer
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={() => setIsMaximized((prev) => !prev)}
+          className="h-6 w-6"
+          title={isMaximized ? "Minimizar Visualizador" : "Maximizar Visualizador"}
+        >
+          {isMaximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+        </Button>
+      </div>
+      <div className="flex-1 min-h-0">
+        <Editor
+          height="100%"
+          defaultLanguage="json"
+          value={formatted}
+          theme={monacoThemeName}
+          beforeMount={setupAutoyetuMonaco}
+          options={{
+            ...COMMON_MONACO_OPTIONS,
+            readOnly: true,
+            minimap: { enabled: false },
+            wordWrap: "on",
+            folding: true,
+            lineNumbersMinChars: 3,
+            scrollBeyondLastLine: false,
+            domReadOnly: true,
+          }}
+        />
+      </div>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Link, useLocation } from "@tanstack/react-router";
-import { LayoutDashboard, Users, Workflow as WorkflowIcon, LogOut, KeyRound, PlayCircle, Blocks, CalendarClock } from "lucide-react";
+import { LayoutDashboard, Users, Workflow as WorkflowIcon, LogOut, KeyRound, PlayCircle, Blocks, CalendarClock, Sun, Moon } from "lucide-react";
+import { useAppTheme } from "@/lib/theme-store";
 
 import {
   Sidebar,
@@ -29,6 +30,7 @@ interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
 export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }: AppSidebarProps) {
   const location = useLocation();
   const pathname = location.pathname;
+  const { isDark, toggleTheme } = useAppTheme();
 
   const handleLogout = async () => {
     await logoutAction();
@@ -101,6 +103,12 @@ export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }
       </SidebarContent>
       <SidebarFooter className="border-t p-3">
         <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton onClick={toggleTheme} tooltip={isDark ? "Tema Claro (Night Owl)" : "Tema Escuro (Syntactic Dark)"}>
+              {isDark ? <Sun className="text-amber-400" /> : <Moon className="text-primary" />}
+              <span>{isDark ? "Tema Claro" : "Tema Escuro"}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton onClick={handleLogout} tooltip="Terminar Sessão" className="text-destructive hover:text-destructive hover:bg-destructive/10">
               <LogOut />

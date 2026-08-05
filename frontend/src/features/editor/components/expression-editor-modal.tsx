@@ -13,8 +13,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ChevronRight, ChevronDown } from "lucide-react";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import Editor from "@monaco-editor/react";
-import { setupAutoyetuMonaco, AUTOYETU_LIGHT_THEME_NAME, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
+import { setupAutoyetuMonaco, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
+import { useAppTheme } from "@/lib/theme-store";
 
 interface ExpressionEditorModalProps {
   open: boolean;
@@ -283,6 +285,7 @@ export const ExpressionEditorModal = ({
 }: ExpressionEditorModalProps) => {
   const ioData = useAtomValue(nodeIODataAtom);
   const nodes = useAtomValue(nodesAtom);
+  const { monacoThemeName } = useAppTheme();
 
   const editorRef = useRef<any>(null);
   const providerRef = useRef<any>(null);
@@ -571,7 +574,7 @@ export const ExpressionEditorModal = ({
                   onChange={(val) => onChange(val || "")}
                   beforeMount={setupAutoyetuMonaco}
                   onMount={handleEditorDidMount}
-                  theme={AUTOYETU_LIGHT_THEME_NAME}
+                  theme={monacoThemeName}
                   options={{
                     ...COMMON_MONACO_OPTIONS,
                     minimap: { enabled: false },

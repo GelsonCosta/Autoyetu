@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { CopyIcon, CheckIcon } from "lucide-react";
+import { CopyIcon, CheckIcon, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import Editor from "@monaco-editor/react";
-import { setupAutoyetuMonaco, AUTOYETU_LIGHT_THEME_NAME, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
+import { setupAutoyetuMonaco, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
+import { useAppTheme } from "@/lib/theme-store";
 
 interface NodeIOPanelProps {
   data: any;
@@ -16,8 +18,10 @@ type ViewMode = "json" | "table";
  * Used inside NodeSettingsPanel tabs.
  */
 export function NodeIOPanel({ data, emptyMessage }: NodeIOPanelProps) {
+  const { monacoThemeName } = useAppTheme();
   const [viewMode, setViewMode] = useState<ViewMode>("json");
   const [copied, setCopied] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
 
   if (!data) {
     return (
@@ -69,23 +73,47 @@ export function NodeIOPanel({ data, emptyMessage }: NodeIOPanelProps) {
             Table
           </button>
         </div>
-        <Button variant="ghost" size="icon" onClick={handleCopy} className="h-8 w-8">
-          {copied ? (
-            <CheckIcon className="h-3.5 w-3.5 text-emerald-500" />
-          ) : (
-            <CopyIcon className="h-3.5 w-3.5" />
+        <div className="flex items-center gap-1">
+          {viewMode === "json" && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setIsMaximized((prev) => !prev)}
+              className="h-8 w-8"
+              title={isMaximized ? "Minimizar Editor" : "Maximizar Editor"}
+            >
+              {isMaximized ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+            </Button>
           )}
-        </Button>
+          <Button variant="ghost" size="icon" onClick={handleCopy} className="h-8 w-8">
+            {copied ? (
+              <CheckIcon className="h-3.5 w-3.5 text-emerald-500" />
+            ) : (
+              <CopyIcon className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        </div>
       </div>
 
       {/* JSON View */}
       {viewMode === "json" && (
-        <div className="h-[320px] border rounded-lg overflow-hidden bg-muted/20">
+        <div
+          className={cn(
+            "border rounded-lg overflow-hidden bg-muted/20 transition-all duration-200",
+            isMaximized
+              ? "fixed inset-4 z-50 bg-background shadow-2xl flex flex-col p-2"
+              : "h-[320px]",
+          )}
+        >
           <Editor
             height="100%"
             defaultLanguage="json"
             value={jsonString}
-            theme={AUTOYETU_LIGHT_THEME_NAME}
+            theme={monacoThemeName}
             beforeMount={setupAutoyetuMonaco}
             options={{
               ...COMMON_MONACO_OPTIONS,
