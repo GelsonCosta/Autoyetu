@@ -390,7 +390,19 @@ func (e *Engine) ExecuteWithOptions(
 				nodeRuns[task.NodeID]++
 
 				inputItems := collectInputItems(task.NodeID, connections, nodeOutputs)
-
+				if node.Type == "MERGE" {
+					totalInputs := 0
+					for _, conn := range connections {
+						if conn.ToNodeID == task.NodeID {
+							totalInputs++
+						}
+					}
+					// Se tem múltiplas entradas mas ainda não chegaram todas, espera
+					if totalInputs > 1 && len(inputItems) < totalInputs {
+						wg.Done()
+						continue // Adia a execução até a próxima branch entregar os dados
+					}
+				}
 				// === Pinned Data: Mock de Input para o nó se existir ===
 				if mockData, ok := options.PinnedData[task.NodeID]; ok && len(inputItems) == 0 {
 					inputItems = []map[string]any{mockData}
@@ -689,10 +701,24 @@ func (e *Engine) ExecuteWithOptions(
 				delete(wfContext, "__pause")
 				nodeOutputs[node.ID] = newContext
 
+				varName, _ := node.Data["variableName"].(string)
+				if varName != "" {
+					if _, exists := newContext[varName]; !exists {
+						wfContext[varName] = newContext
+					}
+				}
+
 				if byNode, ok := wfContext["__byNode"].(map[string]any); ok {
-					byNode[node.ID] = newContext
-					if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
-						byNode[varName] = newContext
+					// Criar uma cópia profunda rasa sem o __byNode para evitar referência circular
+					safeCtx := make(map[string]any)
+					for k, v := range newContext {
+						if k != "__byNode" {
+							safeCtx[k] = v
+						}
+					}
+					byNode[node.ID] = safeCtx
+					if varName != "" {
+						byNode[varName] = safeCtx
 					}
 				}
 

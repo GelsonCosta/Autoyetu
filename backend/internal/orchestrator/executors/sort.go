@@ -2,11 +2,11 @@ package executors
 
 import (
 	"context"
+	"sort"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
-// SortExecutor orders input items based on a target property field.
 func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	items := make([]orchestrator.WorkflowContext, len(params.InputItems))
 	copy(items, params.InputItems)
@@ -28,39 +28,28 @@ func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		}, nil
 	}
 
-	// Simple bubble sort for general item lists
-	n := len(items)
-	for i := 0; i < n-1; i++ {
-		for j := 0; j < n-i-1; j++ {
-			valA := items[j][sortField]
-			valB := items[j+1][sortField]
+	sort.Slice(items, func(i, j int) bool {
+		valA := items[i][sortField]
+		valB := items[j][sortField]
 
-			shouldSwap := false
+		less := false
 
-			switch vA := valA.(type) {
-			case float64:
-				if vB, ok := valB.(float64); ok {
-					if order == "ascending" {
-						shouldSwap = vA > vB
-					} else {
-						shouldSwap = vA < vB
-					}
-				}
-			case string:
-				if vB, ok := valB.(string); ok {
-					if order == "ascending" {
-						shouldSwap = vA > vB
-					} else {
-						shouldSwap = vA < vB
-					}
-				}
-			}
+		fA, okA := toFloat64(valA)
+		fB, okB := toFloat64(valB)
 
-			if shouldSwap {
-				items[j], items[j+1] = items[j+1], items[j]
+		if okA && okB {
+			less = fA < fB
+		} else if strA, ok := valA.(string); ok {
+			if strB, ok2 := valB.(string); ok2 {
+				less = strA < strB
 			}
 		}
-	}
+
+		if order == "ascending" {
+			return less
+		}
+		return !less // descending
+	})
 
 	return map[string]any{
 		"items": items,

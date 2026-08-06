@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import { useAppTheme } from "@/lib/theme-store";
 import { setupAutoyetuMonaco, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
 import { JsonView, SchemaView, TableView } from "@/features/executions/components/data-view-panels";
+import { useAtomValue } from "jotai";
+import { nodeIODataAtom } from "../store/atoms";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -75,38 +77,64 @@ declare const $execution: {
 };
 `;
 
-/**
- * Helper to recursively extract a TypeScript-like structure from a JS object,
- * to provide basic types based on current node data output if it was available.
- * (For now we'll just declare them as 'any' or generate generic types, 
- * because we don't know the exact output shape without executing the node).
- */
-function generateNodeTypes(nodes: Node[], edges: Edge[]): string {
+function sanitizeVarName(name: string): string {
+  if (!name) return "";
+  if (/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name)) {
+    return name;
+  }
+  const sanitized = name.replace(/[^a-zA-Z0-9_$]/g, "_").replace(/^[^a-zA-Z_$]/, "_$&");
+  return /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(sanitized) ? sanitized : "";
+}
+
+function jsonToTsType(val: any, depth = 0): string {
+  if (depth > 3) return "any";
+  if (val === null || val === undefined) return "any";
+  if (typeof val === "boolean") return "boolean";
+  if (typeof val === "number") return "number";
+  if (typeof val === "string") return "string";
+  if (Array.isArray(val)) {
+    if (val.length === 0) return "any[]";
+    const elemType = jsonToTsType(val[0], depth + 1);
+    return `${elemType}[]`;
+  }
+  if (typeof val === "object") {
+    const keys = Object.keys(val).slice(0, 20);
+    if (keys.length === 0) return "Record<string, any>";
+    const fields = keys.map((k) => {
+      const safeKey = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(k) ? k : JSON.stringify(k);
+      return `${safeKey}?: ${jsonToTsType(val[k], depth + 1)}`;
+    });
+    return `{ ${fields.join("; ")} }`;
+  }
+  return "any";
+}
+
+function generateNodeTypes(nodes: Node[], nodeIOData: Record<string, { input: any; output: any }>): string {
   let declarations = "";
-  
+  const validVarNames: string[] = [];
+
   for (const node of nodes) {
-    const varName = node.data?.variableName as string;
+    const rawVarName = node.data?.variableName as string;
+    const varName = sanitizeVarName(rawVarName);
     if (!varName) continue;
 
-    // Se o nó é HTTP_REQUEST, tem uma forma conhecida
-    if (node.type === "HTTP_REQUEST") {
-      declarations += `
-/** Output of node ${node.data.name || node.type} */
-declare const ${varName}: {
-    httpResponse?: {
-        statusCode: number;
-        headers: Record<string, string>;
-        data: any;
-    };
-    error?: string;
-};\n`;
+    validVarNames.push(varName);
+
+    const io = nodeIOData[node.id];
+    const output = io?.output;
+
+    if (output) {
+      const tsType = jsonToTsType(output);
+      declarations += `\n/** Output of node ${node.data.label || node.data.name || node.type} (${node.id}) */\ndeclare const ${varName}: ${tsType};\n`;
+    } else if (node.type === "HTTP_REQUEST") {
+      declarations += `\n/** Output of node ${node.data.label || node.data.name || node.type} */\ndeclare const ${varName}: {\n    httpResponse?: {\n        statusCode: number;\n        statusText: string;\n        headers: Record<string, string>;\n        data: any;\n    };\n    error?: boolean;\n};\n`;
     } else {
-       // Tipagem genérica para outros nós
-       declarations += `
-/** Output of node ${node.data.name || node.type} */
-declare const ${varName}: any;\n`;
+      declarations += `\n/** Output of node ${node.data.label || node.data.name || node.type} */\ndeclare const ${varName}: any;\n`;
     }
   }
+
+  declarations += `\n/** Access outputs of any node by its variable name or ID */\ndeclare const $node: {\n  [key: string]: any;\n${validVarNames.map((vn) => `  ${vn}?: typeof ${vn};`).join("\n")}\n};\n`;
+  declarations += `\ndeclare const $context: Record<string, any>;\n`;
 
   return declarations;
 }
@@ -139,13 +167,16 @@ export function CodeNodeEditor({
 
   // Re-generate types ONLY when node names or graph structure actually change,
   // preventing addExtraLib from firing on every keystroke which resets the cursor position.
+  const nodeIOData = useAtomValue(nodeIODataAtom);
   const nodes = getNodes();
   const nodeSignature = useMemo(() => {
-    return nodes.map((n) => `${n.id}:${n.type}:${n.data?.variableName || ""}`).join("|");
-  }, [nodes]);
+    const nodesSig = nodes.map((n) => `${n.id}:${n.type}:${n.data?.variableName || ""}`).join("|");
+    const ioKeys = Object.keys(nodeIOData).join("|");
+    return `${nodesSig}#${ioKeys}`;
+  }, [nodes, nodeIOData]);
 
   const dynamicTypes = useMemo(() => {
-    return generateNodeTypes(nodes, []);
+    return generateNodeTypes(nodes, nodeIOData);
   }, [nodeSignature]);
 
   // Handle external value changes safely (e.g. node switching or reset),

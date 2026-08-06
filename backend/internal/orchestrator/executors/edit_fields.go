@@ -4,13 +4,12 @@ import (
 	"context"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
 
-// EditFieldsExecutor modifies or sets key-value pairs on item data.
 func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	output := make(map[string]any)
 
-	// Check if we should keep existing input fields
 	keepOtherFields := true
 	if keepVal, ok := params.Data["includeOtherFields"].(bool); ok {
 		keepOtherFields = keepVal
@@ -22,7 +21,6 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		}
 	}
 
-	// Process fields list if passed as slice of maps or single map
 	if rawFields, ok := params.Data["fields"]; ok {
 		switch fields := rawFields.(type) {
 		case []any:
@@ -31,23 +29,35 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 					name, _ := fMap["name"].(string)
 					val := fMap["value"]
 					if name != "" {
-						output[name] = val
+						// Renderiza se for string
+						if strVal, isStr := val.(string); isStr {
+							if rendered, err := template.Render(strVal, params.Context); err == nil {
+								output[name] = rendered
+							} else {
+								output[name] = val
+							}
+						} else {
+							output[name] = val
+						}
 					}
 				}
 			}
 		case map[string]any:
 			for k, v := range fields {
-				output[k] = v
+				if strVal, isStr := v.(string); isStr {
+					if rendered, err := template.Render(strVal, params.Context); err == nil {
+						output[k] = rendered
+					} else {
+						output[k] = v
+					}
+				} else {
+					output[k] = v
+				}
 			}
 		}
 	}
 
-	// Also support explicit "values" map
-	if values, ok := params.Data["values"].(map[string]any); ok {
-		for k, v := range values {
-			output[k] = v
-		}
-	}
-
-	return output, nil
+	return orchestrator.WorkflowContext{
+		"__activePorts": []string{"main"},
+	}, nil
 }

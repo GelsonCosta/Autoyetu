@@ -3,6 +3,7 @@ package executors
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/expr-lang/expr"
@@ -10,11 +11,9 @@ import (
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
 
-// IfExecutor evaluates a condition and signals which output port should be activated.
-// Returns "__activePorts": ["true"] or ["false"] to tell the engine which branch to take.
 func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
-	mode := getStr(data, "mode", "expression") // "expression" or "rules"
+	mode := getStr(data, "mode", "expression")
 
 	var conditionResult bool
 
@@ -22,8 +21,7 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 	case "expression":
 		condExpr := getStr(data, "condition", "")
 		condExpr = strings.TrimSpace(condExpr)
-		
-		// If the user wrapped the condition in backticks (e.g. from a copy-paste or markdown habit), strip them.
+
 		if strings.HasPrefix(condExpr, "`") && strings.HasSuffix(condExpr, "`") && len(condExpr) >= 2 {
 			condExpr = condExpr[1 : len(condExpr)-1]
 		}
@@ -32,22 +30,21 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			return nil, fmt.Errorf("IF node: condition expression is empty")
 		}
 
-		// Render any template variables in the condition
-		rendered, err := template.Render(condExpr, params.Context)
-		if err != nil {
-			return nil, fmt.Errorf("IF node: failed to render condition: %w", err)
+		// Se o usuário usar syntax de template, resolve para string (útil para comparações diretas de strings)
+		// Caso contrário, passa o contexto direto para o expr-lang preservar os tipos nativos
+		rendered := condExpr
+		if strings.Contains(condExpr, "{{") {
+			rendered, _ = template.Render(condExpr, params.Context)
 		}
 
-		// Evaluate with expr-lang
 		env := map[string]any{
 			"$context": params.Context,
 		}
-		// Also flatten context keys into env for easier access
 		for k, v := range params.Context {
 			env[k] = v
 		}
 
-		program, err := expr.Compile(rendered, expr.Env(env))
+		program, err := expr.Compile(rendered, expr.Env(env), expr.AsBool())
 		if err != nil {
 			return nil, fmt.Errorf("IF node: failed to compile condition '%s': %w", rendered, err)
 		}
@@ -57,10 +54,9 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			return nil, fmt.Errorf("IF node: failed to evaluate condition: %w", err)
 		}
 
-		conditionResult = isTruthy(output)
+		conditionResult = output.(bool)
 
 	case "rules":
-		// Rule-based: all rules must pass (AND logic)
 		rulesRaw, ok := data["rules"]
 		if !ok {
 			return nil, fmt.Errorf("IF node: no rules defined")
@@ -80,7 +76,6 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			operator := getStr(rule, "operator", "eq")
 			value := getStr(rule, "value", "")
 
-			// Render field path to get actual value
 			renderedField, _ := template.Render("{{"+field+"}}", params.Context)
 			renderedValue, _ := template.Render(value, params.Context)
 
@@ -105,8 +100,12 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 	}, nil
 }
 
-// evaluateRule compares two string values using the given operator.
 func evaluateRule(fieldValue, operator, compareValue string) bool {
+	// Tenta converter para número se possível para comparações matemáticas
+	fa, errA := strconv.ParseFloat(fieldValue, 64)
+	fb, errB := strconv.ParseFloat(compareValue, 64)
+	isNumeric := errA == nil && errB == nil
+
 	switch operator {
 	case "eq", "equals":
 		return fieldValue == compareValue
@@ -124,32 +123,27 @@ func evaluateRule(fieldValue, operator, compareValue string) bool {
 		return fieldValue == ""
 	case "isNotEmpty":
 		return fieldValue != ""
+	case "gt":
+		if isNumeric {
+			return fa > fb
+		}
+		return fieldValue > compareValue
+	case "lt":
+		if isNumeric {
+			return fa < fb
+		}
+		return fieldValue < compareValue
+	case "gte":
+		if isNumeric {
+			return fa >= fb
+		}
+		return fieldValue >= compareValue
+	case "lte":
+		if isNumeric {
+			return fa <= fb
+		}
+		return fieldValue <= compareValue
 	default:
 		return fieldValue == compareValue
-	}
-}
-
-// isTruthy evaluates the truthiness of any value.
-func isTruthy(val any) bool {
-	if val == nil {
-		return false
-	}
-	switch v := val.(type) {
-	case bool:
-		return v
-	case int:
-		return v != 0
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case string:
-		return v != "" && v != "false" && v != "0"
-	case []any:
-		return len(v) > 0
-	case map[string]any:
-		return len(v) > 0
-	default:
-		return true
 	}
 }

@@ -71,6 +71,7 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
 
             // ─── 4. Variáveis de Contexto ───
             var $context  = __context;
+            var $node     = __context;
             var $workflow = { id: "` + opts.WorkflowID + `" };
             var $execution = { id: "` + opts.ExecutionID + `" };
 
@@ -101,40 +102,34 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
 
             // ─── 7. Executa o código do usuário isolado ───
             var __result;
-            
-            // CORREÇÃO: Timeout em JS para evitar que Promises infinitas segurem a thread C para sempre
             var __executionTimeoutMs = ` + strconv.Itoa(timeoutMs) + `;
+            var __injectedKeys = [];
             
             try {
-                // Desempacota variáveis de contexto (ex: httpRequest1) para o scope da função
-                var __contextKeys = [];
-                var __contextValues = [];
+                // Injeta variáveis de contexto no scope global sem inflar os argumentos da função
                 if (__context && typeof __context === "object") {
                     for (var __k in __context) {
                         if (Object.prototype.hasOwnProperty.call(__context, __k) && /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(__k)) {
-                            __contextKeys.push(__k);
-                            __contextValues.push(__context[__k]);
+                            try {
+                                globalThis[__k] = __context[__k];
+                                __injectedKeys.push(__k);
+                            } catch(__e) {}
                         }
                     }
                 }
 
-                var __paramNames = ["$input", "$context", "$workflow", "$execution", "console", "$http", "$now", "$uuid"].concat(__contextKeys);
-                var __paramValues = [$input, $context, $workflow, $execution, console, $http, $now, $uuid].concat(__contextValues);
+                var __paramNames = ["$input", "$context", "$node", "$workflow", "$execution", "console", "$http", "$now", "$uuid"];
+                var __paramValues = [$input, $context, $node, $workflow, $execution, console, $http, $now, $uuid];
 
-                // Obter o construtor de AsyncFunction para permitir 'await' no código do utilizador
                 var AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-                
-                // Usar AsyncFunction em vez de Function
                 var userFn = AsyncFunction.apply(null, __paramNames.concat(["` + escapedUserCode + `"]));
                 
-                // Criar uma Promise que rejeita ao fim do tempo limite
                 var __timeoutPromise = new Promise(function(resolve, reject) {
                     setTimeout(function() {
                         reject(new Error("Code execution timed out after " + __executionTimeoutMs + "ms (Promise hang detected)"));
                     }, __executionTimeoutMs);
                 });
 
-                // Correr a função do utilizador contra a Promise de timeout
                 __result = await Promise.race([
                     userFn.apply(null, __paramValues),
                     __timeoutPromise
@@ -142,6 +137,12 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
             } catch(e) {
                 __error = (e && e.message) ? e.message : String(e);
                 __result = null;
+            } finally {
+                for (var __i = 0; __i < __injectedKeys.length; __i++) {
+                    try {
+                        delete globalThis[__injectedKeys[__i]];
+                    } catch(__e) {}
+                }
             }
 
             // ─── 8. Normaliza o resultado ───

@@ -667,8 +667,11 @@ var MergeNodeDescriptor = NodeDescriptor{
 	IntegrationID:  "data_transform_combine",
 	GroupID:        "combine_actions",
 	Version:        1,
-	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "main", Type: "main"}},
+	Inputs: []PortDef{
+		{Name: "input_0", Type: "main"},
+		{Name: "input_1", Type: "main"},
+	},
+	Outputs: []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
 		{
 			DisplayName: "Combination Strategy",

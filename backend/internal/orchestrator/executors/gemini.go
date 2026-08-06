@@ -71,15 +71,12 @@ func GeminiTextMessage(ctx context.Context, params orchestrator.ExecutorParams) 
 		return nil, fmt.Errorf("failed to parse gemini response: %w", err)
 	}
 
-	varName := getStr(data, "variableName", "gemini")
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"main"},
-		varName: map[string]any{
-			"response":    result,
-			"model":       model,
-			"prompt":      prompt,
-			"rawResponse": string(respBody),
-		},
+		"response":      result,
+		"model":         model,
+		"prompt":        prompt,
+		"rawResponse":   string(respBody),
 	}, nil
 }
 

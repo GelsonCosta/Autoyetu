@@ -40,7 +40,6 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		return nil, fmt.Errorf("failed to render code template: %w", err)
 	}
 
-	varName := getStr(data, "variableName", "code")
 	mode := getStr(data, "mode", "once")
 
 	var inputItems []map[string]any
@@ -96,6 +95,7 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 			NodeID:         params.NodeID,
 			NodeType:       "HTTP_REQUEST",
 			Data:           config,
+			InputItems:     params.InputItems,
 			UserID:         params.UserID,
 			WorkspaceID:    params.WorkspaceID,
 			Context:        execContext,
@@ -111,17 +111,9 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 			return nil, err
 		}
 
-		// CORREÇÃO: Extrair o pacote httpResponse de dentro do contexto retornado
-		// O HTTPRequest coloca os dados dentro de uma variável (default: "httpRequest")
-		httpVarName := getStr(config, "variableName", "httpRequest")
-		httpResultWrapper, ok := result[httpVarName].(map[string]any)
+		httpResponse, ok := result["httpResponse"].(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("malformed http response from engine (wrapper not found)")
-		}
-
-		httpResponse, ok := httpResultWrapper["httpResponse"].(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("malformed http response from engine (response not found)")
+			return nil, fmt.Errorf("malformed http response from engine (httpResponse not found)")
 		}
 
 		return httpResponse, nil
@@ -166,7 +158,8 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		allLogs = res.Logs
 
 		if len(finalOutput) == 0 {
-			finalOutput = inputItems
+			// Garante que retornamos um array vazio em vez de nil
+			finalOutput = []map[string]any{}
 		}
 	}
 
@@ -183,10 +176,6 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		"__activePorts": []string{"main"},
 		"items":         finalOutput,
 		"count":         len(finalOutput),
-		varName: map[string]any{
-			"items": finalOutput,
-			"count": len(finalOutput),
-			"logs":  allLogs,
-		},
+		"logs":          allLogs,
 	}, nil
 }

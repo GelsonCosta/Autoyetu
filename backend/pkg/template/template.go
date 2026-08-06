@@ -190,10 +190,15 @@ func Render(templateStr string, context map[string]any) (string, error) {
 			var f float64
 			fmt.Sscanf(val, "%f", &f)
 			return f
+		case bool:
+			if val {
+				return 1
+			}
+			return 0
 		default:
-			var f float64
-			fmt.Sscanf(fmt.Sprintf("%v", val), "%f", &f)
-			return f
+			// Evita fmt.Sprintf em maps/slices para não causar stack overflow
+			// se cair aqui, não é um número, retorna 0
+			return 0
 		}
 	}
 
@@ -256,10 +261,10 @@ func Render(templateStr string, context map[string]any) (string, error) {
 		"contains":  strings.Contains,
 		"hasPrefix": strings.HasPrefix,
 		"hasSuffix": strings.HasSuffix,
-		"add": func(a, b any) any { return toNumOp(a, b, "+") },
-		"sub": func(a, b any) any { return toNumOp(a, b, "-") },
-		"mul": func(a, b any) any { return toNumOp(a, b, "*") },
-		"div": func(a, b any) any { return toNumOp(a, b, "/") },
+		"add":       func(a, b any) any { return toNumOp(a, b, "+") },
+		"sub":       func(a, b any) any { return toNumOp(a, b, "-") },
+		"mul":       func(a, b any) any { return toNumOp(a, b, "*") },
+		"div":       func(a, b any) any { return toNumOp(a, b, "/") },
 		"ternary": func(cond bool, a, b any) any {
 			if cond {
 				return a

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
 
 // DateTimeExecutor performs date and time operations, formatting, and duration math.
@@ -15,6 +16,14 @@ func DateTimeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 	}
 
 	dateStr, _ := params.Data["date"].(string)
+
+	// Renderiza template se existir
+	if dateStr != "" {
+		if rendered, err := template.Render(dateStr, params.Context); err == nil {
+			dateStr = rendered
+		}
+	}
+
 	formatStr, _ := params.Data["format"].(string)
 	if formatStr == "" {
 		formatStr = time.RFC3339
@@ -33,10 +42,9 @@ func DateTimeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 
 	magnitude := 0
 	if rawMag, ok := params.Data["magnitude"]; ok {
-		switch m := rawMag.(type) {
-		case float64:
+		if m, ok := rawMag.(float64); ok {
 			magnitude = int(m)
-		case int:
+		} else if m, ok := rawMag.(int); ok {
 			magnitude = m
 		}
 	}
@@ -61,6 +69,7 @@ func DateTimeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 	}, nil
 }
 
+// addDuration adiciona ou subtrai tempo de acordo com a unidade
 func addDuration(t time.Time, magnitude int, unit string) time.Time {
 	switch unit {
 	case "seconds":

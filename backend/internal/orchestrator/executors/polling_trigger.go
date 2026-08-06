@@ -27,24 +27,9 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 	idPath := getStr(data, "idPath", "id")
 	varName := getStr(data, "variableName", "polling")
 
-	httpDataRaw, ok := httpResult[varName]
+	httpResp, ok := httpResult["httpResponse"].(map[string]any)
 	if !ok {
-		// Tenta fallback com "httpRequest" se o variableName original foi substituído
-		httpDataRaw, ok = httpResult["httpRequest"]
-	}
-
-	if !ok {
-		return nil, fmt.Errorf("http response not found in context for variable '%s'", varName)
-	}
-
-	httpData, ok := httpDataRaw.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("invalid http response format")
-	}
-
-	httpResp, ok := httpData["httpResponse"].(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("httpResponse object not found")
+		return nil, fmt.Errorf("httpResponse object not found in polling http result")
 	}
 
 	respData := httpResp["data"]
@@ -170,9 +155,5 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 		"__activePorts": []string{"main"},
 		"polling_items": newItems,
 		"count":         len(newItems),
-		varName: map[string]any{
-			"polling_items": newItems,
-			"count":         len(newItems),
-		},
 	}, nil
 }

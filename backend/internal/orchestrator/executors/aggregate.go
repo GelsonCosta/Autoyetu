@@ -2,8 +2,10 @@ package executors
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/tidwall/gjson"
 )
 
 // AggregateExecutor aggregates multiple items into an array or calculates numeric metrics.
@@ -32,34 +34,27 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 	case "sum", "average", "min", "max":
 		var sum float64
 		var minVal, maxVal float64
-		hasNumeric := false
+		numericCount := 0
 
-		for idx, item := range items {
+		for _, item := range items {
+			var val any
 			if fieldToAggregate != "" {
-				if val, ok := item[fieldToAggregate]; ok {
-					var num float64
-					switch v := val.(type) {
-					case float64:
-						num = v
-					case int:
-						num = float64(v)
-					case int64:
-						num = float64(v)
-					default:
-						continue
-					}
-
-					sum += num
-					if !hasNumeric || num < minVal {
-						minVal = num
-					}
-					if !hasNumeric || num > maxVal {
-						maxVal = num
-					}
-					hasNumeric = true
+				itemBytes, _ := json.Marshal(item)
+				res := gjson.GetBytes(itemBytes, fieldToAggregate)
+				if res.Exists() {
+					val = res.Value()
 				}
-			} else {
-				_ = idx
+			}
+
+			if num, ok := toFloat64(val); ok {
+				sum += num
+				if numericCount == 0 || num < minVal {
+					minVal = num
+				}
+				if numericCount == 0 || num > maxVal {
+					maxVal = num
+				}
+				numericCount++
 			}
 		}
 
@@ -68,8 +63,8 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 		case "sum":
 			resultVal = sum
 		case "average":
-			if count > 0 {
-				resultVal = sum / float64(count)
+			if numericCount > 0 {
+				resultVal = sum / float64(numericCount)
 			}
 		case "min":
 			resultVal = minVal
@@ -79,7 +74,7 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 
 		return map[string]any{
 			"value": resultVal,
-			"count": count,
+			"count": numericCount,
 			"sum":   sum,
 			"items": items,
 		}, nil
@@ -88,8 +83,10 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 		var aggregatedList []any
 		for _, item := range items {
 			if fieldToAggregate != "" {
-				if v, ok := item[fieldToAggregate]; ok {
-					aggregatedList = append(aggregatedList, v)
+				itemBytes, _ := json.Marshal(item)
+				res := gjson.GetBytes(itemBytes, fieldToAggregate)
+				if res.Exists() {
+					aggregatedList = append(aggregatedList, res.Value())
 				}
 			} else {
 				aggregatedList = append(aggregatedList, item)

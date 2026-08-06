@@ -6,7 +6,6 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
-// MergeExecutor combines outputs from multiple incoming branches.
 func MergeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
 	strategy := getStr(data, "combinationStrategy", "append")
@@ -14,12 +13,10 @@ func MergeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orc
 	var mergedResult []any
 
 	if strategy == "append" {
-		// Just append all input items into an array
 		for _, item := range params.InputItems {
 			mergedResult = append(mergedResult, item)
 		}
 	} else if strategy == "merge" {
-		// Merge objects (shallow merge)
 		mergedObj := make(map[string]any)
 		for _, item := range params.InputItems {
 			for k, v := range item {
@@ -34,6 +31,7 @@ func MergeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orc
 	}
 
 	return orchestrator.WorkflowContext{
-		"merged": mergedResult,
+		"__activePorts": []string{"main"},
+		"merged":        mergedResult,
 	}, nil
 }

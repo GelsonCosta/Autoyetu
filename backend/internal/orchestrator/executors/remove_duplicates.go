@@ -2,12 +2,12 @@ package executors
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
-// RemoveDuplicatesExecutor removes duplicate item entries based on target properties or full object equality.
 func RemoveDuplicatesExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	items := params.InputItems
 	if len(items) == 0 && params.Context != nil {
@@ -23,15 +23,15 @@ func RemoveDuplicatesExecutor(ctx context.Context, params orchestrator.ExecutorP
 		var key string
 		if compareField != "" {
 			if val, ok := item[compareField]; ok {
-				key = fmt.Sprintf("%v", val)
+				key = safeKey(val)
 			} else {
-				key = fmt.Sprintf("%v", item)
+				key = safeKey(item)
 			}
 		} else {
-			key = fmt.Sprintf("%v", item)
+			key = safeKey(item)
 		}
 
-		if !seen[key] {
+		if key != "" && !seen[key] {
 			seen[key] = true
 			uniqueItems = append(uniqueItems, item)
 		}
@@ -42,4 +42,17 @@ func RemoveDuplicatesExecutor(ctx context.Context, params orchestrator.ExecutorP
 		"count":        len(uniqueItems),
 		"removedCount": len(items) - len(uniqueItems),
 	}, nil
+}
+
+// safeKey serializes values safely avoiding infinite loops on circular references
+func safeKey(val any) string {
+	if val == nil {
+		return "null"
+	}
+	bytes, err := json.Marshal(val)
+	if err != nil {
+		// Se falhar o JSON (ex: referência circular), usa o ponteiro como chave única
+		return fmt.Sprintf("%p", val)
+	}
+	return string(bytes)
 }
