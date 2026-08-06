@@ -730,6 +730,13 @@ var FilterNodeDescriptor = NodeDescriptor{
 	Outputs:        []PortDef{{Name: "kept", Type: "main"}, {Name: "discarded", Type: "main"}},
 	Properties: []NodeProperty{
 		{
+			DisplayName: "Array to Filter",
+			Name:        "arrayPath",
+			Type:        "string",
+			Description: "Path to the array in the context to filter (e.g. 'items' or 'myApi.httpResponse.data.users'). Leave empty to filter the entire context as a single item.",
+			Placeholder: "items",
+		},
+		{
 			DisplayName: "Mode",
 			Name:        "mode",
 			Type:        "options",
@@ -743,11 +750,10 @@ var FilterNodeDescriptor = NodeDescriptor{
 			DisplayName: "Condition",
 			Name:        "condition",
 			Type:        "string",
-			Description: "Expression evaluating to boolean (e.g. `{{ .status }} == 'active'`)",
+			Description: "Expression evaluating to boolean. If filtering an array, use 'item' to refer to the current item (e.g. `item.active == true`)",
 		},
 	},
 }
-
 var AggregateNodeDescriptor = NodeDescriptor{
 	Type:           "AGGREGATE",
 	DisplayName:    "Aggregate",

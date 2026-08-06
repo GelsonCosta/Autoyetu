@@ -47,26 +47,51 @@ function extractPayload(
 ) {
   if (!contextData || typeof contextData !== "object") return contextData;
 
-  // Search for variableName in context, fallback to contextData itself if not found or if contextData is already unpacked
-  const nodeOutput =
-    contextData[variableName] !== undefined
-      ? contextData[variableName]
-      : contextData;
-  if (!nodeOutput || typeof nodeOutput !== "object") return nodeOutput;
+  // If the output already contains the variableName key, use it directly
+  if (contextData[variableName] !== undefined) {
+    const nodeOutput = contextData[variableName];
+    if (!nodeOutput || typeof nodeOutput !== "object") return nodeOutput;
 
-  // Unpack HTTP_REQUEST response structure (.httpResponse.data)
-  if (nodeType === "HTTP_REQUEST" && nodeOutput.httpResponse) {
-    return nodeOutput.httpResponse.data !== undefined
-      ? nodeOutput.httpResponse.data
-      : nodeOutput.httpResponse;
+    // Unpack HTTP_REQUEST response structure (.httpResponse.data)
+    if (nodeType === "HTTP_REQUEST" && (nodeOutput as any).httpResponse) {
+      return (nodeOutput as any).httpResponse?.data !== undefined
+        ? (nodeOutput as any).httpResponse.data
+        : (nodeOutput as any).httpResponse;
+    }
+
+    return nodeOutput;
+  }
+
+  // Unpack HTTP_REQUEST response structure from top-level context
+  if (nodeType === "HTTP_REQUEST" && contextData.httpResponse) {
+    return contextData.httpResponse?.data !== undefined
+      ? contextData.httpResponse.data
+      : contextData.httpResponse;
   }
 
   // Unpack EXPR_TRANSFORM result structure
-  if (nodeType === "EXPR_TRANSFORM" && nodeOutput.result !== undefined) {
-    return nodeOutput.result;
+  if (nodeType === "EXPR_TRANSFORM" && contextData.result !== undefined) {
+    return contextData.result;
   }
 
-  return nodeOutput;
+  // For CODE nodes, show items directly if present, stripping internal metadata
+  if ("items" in contextData || "count" in contextData) {
+    const { __activePorts, logs, count, items, ...rest } = contextData as any;
+    if (items !== undefined) return items;
+    if (Object.keys(rest).length > 0) return rest;
+  }
+
+  // Strip internal metadata keys and return the rest
+  const {
+    __activePorts,
+    __parallel,
+    __pause,
+    __byNode,
+    $isTest,
+    $executionID,
+    ...rest
+  } = contextData as any;
+  return Object.keys(rest).length > 0 ? rest : contextData;
 }
 
 // Map descriptor icon names to Lucide icon components

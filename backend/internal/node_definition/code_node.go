@@ -26,8 +26,8 @@ var CodeNodeDescriptor = NodeDescriptor{
 			DisplayName: "Variable Name",
 			Name:        "variableName",
 			Type:        "string",
-			Default:     "code",
-			Description: "Use this name to reference the result: {{code.items[0].field}}",
+			Default:     "items", // Padrão para manter compatibilidade
+			Description: "The name to store the result in the workflow context (e.g. use {{processedUsers[0]}} in next nodes).",
 		},
 		{
 			DisplayName: "Execution Mode",
@@ -41,6 +41,7 @@ var CodeNodeDescriptor = NodeDescriptor{
 			},
 			Description: "In 'Once' mode, $input.all() returns all items. In 'Each Item' mode, the code runs N times with $input.first() being the current item.",
 		},
+
 		{
 			DisplayName: "JavaScript Code",
 			Name:        "code",

@@ -163,6 +163,8 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		}
 	}
 
+	// ... (código anterior do executor)
+
 	if params.SSEHub != nil && len(allLogs) > 0 {
 		params.SSEHub.BroadcastToUser(params.UserID, realtime.Event{
 			Type:        "node-logs",
@@ -172,9 +174,12 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		})
 	}
 
+	// LÊ O VARIABLE NAME (usa "items" como padrão para não quebrar fluxos antigos)
+	varName := getStr(data, "variableName", "items")
+
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"main"},
-		"items":         finalOutput,
+		varName:         finalOutput, // AQUI usa o nome dinâmico
 		"count":         len(finalOutput),
 		"logs":          allLogs,
 	}, nil
