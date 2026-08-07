@@ -6,13 +6,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -49,7 +53,6 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
-
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload excede o limite máximo de 10MB"})
@@ -57,7 +60,38 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	}
 	defer c.Request.Body.Close()
 
-	if workflow.WebhookSecret != "" {
+	// Carrega o snapshot para ler as configurações do node de Trigger
+	var wv model.WorkflowVersion
+	if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
+		return
+	}
+
+	var snapshot model.WorkflowSnapshot
+	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+		log.Printf("[WEBHOOK] ERRO ao desserializar snapshot: %v", err)
+	}
+
+	// Verifica se o trigger exige assinatura (default: true se não especificado)
+	// E se o workflow tem um node RESPOND_TO_WEBHOOK para modo síncrono
+	requireSig := true
+	hasRespondNode := false
+	log.Printf("[WEBHOOK] Snapshot tem %d nodes", len(snapshot.Nodes))
+	for _, n := range snapshot.Nodes {
+		log.Printf("[WEBHOOK]   node id=%s type=%q", n.ID, n.Type)
+		if n.Type == "WEBHOOK_TRIGGER" {
+			if val, ok := n.Data["requireSignature"].(bool); ok {
+				requireSig = val
+			}
+		}
+		if n.Type == "RESPOND_TO_WEBHOOK" {
+			hasRespondNode = true
+		}
+	}
+	log.Printf("[WEBHOOK] hasRespondNode=%v redis.Client=%v requireSig=%v", hasRespondNode, redis.Client != nil, requireSig)
+
+	// Só valida a assinatura se o toggle estiver ativo E houver um segredo definido
+	if requireSig && workflow.WebhookSecret != "" {
 		sig := c.GetHeader("X-Autoyetu-Signature")
 		if sig == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "header X-Autoyetu-Signature em falta"})
@@ -96,31 +130,94 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		},
 	}
 
-	if h.pool != nil {
-		submitted := h.pool.Submit(orchestrator.Job{
+	// === MODO SÍNCRONO (Respond to Webhook) ===
+	log.Printf("[WEBHOOK] Entrando modo: hasRespondNode=%v redis=%v", hasRespondNode, redis.Client != nil)
+	if hasRespondNode && redis.Client != nil {
+		syncCtx, syncCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer syncCancel()
+
+		channel := fmt.Sprintf("webhook:response:%s", execution.ID)
+
+		// 1. Criar a subscrição
+		pubsub := redis.Client.Subscribe(syncCtx, channel)
+		defer pubsub.Close()
+
+		// 2. Aguardar confirmação da subscrição pelo Redis (evita race condition)
+		//    Receive() bloqueia até receber o "subscribe" acknowledgement do servidor Redis
+		if _, err := pubsub.Receive(syncCtx); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar subscrição Redis"})
+			return
+		}
+
+		// 3. Só AGORA submeter o job (a subscrição está garantidamente activa)
+		if !h.pool.Submit(orchestrator.Job{
 			ExecutionID:    execution.ID,
 			WorkflowID:     workflowID,
 			UserID:         workflow.CreatedByUserID,
 			WorkspaceID:    workflow.WorkspaceID,
 			Version:        workflow.ActiveVersion,
 			InitialContext: webhookData,
-		})
-		if !submitted {
+		}) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 			return
 		}
-	} else {
-		var nodes []orchestrator.NodeData
-		var connections []orchestrator.ConnectionData
-		go func() {
-			// CORRIGIDO: Usar ExecuteWithOptions com ExecutionOptions vazia
-			_, err := h.engine.ExecuteWithOptions(context.Background(), workflowID, execution.ID, nodes, connections, workflow.CreatedByUserID, workflow.WorkspaceID, h.wsHub, webhookData, orchestrator.ExecutionOptions{})
-			if err != nil {
-				h.wsHub.BroadcastToUser(workflow.CreatedByUserID, realtime.Event{Type: "execution-completed", Status: "failed"})
+
+		// 4. Ficar à espera da resposta do Node RESPOND_TO_WEBHOOK
+		select {
+		case msg := <-pubsub.Channel():
+			var respData map[string]any
+			if err := json.Unmarshal([]byte(msg.Payload), &respData); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "resposta malformada do workflow"})
 				return
 			}
-			h.wsHub.BroadcastToUser(workflow.CreatedByUserID, realtime.Event{Type: "execution-completed", Status: "success"})
-		}()
+
+			statusCode, _ := respData["statusCode"].(float64)
+			status := int(statusCode)
+			// Rejeitar 1xx (informational) e out-of-range: não têm body em HTTP
+			if status < 200 || status > 599 {
+				status = 200
+			}
+			bodyStr, _ := respData["body"].(string)
+
+			// Determinar Content-Type: começa com application/json por omissão
+			contentType := "application/json; charset=utf-8"
+
+			// Aplicar Headers customizados
+			if hdrs, ok := respData["headers"].([]any); ok {
+				for _, hVal := range hdrs {
+					if hm, ok := hVal.(map[string]any); ok {
+						k, _ := hm["name"].(string)
+						v, _ := hm["value"].(string)
+						if k != "" {
+							c.Header(k, v)
+							if strings.EqualFold(k, "Content-Type") {
+								contentType = v
+							}
+						}
+					}
+				}
+			}
+
+			// Usar c.Data() em vez de c.String() para não ser sobrescrito pelo Gin
+			c.Data(status, contentType, []byte(bodyStr))
+			return
+
+		case <-syncCtx.Done():
+			c.JSON(http.StatusGatewayTimeout, gin.H{"error": "workflow execution timed out waiting for response"})
+			return
+		}
+	}
+	// === MODO ASSÍNCRONO (Padrão) ===
+	if !h.pool.Submit(orchestrator.Job{
+		ExecutionID:    execution.ID,
+		WorkflowID:     workflowID,
+		UserID:         workflow.CreatedByUserID,
+		WorkspaceID:    workflow.WorkspaceID,
+		Version:        workflow.ActiveVersion,
+		InitialContext: webhookData,
+	}) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{

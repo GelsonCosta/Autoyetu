@@ -14,6 +14,7 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	reg.Register(HTTPRequestDescriptor, executors.HTTPRequest)
 	reg.Register(CallWorkflowDescriptor, executors.CallWorkflowExecutor)
 	reg.Register(WaitNodeDescriptor, executors.WaitExecutor)
+	RegisterRespondToWebhookNode(reg)
 
 	// ── Data Transformation ───────────────────────────────────
 	reg.Register(IfNodeDescriptor, executors.IfExecutor)
@@ -79,7 +80,7 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 	RootCategoryID: "triggers",
 	IntegrationID:  "webhook_trigger",
 	GroupID:        "webhook_trigger",
-	Version:        1,
+	Version:        2, // Incrementado
 	Inputs:         []PortDef{},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
@@ -90,6 +91,14 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 			Default:     "Webhook Trigger",
 			Placeholder: "e.g. Receive Order",
 			Description: "Custom name for this webhook node",
+		},
+		{
+			DisplayName: "Require Signature (HMAC)",
+			Name:        "requireSignature",
+			Type:        "boolean",
+			Default:     true, // Ativo por defeito
+			Description: "If true, requests must include the X-Autoyetu-Signature header matching the workflow's Webhook Secret. Disable for public/unsecured endpoints.",
+			Group:       "setting",
 		},
 	},
 }
