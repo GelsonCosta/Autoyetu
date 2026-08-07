@@ -62,11 +62,16 @@ func DateTimeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 
 	formatted := targetTime.Format(formatStr)
 
-	return map[string]any{
+	varName, _ := params.Data["variableName"].(string)
+	if varName == "" {
+		varName = "dateTime"
+	}
+
+	return setPathInContext(params.Context, varName, map[string]any{
 		"formattedDate": formatted,
 		"iso":           targetTime.Format(time.RFC3339),
 		"unix":          targetTime.Unix(),
-	}, nil
+	}), nil
 }
 
 // addDuration adiciona ou subtrai tempo de acordo com a unidade

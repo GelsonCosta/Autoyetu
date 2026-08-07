@@ -2,6 +2,7 @@ package executors
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/expr-lang/expr"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
+	"github.com/tidwall/gjson"
 )
 
 func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
@@ -30,8 +32,7 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			return nil, fmt.Errorf("IF node: condition expression is empty")
 		}
 
-		// Se o usuário usar syntax de template, resolve para string (útil para comparações diretas de strings)
-		// Caso contrário, passa o contexto direto para o expr-lang preservar os tipos nativos
+		// Se o usuário usar syntax de template, resolve para string
 		rendered := condExpr
 		if strings.Contains(condExpr, "{{") {
 			rendered, _ = template.Render(condExpr, params.Context)
@@ -40,18 +41,22 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 		env := map[string]any{
 			"$context": params.Context,
 		}
+		// Flatten context keys into env for easier access by expr-lang
+		// e ignorar chaves de sistema para evitar referência circular
 		for k, v := range params.Context {
-			env[k] = v
+			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+				env[k] = v
+			}
 		}
 
 		program, err := expr.Compile(rendered, expr.Env(env), expr.AsBool())
 		if err != nil {
-			return nil, fmt.Errorf("IF node: failed to compile condition '%s': %w", rendered, err)
+			return nil, fmt.Errorf("IF node: invalid expression '%s': %v", rendered, err)
 		}
 
 		output, err := expr.Run(program, env)
 		if err != nil {
-			return nil, fmt.Errorf("IF node: failed to evaluate condition: %w", err)
+			return nil, fmt.Errorf("IF node: failed to evaluate expression '%s': %v", rendered, err)
 		}
 
 		conditionResult = output.(bool)
@@ -66,6 +71,9 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			return nil, fmt.Errorf("IF node: rules must be an array")
 		}
 
+		// Prepara o contexto em bytes para gjson
+		ctxBytes, _ := json.Marshal(params.Context)
+
 		conditionResult = true
 		for _, ruleRaw := range rules {
 			rule, ok := ruleRaw.(map[string]any)
@@ -76,7 +84,24 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			operator := getStr(rule, "operator", "eq")
 			value := getStr(rule, "value", "")
 
-			renderedField, _ := template.Render("{{"+field+"}}", params.Context)
+			// Extrai o valor do field usando gjson (igual ao Switch)
+			gjsonPath := strings.TrimSpace(field)
+			gjsonPath = strings.TrimPrefix(gjsonPath, "{{")
+			gjsonPath = strings.TrimSuffix(gjsonPath, "}}")
+			gjsonPath = strings.TrimSpace(gjsonPath)
+			gjsonPath = strings.ReplaceAll(gjsonPath, "[", ".")
+			gjsonPath = strings.ReplaceAll(gjsonPath, "]", "")
+
+			res := gjson.GetBytes(ctxBytes, gjsonPath)
+			var renderedField string
+			if res.Exists() {
+				renderedField = res.String()
+			} else {
+				// Se não existir no contexto, talvez seja um valor literal
+				renderedField = field
+			}
+
+			// Renderiza o value com template (para permitir variáveis no valor de comparação)
 			renderedValue, _ := template.Render(value, params.Context)
 
 			if !evaluateRule(renderedField, operator, renderedValue) {
@@ -101,7 +126,6 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 }
 
 func evaluateRule(fieldValue, operator, compareValue string) bool {
-	// Tenta converter para número se possível para comparações matemáticas
 	fa, errA := strconv.ParseFloat(fieldValue, 64)
 	fb, errB := strconv.ParseFloat(compareValue, 64)
 	isNumeric := errA == nil && errB == nil

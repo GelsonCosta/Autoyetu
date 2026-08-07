@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/tidwall/gjson"
 )
 
 func LoopExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
@@ -18,49 +16,34 @@ func LoopExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 	if existingState, ok := params.Context[stateKey].(map[string]any); ok {
 		state = existingState
 	} else {
-		inputPath := getStr(data, "inputPath", "")
+		inputPath, _ := data["inputPath"].(string)
 		if inputPath == "" {
 			return nil, fmt.Errorf("LOOP node: inputPath is empty")
 		}
 
-		contextJSON, _ := json.Marshal(params.Context)
-
-		inputPath = strings.TrimSpace(inputPath)
-		inputPath = strings.TrimPrefix(inputPath, "{{")
-		inputPath = strings.TrimSuffix(inputPath, "}}")
-		inputPath = strings.TrimSpace(inputPath)
-		inputPath = strings.TrimPrefix(inputPath, "$.")
-		inputPath = strings.TrimPrefix(inputPath, "$")
-
-		result := gjson.GetBytes(contextJSON, inputPath)
-		if !result.IsArray() {
-			if result.Type == gjson.String {
-				parsed := gjson.Parse(result.String())
-				if parsed.IsArray() {
-					result = parsed
-				} else {
-					return nil, fmt.Errorf("LOOP node: data at path '%s' is not an array (type: %s)", inputPath, result.Type.String())
-				}
-			} else {
-				return nil, fmt.Errorf("LOOP node: data at path '%s' is not an array (type: %s)", inputPath, result.Type.String())
-			}
+		// Usa o nosso utilitário seguro para obter o array
+		arr, err := getArrayFromContext(params.Context, inputPath)
+		if err != nil || len(arr) == 0 {
+			// Se não houver array ou for vazio, vai direto para o "done"
+			return orchestrator.WorkflowContext{
+				"__activePorts": []string{"done"},
+				"items":         []any{},
+			}, nil
 		}
 
-		items := result.Array()
-
-		// ── Limite de Iterações ────────────────────────────────
-		// Protege contra arrays gigantes que pudessem encher a memória ou a fila
 		maxIterations := int(getFloat(data, "maxIterations", 1000))
 		if maxIterations <= 0 {
-			maxIterations = 1000 // Fallback seguro
+			maxIterations = 1000
 		}
-		if len(items) > maxIterations {
-			return nil, fmt.Errorf("LOOP node: array de entrada tem %d itens, mas o limite máximo de iterações é %d", len(items), maxIterations)
+		if len(arr) > maxIterations {
+			return nil, fmt.Errorf("LOOP node: array has %d items, but max iterations is %d", len(arr), maxIterations)
 		}
 
 		var parsedItems []any
-		for _, item := range items {
-			parsedItems = append(parsedItems, item.Value())
+		for _, itemRes := range arr {
+			var rawVal any
+			json.Unmarshal([]byte(itemRes.Raw), &rawVal)
+			parsedItems = append(parsedItems, rawVal)
 		}
 
 		state = map[string]any{
@@ -82,20 +65,22 @@ func LoopExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		index, _ = state["index"].(int)
 	}
 
+	// Se ainda há itens para processar, ativa a porta "loop"
 	if index < len(itemsRaw) {
 		item := itemsRaw[index]
 		state["index"] = index + 1
+
 		return orchestrator.WorkflowContext{
 			"__activePorts": []string{"loop"},
-			"item":          item,
+			"item":          item, // O item atual fica disponível em {{ item.campo }}
 			"index":         index,
 			stateKey:        state,
 		}, nil
 	}
 
+	// Se terminou de iterar, ativa a porta "done"
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"done"},
-		"items":         itemsRaw,
-		stateKey:        state,
+		"items":         itemsRaw, // Devolve o array original intacto
 	}, nil
 }

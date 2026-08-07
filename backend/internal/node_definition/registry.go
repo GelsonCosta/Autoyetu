@@ -196,7 +196,17 @@ func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
 		if tree[rootID][integID] == nil {
 			tree[rootID][integID] = make(map[string][]NodeDescriptor)
 		}
-		tree[rootID][integID][groupID] = append(tree[rootID][integID][groupID], desc)
+		// Check for duplicate type within this group before appending
+		alreadyAdded := false
+		for _, existing := range tree[rootID][integID][groupID] {
+			if existing.Type == desc.Type {
+				alreadyAdded = true
+				break
+			}
+		}
+		if !alreadyAdded {
+			tree[rootID][integID][groupID] = append(tree[rootID][integID][groupID], desc)
+		}
 	}
 
 	allRootIDs := make(map[string]bool)
@@ -293,7 +303,11 @@ func (r *NodeRegistry) SearchNodes(query string) []NodeDescriptor {
 	}
 
 	var results []NodeDescriptor
-	for _, desc := range r.descriptors {
+	for key, desc := range r.descriptors {
+		// Skip versioned entries (e.g. CUSTOM_X:v1) — same as AllDescriptors
+		if strings.Contains(key, ":v") {
+			continue
+		}
 		haystack := strings.ToLower(
 			desc.DisplayName + " " +
 				desc.Description + " " +

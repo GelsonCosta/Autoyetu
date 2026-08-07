@@ -416,9 +416,10 @@ function WorkflowSelectField({
   value: any;
   onChange: (v: any) => void;
 }) {
-  const { data } = useWorkflows({ page: 1, limit: 100 });
+  const { data } = useWorkflows({ page: 1, limit: 100, all: true });
   const currentValue = String(value ?? property.default ?? "");
   const workflows = data?.workflows ?? [];
+  const folderPaths = data?.folder_paths ?? {};
 
   return (
     <Field>
@@ -432,10 +433,13 @@ function WorkflowSelectField({
         <SelectContent>
           {workflows.map((wf: Workflow) => {
             const isPublished = wf.active_version > 0;
+            const folderPath = wf.folder_id ? folderPaths[wf.folder_id] : null;
             return (
               <SelectItem key={wf.id} value={wf.id} disabled={!isPublished}>
-                {wf.name} (v{isPublished ? wf.active_version : wf.draft_version}
-                ){!isPublished && " - Not published"}
+                {wf.name}
+                {folderPath ? ` (${folderPath})` : ""}
+                {` (v${isPublished ? wf.active_version : wf.draft_version})`}
+                {!isPublished && " - Not published"}
               </SelectItem>
             );
           })}
@@ -636,6 +640,106 @@ function CollectionField({
   credentials?: Credential[];
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const isMultiple = property.typeOptions?.multipleValues === true;
+
+  // Handle multiple values
+  if (isMultiple) {
+    const items = Array.isArray(value)
+      ? value
+      : Array.isArray(property.default)
+        ? property.default
+        : [];
+
+    const handleItemChange = (index: number, name: string, val: any) => {
+      const newItems = [...items];
+      newItems[index] = { ...newItems[index], [name]: val };
+      onChange(newItems);
+    };
+
+    const handleAddItem = () => {
+      onChange([...items, {}]);
+      setIsOpen(true);
+    };
+
+    const handleRemoveItem = (index: number) => {
+      const newItems = [...items];
+      newItems.splice(index, 1);
+      onChange(newItems);
+    };
+
+    const singularName = property.displayName.endsWith("s")
+      ? property.displayName.slice(0, -1)
+      : property.displayName;
+
+    return (
+      <div className="border rounded-lg overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setIsOpen(!isOpen)}
+          className="flex items-center justify-between w-full px-3 py-2.5 text-sm font-medium hover:bg-accent/50 transition-colors cursor-pointer bg-muted/30"
+        >
+          <span className="font-semibold">{property.displayName}</span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs bg-muted px-2 py-0.5 rounded-full text-muted-foreground">
+              {items.length} item{items.length !== 1 ? "s" : ""}
+            </span>
+            <ChevronDownIcon
+              className={`h-4 w-4 transition-transform ${isOpen ? "rotate-180" : ""}`}
+            />
+          </div>
+        </button>
+        {isOpen && (
+          <div className="p-3 space-y-4 bg-background">
+            {items.map((item, index) => {
+              const mergedValues = { ...allValues, ...item };
+              return (
+                <div key={index} className="p-3 border rounded-md relative bg-accent/10">
+                  <div className="flex items-center justify-between mb-2 pb-1 border-b border-border/40">
+                    <span className="text-xs font-semibold text-primary uppercase tracking-wider">
+                      {singularName} #{index}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                      onClick={() => handleRemoveItem(index)}
+                    >
+                      <TrashIcon className="h-4 w-4" />
+                    </Button>
+                  </div>
+                  <div className="space-y-3 mt-1">
+                    {property.properties?.map((subProp) => (
+                      <PropertyField
+                        key={subProp.name}
+                        property={subProp}
+                        value={item[subProp.name]}
+                        allValues={mergedValues}
+                        onChange={(val) => handleItemChange(index, subProp.name, val)}
+                        credentials={credentials}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleAddItem}
+              className="w-full border-dashed"
+            >
+              <PlusIcon className="h-4 w-4 mr-2" />
+              Add {singularName}
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Handle single value (original logic)
   const collectionValues = (value ?? {}) as Record<string, any>;
 
   const handleSubChange = (name: string, val: any) => {

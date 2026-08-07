@@ -46,6 +46,9 @@ export const BaseExecutionNode = memo(
       );
     }, [id, setNodes, setEdges]);
 
+    const maxPorts = Math.max(inputs.length, outputs.length);
+    const minHeight = maxPorts > 4 ? `${52 + (maxPorts - 4) * 18}px` : undefined;
+
     return (
       <WorkflowNode
         name={name}
@@ -58,9 +61,10 @@ export const BaseExecutionNode = memo(
             status={status}
             hasWarning={hasWarning}
             onDoubleClick={onDoubleClick}
-            className="relative group"
+            className="relative group transition-[height,min-height] duration-200"
+            style={{ minHeight }}
           >
-            <BaseNodeContent>
+            <BaseNodeContent className="h-full min-h-[inherit] justify-center items-center">
               {typeof Icon === "string" ? (
                 <img src={Icon} alt={name} className="w-4 h-4 object-contain" />
               ) : (
@@ -73,6 +77,7 @@ export const BaseExecutionNode = memo(
                   id={input.name}
                   type="target"
                   position={Position.Left}
+                  title={input.name}
                   style={{
                     top:
                       inputs.length === 1
@@ -90,6 +95,7 @@ export const BaseExecutionNode = memo(
                     id={output.name}
                     type="source"
                     position={Position.Right}
+                    title={output.name}
                     className={isError ? "!bg-destructive border-destructive" : ""}
                     style={{
                       top:

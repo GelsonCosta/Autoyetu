@@ -44,6 +44,9 @@ export const BaseTriggerNode = memo(
       );
     }, [id, setNodes, setEdges]);
 
+    const maxPorts = outputs.length;
+    const minHeight = maxPorts > 4 ? `${52 + (maxPorts - 4) * 18}px` : undefined;
+
     return (
       <WorkflowNode
         name={name}
@@ -60,9 +63,10 @@ export const BaseTriggerNode = memo(
             status={status}
             hasWarning={hasWarning}
             onDoubleClick={onDoubleClick}
-            className="rounded-l-2xl relative group"
+            className="rounded-l-2xl relative group transition-[height,min-height] duration-200"
+            style={{ minHeight }}
           >
-            <BaseNodeContent>
+            <BaseNodeContent className="h-full min-h-[inherit] justify-center items-center">
               {typeof Icon === "string" ? (
                 <img src={Icon} alt={name} className="w-4 h-4 object-contain" />
               ) : (
@@ -75,6 +79,7 @@ export const BaseTriggerNode = memo(
                   id={output.name}
                   type="source"
                   position={Position.Right}
+                  title={output.name}
                   style={{
                     top:
                       outputs.length === 1

@@ -5,45 +5,46 @@ import (
 	"encoding/json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/tidwall/gjson"
 )
 
-// AggregateExecutor aggregates multiple items into an array or calculates numeric metrics.
 func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	arrayPath, _ := params.Data["arrayPath"].(string)
+	if arrayPath == "" {
+		arrayPath = "items"
+	}
+	varName, _ := params.Data["variableName"].(string)
+	if varName == "" {
+		varName = "aggregateResult"
+	}
+
 	operation, _ := params.Data["operation"].(string)
 	if operation == "" {
 		operation = "aggregateAllItemData"
 	}
-
 	fieldToAggregate, _ := params.Data["fieldToAggregate"].(string)
 
-	items := params.InputItems
-	if len(items) == 0 && params.Context != nil {
-		items = []orchestrator.WorkflowContext{params.Context}
+	arr, err := getArrayFromContext(params.Context, arrayPath)
+	if err != nil {
+		return params.Context, nil
 	}
 
-	count := len(items)
+	count := len(arr)
 
 	switch operation {
 	case "count":
-		return map[string]any{
+		return setPathInContext(params.Context, varName, map[string]any{
 			"count": count,
-			"items": items,
-		}, nil
+		}), nil
 
 	case "sum", "average", "min", "max":
 		var sum float64
 		var minVal, maxVal float64
 		numericCount := 0
 
-		for _, item := range items {
+		for _, itemRes := range arr {
 			var val any
 			if fieldToAggregate != "" {
-				itemBytes, _ := json.Marshal(item)
-				res := gjson.GetBytes(itemBytes, fieldToAggregate)
-				if res.Exists() {
-					val = res.Value()
-				}
+				val = itemRes.Get(fieldToAggregate).Value()
 			}
 
 			if num, ok := toFloat64(val); ok {
@@ -72,30 +73,27 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 			resultVal = maxVal
 		}
 
-		return map[string]any{
+		return setPathInContext(params.Context, varName, map[string]any{
 			"value": resultVal,
 			"count": numericCount,
 			"sum":   sum,
-			"items": items,
-		}, nil
+		}), nil
 
 	default: // aggregateAllItemData
 		var aggregatedList []any
-		for _, item := range items {
+		for _, itemRes := range arr {
 			if fieldToAggregate != "" {
-				itemBytes, _ := json.Marshal(item)
-				res := gjson.GetBytes(itemBytes, fieldToAggregate)
-				if res.Exists() {
-					aggregatedList = append(aggregatedList, res.Value())
-				}
+				val := itemRes.Get(fieldToAggregate).Value()
+				aggregatedList = append(aggregatedList, val)
 			} else {
-				aggregatedList = append(aggregatedList, item)
+				var rawVal any
+				json.Unmarshal([]byte(itemRes.Raw), &rawVal)
+				aggregatedList = append(aggregatedList, rawVal)
 			}
 		}
-		return map[string]any{
+		return setPathInContext(params.Context, varName, map[string]any{
 			"aggregatedList": aggregatedList,
 			"count":          count,
-			"items":          items,
-		}, nil
+		}), nil
 	}
 }

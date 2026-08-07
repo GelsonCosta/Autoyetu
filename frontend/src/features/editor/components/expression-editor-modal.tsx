@@ -27,9 +27,23 @@ interface ExpressionEditorModalProps {
 }
 
 // Client-side evaluator to render live Result Preview
-function evaluatePreview(templateStr: string, nodes: any[], ioData: Record<string, any>): string {
+function evaluatePreview(templateStr: any, nodes: any[], ioData: Record<string, any>): string {
   if (!templateStr) return "";
-  if (!templateStr.includes("{{")) return templateStr;
+
+  let str = templateStr;
+  if (typeof str !== "string") {
+    if (typeof str === "object" && str !== null) {
+      try {
+        str = JSON.stringify(str, null, 2);
+      } catch {
+        str = String(str);
+      }
+    } else {
+      str = String(str);
+    }
+  }
+
+  if (!str.includes("{{")) return str;
 
   // Build context object map from current canvas nodes
   const context: Record<string, any> = {};
@@ -65,7 +79,7 @@ function evaluatePreview(templateStr: string, nodes: any[], ioData: Record<strin
   };
 
   try {
-    return templateStr.replace(/\{\{\s*([\s\S]*?)\s*\}\}/g, (_, rawExpr) => {
+    return str.replace(/\{\{\s*([\s\S]*?)\s*\}\}/g, (_: string, rawExpr: string) => {
       const expr = rawExpr.trim();
       if (!expr) return "";
 
@@ -292,6 +306,18 @@ export const ExpressionEditorModal = ({
   const nodesRef = useRef(nodes);
   const ioDataRef = useRef(ioData);
 
+  const formattedValue = useMemo(() => {
+    if (typeof value === "string") return value;
+    if (typeof value === "object" && value !== null) {
+      try {
+        return JSON.stringify(value, null, 2);
+      } catch {
+        return String(value);
+      }
+    }
+    return value ? String(value) : "";
+  }, [value]);
+
   useEffect(() => {
     nodesRef.current = nodes;
   }, [nodes]);
@@ -309,8 +335,8 @@ export const ExpressionEditorModal = ({
   }, []);
 
   const previewResult = useMemo(
-    () => evaluatePreview(value, nodes, ioData),
-    [value, nodes, ioData]
+    () => evaluatePreview(formattedValue, nodes, ioData),
+    [formattedValue, nodes, ioData]
   );
 
   const handleAddVariable = (path: string) => {
@@ -322,7 +348,7 @@ export const ExpressionEditorModal = ({
       editorRef.current.executeEdits("my-source", [op]);
       editorRef.current.focus();
     } else {
-      const newValue = value ? `${value} ${expr}` : expr;
+      const newValue = formattedValue ? `${formattedValue} ${expr}` : expr;
       onChange(newValue);
     }
   };
@@ -349,7 +375,6 @@ export const ExpressionEditorModal = ({
             return { suggestions: [] };
           }
 
-          const exprText = inTemplateMatch ? inTemplateMatch[1] : textUntilPosition;
           const word = model.getWordUntilPosition(position);
           const range = {
             startLineNumber: position.lineNumber,
@@ -360,119 +385,45 @@ export const ExpressionEditorModal = ({
 
           const suggestions: any[] = [];
 
-          // Check if user typed a dot '.' to access properties
-          const lastDotIndex = exprText.lastIndexOf(".");
-          if (lastDotIndex !== -1) {
-            const textBeforeDot = exprText.slice(0, lastDotIndex).trim();
-            const tokens = textBeforeDot.split(/\s+/);
-            const targetPath = tokens[tokens.length - 1] || "";
-            const parts = targetPath.split(".").map((p: string) => p.trim());
+          // Add top-level variables and nested fields dynamically
+          const currentNodes = nodesRef.current;
+          const currentIOData = ioDataRef.current;
 
-            let targetNode: any = null;
-            let subpath: string[] = [];
+          currentNodes.forEach((n) => {
+            const varName: string = String(
+              (n.data?.variableName as string) || (n.data?.name as string) || n.type,
+            );
 
-            if (parts[0] === "node" && parts.length >= 2) {
-              const uuid = parts[1];
-              targetNode = nodesRef.current.find((n) => n.id === uuid);
-              subpath = parts.slice(2);
-            } else if (parts.length >= 1) {
-              const varName = parts[0];
-              targetNode = nodesRef.current.find((n) => n.data?.variableName === varName);
-              subpath = parts.slice(1);
-            }
-
-            if (targetNode) {
-              const properties = getNodeProperties(targetNode, subpath, ioDataRef.current);
-              properties.forEach((p) => {
-                suggestions.push({
-                  label: p.key,
-                  kind: monaco.languages.CompletionItemKind.Property,
-                  insertText: p.key,
-                  detail: `Property (${p.type || "property"})`,
-                  range,
-                });
-              });
-
-              return { suggestions };
-            }
-          }
-
-          // Root completions (no dot yet) - Promotes variableName exclusively
-          nodesRef.current.forEach((n) => {
-            const varName = n.data?.variableName as string;
-            if (varName) {
-              suggestions.push({
-                label: varName,
-                kind: monaco.languages.CompletionItemKind.Variable,
-                insertText: varName,
-                detail: `Node Variable (${n.type})`,
-                range,
-              });
-            }
+            suggestions.push({
+              label: varName,
+              kind: monaco.languages.CompletionItemKind.Variable,
+              insertText: varName,
+              detail: `Node output variable (${n.type})`,
+              documentation: `Access output of node ${n.data?.name || n.type}`,
+              range,
+            });
           });
 
-          // Fetch from backend /api/template-suggestions
-          try {
-            const res = await fetch("/api/template-suggestions");
-            if (res.ok) {
-              const data = await res.json();
-              const addBackendVars = (items: any[]) => {
-                items?.forEach((v) => {
-                  if (v.path) {
-                    suggestions.push({
-                      label: v.path,
-                      kind: monaco.languages.CompletionItemKind.Variable,
-                      insertText: v.path,
-                      detail: `Variable (${v.type || "object"})`,
-                      range,
-                    });
-                  }
-                  if (v.children && v.children.length > 0) {
-                    addBackendVars(v.children);
-                  }
-                });
-              };
-              addBackendVars(data.variables || []);
-
-              data.functions?.forEach((fn: any) => {
-                const name = fn.Name || fn.name;
-                if (name) {
-                  suggestions.push({
-                    label: name,
-                    kind: monaco.languages.CompletionItemKind.Function,
-                    insertText: name,
-                    detail: fn.Signature || fn.signature || "Function",
-                    documentation: fn.Description || fn.description || "",
-                    range,
-                  });
-                }
-              });
-            }
-          } catch (e) {
-            console.error("Failed to fetch template suggestions", e);
-          }
-
-          // Fallback helper functions
-          const fallbackFns = [
+          // Standard functions autocomplete
+          const helperFuncs = [
             { name: "json", sig: "json .data", desc: "Converts data to JSON string" },
             { name: "toUpper", sig: "toUpper .str", desc: "Converts string to uppercase" },
             { name: "toLower", sig: "toLower .str", desc: "Converts string to lowercase" },
-            { name: "default", sig: "default \"fallback\" .val", desc: "Provides fallback if value is empty" },
-            { name: "len", sig: "len .listOrString", desc: "Returns length of string or array" },
-            { name: "now", sig: "now", desc: "Returns current timestamp" },
+            { name: "add", sig: "add a b", desc: "Adds two numbers" },
+            { name: "sub", sig: "sub a b", desc: "Subtracts b from a" },
+            { name: "mul", sig: "mul a b", desc: "Multiplies two numbers" },
+            { name: "div", sig: "div a b", desc: "Divides a by b" },
           ];
 
-          fallbackFns.forEach((fn) => {
-            if (!suggestions.some((s) => s.label === fn.name)) {
-              suggestions.push({
-                label: fn.name,
-                kind: monaco.languages.CompletionItemKind.Function,
-                insertText: fn.name,
-                detail: fn.sig,
-                documentation: fn.desc,
-                range,
-              });
-            }
+          helperFuncs.forEach((fn) => {
+            suggestions.push({
+              label: fn.name,
+              kind: monaco.languages.CompletionItemKind.Function,
+              insertText: fn.name,
+              detail: fn.sig,
+              documentation: fn.desc,
+              range,
+            });
           });
 
           return { suggestions };
@@ -570,7 +521,7 @@ export const ExpressionEditorModal = ({
                 <Editor
                   height="100%"
                   defaultLanguage="expr"
-                  value={value}
+                  value={formattedValue}
                   onChange={(val) => onChange(val || "")}
                   beforeMount={setupAutoyetuMonaco}
                   onMount={handleEditorDidMount}
@@ -597,8 +548,10 @@ export const ExpressionEditorModal = ({
                   Live
                 </Badge>
               </label>
-              <div className="font-mono text-sm min-h-[50px] max-h-[120px] overflow-y-auto p-3 bg-background/80 rounded border text-foreground whitespace-pre-wrap break-all">
-                {previewResult || (
+              <div className="font-mono text-sm min-h-12.5 max-h-30 overflow-y-auto p-3 bg-background/80 rounded border text-foreground whitespace-pre-wrap break-all">
+                {typeof previewResult === "string"
+                  ? previewResult
+                  : JSON.stringify(previewResult, null, 2) || (
                   <span className="text-muted-foreground italic text-xs">
                     Insira uma expressão (ex: {"{{ httpRequest1.httpResponse.statusCode }}"}) para ver o resultado em tempo real.
                   </span>

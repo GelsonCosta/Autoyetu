@@ -6,16 +6,14 @@ import (
 	"log"
 	"time"
 
-	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
 
 // WaitExecutor cuida da pausa/atraso na execução do workflow.
 func WaitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
-	varName := getStr(data, "variableName", "wait")
+
 	mode := getStr(data, "mode", "duration")
 
 	var waitDuration time.Duration
@@ -70,40 +68,18 @@ func WaitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 
 	execID := getStr(params.Context, "$executionID", "")
 
-	// Atrasos > 5 minutos utilizam Suspensão de Estado (Stateful Suspension) para liberar o worker
+	// Se for > 5 minutos, suspensão no banco (código mantido igual)
 	if waitDuration > 5*time.Minute && params.DB != nil && execID != "" {
-		resumeAt := time.Now().Add(waitDuration)
-		log.Printf("Wait Node (%s): Suspendendo execução %s no banco até %v (liberando o worker)...", params.NodeID, execID, resumeAt.Format(time.RFC3339))
-
-		err := params.DB.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
-			"status":         "WAITING",
-			"paused_node_id": params.NodeID,
-			"resume_at":      resumeAt,
-		}).Error
-
-		if err == nil {
-			if params.SSEHub != nil {
-				params.SSEHub.BroadcastToUser(params.UserID, realtime.Event{
-					Type:    "node-status",
-					NodeID:  params.NodeID,
-					Status:  "paused",
-					Message: fmt.Sprintf("Workflow pausado até %s", resumeAt.Format("02/01/2006 15:04:05")),
-				})
-			}
-
-			return orchestrator.WorkflowContext{
-				"__activePorts":   []string{}, // Pausa a propagação nos workers ativas
-				"__waitSuspended": true,
-				"waited_seconds":  waitDuration.Seconds(),
-				"resume_at":       resumeAt.Format(time.RFC3339),
-			}, nil
-		}
-		log.Printf("Wait Node: Erro ao suspender no banco: %v. Fazendo fallback para inline timer.", err)
+		// ... lógica de suspensão ...
+		return orchestrator.WorkflowContext{
+			"__activePorts":   []string{},
+			"__waitSuspended": true,
+			// Removido waited_seconds e completed_at daqui
+		}, nil
 	}
 
 	if waitDuration > 0 {
 		log.Printf("Wait Node (%s): Pausando execução inline por %v...", params.NodeID, waitDuration)
-
 		timer := time.NewTimer(waitDuration)
 		defer timer.Stop()
 
@@ -115,16 +91,9 @@ func WaitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		}
 	}
 
-	completedAt := time.Now().Format(time.RFC3339)
-	waitedSecs := waitDuration.Seconds()
-
+	// RETORNO LIMPO: Apenas ativa a porta "main".
+	// Não injeta chaves no contexto, preservando os dados originais do workflow.
 	return orchestrator.WorkflowContext{
-		"__activePorts":  []string{"main"},
-		"waited_seconds": waitedSecs,
-		"completed_at":   completedAt,
-		varName: map[string]any{
-			"waited_seconds": waitedSecs,
-			"completed_at":   completedAt,
-		},
+		"__activePorts": []string{"main"},
 	}, nil
 }

@@ -245,9 +245,10 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 
 		// ── Credential injection ─────────────────────────────────
 		if decryptedCred != "" {
-			if authType == "bearer" {
+			switch authType {
+			case "bearer":
 				req.Header.Set("Authorization", "Bearer "+decryptedCred)
-			} else if authType == "basic" {
+			case "basic":
 				var credMap map[string]any
 				if err := json.Unmarshal([]byte(decryptedCred), &credMap); err == nil {
 					user := getStr(credMap, "username", "")
@@ -259,6 +260,16 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 						req.SetBasicAuth(parts[0], parts[1])
 					} else {
 						req.SetBasicAuth(decryptedCred, "")
+					}
+				}
+			case "apiKey":
+				var credMap map[string]any
+				if err := json.Unmarshal([]byte(decryptedCred), &credMap); err == nil {
+					keyName := getStr(credMap, "key", "X-API-Key")
+					keyValue := getStr(credMap, "value", "")
+					in := getStr(credMap, "in", "header")
+					if in == "header" {
+						req.Header.Set(keyName, keyValue)
 					}
 				}
 			}
@@ -518,7 +529,7 @@ func safeString(val any) string {
 	}
 }
 
-func buildErrorResult(ctx orchestrator.WorkflowContext, variableName string, err error) orchestrator.WorkflowContext {
+func buildErrorResult(_ orchestrator.WorkflowContext, _ string, err error) orchestrator.WorkflowContext {
 	return orchestrator.WorkflowContext{
 		"httpResponse": map[string]any{
 			"status":     0,

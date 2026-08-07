@@ -160,14 +160,27 @@ export function usePublishWorkflow() {
   });
 }
 
-export function useWorkflows({ page = 1, limit = 10 } = {}) {
+export function useWorkflows({
+  page = 1,
+  limit = 10,
+  all = false,
+  folderId = "",
+}: {
+  page?: number;
+  limit?: number;
+  all?: boolean;
+  folderId?: string;
+} = {}) {
   return useQuery({
-    queryKey: ["workflows", page, limit],
+    queryKey: ["workflows", page, limit, all, folderId],
     queryFn: async () => {
       const query = new URLSearchParams({
         page: page.toString(),
         limit: limit.toString(),
       });
+      if (all) query.append("all", "true");
+      if (folderId) query.append("folder_id", folderId);
+
       const res = await clientFetchApi(`/workflows?${query.toString()}`);
       if (!res) {
         throw new Error("Falha ao buscar workflows");

@@ -2,44 +2,55 @@ package executors
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
-// LimitExecutor limits the number of items passed down the workflow pipeline.
 func LimitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	items := params.InputItems
-	if len(items) == 0 && params.Context != nil {
-		items = []orchestrator.WorkflowContext{params.Context}
+	arrayPath, _ := params.Data["arrayPath"].(string)
+	if arrayPath == "" {
+		arrayPath = "items"
+	}
+
+	arr, err := getArrayFromContext(params.Context, arrayPath)
+	if err != nil || len(arr) == 0 {
+		return params.Context, nil
 	}
 
 	maxItems := 10
 	if rawMax, ok := params.Data["maxItems"]; ok {
-		switch m := rawMax.(type) {
-		case float64:
+		if m, ok := rawMax.(float64); ok {
 			maxItems = int(m)
-		case int:
-			maxItems = m
 		}
 	}
-
 	if maxItems <= 0 {
 		maxItems = 1
 	}
 
 	keep, _ := params.Data["keep"].(string)
 
-	var result []orchestrator.WorkflowContext
-	if len(items) <= maxItems {
-		result = items
+	var result []any
+	if len(arr) <= maxItems {
+		for _, item := range arr {
+			var rawVal any
+			json.Unmarshal([]byte(item.Raw), &rawVal)
+			result = append(result, rawVal)
+		}
 	} else if keep == "last" {
-		result = items[len(items)-maxItems:]
+		for _, item := range arr[len(arr)-maxItems:] {
+			var rawVal any
+			json.Unmarshal([]byte(item.Raw), &rawVal)
+			result = append(result, rawVal)
+		}
 	} else {
-		result = items[:maxItems]
+		for _, item := range arr[:maxItems] {
+			var rawVal any
+			json.Unmarshal([]byte(item.Raw), &rawVal)
+			result = append(result, rawVal)
+		}
 	}
 
-	return map[string]any{
-		"items": result,
-		"count": len(result),
-	}, nil
+	newCtx := setPathInContext(params.Context, arrayPath, result)
+	return newCtx, nil
 }

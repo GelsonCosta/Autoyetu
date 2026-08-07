@@ -548,7 +548,7 @@ var IfNodeDescriptor = NodeDescriptor{
 	RootCategoryID: "core",
 	IntegrationID:  "core_flow",
 	GroupID:        "core_logic",
-	Version:        1,
+	Version:        2, // Incrementado
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "true", Type: "main"}, {Name: "false", Type: "main"}},
 	Properties: []NodeProperty{
@@ -566,7 +566,7 @@ var IfNodeDescriptor = NodeDescriptor{
 			DisplayName: "Condition Expression",
 			Name:        "condition",
 			Type:        "string",
-			Description: "Example: `{{ .myApi.httpResponse.status }} == 200`",
+			Description: "Example: `items[0].age > 18 and items[0].active == true`",
 			DisplayOptions: &DisplayRule{
 				Show: map[string][]any{"mode": {"expression"}},
 			},
@@ -575,9 +575,46 @@ var IfNodeDescriptor = NodeDescriptor{
 			DisplayName: "Rules",
 			Name:        "rules",
 			Type:        "collection",
-			Description: "Define rules in JSON array format for now: [{\"field\": \".x\", \"operator\": \"eq\", \"value\": \"10\"}]",
+			Description: "Define rules to evaluate. All rules must pass (AND logic).",
 			DisplayOptions: &DisplayRule{
 				Show: map[string][]any{"mode": {"rules"}},
+			},
+			TypeOptions: map[string]any{
+				"multipleValues": true,
+			},
+			// AQUI ESTÁ A ESTRUTURA INTERNA DE CADA REGRA:
+			Properties: []NodeProperty{
+				{
+					DisplayName: "Field Path",
+					Name:        "field",
+					Type:        "string",
+					Placeholder: "e.g. items.0.age",
+					Required:    true,
+				},
+				{
+					DisplayName: "Operator",
+					Name:        "operator",
+					Type:        "options",
+					Default:     "eq",
+					Options: []OptionValue{
+						{Name: "Equal", Value: "eq"},
+						{Name: "Not Equal", Value: "ne"},
+						{Name: "Greater Than", Value: "gt"},
+						{Name: "Less Than", Value: "lt"},
+						{Name: "Greater or Equal", Value: "gte"},
+						{Name: "Less or Equal", Value: "lte"},
+						{Name: "Contains", Value: "contains"},
+						{Name: "Starts With", Value: "startsWith"},
+						{Name: "Is Empty", Value: "isEmpty"},
+						{Name: "Is Not Empty", Value: "isNotEmpty"},
+					},
+				},
+				{
+					DisplayName: "Value",
+					Name:        "value",
+					Type:        "string",
+					Placeholder: "e.g. 100 or active",
+				},
 			},
 		},
 	},
@@ -592,22 +629,41 @@ var SwitchNodeDescriptor = NodeDescriptor{
 	RootCategoryID: "core",
 	IntegrationID:  "core_flow",
 	GroupID:        "core_logic",
-	Version:        1,
+	Version:        3, // Incrementado
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "case_0", Type: "main"}, {Name: "case_1", Type: "main"}, {Name: "default", Type: "main"}},
+	// O frontend deve ignorar este array estático se a flag "hasDynamicOutputs" estiver ativa
+	Outputs: []PortDef{
+		{Name: "default", Type: "main"},
+	},
+	// Nova flag mágica para o frontend
+	Defaults: map[string]any{
+		"hasDynamicOutputs": true,
+	},
 	Properties: []NodeProperty{
 		{
 			DisplayName: "Switch Value",
 			Name:        "switchValue",
 			Type:        "string",
-			Description: "The value to evaluate (e.g. `{{ .myApi.httpResponse.data.status }}`)",
+			Description: "The value to evaluate (e.g. items.0.status or {{ myApi.data.type }})",
 		},
 		{
 			DisplayName: "Cases",
 			Name:        "cases",
-			Type:        "json",
-			Default:     []map[string]string{{"value": "success"}, {"value": "error"}},
-			Description: "Array of cases: `[{\"value\": \"success\"}, {\"value\": \"error\"}]`",
+			Type:        "collection",
+			Default:     []any{map[string]any{"value": "option1"}},
+			Description: "Add as many cases as you need. Each case generates a new output port.",
+			TypeOptions: map[string]any{
+				"multipleValues": true,
+			},
+			Properties: []NodeProperty{
+				{
+					DisplayName: "Value to Match",
+					Name:        "value",
+					Type:        "string",
+					Placeholder: "e.g. pending",
+					Required:    true,
+				},
+			},
 		},
 	},
 }
@@ -690,28 +746,51 @@ var MergeNodeDescriptor = NodeDescriptor{
 var EditFieldsNodeDescriptor = NodeDescriptor{
 	Type:           "EDIT_FIELDS",
 	DisplayName:    "Edit Fields (Set)",
-	Description:    "Modify, add, or set property fields on workflow item data.",
+	Description:    "Modify, add, or set property fields on an array of items in the context.",
 	Icon:           "edit-3",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_items",
 	GroupID:        "items_actions",
-	Version:        1,
+	Version:        3, // Incrementado
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
 		{
-			DisplayName: "Keep Other Fields",
-			Name:        "includeOtherFields",
-			Type:        "boolean",
-			Default:     true,
-			Description: "If true, preserves un-modified properties from the input data item.",
+			DisplayName: "Array Path",
+			Name:        "arrayPath",
+			Type:        "string",
+			Required:    true,
+			Default:     "items",
+			Placeholder: "e.g. items or users.list",
+			Description: "JSONPath to the array of items you want to edit.",
 		},
 		{
 			DisplayName: "Fields to Set",
 			Name:        "fields",
 			Type:        "collection",
-			Description: "Set property names and values to assign.",
+			Default:     []any{}, // Diz ao frontend para iniciar vazio
+			Description: "Fields to add or modify in each item of the array.",
+			// TypeOptions avisa o frontend que pode adicionar múltiplas linhas
+			TypeOptions: map[string]any{
+				"multipleValues": true,
+			},
+			Properties: []NodeProperty{
+				{
+					DisplayName: "Name",
+					Name:        "name",
+					Type:        "string",
+					Placeholder: "e.g. status",
+					Required:    true,
+				},
+				{
+					DisplayName: "Value",
+					Name:        "value",
+					Type:        "string",
+					Placeholder: "e.g. active or {{ $json.name }}",
+					Description: "The value to assign.",
+				},
+			},
 		},
 	},
 }
@@ -757,16 +836,30 @@ var FilterNodeDescriptor = NodeDescriptor{
 var AggregateNodeDescriptor = NodeDescriptor{
 	Type:           "AGGREGATE",
 	DisplayName:    "Aggregate",
-	Description:    "Combines multiple data items into lists or computes sum, count, average, min, max.",
+	Description:    "Combines items from a context array into a list or computes math operations.",
 	Icon:           "layers",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_combine",
 	GroupID:        "combine_actions",
-	Version:        1,
+	Version:        2,
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Array Path",
+			Name:        "arrayPath",
+			Type:        "string",
+			Required:    true,
+			Default:     "items",
+		},
+		{
+			DisplayName: "Variable Name (Output)",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "aggregateResult",
+			Description: "Name to save the result in the context (e.g. {{aggregateResult.value}})",
+		},
 		{
 			DisplayName: "Operation",
 			Name:        "operation",
@@ -785,7 +878,7 @@ var AggregateNodeDescriptor = NodeDescriptor{
 			DisplayName: "Field to Aggregate",
 			Name:        "fieldToAggregate",
 			Type:        "string",
-			Placeholder: "e.g. amount",
+			Placeholder: "e.g. amount (used for sum, average, etc.)",
 		},
 	},
 }
@@ -793,16 +886,25 @@ var AggregateNodeDescriptor = NodeDescriptor{
 var SortNodeDescriptor = NodeDescriptor{
 	Type:           "SORT",
 	DisplayName:    "Sort",
-	Description:    "Sorts item arrays alphabetically, numerically, or by date.",
+	Description:    "Sorts an array of items in the context based on a target property.",
 	Icon:           "arrow-down-up",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_ops",
 	GroupID:        "ops_actions",
-	Version:        1,
+	Version:        2, // Incrementado
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Array Path",
+			Name:        "arrayPath",
+			Type:        "string",
+			Required:    true,
+			Default:     "items",
+			Placeholder: "e.g. items or myApi.httpResponse.data.users",
+			Description: "JSONPath to the array in the context to be sorted.",
+		},
 		{
 			DisplayName: "Sort Field",
 			Name:        "sortField",
@@ -826,16 +928,24 @@ var SortNodeDescriptor = NodeDescriptor{
 var LimitNodeDescriptor = NodeDescriptor{
 	Type:           "LIMIT",
 	DisplayName:    "Limit",
-	Description:    "Restricts the number of items passing through the workflow.",
+	Description:    "Restricts the number of items in a specific context array.",
 	Icon:           "minimize-2",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_items",
 	GroupID:        "items_actions",
-	Version:        1,
+	Version:        2,
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Array Path",
+			Name:        "arrayPath",
+			Type:        "string",
+			Required:    true,
+			Default:     "items",
+			Placeholder: "e.g. items or users.list",
+		},
 		{
 			DisplayName: "Max Items",
 			Name:        "maxItems",
@@ -858,16 +968,23 @@ var LimitNodeDescriptor = NodeDescriptor{
 var RemoveDuplicatesNodeDescriptor = NodeDescriptor{
 	Type:           "REMOVE_DUPLICATES",
 	DisplayName:    "Remove Duplicates",
-	Description:    "Removes duplicate items from an array based on key fields.",
+	Description:    "Removes duplicate items from a specific context array.",
 	Icon:           "copy-slash",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_items",
 	GroupID:        "items_actions",
-	Version:        1,
+	Version:        2,
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Array Path",
+			Name:        "arrayPath",
+			Type:        "string",
+			Required:    true,
+			Default:     "items",
+		},
 		{
 			DisplayName: "Key Field to Compare",
 			Name:        "field",
@@ -886,10 +1003,17 @@ var DateTimeNodeDescriptor = NodeDescriptor{
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_ops",
 	GroupID:        "ops_actions",
-	Version:        1,
+	Version:        2,
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Variable Name",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "dateTime",
+			Description: "Name to store the result in the context (e.g. use {{dateTime.formattedDate}} in next nodes).",
+		},
 		{
 			DisplayName: "Action",
 			Name:        "action",
@@ -907,18 +1031,21 @@ var DateTimeNodeDescriptor = NodeDescriptor{
 			Name:        "date",
 			Type:        "string",
 			Placeholder: "e.g. {{ .prev.createdAt }}",
+			Description: "The date to operate on. If empty, uses the current date.",
 		},
 		{
 			DisplayName: "Format",
 			Name:        "format",
 			Type:        "string",
 			Default:     "2006-01-02 15:04:05",
+			Description: "Go time format layout (e.g. 2006-01-02 15:04:05).",
 		},
 		{
 			DisplayName: "Magnitude",
 			Name:        "magnitude",
 			Type:        "number",
 			Default:     float64(1),
+			Description: "The amount to add or subtract.",
 		},
 		{
 			DisplayName: "Time Unit",

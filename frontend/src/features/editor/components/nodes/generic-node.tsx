@@ -98,6 +98,35 @@ const GenericNodeInner = memo(
 
     const BaseComponent = isTrigger ? BaseTriggerNode : BaseExecutionNode;
 
+    const outputs = useMemo(() => {
+      if (descriptor.defaults?.hasDynamicOutputs || descriptor.type === "SWITCH") {
+        const rawCases = nodeData?.cases;
+        let casesArray: any[] = [];
+        if (Array.isArray(rawCases)) {
+          casesArray = rawCases;
+        } else if (typeof rawCases === "string") {
+          try {
+            const parsed = JSON.parse(rawCases);
+            if (Array.isArray(parsed)) casesArray = parsed;
+          } catch {}
+        }
+        if (casesArray.length === 0) {
+          const casesProp = descriptor.properties?.find((p) => p.name === "cases");
+          if (Array.isArray(casesProp?.default)) {
+            casesArray = casesProp.default;
+          }
+        }
+
+        const dynamicOutputs: PortDef[] = casesArray.map((_: any, index: number) => ({
+          name: `case_${index}`,
+          type: "main",
+        }));
+        dynamicOutputs.push({ name: "default", type: "main" });
+        return dynamicOutputs;
+      }
+      return descriptor.outputs;
+    }, [descriptor, nodeData?.cases]);
+
     return (
       <>
         <NodeSettingsPanel
@@ -121,7 +150,7 @@ const GenericNodeInner = memo(
           status={isComingSoon ? "initial" : nodeStatus}
           description={description}
           inputs={descriptor.inputs}
-          outputs={descriptor.outputs}
+          outputs={outputs}
           onSettings={handleOpenSettings}
           onDoubleClick={handleOpenSettings}
           hasWarning={hasWarning}

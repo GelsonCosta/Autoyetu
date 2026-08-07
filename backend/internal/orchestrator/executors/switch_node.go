@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
+	"github.com/tidwall/gjson"
 )
 
 // SwitchExecutor evaluates a single value against multiple cases.
@@ -14,23 +15,33 @@ import (
 func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
 
-	var switchValue string
-	if switchValRaw, ok := data["switchValue"]; ok {
-		if switchStr, isStr := switchValRaw.(string); isStr {
-			var err error
-			switchValue, err = template.Render(switchStr, params.Context)
-			if err != nil {
-				return nil, fmt.Errorf("SWITCH node: failed to render switchValue: %w", err)
-			}
-		} else {
-			switchValue = fmt.Sprintf("%v", switchValRaw)
-		}
+	switchValueStr, _ := data["switchValue"].(string)
+
+	// Limpa a string para usar gjson puro (remove {{ }} e espaços)
+	gjsonPath := strings.TrimSpace(switchValueStr)
+	gjsonPath = strings.TrimPrefix(gjsonPath, "{{")
+	gjsonPath = strings.TrimSuffix(gjsonPath, "}}")
+	gjsonPath = strings.TrimSpace(gjsonPath)
+
+	// Converte items[0].status para items.0.status (formato do gjson)
+	gjsonPath = strings.ReplaceAll(gjsonPath, "[", ".")
+	gjsonPath = strings.ReplaceAll(gjsonPath, "]", "")
+
+	// Lê o valor do contexto usando gjson
+	ctxBytes, _ := json.Marshal(params.Context)
+	res := gjson.GetBytes(ctxBytes, gjsonPath)
+
+	var finalValue string
+	if res.Exists() {
+		finalValue = res.String()
+	} else {
+		// Se o path não existir, assume que o usuário escreveu um valor literal (ex: "pending")
+		finalValue = switchValueStr
 	}
 
 	casesRaw, ok := data["cases"]
 	if !ok {
-		// Fallback to default if no cases
-		return orchestrator.WorkflowContext{"__activePorts": []string{"default"}, "switchValue": switchValue}, nil
+		return orchestrator.WorkflowContext{"__activePorts": []string{"default"}, "switchValue": finalValue}, nil
 	}
 
 	var cases []any
@@ -58,21 +69,30 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 
 		var caseVal string
 		if caseStr, isStr := caseValRaw.(string); isStr {
-			var err error
-			caseVal, err = template.Render(caseStr, params.Context)
-			if err != nil {
-				continue // Skip failing renders for cases
+			// Avalia o case com gjson também (para suportar variáveis nos cases)
+			caseGjsonPath := strings.TrimSpace(caseStr)
+			caseGjsonPath = strings.TrimPrefix(caseGjsonPath, "{{")
+			caseGjsonPath = strings.TrimSuffix(caseGjsonPath, "}}")
+			caseGjsonPath = strings.TrimSpace(caseGjsonPath)
+			caseGjsonPath = strings.ReplaceAll(caseGjsonPath, "[", ".")
+			caseGjsonPath = strings.ReplaceAll(caseGjsonPath, "]", "")
+
+			caseRes := gjson.GetBytes(ctxBytes, caseGjsonPath)
+			if caseRes.Exists() {
+				caseVal = caseRes.String()
+			} else {
+				caseVal = caseStr // String literal
 			}
 		} else {
 			caseVal = fmt.Sprintf("%v", caseValRaw)
 		}
 
-		if switchValue == caseVal {
-			// Found a match
+		// Compara o valor extraído com o case
+		if finalValue == caseVal {
 			portName := fmt.Sprintf("case_%d", i)
 			return orchestrator.WorkflowContext{
 				"__activePorts": []string{portName},
-				"switchValue":   switchValue,
+				"switchValue":   finalValue,
 				"matchedCase":   caseVal,
 			}, nil
 		}
@@ -81,6 +101,6 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 	// No matches, go to default
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"default"},
-		"switchValue":   switchValue,
+		"switchValue":   finalValue,
 	}, nil
 }

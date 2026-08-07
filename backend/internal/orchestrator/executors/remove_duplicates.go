@@ -9,39 +9,38 @@ import (
 )
 
 func RemoveDuplicatesExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	items := params.InputItems
-	if len(items) == 0 && params.Context != nil {
-		items = []orchestrator.WorkflowContext{params.Context}
+	arrayPath, _ := params.Data["arrayPath"].(string)
+	if arrayPath == "" {
+		arrayPath = "items"
+	}
+
+	arr, err := getArrayFromContext(params.Context, arrayPath)
+	if err != nil || len(arr) == 0 {
+		return params.Context, nil
 	}
 
 	compareField, _ := params.Data["field"].(string)
 
 	seen := make(map[string]bool)
-	var uniqueItems []orchestrator.WorkflowContext
+	var uniqueItems []any
 
-	for _, item := range items {
-		var key string
+	for _, itemRes := range arr {
+		var val any = itemRes.Value()
 		if compareField != "" {
-			if val, ok := item[compareField]; ok {
-				key = safeKey(val)
-			} else {
-				key = safeKey(item)
-			}
-		} else {
-			key = safeKey(item)
+			val = itemRes.Get(compareField).Value()
 		}
 
-		if key != "" && !seen[key] {
+		key := safeKey(val)
+		if !seen[key] {
 			seen[key] = true
-			uniqueItems = append(uniqueItems, item)
+			var rawVal any
+			json.Unmarshal([]byte(itemRes.Raw), &rawVal)
+			uniqueItems = append(uniqueItems, rawVal)
 		}
 	}
 
-	return map[string]any{
-		"items":        uniqueItems,
-		"count":        len(uniqueItems),
-		"removedCount": len(items) - len(uniqueItems),
-	}, nil
+	newCtx := setPathInContext(params.Context, arrayPath, uniqueItems)
+	return newCtx, nil
 }
 
 // safeKey serializes values safely avoiding infinite loops on circular references
@@ -51,7 +50,6 @@ func safeKey(val any) string {
 	}
 	bytes, err := json.Marshal(val)
 	if err != nil {
-		// Se falhar o JSON (ex: referência circular), usa o ponteiro como chave única
 		return fmt.Sprintf("%p", val)
 	}
 	return string(bytes)

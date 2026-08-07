@@ -354,6 +354,9 @@ func (e *Engine) ExecuteWithOptions(
 	nodeOutputs := make(map[string]map[string]any)
 	nodeRuns := make(map[string]int)
 	idempotencyMgr := NewIdempotencyManager(e.db)
+	// mergeArrivals tracks how many branches have delivered output to each Merge node
+	// within this single workflow execution. Non-blocking alternative to the polling loop.
+	mergeArrivals := make(map[string]int)
 
 	workerCount := 10
 	for i := 0; i < workerCount; i++ {
@@ -388,8 +391,13 @@ func (e *Engine) ExecuteWithOptions(
 				contextMu.Lock()
 				runIndex := nodeRuns[task.NodeID]
 				nodeRuns[task.NodeID]++
-
 				inputItems := collectInputItems(task.NodeID, connections, nodeOutputs)
+
+				// === NON-BLOCKING MERGE GATE ===
+				// Count how many connections feed into this node.
+				// Each time a branch delivers a result and enqueues the Merge node,
+				// we increment the arrival counter. Only when all expected branches have
+				// arrived do we allow execution — without blocking any worker thread.
 				if node.Type == "MERGE" {
 					totalInputs := 0
 					for _, conn := range connections {
@@ -397,12 +405,23 @@ func (e *Engine) ExecuteWithOptions(
 							totalInputs++
 						}
 					}
-					// Se tem múltiplas entradas mas ainda não chegaram todas, espera
-					if totalInputs > 1 && len(inputItems) < totalInputs {
-						wg.Done()
-						continue // Adia a execução até a próxima branch entregar os dados
+
+					if totalInputs > 1 {
+						mergeArrivals[task.NodeID]++
+						arrived := mergeArrivals[task.NodeID]
+						if arrived < totalInputs {
+							// Not all branches have finished yet — release this worker.
+							contextMu.Unlock()
+							wg.Done()
+							continue
+						}
+						// All branches arrived — reset counter and proceed to execute.
+						delete(mergeArrivals, task.NodeID)
+						// Re-collect now that all nodeOutputs are present
+						inputItems = collectInputItems(task.NodeID, connections, nodeOutputs)
 					}
 				}
+				// ===============================
 				// === Pinned Data: Mock de Input para o nó se existir ===
 				if mockData, ok := options.PinnedData[task.NodeID]; ok && len(inputItems) == 0 {
 					inputItems = []map[string]any{mockData}
