@@ -46,7 +46,9 @@ export const BaseExecutionNode = memo(
       );
     }, [id, setNodes, setEdges]);
 
-    const maxPorts = Math.max(inputs.length, outputs.length);
+    const safeInputs = inputs ?? [];
+    const safeOutputs = outputs ?? [];
+    const maxPorts = Math.max(safeInputs.length, safeOutputs.length);
     const minHeight = maxPorts > 4 ? `${52 + (maxPorts - 4) * 18}px` : undefined;
 
     return (
@@ -71,7 +73,7 @@ export const BaseExecutionNode = memo(
                 <Icon className="size-4 text-muted-foreground" />
               )}
               {children}
-              {inputs.map((input, index) => (
+              {safeInputs.map((input, index) => (
                 <BaseHandle
                   key={`input-${input.name}`}
                   id={input.name}
@@ -80,14 +82,14 @@ export const BaseExecutionNode = memo(
                   title={input.name}
                   style={{
                     top:
-                      inputs.length === 1
+                      safeInputs.length === 1
                         ? "50%"
-                        : `${((index + 1) / (inputs.length + 1)) * 100}%`,
+                        : `${((index + 1) / (safeInputs.length + 1)) * 100}%`,
                   }}
                 />
               ))}
 
-              {outputs.map((output, index) => {
+              {safeOutputs.map((output, index) => {
                 const isError = output.name.toLowerCase() === "error";
                 return (
                   <BaseHandle
@@ -99,9 +101,9 @@ export const BaseExecutionNode = memo(
                     className={isError ? "!bg-destructive border-destructive" : ""}
                     style={{
                       top:
-                        outputs.length === 1
+                        safeOutputs.length === 1
                           ? "50%"
-                          : `${((index + 1) / (outputs.length + 1)) * 100}%`,
+                          : `${((index + 1) / (safeOutputs.length + 1)) * 100}%`,
                     }}
                   />
                 );

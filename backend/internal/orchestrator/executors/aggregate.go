@@ -8,10 +8,8 @@ import (
 )
 
 func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	arrayPath, _ := params.Data["arrayPath"].(string)
-	if arrayPath == "" {
-		arrayPath = "items"
-	}
+	arrayPath := cleanPath(getStr(params.Data, "arrayPath", "items"))
+
 	varName, _ := params.Data["variableName"].(string)
 	if varName == "" {
 		varName = "aggregateResult"
@@ -21,7 +19,7 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 	if operation == "" {
 		operation = "aggregateAllItemData"
 	}
-	fieldToAggregate, _ := params.Data["fieldToAggregate"].(string)
+	fieldToAggregate := cleanPath(getStr(params.Data, "fieldToAggregate", ""))
 
 	arr, err := getArrayFromContext(params.Context, arrayPath)
 	if err != nil {

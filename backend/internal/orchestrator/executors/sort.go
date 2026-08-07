@@ -9,17 +9,14 @@ import (
 )
 
 func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	arrayPath, _ := params.Data["arrayPath"].(string)
-	if arrayPath == "" {
-		arrayPath = "items"
-	}
+	arrayPath := cleanPath(getStr(params.Data, "arrayPath", "items"))
 
 	arr, err := getArrayFromContext(params.Context, arrayPath)
 	if err != nil || len(arr) == 0 {
 		return params.Context, nil
 	}
 
-	sortField, _ := params.Data["sortField"].(string)
+	sortField := cleanPath(getStr(params.Data, "sortField", ""))
 	order, _ := params.Data["order"].(string)
 	if order == "" {
 		order = "ascending"

@@ -23,8 +23,8 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 	}
 
 	// 2. Extrair configurações de Polling
-	itemsPath := getStr(data, "itemsPath", "@this")
-	idPath := getStr(data, "idPath", "id")
+	itemsPath := cleanPath(getStr(data, "itemsPath", "@this"))
+	idPath := cleanPath(getStr(data, "idPath", "id"))
 	varName := getStr(data, "variableName", "polling")
 
 	httpResp, ok := httpResult["httpResponse"].(map[string]any)
@@ -80,11 +80,9 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 		}
 		return orchestrator.WorkflowContext{
 			"__activePorts": []string{"main"},
-			"polling_items": testItems,
-			"count":         len(testItems),
 			varName: map[string]any{
-				"polling_items": testItems,
-				"count":         len(testItems),
+				"items": testItems,
+				"count": len(testItems),
 			},
 		}, nil
 	}
@@ -153,7 +151,9 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 	// 7. Retorna os itens novos no contexto ativando a porta "main"
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"main"},
-		"polling_items": newItems,
-		"count":         len(newItems),
+		varName: map[string]any{
+			"items": newItems,
+			"count": len(newItems),
+		},
 	}, nil
 }

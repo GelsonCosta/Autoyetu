@@ -149,7 +149,14 @@ func collectInputItems(nodeID string, connections []ConnectionData, nodeOutputs 
 	for _, conn := range connections {
 		if conn.ToNodeID == nodeID {
 			if output, ok := nodeOutputs[conn.FromNodeID]; ok {
-				inputItems = append(inputItems, output)
+				// Limpa as chaves de sistema antes de passar para o próximo nó
+				cleanOutput := make(map[string]any)
+				for k, v := range output {
+					if k != "__activePorts" && k != "__parallel" && k != "__pause" && !strings.HasPrefix(k, "__") {
+						cleanOutput[k] = v
+					}
+				}
+				inputItems = append(inputItems, cleanOutput)
 			}
 		}
 	}
@@ -616,6 +623,13 @@ func (e *Engine) ExecuteWithOptions(
 							"errorMessage": execErr.Error(),
 						}
 
+						var wfErr *WorkflowError
+						if errors.As(execErr, &wfErr) && wfErr.Output != nil {
+							for k, v := range wfErr.Output {
+								errOutput[k] = v
+							}
+						}
+
 						contextMu.Lock()
 						nodeOutputs[node.ID] = errOutput
 						for k, v := range errOutput {
@@ -718,15 +732,22 @@ func (e *Engine) ExecuteWithOptions(
 				delete(wfContext, "__activePorts")
 				delete(wfContext, "__parallel")
 				delete(wfContext, "__pause")
+
 				nodeOutputs[node.ID] = newContext
 
 				varName, _ := node.Data["variableName"].(string)
 				if varName != "" {
 					if _, exists := newContext[varName]; !exists {
-						wfContext[varName] = newContext
+						// Limpa as chaves de sistema ANTES de guardar no varName para evitar poluição
+						cleanCtx := make(map[string]any)
+						for k, v := range newContext {
+							if k != "__activePorts" && k != "__parallel" && k != "__pause" {
+								cleanCtx[k] = v
+							}
+						}
+						wfContext[varName] = cleanCtx
 					}
 				}
-
 				if byNode, ok := wfContext["__byNode"].(map[string]any); ok {
 					// Criar uma cópia profunda rasa sem o __byNode para evitar referência circular
 					safeCtx := make(map[string]any)

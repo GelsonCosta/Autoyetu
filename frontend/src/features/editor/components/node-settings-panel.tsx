@@ -4,7 +4,7 @@ import { useCallback, useMemo, useEffect, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { useAtomValue } from "jotai";
 import { DynamicNodeForm } from "./dynamic-node-form";
-import type { NodeDescriptor } from "../types/node-descriptor.types";
+import type { NodeDescriptor, NodeProperty } from "../types/node-descriptor.types";
 import { nodeIODataAtom, activeExecutionIdAtom, editorModeAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import { ExecutionNodeDialog } from "@/features/executions/components/execution-node-dialog";
 import { useParams } from "@tanstack/react-router";
@@ -47,13 +47,19 @@ function extractPayload(
 ) {
   if (!contextData || typeof contextData !== "object") return contextData;
 
-  // If the output already contains the variableName key, use it directly
-  if (contextData[variableName] !== undefined) {
-    const nodeOutput = contextData[variableName];
+  // Resolve target variable key, checking variableName or "httpRequest" fallback
+  let targetKey = variableName;
+  if (contextData[targetKey] === undefined && contextData["httpRequest"] !== undefined) {
+    targetKey = "httpRequest";
+  }
+
+  // If the output contains targetKey, inspect it
+  if (contextData[targetKey] !== undefined) {
+    const nodeOutput = contextData[targetKey];
     if (!nodeOutput || typeof nodeOutput !== "object") return nodeOutput;
 
-    // Unpack HTTP_REQUEST response structure (.httpResponse.data)
-    if (nodeType === "HTTP_REQUEST" && (nodeOutput as any).httpResponse) {
+    // Unpack HTTP response structure (.httpResponse.data)
+    if ((nodeOutput as any).httpResponse) {
       return (nodeOutput as any).httpResponse?.data !== undefined
         ? (nodeOutput as any).httpResponse.data
         : (nodeOutput as any).httpResponse;
@@ -62,8 +68,8 @@ function extractPayload(
     return nodeOutput;
   }
 
-  // Unpack HTTP_REQUEST response structure from top-level context
-  if (nodeType === "HTTP_REQUEST" && contextData.httpResponse) {
+  // Unpack HTTP response structure from top-level context
+  if (contextData.httpResponse) {
     return contextData.httpResponse?.data !== undefined
       ? contextData.httpResponse.data
       : contextData.httpResponse;
@@ -88,10 +94,14 @@ function extractPayload(
     __pause,
     __byNode,
     $isTest,
+    $runIndex,
     $executionID,
-    ...rest
+    $resumeApproved,
+    $childExecutionID,
+    __callStack,
+    ...clean
   } = contextData as any;
-  return Object.keys(rest).length > 0 ? rest : contextData;
+  return Object.keys(clean).length > 0 ? clean : contextData;
 }
 
 // Map descriptor icon names to Lucide icon components
@@ -132,30 +142,26 @@ export function NodeSettingsPanel({
   nodeId,
   descriptor,
 }: NodeSettingsPanelProps) {
-  const { setNodes, getNode, getEdges } = useReactFlow();
-  const nodeIOData = useAtomValue(nodeIODataAtom);
-
-  const node = getNode(nodeId);
-  const nodeData = useMemo(
-    () => (node?.data ?? {}) as Record<string, any>,
-    [node?.data],
-  );
-
-  const params = useParams({ strict: false }) as Record<string, string>;
-  const workflowId = params?.workflowId;
+  const { id: workflowId } = useParams({ strict: false }) as { id?: string };
   const executeWorkflow = useExecuteWorkflow();
   const saveWorkflow = useUpdateWorkflow();
   const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
   const setEditorMode = useSetAtom(editorModeAtom);
+  const { setNodes, getNode, getEdges } = useReactFlow();
+  const nodeIOData = useAtomValue(nodeIODataAtom);
+  const nodeData = (getNode(nodeId)?.data as Record<string, any>) || {};
   const nodes = useAtomValue(nodesAtom);
   const edges = useAtomValue(edgesAtom);
 
   const [isPinDataModalOpen, setIsPinDataModalOpen] = useState(false);
-  const [draftValues, setDraftValues] = useState<Record<string, any>>(nodeData);
+  const [draftValues, setDraftValues] = useState<Record<string, any>>(() => ({
+    cleanedOutput: true,
+    ...nodeData,
+  }));
 
   useEffect(() => {
     if (open) {
-      setDraftValues(nodeData);
+      setDraftValues({ cleanedOutput: true, ...nodeData });
     }
   }, [open, nodeId, nodeData]);
 
@@ -255,18 +261,18 @@ export function NodeSettingsPanel({
 
   const ioData = nodeIOData[nodeId];
 
-  // Process Output Data
+  // Process Output & Input Data based on Cleaned Output toggle (ON by default)
+  const isCleaned = draftValues.cleanedOutput !== false;
   const nodeType = descriptor.type;
+  const isCustomOrHttp = nodeType === "HTTP_REQUEST" || nodeType.startsWith("CUSTOM_") || descriptor.isCustom;
   const variableName =
     (nodeData?.variableName as string) ||
-    (nodeType === "HTTP_REQUEST" ? "httpRequest" : nodeType);
-  const visualOutputData = extractPayload(
-    ioData?.output,
-    variableName,
-    nodeType,
-  );
+    (isCustomOrHttp ? "httpRequest" : nodeType);
 
-  // Process Input Data
+  const visualOutputData = isCleaned
+    ? extractPayload(ioData?.output, variableName, nodeType)
+    : ioData?.output;
+
   let visualInputData = ioData?.input;
   if (Array.isArray(ioData?.input) && ioData.input.length > 0) {
     const edges = getEdges();
@@ -276,15 +282,18 @@ export function NodeSettingsPanel({
       const sourceNode = getNode(edge.source);
       if (!sourceNode) return ioData.input[index];
 
+      const isSourceHttp = sourceNode.type === "HTTP_REQUEST" || sourceNode.type?.startsWith("CUSTOM_");
       const sourceVarName =
         (sourceNode.data?.variableName as string) ||
-        (sourceNode.type === "HTTP_REQUEST" ? "httpRequest" : sourceNode.type);
+        (isSourceHttp ? "httpRequest" : sourceNode.type);
       const sourceContext = ioData.input[index] || ioData.input[0];
-      return extractPayload(
-        sourceContext,
-        sourceVarName as string,
-        sourceNode.type as string,
-      );
+      return isCleaned
+        ? extractPayload(
+            sourceContext,
+            sourceVarName as string,
+            sourceNode.type as string,
+          )
+        : sourceContext;
     });
 
     if (visualInputData.length === 1) {
@@ -296,18 +305,37 @@ export function NodeSettingsPanel({
     descriptor.isCustom || descriptor.type.startsWith("CUSTOM_");
   const { data: publishedVersions } = useCustomNodePublishedVersions(
     descriptor.type,
-    isCustomNode
+    isCustomNode,
   );
 
   const activeDescriptor = useMemo(() => {
     const selectedVersion = draftValues.version || descriptor.version;
+    let desc = descriptor;
     if (publishedVersions && publishedVersions.length > 0 && selectedVersion) {
       const match = publishedVersions.find(
         (pv) => pv.version === Number(selectedVersion),
       );
-      if (match) return match.descriptor;
+      if (match) desc = match.descriptor;
     }
-    return descriptor;
+
+    const hasCleaned = desc.properties?.some((p) => p.name === "cleanedOutput");
+    if (!hasCleaned) {
+      const cleanedProp: NodeProperty = {
+        displayName: "Cleaned Output",
+        name: "cleanedOutput",
+        type: "boolean",
+        default: true,
+        description:
+          "Simplify output visualization by stripping internal system keys and unpacking responses. Turn off for debugging.",
+        group: "setting",
+      };
+      return {
+        ...desc,
+        properties: [...(desc.properties || []), cleanedProp],
+      };
+    }
+
+    return desc;
   }, [descriptor, draftValues.version, publishedVersions]);
 
   const hasSettings = activeDescriptor.properties.some(

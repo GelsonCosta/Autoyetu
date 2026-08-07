@@ -16,12 +16,7 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 	data := params.Data
 
 	switchValueStr, _ := data["switchValue"].(string)
-
-	// Limpa a string para usar gjson puro (remove {{ }} e espaços)
-	gjsonPath := strings.TrimSpace(switchValueStr)
-	gjsonPath = strings.TrimPrefix(gjsonPath, "{{")
-	gjsonPath = strings.TrimSuffix(gjsonPath, "}}")
-	gjsonPath = strings.TrimSpace(gjsonPath)
+	gjsonPath := cleanPath(switchValueStr)
 
 	// Converte items[0].status para items.0.status (formato do gjson)
 	gjsonPath = strings.ReplaceAll(gjsonPath, "[", ".")
@@ -69,17 +64,15 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 
 		var caseVal string
 		if caseStr, isStr := caseValRaw.(string); isStr {
-			// Avalia o case com gjson também (para suportar variáveis nos cases)
-			caseGjsonPath := strings.TrimSpace(caseStr)
-			caseGjsonPath = strings.TrimPrefix(caseGjsonPath, "{{")
-			caseGjsonPath = strings.TrimSuffix(caseGjsonPath, "}}")
-			caseGjsonPath = strings.TrimSpace(caseGjsonPath)
-			caseGjsonPath = strings.ReplaceAll(caseGjsonPath, "[", ".")
-			caseGjsonPath = strings.ReplaceAll(caseGjsonPath, "]", "")
-
-			caseRes := gjson.GetBytes(ctxBytes, caseGjsonPath)
-			if caseRes.Exists() {
-				caseVal = caseRes.String()
+			// Se for um path (ex: {{ items.0.status }}), limpa e extrai com gjson
+			casePath := cleanPath(caseStr)
+			if strings.Contains(caseStr, "{{") || strings.Contains(caseStr, ".") {
+				caseRes := gjson.GetBytes(ctxBytes, casePath)
+				if caseRes.Exists() {
+					caseVal = caseRes.String()
+				} else {
+					caseVal = caseStr
+				}
 			} else {
 				caseVal = caseStr // String literal
 			}

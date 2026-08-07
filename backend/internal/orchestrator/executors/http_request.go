@@ -42,7 +42,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			if cred.Type == "oauth2" {
 				// ── Fluxo OAuth2 ──
 				// Chama o gerenciador que valida a expiração e usa o refresh_token se necessário
-				token, err := oauthmanager.GetValidToken(params.DB, params.UserID, credentialID)
+				token, err := oauthmanager.GetValidToken(params.DB, &cred) // <--- MUDADO AQUI
 				if err == nil {
 					decryptedCred = token
 					// Injeta informações básicas no contexto (sem expor o token diretamente)
@@ -360,33 +360,69 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			}
 			httpResponse["headers"] = headerMap
 		}
-
-		if resp.StatusCode >= 400 && continueOnFail {
-			httpResponse["error"] = true
-		} else if resp.StatusCode >= 400 {
-			return nil, fmt.Errorf("HTTP %d: %s ao chamar URL %s\n\n[Body Enviado]:\n%s\n\n[Resposta da API]:\n%s", resp.StatusCode, resp.Status, renderedURL, finalRenderedBody, string(respBody))
+		if resp.StatusCode >= 400 {
+			// Em vez de apenas retornar um erro de string, retornamos um WorkflowError
+			// que carrega o httpResponse para a rota de erro!
+			return nil, &orchestrator.WorkflowError{
+				Message: fmt.Errorf("HTTP %d: %s ao chamar URL %s\n\n[Body Enviado]:\n%s\n\n[Resposta da API]:\n%s", resp.StatusCode, resp.Status, renderedURL, finalRenderedBody, string(respBody)).Error(),
+				Output: orchestrator.WorkflowContext{
+					"httpResponse": httpResponse,
+				},
+			}
 		}
 
 		lastHttpResponse = httpResponse
 
 		// ── Pagination Aggregation & Next Token ──────────────────
 		if paginationStrategy == "cursor" && tokenPath != "" {
+			// Tenta extrair o array de items para agregar (procura por 'items', 'data', ou usa o próprio objeto)
+			var itemsToAggregate []any
 			if arr, ok := responseData.([]any); ok {
-				allData = append(allData, arr...)
+				itemsToAggregate = arr
+			} else if obj, ok := responseData.(map[string]any); ok {
+				// Auto-detecta arrays comuns dentro do objeto
+				if arr, ok := obj["items"].([]any); ok {
+					itemsToAggregate = arr
+				} else if arr, ok := obj["data"].([]any); ok {
+					itemsToAggregate = arr
+				} else {
+					itemsToAggregate = []any{obj}
+				}
 			} else {
-				allData = append(allData, responseData)
+				itemsToAggregate = []any{responseData}
 			}
+			allData = append(allData, itemsToAggregate...)
 
 			jsonBytes, _ := json.Marshal(responseData)
 			tokenRes := gjson.GetBytes(jsonBytes, tokenPath)
+
 			if !tokenRes.Exists() || tokenRes.String() == "" {
-				break
+				break // Não há mais páginas
 			}
 			if currentPage >= maxPages {
-				break
+				break // Atingiu o limite
 			}
 
-			params.Context["$paginationToken"] = tokenRes.String()
+			tokenStr := tokenRes.String()
+			params.Context["$paginationToken"] = tokenStr
+
+			// Se o token for uma URL completa, substitui a URL do node
+			if strings.HasPrefix(tokenStr, "http") {
+				data["url"] = tokenStr
+			} else if !strings.Contains(rawURL, "$paginationToken") {
+				// Se o usuário não usou {{ $paginationToken }} na URL, injeta automaticamente como Query Param
+				parsedURL, err := url.Parse(renderedURL)
+				if err == nil {
+					q := parsedURL.Query()
+					if q.Has("cursor") {
+						q.Set("cursor", tokenStr)
+					} else {
+						q.Add("cursor", tokenStr)
+					}
+					parsedURL.RawQuery = q.Encode()
+					data["url"] = parsedURL.String() // Atualiza a URL para a próxima iteração do loop
+				}
+			}
 			currentPage++
 		} else {
 			break

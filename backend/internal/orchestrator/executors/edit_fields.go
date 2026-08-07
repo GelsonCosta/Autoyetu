@@ -11,10 +11,7 @@ import (
 )
 
 func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	arrayPath, _ := params.Data["arrayPath"].(string)
-	if arrayPath == "" {
-		arrayPath = "items"
-	}
+	arrayPath := cleanPath(getStr(params.Data, "arrayPath", "items"))
 
 	arr, err := getArrayFromContext(params.Context, arrayPath)
 	if err != nil {

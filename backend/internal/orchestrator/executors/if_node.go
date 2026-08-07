@@ -21,8 +21,7 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 
 	switch mode {
 	case "expression":
-		condExpr := getStr(data, "condition", "")
-		condExpr = strings.TrimSpace(condExpr)
+		condExpr := cleanExpr(getStr(data, "condition", ""))
 
 		if strings.HasPrefix(condExpr, "`") && strings.HasSuffix(condExpr, "`") && len(condExpr) >= 2 {
 			condExpr = condExpr[1 : len(condExpr)-1]
@@ -34,22 +33,17 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 
 		// Se o usuário usar syntax de template, resolve para string
 		rendered := condExpr
-		if strings.Contains(condExpr, "{{") {
-			rendered, _ = template.Render(condExpr, params.Context)
-		}
-
+		// Passa o contexto direto para o expr-lang (preserva tipos nativos)
 		env := map[string]any{
 			"$context": params.Context,
 		}
-		// Flatten context keys into env for easier access by expr-lang
-		// e ignorar chaves de sistema para evitar referência circular
 		for k, v := range params.Context {
 			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
 				env[k] = v
 			}
 		}
 
-		program, err := expr.Compile(rendered, expr.Env(env), expr.AsBool())
+		program, err := expr.Compile(condExpr, expr.Env(env), expr.AsBool())
 		if err != nil {
 			return nil, fmt.Errorf("IF node: invalid expression '%s': %v", rendered, err)
 		}
@@ -80,7 +74,7 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			if !ok {
 				continue
 			}
-			field := getStr(rule, "field", "")
+			field := cleanPath(getStr(rule, "field", ""))
 			operator := getStr(rule, "operator", "eq")
 			value := getStr(rule, "value", "")
 

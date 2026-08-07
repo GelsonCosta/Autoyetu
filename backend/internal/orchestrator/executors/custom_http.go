@@ -3,6 +3,7 @@ package executors
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
@@ -24,6 +25,17 @@ func NewCustomHTTPExecutor(executionConfig []byte) orchestrator.Executor {
 		for k, v := range config {
 			if _, exists := params.Data[k]; !exists {
 				params.Data[k] = v
+			}
+		}
+
+		// INJEÇÃO MÁGICA: Expõe os campos dinâmicos do node no Contexto Global
+		// Isto permite que o usuário use {{ myCustomField }} no URL ou no Body
+		if params.Context != nil {
+			for k, v := range params.Data {
+				// Ignora chaves de sistema e o próprio "self" para evitar poluição
+				if !strings.HasPrefix(k, "__") && k != "self" && k != "name" && k != "variableName" {
+					params.Context[k] = v
+				}
 			}
 		}
 

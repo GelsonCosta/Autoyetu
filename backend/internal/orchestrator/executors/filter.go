@@ -12,7 +12,7 @@ import (
 
 func FilterExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
-	arrayPath, _ := data["arrayPath"].(string)
+	arrayPath := cleanPath(getStr(data, "arrayPath", "items"))
 
 	// Se não houver arrayPath, age como um IF simples (decide o fluxo do contexto inteiro)
 	if arrayPath == "" {
@@ -28,7 +28,7 @@ func FilterExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 	}
 
 	// Prepara o ambiente para avaliar a expressão
-	condExpr, _ := data["condition"].(string)
+	condExpr := cleanExpr(getStr(data, "condition", ""))
 	if condExpr == "" {
 		return nil, fmt.Errorf("FILTER node: condition is empty")
 	}

@@ -15,4 +15,16 @@ Aperfeiçoamento do Node Maker (Adiciona custom nodes) - Colocar Intelissense
 Node Maker do Admin (Baseado no Node Maker normal - Adiciona tipos de nodes oficiais)
 Garantir que Custom Nodes devem ser SoftDeleted e Versionaveis (Para evitar erros futuros)
 
-https://chat.z.ai/c/d7e81964-a03c-490d-9652-50808c4594e4
+No n8n, quase tudo é uma string grande onde podes misturar texto e variáveis. No Autoyetu, nós temos 3 tipos de campos distintos, e a regra deve adaptar-se a cada um:
+
+Campos de Texto Livre (URLs, Mensagens, JSON Body):
+Regra: Obrigatório usar {{ }}. O que estiver fora das chaves é literal.
+Exemplo: https://api.com/users/{{ items[0].id }}
+Estado: Já funciona assim perfeitamente.
+Campos de Path (Array Path, Sort Field):
+Regra: NÃO se usa {{ }}. Espera-se apenas o caminho cru (JSONPath).
+Exemplo: items.0.age ou myApi.data.users
+Estado: Já funciona assim.
+Campos de Condição Lógica (IF Expression, Switch Value, Filter Condition):
+O Problema: Aqui mora o perigo. Se obrigar o usuário a escrever {{ items[0].age }} == 25, o nosso template.Render vai resolver a variável para "25" (string), e a comparação "25" == 25 falha no expr-lang! O bug de tipagem que corrigimos anteriormente voltava!
+A Melhor Solução: Dar liberdade total ao usuário. Se ele escrever {{ items[0].age }} == 25, nós removemos as chaves silenciosamente e passamos a expressão pura (items[0].age == 25) para o expr-lang avaliar contra o contexto nativo.

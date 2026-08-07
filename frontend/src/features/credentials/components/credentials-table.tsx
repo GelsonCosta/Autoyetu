@@ -153,16 +153,41 @@ export function CredentialsTable({ data, isArchived }: CredentialsTableProps) {
                   </TableCell>
                   <TableCell className="text-right py-4 px-6">
                     <div className="flex justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => toggleReveal(cred.id)}
-                        disabled={loadingReveals[cred.id]}
-                        className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground"
-                      >
-                        {revealedCreds[cred.id] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        <span className="sr-only">Revelar</span>
-                      </Button>
+                      {cred.type === "oauth2" ? (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger render={<span className="inline-block cursor-not-allowed" />}>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                disabled
+                                className="h-8 w-8 rounded-lg text-muted-foreground/40 pointer-events-none"
+                              >
+                                <Eye className="w-4 h-4" />
+                                <span className="sr-only">Revelar</span>
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent side="top">
+                              Credenciais OAuth2 não podem ser descriptografadas.
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => toggleReveal(cred.id)}
+                          disabled={loadingReveals[cred.id]}
+                          className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground"
+                        >
+                          {revealedCreds[cred.id] ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                          <span className="sr-only">Revelar</span>
+                        </Button>
+                      )}
                       {!isArchived ? (
                         <Button
                           variant="ghost"

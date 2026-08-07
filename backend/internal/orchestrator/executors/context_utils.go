@@ -2,6 +2,7 @@ package executors
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -39,4 +40,26 @@ func setPathInContext(ctx map[string]any, path string, value any) map[string]any
 	var newCtx map[string]any
 	json.Unmarshal(ctxBytes, &newCtx)
 	return newCtx
+}
+
+// cleanExpr remove {{ }} de expressões lógicas para o expr-lang avaliar tipos nativos
+func cleanExpr(expr string) string {
+	expr = strings.TrimSpace(expr)
+	if strings.Contains(expr, "{{") {
+		expr = strings.ReplaceAll(expr, "{{", "")
+		expr = strings.ReplaceAll(expr, "}}", "")
+		expr = strings.TrimSpace(expr)
+	}
+	return expr
+}
+
+// cleanPath limpa {{ }} e converte colchetes [0] para pontos .0 (formato gjson)
+func cleanPath(path string) string {
+	path = strings.TrimSpace(path)
+	path = strings.ReplaceAll(path, "{{", "")
+	path = strings.ReplaceAll(path, "}}", "")
+	path = strings.TrimSpace(path)
+	path = strings.ReplaceAll(path, "[", ".")
+	path = strings.ReplaceAll(path, "]", "")
+	return path
 }

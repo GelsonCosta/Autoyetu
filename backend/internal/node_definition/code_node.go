@@ -73,6 +73,14 @@ return items.map(item => ({
 			Group:       "setting",
 			Description: "Maximum memory usage. Hard cap: 256 MB.",
 		},
+		{
+			DisplayName: "Cleaned Output",
+			Name:        "cleanedOutput",
+			Type:        "boolean",
+			Default:     true,
+			Group:       "setting",
+			Description: "Simplify output visualization by stripping system metadata. Turn off for debugging.",
+		},
 	},
 }
 

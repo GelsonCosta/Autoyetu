@@ -9,17 +9,14 @@ import (
 )
 
 func RemoveDuplicatesExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	arrayPath, _ := params.Data["arrayPath"].(string)
-	if arrayPath == "" {
-		arrayPath = "items"
-	}
+	arrayPath := cleanPath(getStr(params.Data, "arrayPath", "items"))
 
 	arr, err := getArrayFromContext(params.Context, arrayPath)
 	if err != nil || len(arr) == 0 {
 		return params.Context, nil
 	}
 
-	compareField, _ := params.Data["field"].(string)
+	compareField := cleanPath(getStr(params.Data, "field", ""))
 
 	seen := make(map[string]bool)
 	var uniqueItems []any

@@ -357,7 +357,17 @@ function BooleanField({
   value: any;
   onChange: (v: any) => void;
 }) {
-  const checked = value ?? property.default ?? false;
+  const defaultValue =
+    property.default !== undefined
+      ? property.default
+      : (property as any).Default !== undefined
+        ? (property as any).Default
+        : property.name === "cleanedOutput"
+          ? true
+          : false;
+
+  const checked = value !== undefined ? Boolean(value) : Boolean(defaultValue);
+
   return (
     <Field>
       <div className="flex items-center justify-between py-1">

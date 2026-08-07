@@ -534,6 +534,14 @@ var HTTPRequestDescriptor = NodeDescriptor{
 			Description: "Initial wait time between retries in milliseconds (backoff multiplier is 2x)",
 			Group:       "setting",
 		},
+		{
+			DisplayName: "Cleaned Output",
+			Name:        "cleanedOutput",
+			Type:        "boolean",
+			Default:     true,
+			Description: "Simplify output visualization by stripping internal system keys and unpacking responses. Turn off for debugging.",
+			Group:       "setting",
+		},
 	},
 }
 
