@@ -70,6 +70,12 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 	nodeID := c.Query("nodeId")
 	mode := c.DefaultQuery("mode", "full")
 
+	// IsTest=true quando disparado pelo editor (param editor=true).
+	// Só execuções iniciadas no editor enviam eventos node-status/node-output ao canvas via WebSocket.
+	// Execuções de produção (scheduler, webhooks automáticos, API externa) NÃO enviam eventos ao editor.
+	// Nota: o param "test" (separado) controla apenas $isTest no contexto de execução.
+	execOptions.IsTest = c.Query("editor") == "true"
+
 	if nodeID != "" && mode != "full" {
 		execOptions.Mode = mode
 		execOptions.TargetNodeID = nodeID

@@ -44,3 +44,24 @@ export async function fetchApi(endpoint: string, options: AxiosRequestConfig & {
     throw error;
   }
 }
+
+export function getWsUrl(token: string): string {
+  let envApiUrl = "http://localhost:8080/api";
+  if (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_API_URL) {
+    envApiUrl = process.env.NEXT_PUBLIC_API_URL;
+  } else if (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_API_URL) {
+    envApiUrl = (import.meta as any).env.VITE_API_URL;
+  }
+
+  let wsUrl = envApiUrl.replace(/^http/, "ws");
+  if (!wsUrl.endsWith("/ws")) {
+    if (wsUrl.endsWith("/api")) {
+      wsUrl = `${wsUrl}/ws`;
+    } else {
+      wsUrl = `${wsUrl}/api/ws`;
+    }
+  }
+
+  return `${wsUrl}?token=${encodeURIComponent(token)}`;
+}
+

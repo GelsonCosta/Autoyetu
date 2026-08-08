@@ -154,10 +154,19 @@ func (s *Scheduler) RemoveSchedule(id string) error {
 
 func (s *Scheduler) addJob(sched model.ScheduledWorkflow) {
 	entryID, err := s.cron.AddFunc(sched.CronExpr, func() {
-		log.Printf("⏰ Scheduler: Executando workflow agendado: %s (%s)", sched.WorkflowID, sched.CronExpr)
-
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
+
+		// NOVO: Tenta adquirir um lock distribuído por 1 minuto.
+		// Se outra réplica do Worker já pegou este job, esta instância ignora.
+		lockKey := "schedule:" + sched.WorkflowID
+		lockToken, err := redis.AcquireLock(ctx, lockKey, 1*time.Minute)
+		if err != nil {
+			return // Outra instância já está a disparar este workflow
+		}
+		defer redis.ReleaseLock(ctx, lockKey, lockToken)
+
+		log.Printf("⏰ Scheduler: Executando workflow agendado: %s (%s)", sched.WorkflowID, sched.CronExpr)
 
 		if s.executor != nil {
 			if err := s.executor(ctx, sched.WorkflowID); err != nil {

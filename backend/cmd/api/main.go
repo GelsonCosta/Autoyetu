@@ -17,6 +17,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/sandbox"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
@@ -46,7 +47,7 @@ func main() {
 	// Configuração otimizada do GORM
 	gormCfg := &gorm.Config{
 		Logger:      gormLogger.Default.LogMode(gormLogger.Silent), // Desativa logs de SQL no terminal (essencial em prod)
-		PrepareStmt: true,                                          // Reutiliza prepared statements (boost massivo de performance)
+		PrepareStmt: cfg.DBPrepareStmt,                             // Reutiliza prepared statements (boost massivo de performance)
 	}
 
 	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), gormCfg)
@@ -99,6 +100,10 @@ func main() {
 	if err := redis.Init(cfg.RedisURL, cfg.RedisPoolSize); err != nil {
 		log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
 	}
+
+	// Inicializa o Sandbox QuickJS (necessário para testes/execuções síncronas do Node CODE via API)
+	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig(cfg.SandboxPoolSize))
+	defer executors.ShutdownCodeSandboxPool()
 
 	wsHub := realtime.NewHub()
 	go wsHub.Run()
@@ -277,9 +282,11 @@ func main() {
 		auth.GET("/workflows/:id/versions", workflowHandler.ListVersions)
 		auth.POST("/workflows/:id/versions/:versionId/restore", workflowHandler.RestoreVersion)
 
-		auth.POST("/workflows/:id/execute", executeHandler.Execute)
+		execRateLimit := middleware.RateLimit(redis.Client, 100, time.Minute)
+
+		auth.POST("/workflows/:id/execute", execRateLimit, executeHandler.Execute)
 		auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
-		auth.POST("/webhooks/:workflowId/test", webhookHandler.TestTrigger)
+		auth.POST("/webhooks/:workflowId/test", execRateLimit, webhookHandler.TestTrigger)
 
 		auth.POST("/credentials", credentialHandler.Create)
 		auth.GET("/credentials", credentialHandler.List)

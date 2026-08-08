@@ -4,7 +4,9 @@ version: "3"
 
 vars:
   APP_NAME: autoyetu-api
+  WORKER_NAME: autoyetu-worker
   MAIN_PKG: ./cmd/api
+  WORKER_PKG: ./cmd/worker
 
 tasks:
   default:
@@ -22,13 +24,45 @@ tasks:
     cmds:
       - go run {{.MAIN_PKG}}
 
+  be:api:
+    desc: Run the API server (alias)
+    dir: backend
+    cmds:
+      - go run {{.MAIN_PKG}}
+
+  be:worker:
+    desc: Run the background Worker process
+    dir: backend
+    cmds:
+      - go run {{.WORKER_PKG}}
+
+  be:dev:
+    desc: Run API server and Worker process in parallel
+    deps:
+      - be:api
+      - be:worker
+
   be:build:
+    desc: Build both API and Worker binaries
+    deps:
+      - be:build:api
+      - be:build:worker
+
+  be:build:api:
     desc: Build the API binary
     dir: backend
     cmds:
       - go build -o ./bin/{{.APP_NAME}}.exe {{.MAIN_PKG}}
     generates:
       - ./bin/{{.APP_NAME}}.exe
+
+  be:build:worker:
+    desc: Build the Worker binary
+    dir: backend
+    cmds:
+      - go build -o ./bin/{{.WORKER_NAME}}.exe {{.WORKER_PKG}}
+    generates:
+      - ./bin/{{.WORKER_NAME}}.exe
 
   be:fmt:
     desc: Format all Go source files
@@ -125,19 +159,24 @@ tasks:
   # ═══════════════════════════════════════════════════════════════
 
   db:up:
-    desc: Start the PostgreSQL database container
+    desc: Start PostgreSQL and Redis containers
     cmds:
-      - docker compose up -d postgres
+      - docker compose up -d postgres redis
+
+  db:pgbouncer:up:
+    desc: Start PostgreSQL, PgBouncer, and Redis containers
+    cmds:
+      - docker compose up -d postgres pgbouncer redis
 
   db:down:
-    desc: Stop and remove the database container
+    desc: Stop and remove infrastructure containers
     cmds:
       - docker compose down
 
   db:logs:
-    desc: View database logs
+    desc: View database and PgBouncer logs
     cmds:
-      - docker compose logs -f postgres
+      - docker compose logs -f postgres pgbouncer redis
 
   db:migrate:
     desc: Run database migrations (UP)
@@ -156,7 +195,9 @@ tasks:
   # ═══════════════════════════════════════════════════════════════
 
   dev:
-    desc: Run backend and frontend in parallel
+    desc: Run API, Worker, and Frontend in parallel
     deps:
-      - be:run
+      - be:api
+      - be:worker
       - fe:dev
+

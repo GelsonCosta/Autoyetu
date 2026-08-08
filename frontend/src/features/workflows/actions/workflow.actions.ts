@@ -54,6 +54,9 @@ export async function executeWorkflowAction(id: string, options?: ExecuteWorkflo
     if (options?.test) params.append("test", "true");
     if (options?.mode) params.append("mode", options.mode);
     if (options?.nodeId) params.append("nodeId", options.nodeId);
+    // Sempre envia editor=true quando executado a partir do editor.
+    // Isto activa eventos WebSocket em tempo real no canvas do editor.
+    params.append("editor", "true");
     
     const queryString = params.toString();
     if (queryString) {

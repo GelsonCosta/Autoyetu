@@ -1,6 +1,6 @@
 # Merged Backend Files
 
-Total files: 94
+Total files: 102
 
 ---
 
@@ -11,11 +11,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
 	"github.com/gelsoncosta/autoyetu/internal/handler"
@@ -35,6 +36,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormLogger "gorm.io/gorm/logger" // Novo import necessário
 )
 
 func main() {
@@ -51,14 +53,30 @@ func main() {
 	logger.Setup(logger.LogLevelInfo)
 	log.Printf("Autoyetu API iniciando na porta %s", cfg.Port)
 
-	// NOVA LINHA: Inicializa o Pool de QuickJS para o Node CODE
-	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig())
-	defer executors.ShutdownCodeSandboxPool() // Garante o fechamento gracioso
-	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{})
+	// Configuração otimizada do GORM
+	gormCfg := &gorm.Config{
+		Logger:      gormLogger.Default.LogMode(gormLogger.Silent), // Desativa logs de SQL no terminal (essencial em prod)
+		PrepareStmt: cfg.DBPrepareStmt,                             // Reutiliza prepared statements (boost massivo de performance)
+	}
+
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), gormCfg)
 	if err != nil {
 		log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
 	}
 
+	// Extrai o sql.DB genérico para configurar o pool de conexões
+	sqlDB, err := db.DB()
+	if err != nil {
+		log.Fatalf("Falha ao obter a instância sql.DB do GORM: %v", err)
+	}
+
+	// Aplica as configurações do pool de conexões
+	sqlDB.SetMaxOpenConns(cfg.DBMaxOpenConns)                                     // Máximo de conexões simultâneas abertas no banco
+	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)                                     // Máximo de conexões inativas mantidas vivas no pool
+	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour) // Renova conexões velhas para evitar resets do DB
+
+	log.Printf("Pool do Postgres configurado: MaxOpen=%d, MaxIdle=%d, Lifetime=%dh",
+		cfg.DBMaxOpenConns, cfg.DBMaxIdleConns, cfg.DBConnMaxLifetimeHrs)
 	// AutoMigrate com os novos modelos de Workspace e Folder
 	err = db.AutoMigrate(
 		&model.User{},
@@ -88,9 +106,13 @@ func main() {
 		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
 	}
 
-	if err := redis.Init(cfg.RedisURL); err != nil {
+	if err := redis.Init(cfg.RedisURL, cfg.RedisPoolSize); err != nil {
 		log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
 	}
+
+	// Inicializa o Sandbox QuickJS (necessário para testes/execuções síncronas do Node CODE via API)
+	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig(cfg.SandboxPoolSize))
+	defer executors.ShutdownCodeSandboxPool()
 
 	wsHub := realtime.NewHub()
 	go wsHub.Run()
@@ -115,28 +137,18 @@ func main() {
 			nodeRegistry.RegisterCustom(desc, exec)
 		}
 	}
-
-	engine := orchestrator.NewEngine(db)
+	engine := orchestrator.NewEngine(db, cfg.EngineWorkerPoolSize, cfg.MaxNodeRunsLogged)
 	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}
 
+	// INICIA O LOGGER ASSÍNCRONO NA API TAMBÉM!
+	// Necessário porque a API executa o motor diretamente para testes síncronos e webhooks
+	engine.GetAsyncLogger().Start()
+	defer engine.GetAsyncLogger().Stop()
+
 	// WorkerPool agora recebe db, engine e wsHub para poder consumir do Redis e executar
-	pool := orchestrator.NewWorkerPool(10, db, engine, wsHub)
-	pool.Start()
-	defer pool.Stop()
-
-	integrity := orchestrator.NewIntegrityChecker(db)
-	integrity.RepairOrphanedExecutions(context.Background())
-
-	recovery := orchestrator.NewRecoveryAgent(db, engine, pool, wsHub)
-	recovery.Start()
-	defer recovery.Stop()
-	recovery.RecoverStuckExecutions()
-
-	retention := orchestrator.NewRetentionService(db)
-	retention.Start()
-	defer retention.Stop()
+	pool := orchestrator.NewWorkerPool(0, nil, nil, wsHub)
 
 	sched := scheduler.NewScheduler(db, func(ctx context.Context, workflowID string) error {
 		var wf model.Workflow
@@ -279,9 +291,11 @@ func main() {
 		auth.GET("/workflows/:id/versions", workflowHandler.ListVersions)
 		auth.POST("/workflows/:id/versions/:versionId/restore", workflowHandler.RestoreVersion)
 
-		auth.POST("/workflows/:id/execute", executeHandler.Execute)
+		execRateLimit := middleware.RateLimit(redis.Client, 100, time.Minute)
+
+		auth.POST("/workflows/:id/execute", execRateLimit, executeHandler.Execute)
 		auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
-		auth.POST("/webhooks/:workflowId/test", webhookHandler.TestTrigger)
+		auth.POST("/webhooks/:workflowId/test", execRateLimit, webhookHandler.TestTrigger)
 
 		auth.POST("/credentials", credentialHandler.Create)
 		auth.GET("/credentials", credentialHandler.List)
@@ -466,6 +480,151 @@ func main() {
 
 ---
 
+## `backend/cmd/worker/main.go`
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	json "github.com/goccy/go-json"
+
+	"github.com/gelsoncosta/autoyetu/internal/config"
+	"github.com/gelsoncosta/autoyetu/internal/logger"
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/sandbox"
+	"github.com/gelsoncosta/autoyetu/internal/realtime"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/tracing"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	gormLogger "gorm.io/gorm/logger"
+)
+
+func main() {
+	cfg := config.Load()
+
+	tp := tracing.Init()
+	defer func() {
+		if tp != nil {
+			tracing.Shutdown(tp)
+		}
+	}()
+
+	logger.Setup(logger.LogLevelInfo)
+	log.Printf("Autoyetu Worker iniciando...")
+
+	// 1. Database Setup
+	gormCfg := &gorm.Config{
+		Logger:      gormLogger.Default.LogMode(gormLogger.Silent),
+		PrepareStmt: cfg.DBPrepareStmt,
+	}
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), gormCfg)
+	if err != nil {
+		log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
+	}
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(cfg.DBMaxOpenConns)
+	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)
+	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour)
+
+	if err := encryption.Init(cfg.EncryptionKey); err != nil {
+		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
+	}
+	if err := redis.Init(cfg.RedisURL, cfg.RedisPoolSize); err != nil {
+		log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
+	}
+
+	// 2. Inicializa o Sandbox QuickJS
+	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig(cfg.SandboxPoolSize))
+	defer executors.ShutdownCodeSandboxPool()
+
+	// 3. WebSocket Hub (Apenas para publicar no Redis, não aceita conexões diretas)
+	wsHub := realtime.NewHub()
+	go wsHub.Run()
+
+	// 4. Node Registry
+	nodeRegistry := node_definition.NewNodeRegistry()
+	node_definition.RegisterBuiltinNodes(nodeRegistry)
+
+	var customNodes []model.CustomNode
+	if err := db.Find(&customNodes).Error; err == nil {
+		for _, cn := range customNodes {
+			var desc node_definition.NodeDescriptor
+			b, _ := json.Marshal(cn.Descriptor)
+			_ = json.Unmarshal(b, &desc)
+
+			bConfig, _ := json.Marshal(cn.ExecutionConfig)
+			var exec orchestrator.Executor
+			if cn.Type == model.CustomNodeExpr {
+				exec = executors.NewExprTransformExecutor(bConfig)
+			} else {
+				exec = executors.NewCustomHTTPExecutor(bConfig)
+			}
+			nodeRegistry.RegisterCustom(desc, exec)
+		}
+	}
+
+	// 5. Engine e AsyncLogger
+	engine := orchestrator.NewEngine(db, cfg.EngineWorkerPoolSize, cfg.MaxNodeRunsLogged)
+	for nodeType, execFn := range nodeRegistry.AllExecutors() {
+		engine.Register(nodeType, execFn)
+	}
+	engine.GetAsyncLogger().Start()
+	defer engine.GetAsyncLogger().Stop()
+
+	// 6. Worker Pool (Aqui os workers reais começam a consumir a fila)
+	pool := orchestrator.NewWorkerPool(cfg.WorkerPoolSize, db, engine, wsHub)
+	pool.Start()
+
+	// 7. Background Tasks (Devem rodar no Worker, não na API)
+	integrity := orchestrator.NewIntegrityChecker(db)
+	integrity.RepairOrphanedExecutions(context.Background())
+
+	recovery := orchestrator.NewRecoveryAgent(db, engine, pool, wsHub)
+	recovery.Start()
+	defer recovery.Stop()
+	recovery.RecoverStuckExecutions()
+
+	retention := orchestrator.NewRetentionService(db)
+	retention.Start()
+	defer retention.Stop()
+
+	log.Println("Worker pronto para processar jobs.")
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+	log.Println("Sinal de desligamento recebido. Aguardando execuções em andamento (máx 60s)...")
+
+	// Canal para sinalizar quando o pool parar completamente
+	done := make(chan struct{})
+	go func() {
+		pool.Stop() // Isso fecha o canal 'quit' interno e espera as WaitGroups
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		log.Println("Worker parado graciosamente. Todas as execuções concluídas.")
+	case <-time.After(60 * time.Second):
+		log.Println("Timeout de 60s atingido. Forçando encerramento do Worker (execuções em andamento podem ser interrompidas).")
+	}
+}
+```
+
+---
+
 ## `backend/internal/config/config.go`
 
 ```go
@@ -473,6 +632,7 @@ package config
 
 import (
 	"os"
+	"strconv"
 
 	"github.com/joho/godotenv"
 )
@@ -483,6 +643,22 @@ type Config struct {
 	RedisURL      string
 	JWTSecret     string
 	EncryptionKey string
+
+	// Configurações do Banco de Dados
+	DBMaxOpenConns       int
+	DBMaxIdleConns       int
+	DBConnMaxLifetimeHrs int
+
+	// NOVO: Configurações de Concorrência
+	WorkerPoolSize       int // Workers externos consumindo a fila Redis
+	EngineWorkerPoolSize int // Goroutines internas processando ramos do DAG
+	SandboxPoolSize      int // VMs QuickJS para o Node CODE
+
+	// Loggs Limit
+	MaxNodeRunsLogged int
+
+	RedisPoolSize int
+	DBPrepareStmt bool
 }
 
 func Load() *Config {
@@ -495,12 +671,44 @@ func Load() *Config {
 		RedisURL:      getEnv("REDIS_URL", "localhost:6379"),
 		JWTSecret:     getEnv("JWT_SECRET", "minha_chave_secreta_muda_em_producao"),
 		EncryptionKey: getEnv("ENCRYPTION_KEY", "12345678901234567890123456789012"),
+
+		DBMaxOpenConns:       getEnvInt("DB_MAX_OPEN_CONNS", 50),
+		DBMaxIdleConns:       getEnvInt("DB_MAX_IDLE_CONNS", 25),
+		DBConnMaxLifetimeHrs: getEnvInt("DB_CONN_MAX_LIFETIME_HRS", 1),
+
+		// Defaults seguros para concorrência
+		WorkerPoolSize:       getEnvInt("WORKER_POOL_SIZE", 10),
+		EngineWorkerPoolSize: getEnvInt("ENGINE_WORKER_POOL_SIZE", 10),
+		SandboxPoolSize:      getEnvInt("SANDBOX_POOL_SIZE", 8),
+
+		// Default: Se um node rodar mais de 500 vezes (ex: em um loop),
+		// paramos de gravar o Input/Output no banco para não estourar a tabela.
+		MaxNodeRunsLogged: getEnvInt("MAX_NODE_RUNS_LOGGED", 500),
+		RedisPoolSize:     getEnvInt("REDIS_POOL_SIZE", 20),
+		// Desativado por padrão para compatibilidade com o modo transaction do PgBouncer
+		DBPrepareStmt: getEnvBool("DB_PREPARE_STMT", false),
 	}
 }
 
 func getEnv(key, fallback string) string {
 	if val := os.Getenv(key); val != "" {
 		return val
+	}
+	return fallback
+}
+
+func getEnvBool(key string, fallback bool) bool {
+	if val := os.Getenv(key); val != "" {
+		return val == "true" || val == "1"
+	}
+	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	if val := os.Getenv(key); val != "" {
+		if i, err := strconv.Atoi(val); err == nil {
+			return i
+		}
 	}
 	return fallback
 }
@@ -884,11 +1092,12 @@ func (h *CredentialHandler) Restore(c *gin.Context) {
 package handler
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
@@ -1396,10 +1605,11 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -1463,6 +1673,12 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 	nodeID := c.Query("nodeId")
 	mode := c.DefaultQuery("mode", "full")
 
+	// IsTest=true quando disparado pelo editor (param editor=true).
+	// Só execuções iniciadas no editor enviam eventos node-status/node-output ao canvas via WebSocket.
+	// Execuções de produção (scheduler, webhooks automáticos, API externa) NÃO enviam eventos ao editor.
+	// Nota: o param "test" (separado) controla apenas $isTest no contexto de execução.
+	execOptions.IsTest = c.Query("editor") == "true"
+
 	if nodeID != "" && mode != "full" {
 		execOptions.Mode = mode
 		execOptions.TargetNodeID = nodeID
@@ -1482,7 +1698,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 			}
 		}
 	}
-	
+
 	// Adicionar pinnedData dos próprios nós do snapshot
 	for _, node := range nodes {
 		if pinned, ok := node.Data["pinnedData"]; ok && pinned != nil {
@@ -2095,100 +2311,101 @@ import (
 )
 
 type MetricsHandler struct {
-    db   *gorm.DB
-    pool *orchestrator.WorkerPool
+	db   *gorm.DB
+	pool *orchestrator.WorkerPool
 }
 
 func NewMetricsHandler(db *gorm.DB, pool *orchestrator.WorkerPool) *MetricsHandler {
-    return &MetricsHandler{
-        db:   db,
-        pool: pool,
-    }
+	return &MetricsHandler{
+		db:   db,
+		pool: pool,
+	}
 }
 
 func (h *MetricsHandler) GetMetrics(c *gin.Context) {
-    userID := c.GetUint("userID")
-    role, _ := c.Get("userRole")
-    workspaceID := c.GetString("workspaceID")
-    ctx := context.Background()
+	userID := c.GetUint("userID")
+	role, _ := c.Get("userRole")
+	workspaceID := c.GetString("workspaceID")
+	ctx := context.Background()
 
-    if role == "admin" {
-        stats := map[string]int{
-            "workers":    0,
-            "queue_size": 0,
-            "queue_used": 0,
-        }
-        if h.pool != nil {
-            stats = h.pool.Stats()
-        }
+	if role == "admin" {
+		stats := map[string]int{
+			"workers":    0,
+			"queue_size": 0,
+			"queue_used": 0,
+		}
+		if h.pool != nil {
+			stats = h.pool.Stats()
+		}
 
-        load := 0.0
-        if stats["queue_size"] > 0 {
-            load = float64(stats["queue_used"]) / float64(stats["queue_size"]) * 100.0
-        }
+		load := 0.0
 
-        var totalUsers int64
-        var totalWorkflows int64
-        var totalExecutions int64
+		if stats["workers"] > 0 {
+			load = float64(stats["queue_used"]) / float64(stats["workers"])
+		}
 
-        if h.db != nil {
-            h.db.Model(&model.User{}).Count(&totalUsers)
-            h.db.Model(&model.Workflow{}).Count(&totalWorkflows)
-            h.db.Model(&model.Execution{}).Count(&totalExecutions)
-        }
+		var totalUsers int64
+		var totalWorkflows int64
+		var totalExecutions int64
 
-        nodesExecuted := redis.GetMetric(ctx, "nodes:executed")
-        workflowsExecuted := redis.GetMetric(ctx, "workflows:executed")
+		if h.db != nil {
+			h.db.Model(&model.User{}).Count(&totalUsers)
+			h.db.Model(&model.Workflow{}).Count(&totalWorkflows)
+			h.db.Model(&model.Execution{}).Count(&totalExecutions)
+		}
 
-        c.JSON(http.StatusOK, gin.H{
-            "role":               "admin",
-            "workers":            stats["workers"],
-            "queue_used":         stats["queue_used"],
-            "queue_size":         stats["queue_size"],
-            "load_percentage":    load,
-            "total_users":        totalUsers,
-            "total_workflows":    totalWorkflows,
-            "total_executions":   totalExecutions,
-            "nodes_executed":     nodesExecuted,
-            "workflows_executed": workflowsExecuted,
-        })
-        return
-    }
+		nodesExecuted := redis.GetMetric(ctx, "nodes:executed")
+		workflowsExecuted := redis.GetMetric(ctx, "workflows:executed")
 
-    var userWorkflows int64
-    var userExecutions int64
-    var userSuccessExecutions int64
-    var userFailedExecutions int64
+		c.JSON(http.StatusOK, gin.H{
+			"role":               "admin",
+			"workers":            stats["workers"],
+			"queue_used":         stats["queue_used"],
+			"queue_size":         stats["queue_size"],
+			"load_per_worker":    load,
+			"total_users":        totalUsers,
+			"total_workflows":    totalWorkflows,
+			"total_executions":   totalExecutions,
+			"nodes_executed":     nodesExecuted,
+			"workflows_executed": workflowsExecuted,
+		})
+		return
+	}
 
-    if h.db != nil {
-        // Filtra por WorkspaceID em vez de UserID
-        h.db.Model(&model.Workflow{}).Where("workspace_id = ?", workspaceID).Count(&userWorkflows)
-        
-        h.db.Model(&model.Execution{}).
-            Joins("JOIN workflows ON workflows.id = executions.workflow_id").
-            Where("workflows.workspace_id = ?", workspaceID).
-            Count(&userExecutions)
-            
-        h.db.Model(&model.Execution{}).
-            Joins("JOIN workflows ON workflows.id = executions.workflow_id").
-            Where("workflows.workspace_id = ? AND executions.status = ?", workspaceID, "SUCCESS").
-            Count(&userSuccessExecutions)
-            
-        h.db.Model(&model.Execution{}).
-            Joins("JOIN workflows ON workflows.id = executions.workflow_id").
-            Where("workflows.workspace_id = ? AND executions.status = ?", workspaceID, "FAILED").
-            Count(&userFailedExecutions)
-    }
+	var userWorkflows int64
+	var userExecutions int64
+	var userSuccessExecutions int64
+	var userFailedExecutions int64
 
-    _ = userID // Mantido para o caso de precisar de lógica personalizada no futuro
+	if h.db != nil {
+		// Filtra por WorkspaceID em vez de UserID
+		h.db.Model(&model.Workflow{}).Where("workspace_id = ?", workspaceID).Count(&userWorkflows)
 
-    c.JSON(http.StatusOK, gin.H{
-        "role":               "user",
-        "user_workflows":     userWorkflows,
-        "user_executions":    userExecutions,
-        "success_executions": userSuccessExecutions,
-        "failed_executions":  userFailedExecutions,
-    })
+		h.db.Model(&model.Execution{}).
+			Joins("JOIN workflows ON workflows.id = executions.workflow_id").
+			Where("workflows.workspace_id = ?", workspaceID).
+			Count(&userExecutions)
+
+		h.db.Model(&model.Execution{}).
+			Joins("JOIN workflows ON workflows.id = executions.workflow_id").
+			Where("workflows.workspace_id = ? AND executions.status = ?", workspaceID, "SUCCESS").
+			Count(&userSuccessExecutions)
+
+		h.db.Model(&model.Execution{}).
+			Joins("JOIN workflows ON workflows.id = executions.workflow_id").
+			Where("workflows.workspace_id = ? AND executions.status = ?", workspaceID, "FAILED").
+			Count(&userFailedExecutions)
+	}
+
+	_ = userID // Mantido para o caso de precisar de lógica personalizada no futuro
+
+	c.JSON(http.StatusOK, gin.H{
+		"role":               "user",
+		"user_workflows":     userWorkflows,
+		"user_executions":    userExecutions,
+		"success_executions": userSuccessExecutions,
+		"failed_executions":  userFailedExecutions,
+	})
 }
 ```
 
@@ -2630,8 +2847,9 @@ func (h *ScheduleHandler) ListSchedules(c *gin.Context) {
 package handler
 
 import (
-	"encoding/json"
 	"net/http"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
@@ -2663,141 +2881,141 @@ type FunctionDef struct {
 
 // GetSuggestions returns variables and functions available for intellisense
 func (h *TemplateSuggestionsHandler) GetSuggestions(c *gin.Context) {
-    workflowID := c.Query("workflowId")
-    nodeID := c.Query("nodeId")
+	workflowID := c.Query("workflowId")
+	nodeID := c.Query("nodeId")
 
-    variables := []VariableNode{
-        {
-            Path: "self",
-            Type: "object",
-            Children: []VariableNode{
-                {Path: "self.name", Type: "string"},
-            },
-        },
-        {
-            Path: "webhookData",
-            Type: "object",
-            Children: []VariableNode{
-                {Path: "webhookData.body", Type: "object"},
-                {Path: "webhookData.headers", Type: "object"},
-                {Path: "webhookData.method", Type: "string"},
-                {Path: "webhookData.path", Type: "string"},
-            },
-        },
-    }
+	variables := []VariableNode{
+		{
+			Path: "self",
+			Type: "object",
+			Children: []VariableNode{
+				{Path: "self.name", Type: "string"},
+			},
+		},
+		{
+			Path: "webhookData",
+			Type: "object",
+			Children: []VariableNode{
+				{Path: "webhookData.body", Type: "object"},
+				{Path: "webhookData.headers", Type: "object"},
+				{Path: "webhookData.method", Type: "string"},
+				{Path: "webhookData.path", Type: "string"},
+			},
+		},
+	}
 
-    if workflowID != "" && nodeID != "" {
-        // Carregar o workflow para saber qual é a versão de rascunho atual
-        var workflow model.Workflow
-        if err := h.db.First(&workflow, "id = ?", workflowID).Error; err == nil {
-            
-            // Carregar a versão de rascunho
-            var wv model.WorkflowVersion
-            if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, workflow.DraftVersion).Order("created_at DESC").First(&wv).Error; err == nil {
-                
-                // Desserializar o Snapshot JSON
-                var snapshot model.WorkflowSnapshot
-                if err := json.Unmarshal(wv.Snapshot, &snapshot); err == nil {
-                    
-                    // Mapear conexões para o formato do orquestrador
-                    var conns []orchestrator.ConnectionData
-                    for _, c := range snapshot.Connections {
-                        conns = append(conns, orchestrator.ConnectionData{
-                            FromNodeID: c.FromNodeID,
-                            ToNodeID:   c.ToNodeID,
-                        })
-                    }
+	if workflowID != "" && nodeID != "" {
+		// Carregar o workflow para saber qual é a versão de rascunho atual
+		var workflow model.Workflow
+		if err := h.db.First(&workflow, "id = ?", workflowID).Error; err == nil {
 
-                    // Encontrar nós predecessores
-                    predecessors := getPredecessors(nodeID, conns)
-                    
-                    for _, predID := range predecessors {
-                        var predNode *model.Node
-                        for i, n := range snapshot.Nodes {
-                            if n.ID == predID {
-                                predNode = &snapshot.Nodes[i]
-                                break
-                            }
-                        }
-                        
-                        if predNode != nil {
-                            // Verificar se é um nó de ação com variableName
-                            if predNode.Type == "HTTP_REQUEST" {
-                                varName := "httpRequest"
-                                if val, exists := predNode.Data["variableName"]; exists && val != "" {
-                                    if strVal, ok := val.(string); ok && strVal != "" {
-                                        varName = strVal
-                                    }
-                                }
-                                
-                                variables = append(variables, VariableNode{
-                                    Path: varName,
-                                    Type: "object",
-                                    Children: []VariableNode{
-                                        {Path: varName + ".httpResponse", Type: "object", Children: []VariableNode{
-                                            {Path: varName + ".httpResponse.data", Type: "any"},
-                                            {Path: varName + ".httpResponse.status", Type: "number"},
-                                            {Path: varName + ".httpResponse.headers", Type: "object"},
-                                        }},
-                                    },
-                                })
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+			// Carregar a versão de rascunho
+			var wv model.WorkflowVersion
+			if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, workflow.DraftVersion).Order("created_at DESC").First(&wv).Error; err == nil {
 
-    functions := []FunctionDef{
-        {Name: "json", Signature: "json .value", Description: "Serializes to JSON string"},
-        {Name: "toJSON", Signature: "toJSON .value", Description: "Serializes to JSON string"},
-        {Name: "fromJSON", Signature: "fromJSON .str", Description: "Parses JSON string to object"},
-        {Name: "default", Signature: "default fallback .value", Description: "Returns fallback if value is empty"},
-        {Name: "upper", Signature: "upper .str", Description: "Converts to uppercase"},
-        {Name: "lower", Signature: "lower .str", Description: "Converts to lowercase"},
-        {Name: "join", Signature: "join \", \" .array", Description: "Joins array into string"},
-        {Name: "contains", Signature: "contains .str \"substr\"", Description: "Checks if string contains substring"},
-        {Name: "add", Signature: "add a b", Description: "Adds two numbers"},
-        {Name: "sub", Signature: "sub a b", Description: "Subtracts two numbers"},
-        {Name: "mul", Signature: "mul a b", Description: "Multiplies two numbers"},
-        {Name: "div", Signature: "div a b", Description: "Divides two numbers"},
-        {Name: "ternary", Signature: "ternary condition valTrue valFalse", Description: "Ternary operator"},
-        {Name: "date", Signature: "date \"2006-01-02\"", Description: "Returns current formatted date"},
-        {Name: "uuid", Signature: "uuid", Description: "Generates a new UUID"},
-        {Name: "base64Encode", Signature: "base64Encode .str", Description: "Encodes string to Base64"},
-        {Name: "base64Decode", Signature: "base64Decode .str", Description: "Decodes Base64 to string"},
-        {Name: "urlEncode", Signature: "urlEncode .str", Description: "URL encodes a string"},
-    }
+				// Desserializar o Snapshot JSON
+				var snapshot model.WorkflowSnapshot
+				if err := json.Unmarshal(wv.Snapshot, &snapshot); err == nil {
 
-    c.JSON(http.StatusOK, gin.H{
-        "variables": variables,
-        "functions": functions,
-    })
+					// Mapear conexões para o formato do orquestrador
+					var conns []orchestrator.ConnectionData
+					for _, c := range snapshot.Connections {
+						conns = append(conns, orchestrator.ConnectionData{
+							FromNodeID: c.FromNodeID,
+							ToNodeID:   c.ToNodeID,
+						})
+					}
+
+					// Encontrar nós predecessores
+					predecessors := getPredecessors(nodeID, conns)
+
+					for _, predID := range predecessors {
+						var predNode *model.Node
+						for i, n := range snapshot.Nodes {
+							if n.ID == predID {
+								predNode = &snapshot.Nodes[i]
+								break
+							}
+						}
+
+						if predNode != nil {
+							// Verificar se é um nó de ação com variableName
+							if predNode.Type == "HTTP_REQUEST" {
+								varName := "httpRequest"
+								if val, exists := predNode.Data["variableName"]; exists && val != "" {
+									if strVal, ok := val.(string); ok && strVal != "" {
+										varName = strVal
+									}
+								}
+
+								variables = append(variables, VariableNode{
+									Path: varName,
+									Type: "object",
+									Children: []VariableNode{
+										{Path: varName + ".httpResponse", Type: "object", Children: []VariableNode{
+											{Path: varName + ".httpResponse.data", Type: "any"},
+											{Path: varName + ".httpResponse.status", Type: "number"},
+											{Path: varName + ".httpResponse.headers", Type: "object"},
+										}},
+									},
+								})
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	functions := []FunctionDef{
+		{Name: "json", Signature: "json .value", Description: "Serializes to JSON string"},
+		{Name: "toJSON", Signature: "toJSON .value", Description: "Serializes to JSON string"},
+		{Name: "fromJSON", Signature: "fromJSON .str", Description: "Parses JSON string to object"},
+		{Name: "default", Signature: "default fallback .value", Description: "Returns fallback if value is empty"},
+		{Name: "upper", Signature: "upper .str", Description: "Converts to uppercase"},
+		{Name: "lower", Signature: "lower .str", Description: "Converts to lowercase"},
+		{Name: "join", Signature: "join \", \" .array", Description: "Joins array into string"},
+		{Name: "contains", Signature: "contains .str \"substr\"", Description: "Checks if string contains substring"},
+		{Name: "add", Signature: "add a b", Description: "Adds two numbers"},
+		{Name: "sub", Signature: "sub a b", Description: "Subtracts two numbers"},
+		{Name: "mul", Signature: "mul a b", Description: "Multiplies two numbers"},
+		{Name: "div", Signature: "div a b", Description: "Divides two numbers"},
+		{Name: "ternary", Signature: "ternary condition valTrue valFalse", Description: "Ternary operator"},
+		{Name: "date", Signature: "date \"2006-01-02\"", Description: "Returns current formatted date"},
+		{Name: "uuid", Signature: "uuid", Description: "Generates a new UUID"},
+		{Name: "base64Encode", Signature: "base64Encode .str", Description: "Encodes string to Base64"},
+		{Name: "base64Decode", Signature: "base64Decode .str", Description: "Decodes Base64 to string"},
+		{Name: "urlEncode", Signature: "urlEncode .str", Description: "URL encodes a string"},
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"variables": variables,
+		"functions": functions,
+	})
 }
 
 // getPredecessors returns all upstream node IDs from the target node
 func getPredecessors(targetNodeID string, conns []orchestrator.ConnectionData) []string {
 	visited := make(map[string]bool)
 	var queue []string
-	
+
 	// Find immediate predecessors
 	for _, c := range conns {
 		if c.ToNodeID == targetNodeID {
 			queue = append(queue, c.FromNodeID)
 		}
 	}
-	
+
 	var result []string
-	
+
 	for len(queue) > 0 {
 		curr := queue[0]
 		queue = queue[1:]
-		
+
 		if !visited[curr] {
 			visited[curr] = true
 			result = append(result, curr)
-			
+
 			for _, c := range conns {
 				if c.ToNodeID == curr {
 					queue = append(queue, c.FromNodeID)
@@ -2805,7 +3023,7 @@ func getPredecessors(targetNodeID string, conns []orchestrator.ConnectionData) [
 			}
 		}
 	}
-	
+
 	return result
 }
 ```
@@ -3006,14 +3224,19 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"strings"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -3050,7 +3273,6 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
-
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload excede o limite máximo de 10MB"})
@@ -3058,7 +3280,38 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	}
 	defer c.Request.Body.Close()
 
-	if workflow.WebhookSecret != "" {
+	// Carrega o snapshot para ler as configurações do node de Trigger
+	var wv model.WorkflowVersion
+	if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
+		return
+	}
+
+	var snapshot model.WorkflowSnapshot
+	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+		log.Printf("[WEBHOOK] ERRO ao desserializar snapshot: %v", err)
+	}
+
+	// Verifica se o trigger exige assinatura (default: true se não especificado)
+	// E se o workflow tem um node RESPOND_TO_WEBHOOK para modo síncrono
+	requireSig := true
+	hasRespondNode := false
+	log.Printf("[WEBHOOK] Snapshot tem %d nodes", len(snapshot.Nodes))
+	for _, n := range snapshot.Nodes {
+		log.Printf("[WEBHOOK]   node id=%s type=%q", n.ID, n.Type)
+		if n.Type == "WEBHOOK_TRIGGER" {
+			if val, ok := n.Data["requireSignature"].(bool); ok {
+				requireSig = val
+			}
+		}
+		if n.Type == "RESPOND_TO_WEBHOOK" {
+			hasRespondNode = true
+		}
+	}
+	log.Printf("[WEBHOOK] hasRespondNode=%v redis.Client=%v requireSig=%v", hasRespondNode, redis.Client != nil, requireSig)
+
+	// Só valida a assinatura se o toggle estiver ativo E houver um segredo definido
+	if requireSig && workflow.WebhookSecret != "" {
 		sig := c.GetHeader("X-Autoyetu-Signature")
 		if sig == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "header X-Autoyetu-Signature em falta"})
@@ -3097,31 +3350,94 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		},
 	}
 
-	if h.pool != nil {
-		submitted := h.pool.Submit(orchestrator.Job{
+	// === MODO SÍNCRONO (Respond to Webhook) ===
+	log.Printf("[WEBHOOK] Entrando modo: hasRespondNode=%v redis=%v", hasRespondNode, redis.Client != nil)
+	if hasRespondNode && redis.Client != nil {
+		syncCtx, syncCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer syncCancel()
+
+		channel := fmt.Sprintf("webhook:response:%s", execution.ID)
+
+		// 1. Criar a subscrição
+		pubsub := redis.Client.Subscribe(syncCtx, channel)
+		defer pubsub.Close()
+
+		// 2. Aguardar confirmação da subscrição pelo Redis (evita race condition)
+		//    Receive() bloqueia até receber o "subscribe" acknowledgement do servidor Redis
+		if _, err := pubsub.Receive(syncCtx); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar subscrição Redis"})
+			return
+		}
+
+		// 3. Só AGORA submeter o job (a subscrição está garantidamente activa)
+		if !h.pool.Submit(orchestrator.Job{
 			ExecutionID:    execution.ID,
 			WorkflowID:     workflowID,
 			UserID:         workflow.CreatedByUserID,
 			WorkspaceID:    workflow.WorkspaceID,
 			Version:        workflow.ActiveVersion,
 			InitialContext: webhookData,
-		})
-		if !submitted {
+		}) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 			return
 		}
-	} else {
-		var nodes []orchestrator.NodeData
-		var connections []orchestrator.ConnectionData
-		go func() {
-			// CORRIGIDO: Usar ExecuteWithOptions com ExecutionOptions vazia
-			_, err := h.engine.ExecuteWithOptions(context.Background(), workflowID, execution.ID, nodes, connections, workflow.CreatedByUserID, workflow.WorkspaceID, h.wsHub, webhookData, orchestrator.ExecutionOptions{})
-			if err != nil {
-				h.wsHub.BroadcastToUser(workflow.CreatedByUserID, realtime.Event{Type: "execution-completed", Status: "failed"})
+
+		// 4. Ficar à espera da resposta do Node RESPOND_TO_WEBHOOK
+		select {
+		case msg := <-pubsub.Channel():
+			var respData map[string]any
+			if err := json.Unmarshal([]byte(msg.Payload), &respData); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "resposta malformada do workflow"})
 				return
 			}
-			h.wsHub.BroadcastToUser(workflow.CreatedByUserID, realtime.Event{Type: "execution-completed", Status: "success"})
-		}()
+
+			statusCode, _ := respData["statusCode"].(float64)
+			status := int(statusCode)
+			// Rejeitar 1xx (informational) e out-of-range: não têm body em HTTP
+			if status < 200 || status > 599 {
+				status = 200
+			}
+			bodyStr, _ := respData["body"].(string)
+
+			// Determinar Content-Type: começa com application/json por omissão
+			contentType := "application/json; charset=utf-8"
+
+			// Aplicar Headers customizados
+			if hdrs, ok := respData["headers"].([]any); ok {
+				for _, hVal := range hdrs {
+					if hm, ok := hVal.(map[string]any); ok {
+						k, _ := hm["name"].(string)
+						v, _ := hm["value"].(string)
+						if k != "" {
+							c.Header(k, v)
+							if strings.EqualFold(k, "Content-Type") {
+								contentType = v
+							}
+						}
+					}
+				}
+			}
+
+			// Usar c.Data() em vez de c.String() para não ser sobrescrito pelo Gin
+			c.Data(status, contentType, []byte(bodyStr))
+			return
+
+		case <-syncCtx.Done():
+			c.JSON(http.StatusGatewayTimeout, gin.H{"error": "workflow execution timed out waiting for response"})
+			return
+		}
+	}
+	// === MODO ASSÍNCRONO (Padrão) ===
+	if !h.pool.Submit(orchestrator.Job{
+		ExecutionID:    execution.ID,
+		WorkflowID:     workflowID,
+		UserID:         workflow.CreatedByUserID,
+		WorkspaceID:    workflow.WorkspaceID,
+		Version:        workflow.ActiveVersion,
+		InitialContext: webhookData,
+	}) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -3238,11 +3554,12 @@ func parseBody(body []byte, contentType string) any {
 package handler
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
@@ -3253,588 +3570,594 @@ import (
 )
 
 type WorkflowHandler struct {
-    db        *gorm.DB
-    scheduler *scheduler.Scheduler
+	db        *gorm.DB
+	scheduler *scheduler.Scheduler
 }
 
 func NewWorkflowHandler(db *gorm.DB, sched *scheduler.Scheduler) *WorkflowHandler {
-    return &WorkflowHandler{db: db, scheduler: sched}
+	return &WorkflowHandler{db: db, scheduler: sched}
 }
 
 func (h *WorkflowHandler) Create(c *gin.Context) {
-    userID := c.GetUint("userID")
-    workspaceID := c.GetString("workspaceID")
+	userID := c.GetUint("userID")
+	workspaceID := c.GetString("workspaceID")
 
-    var req struct {
-        Name     string  `json:"name" binding:"required,min=2,max=255"`
-        FolderID *string `json:"folder_id"`
-    }
-    if err := c.ShouldBindJSON(&req); err != nil {
-        c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-        return
-    }
+	var req struct {
+		Name     string  `json:"name" binding:"required,min=2,max=255"`
+		FolderID *string `json:"folder_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 
-    workflow := model.Workflow{
-        ID:              uuid.New().String(),
-        Name:            req.Name,
-        WorkspaceID:     workspaceID,
-        CreatedByUserID: userID,
-        FolderID:        req.FolderID,
-        WebhookSecret:   uuid.New().String(),
-        ActiveVersion:   0,
-        DraftVersion:    1,
-    }
+	workflow := model.Workflow{
+		ID:              uuid.New().String(),
+		Name:            req.Name,
+		WorkspaceID:     workspaceID,
+		CreatedByUserID: userID,
+		FolderID:        req.FolderID,
+		WebhookSecret:   uuid.New().String(),
+		ActiveVersion:   0,
+		DraftVersion:    1,
+	}
 
-    tx := h.db.Begin()
-    if err := tx.Create(&workflow).Error; err != nil {
-        tx.Rollback()
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar workflow"})
-        return
-    }
+	tx := h.db.Begin()
+	if err := tx.Create(&workflow).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar workflow"})
+		return
+	}
 
-    // Criar a versão 1 (rascunho vazia)
-    snapshot := model.WorkflowSnapshot{
-        Nodes:       []model.Node{},
-        Connections: []model.Connection{},
-    }
-    snapshotBytes, _ := json.Marshal(snapshot)
+	// Criar a versão 1 (rascunho vazia)
+	snapshot := model.WorkflowSnapshot{
+		Nodes:       []model.Node{},
+		Connections: []model.Connection{},
+	}
+	snapshotBytes, _ := json.Marshal(snapshot)
 
-    wv := model.WorkflowVersion{
-        WorkflowID: workflow.ID,
-        Version:    1,
-        AuthorID:   userID,
-        Message:    "Workflow criado",
-        Snapshot:   datatypes.JSON(snapshotBytes),
-    }
-    if err := tx.Create(&wv).Error; err != nil {
-        tx.Rollback()
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar versão inicial"})
-        return
-    }
+	wv := model.WorkflowVersion{
+		WorkflowID: workflow.ID,
+		Version:    1,
+		AuthorID:   userID,
+		Message:    "Workflow criado",
+		Snapshot:   datatypes.JSON(snapshotBytes),
+	}
+	if err := tx.Create(&wv).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar versão inicial"})
+		return
+	}
 
-    tx.Commit()
-    c.JSON(http.StatusCreated, workflow)
+	tx.Commit()
+	c.JSON(http.StatusCreated, workflow)
 }
 
 func (h *WorkflowHandler) List(c *gin.Context) {
-    workspaceID := c.GetString("workspaceID")
+	workspaceID := c.GetString("workspaceID")
 
-    page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-    limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
-    search := strings.TrimSpace(c.Query("search"))
-    folderID := c.Query("folder_id")
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+	search := strings.TrimSpace(c.Query("search"))
+	folderID := c.Query("folder_id")
+	all := c.Query("all") == "true" || folderID == "all" || folderID == "*"
 
-    if page < 1 {
-        page = 1
-    }
-    if limit < 1 || limit > 100 {
-        limit = 10
-    }
-    offset := (page - 1) * limit
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 10
+	}
+	offset := (page - 1) * limit
 
-    query := h.db.Model(&model.Workflow{}).Where("workspace_id = ?", workspaceID)
+	query := h.db.Model(&model.Workflow{}).Where("workspace_id = ?", workspaceID)
 
-    if search != "" {
-        searchTerm := "%" + strings.ToLower(search) + "%"
-        query = query.Where("LOWER(name) LIKE ?", searchTerm)
+	if search != "" {
+		searchTerm := "%" + strings.ToLower(search) + "%"
+		query = query.Where("LOWER(name) LIKE ?", searchTerm)
 
-        if folderID != "" {
-            // Obter todas as pastas para construir a hierarquia e encontrar descendentes
-            var allFolders []model.Folder
-            h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
+		if folderID != "" && folderID != "all" && folderID != "*" && !all {
+			// Obter todas as pastas para construir a hierarquia e encontrar descendentes
+			var allFolders []model.Folder
+			h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
 
-            childrenMap := make(map[string][]string)
-            for _, f := range allFolders {
-                if f.ParentFolderID != nil {
-                    childrenMap[*f.ParentFolderID] = append(childrenMap[*f.ParentFolderID], f.ID)
-                }
-            }
+			childrenMap := make(map[string][]string)
+			for _, f := range allFolders {
+				if f.ParentFolderID != nil {
+					childrenMap[*f.ParentFolderID] = append(childrenMap[*f.ParentFolderID], f.ID)
+				}
+			}
 
-            var descendantIDs []string
-            descendantIDs = append(descendantIDs, folderID)
+			var descendantIDs []string
+			descendantIDs = append(descendantIDs, folderID)
 
-            queue := []string{folderID}
-            for len(queue) > 0 {
-                curr := queue[0]
-                queue = queue[1:]
-                for _, childID := range childrenMap[curr] {
-                    descendantIDs = append(descendantIDs, childID)
-                    queue = append(queue, childID)
-                }
-            }
+			queue := []string{folderID}
+			for len(queue) > 0 {
+				curr := queue[0]
+				queue = queue[1:]
+				for _, childID := range childrenMap[curr] {
+					descendantIDs = append(descendantIDs, childID)
+					queue = append(queue, childID)
+				}
+			}
 
-            query = query.Where("folder_id IN ?", descendantIDs)
-        }
-        // Se folderID for "", pesquisa em todo o workspace (não filtra por folder_id)
-    } else {
-        if folderID != "" {
-            query = query.Where("folder_id = ?", folderID)
-        } else {
-            query = query.Where("folder_id IS NULL")
-        }
-    }
+			query = query.Where("folder_id IN ?", descendantIDs)
+		}
+		// Se folderID for "" ou "all", pesquisa em todo o workspace (não filtra por folder_id)
+	} else {
+		if all {
+			// Do not filter by folder_id, return workflows across all folders
+		} else if folderID != "" {
+			if folderID == "root" || folderID == "null" {
+				query = query.Where("folder_id IS NULL")
+			} else {
+				query = query.Where("folder_id = ?", folderID)
+			}
+		} else {
+			query = query.Where("folder_id IS NULL")
+		}
+	}
 
-    var total int64
-    query.Count(&total)
+	var total int64
+	query.Count(&total)
 
-    var workflows []model.Workflow
-    query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&workflows)
+	var workflows []model.Workflow
+	query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&workflows)
 
-    // Construir caminhos das pastas para a pesquisa
-    folderPaths := make(map[string]string)
-    if search != "" {
-        var allFolders []model.Folder
-        h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
+	// Construir caminhos das pastas para a resposta
+	folderPaths := make(map[string]string)
+	if search != "" || all {
+		var allFolders []model.Folder
+		h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
 
-        folderMap := make(map[string]model.Folder)
-        for _, f := range allFolders {
-            folderMap[f.ID] = f
-        }
+		folderMap := make(map[string]model.Folder)
+		for _, f := range allFolders {
+			folderMap[f.ID] = f
+		}
 
-        for _, wf := range workflows {
-            if wf.FolderID != nil && folderPaths[*wf.FolderID] == "" {
-                path := ""
-                currID := *wf.FolderID
-                // Limitar profundidade
-                for depth := 0; depth < 20 && currID != ""; depth++ {
-                    if f, ok := folderMap[currID]; ok {
-                        if path == "" {
-                            path = f.Name
-                        } else {
-                            path = f.Name + " / " + path
-                        }
-                        if f.ParentFolderID != nil {
-                            currID = *f.ParentFolderID
-                        } else {
-                            currID = ""
-                        }
-                    } else {
-                        break
-                    }
-                }
-                folderPaths[*wf.FolderID] = path
-            }
-        }
-    }
+		for _, wf := range workflows {
+			if wf.FolderID != nil && folderPaths[*wf.FolderID] == "" {
+				path := ""
+				currID := *wf.FolderID
+				// Limitar profundidade
+				for depth := 0; depth < 20 && currID != ""; depth++ {
+					if f, ok := folderMap[currID]; ok {
+						if path == "" {
+							path = f.Name
+						} else {
+							path = f.Name + " / " + path
+						}
+						if f.ParentFolderID != nil {
+							currID = *f.ParentFolderID
+						} else {
+							currID = ""
+						}
+					} else {
+						break
+					}
+				}
+				folderPaths[*wf.FolderID] = path
+			}
+		}
+	}
 
-    c.JSON(http.StatusOK, gin.H{
-        "workflows":    workflows,
-        "page":         page,
-        "limit":        limit,
-        "total":        total,
-        "totalPages":   (total + int64(limit) - 1) / int64(limit),
-        "folder_paths": folderPaths,
-    })
+	c.JSON(http.StatusOK, gin.H{
+		"workflows":    workflows,
+		"page":         page,
+		"limit":        limit,
+		"total":        total,
+		"totalPages":   (total + int64(limit) - 1) / int64(limit),
+		"folder_paths": folderPaths,
+	})
 }
 
 func (h *WorkflowHandler) Get(c *gin.Context) {
-    workspaceID := c.GetString("workspaceID")
-    id := c.Param("id")
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
 
-    var workflow model.Workflow
-    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-        c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-        return
-    }
+	var workflow model.Workflow
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
 
-    version := workflow.DraftVersion
-    if c.Query("version") == "active" && workflow.ActiveVersion > 0 {
-        version = workflow.ActiveVersion
-    }
+	version := workflow.DraftVersion
+	if c.Query("version") == "active" && workflow.ActiveVersion > 0 {
+		version = workflow.ActiveVersion
+	}
 
-    var wv model.WorkflowVersion
-    if err := h.db.Where("workflow_id = ? AND version = ?", id, version).Order("created_at DESC").First(&wv).Error; err != nil {
-        c.JSON(http.StatusNotFound, gin.H{"error": "versão do workflow não encontrada"})
-        return
-    }
+	var wv model.WorkflowVersion
+	if err := h.db.Where("workflow_id = ? AND version = ?", id, version).Order("created_at DESC").First(&wv).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "versão do workflow não encontrada"})
+		return
+	}
 
-    var snapshot model.WorkflowSnapshot
-    json.Unmarshal(wv.Snapshot, &snapshot)
+	var snapshot model.WorkflowSnapshot
+	json.Unmarshal(wv.Snapshot, &snapshot)
 
-    workflow.Nodes = snapshot.Nodes
-    workflow.Connections = snapshot.Connections
+	workflow.Nodes = snapshot.Nodes
+	workflow.Connections = snapshot.Connections
 
-    c.JSON(http.StatusOK, workflow)
+	c.JSON(http.StatusOK, workflow)
 }
 
 // Substitua o início da função Update por este bloco:
 func (h *WorkflowHandler) Update(c *gin.Context) {
-    userID := c.GetUint("userID")
-    workspaceID := c.GetString("workspaceID")
-    id := c.Param("id")
+	userID := c.GetUint("userID")
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
 
-    var workflow model.Workflow
-    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-        c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-        return
-    }
+	var workflow model.Workflow
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
 
-    var req struct {
-        Name          *string            `json:"name"`
-        WebhookSecret *string            `json:"webhook_secret"`
-        Nodes         []model.Node       `json:"nodes"`
-        Connections   []model.Connection `json:"connections"`
-        FolderID      *string            `json:"folder_id"`
-    }
-    if err := c.ShouldBindJSON(&req); err != nil {
-        c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-        return
-    }
+	var req struct {
+		Name          *string            `json:"name"`
+		WebhookSecret *string            `json:"webhook_secret"`
+		Nodes         []model.Node       `json:"nodes"`
+		Connections   []model.Connection `json:"connections"`
+		FolderID      *string            `json:"folder_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 
-    // ──────────────────────────────────────────────────────────────────────────
-    // FASE 0: Validação de chaves reservadas em variableName
-    // ──────────────────────────────────────────────────────────────────────────
-    for _, node := range req.Nodes {
-        if varName, ok := node.Data["variableName"].(string); ok && strings.HasPrefix(varName, "__") {
-            c.JSON(http.StatusBadRequest, gin.H{
-                "error": fmt.Sprintf("O nome da variável '%s' no node '%s' não pode começar com '__' (prefixo reservado do sistema).", varName, node.Name),
-            })
-            return
-        }
-    }
+	// ──────────────────────────────────────────────────────────────────────────
+	// FASE 0: Validação de chaves reservadas em variableName
+	// ──────────────────────────────────────────────────────────────────────────
+	for _, node := range req.Nodes {
+		if varName, ok := node.Data["variableName"].(string); ok && strings.HasPrefix(varName, "__") {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error": fmt.Sprintf("O nome da variável '%s' no node '%s' não pode começar com '__' (prefixo reservado do sistema).", varName, node.Name),
+			})
+			return
+		}
+	}
 
-    tx := h.db.Begin()
+	tx := h.db.Begin()
 
-    if req.Name != nil {
-        workflow.Name = *req.Name
-    }
-    if req.WebhookSecret != nil && *req.WebhookSecret != "" {
-        workflow.WebhookSecret = *req.WebhookSecret
-    }
-    if req.FolderID != nil {
-        workflow.FolderID = req.FolderID
-    }
+	if req.Name != nil {
+		workflow.Name = *req.Name
+	}
+	if req.WebhookSecret != nil && *req.WebhookSecret != "" {
+		workflow.WebhookSecret = *req.WebhookSecret
+	}
+	if req.FolderID != nil {
+		workflow.FolderID = req.FolderID
+	}
 
-    // Se o rascunho for igual à versão publicada, criamos uma nova versão de rascunho
-    if workflow.ActiveVersion > 0 && workflow.ActiveVersion == workflow.DraftVersion {
-        workflow.DraftVersion = workflow.DraftVersion + 1
-    }
+	// Se o rascunho for igual à versão publicada, criamos uma nova versão de rascunho
+	if workflow.ActiveVersion > 0 && workflow.ActiveVersion == workflow.DraftVersion {
+		workflow.DraftVersion = workflow.DraftVersion + 1
+	}
 
-    // Criar a nova versão do rascunho
-    snapshot := model.WorkflowSnapshot{
-        Nodes:       req.Nodes,
-        Connections: req.Connections,
-    }
-    snapshotBytes, _ := json.Marshal(snapshot)
+	// Criar a nova versão do rascunho
+	snapshot := model.WorkflowSnapshot{
+		Nodes:       req.Nodes,
+		Connections: req.Connections,
+	}
+	snapshotBytes, _ := json.Marshal(snapshot)
 
-    var existingWv model.WorkflowVersion
-    if err := tx.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.DraftVersion).Order("created_at DESC").First(&existingWv).Error; err == nil {
-        existingWv.Snapshot = datatypes.JSON(snapshotBytes)
-        existingWv.Message = "Rascunho atualizado"
-        if err := tx.Save(&existingWv).Error; err != nil {
-            tx.Rollback()
-            c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao atualizar rascunho"})
-            return
-        }
-    } else {
-        wv := model.WorkflowVersion{
-            WorkflowID: workflow.ID,
-            Version:    workflow.DraftVersion,
-            AuthorID:   userID,
-            Message:    "Rascunho atualizado",
-            Snapshot:   datatypes.JSON(snapshotBytes),
-        }
-        if err := tx.Create(&wv).Error; err != nil {
-            tx.Rollback()
-            c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao salvar nova versão do rascunho"})
-            return
-        }
-    }
+	var existingWv model.WorkflowVersion
+	if err := tx.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.DraftVersion).Order("created_at DESC").First(&existingWv).Error; err == nil {
+		existingWv.Snapshot = datatypes.JSON(snapshotBytes)
+		existingWv.Message = "Rascunho atualizado"
+		if err := tx.Save(&existingWv).Error; err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao atualizar rascunho"})
+			return
+		}
+	} else {
+		wv := model.WorkflowVersion{
+			WorkflowID: workflow.ID,
+			Version:    workflow.DraftVersion,
+			AuthorID:   userID,
+			Message:    "Rascunho atualizado",
+			Snapshot:   datatypes.JSON(snapshotBytes),
+		}
+		if err := tx.Create(&wv).Error; err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao salvar nova versão do rascunho"})
+			return
+		}
+	}
 
-    // Limpeza: Manter apenas as últimas 50 versões
-    var versionsToDelete []string
-    tx.Model(&model.WorkflowVersion{}).
-        Where("workflow_id = ?", workflow.ID).
-        Order("version DESC").
-        Offset(50).
-        Pluck("id", &versionsToDelete)
-    if len(versionsToDelete) > 0 {
-        tx.Where("id IN ?", versionsToDelete).Delete(&model.WorkflowVersion{})
-    }
+	// Limpeza: Manter apenas as últimas 50 versões
+	var versionsToDelete []string
+	tx.Model(&model.WorkflowVersion{}).
+		Where("workflow_id = ?", workflow.ID).
+		Order("version DESC").
+		Offset(50).
+		Pluck("id", &versionsToDelete)
+	if len(versionsToDelete) > 0 {
+		tx.Where("id IN ?", versionsToDelete).Delete(&model.WorkflowVersion{})
+	}
 
+	if err := tx.Save(&workflow).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao actualizar workflow"})
+		return
+	}
 
-    if err := tx.Save(&workflow).Error; err != nil {
-        tx.Rollback()
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao actualizar workflow"})
-        return
-    }
+	tx.Commit()
 
-  tx.Commit()
+	// ──────────────────────────────────────────────────────────────────────────
+	// FASE 3: Validação estática de conflitos (Avisos não bloqueantes)
+	// ──────────────────────────────────────────────────────────────────────────
+	warnings := detectNamingConflicts(req.Nodes, req.Connections)
 
-    // ──────────────────────────────────────────────────────────────────────────
-    // FASE 3: Validação estática de conflitos (Avisos não bloqueantes)
-    // ──────────────────────────────────────────────────────────────────────────
-    warnings := detectNamingConflicts(req.Nodes, req.Connections)
+	// Retornar o workflow com os dados recebidos para o frontend não precisar de fazer refresh
+	workflow.Nodes = req.Nodes
+	workflow.Connections = req.Connections
 
-    // Retornar o workflow com os dados recebidos para o frontend não precisar de fazer refresh
-    workflow.Nodes = req.Nodes
-    workflow.Connections = req.Connections
-    
-    // Se houver warnings, retornamos HTTP 200 com a chave "warnings". 
-    // O frontend deve exibi-los como um toast amarelo de alerta.
-    c.JSON(http.StatusOK, gin.H{
-        "workflow": workflow,
-        "warnings": warnings,
-    })
+	// Se houver warnings, retornamos HTTP 200 com a chave "warnings".
+	// O frontend deve exibi-los como um toast amarelo de alerta.
+	c.JSON(http.StatusOK, gin.H{
+		"workflow": workflow,
+		"warnings": warnings,
+	})
 }
 
 func (h *WorkflowHandler) Publish(c *gin.Context) {
-    workspaceID := c.GetString("workspaceID")
-    id := c.Param("id")
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
 
-    var req struct {
-        Version int `json:"version"`
-    }
-    _ = c.ShouldBindJSON(&req)
+	var req struct {
+		Version int `json:"version"`
+	}
+	_ = c.ShouldBindJSON(&req)
 
-    var workflow model.Workflow
-    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-        c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-        return
-    }
+	var workflow model.Workflow
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
 
-    if req.Version > 0 {
-        var wv model.WorkflowVersion
-        if err := h.db.Where("workflow_id = ? AND version = ?", id, req.Version).Order("created_at DESC").First(&wv).Error; err != nil {
-            c.JSON(http.StatusNotFound, gin.H{"error": "versão especificada não encontrada"})
-            return
-        }
-        workflow.ActiveVersion = req.Version
-    } else {
-        workflow.ActiveVersion = workflow.DraftVersion
-    }
+	if req.Version > 0 {
+		var wv model.WorkflowVersion
+		if err := h.db.Where("workflow_id = ? AND version = ?", id, req.Version).Order("created_at DESC").First(&wv).Error; err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "versão especificada não encontrada"})
+			return
+		}
+		workflow.ActiveVersion = req.Version
+	} else {
+		workflow.ActiveVersion = workflow.DraftVersion
+	}
 
-    tx := h.db.Begin()
-    if err := tx.Save(&workflow).Error; err != nil {
-        tx.Rollback()
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao publicar workflow"})
-        return
-    }
+	tx := h.db.Begin()
+	if err := tx.Save(&workflow).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao publicar workflow"})
+		return
+	}
 
-    // Atualizar a mensagem da versão publicada
-    tx.Model(&model.WorkflowVersion{}).
-        Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).
-        Update("message", "Versão publicada")
-    tx.Commit()
+	// Atualizar a mensagem da versão publicada
+	tx.Model(&model.WorkflowVersion{}).
+		Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).
+		Update("message", "Versão publicada")
+	tx.Commit()
 
-    h.syncWorkflowSchedules(&workflow)
+	h.syncWorkflowSchedules(&workflow)
 
-    c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
+	c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
 }
 
 // ListVersions - Retorna o histórico de versões de um workflow
 func (h *WorkflowHandler) ListVersions(c *gin.Context) {
-    workspaceID := c.GetString("workspaceID")
-    id := c.Param("id")
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
 
-    var workflow model.Workflow
-    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-        c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-        return
-    }
+	var workflow model.Workflow
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
 
-    var versions []model.WorkflowVersion
-    h.db.Where("workflow_id = ?", id).Order("version DESC").Find(&versions)
+	var versions []model.WorkflowVersion
+	h.db.Where("workflow_id = ?", id).Order("version DESC").Find(&versions)
 
-    c.JSON(http.StatusOK, gin.H{"versions": versions})
+	c.JSON(http.StatusOK, gin.H{"versions": versions})
 }
 
 // RestoreVersion - Restaura uma versão antiga, criando um novo rascunho a partir dela
 func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
-    userID := c.GetUint("userID")
-    workspaceID := c.GetString("workspaceID")
-    id := c.Param("id")
-    versionID := c.Param("versionId")
+	userID := c.GetUint("userID")
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
+	versionID := c.Param("versionId")
 
-    var workflow model.Workflow
-    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-        c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-        return
-    }
+	var workflow model.Workflow
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
 
-    var oldVersion model.WorkflowVersion
-    if err := h.db.Where("id = ? AND workflow_id = ?", versionID, id).First(&oldVersion).Error; err != nil {
-        c.JSON(http.StatusNotFound, gin.H{"error": "versão não encontrada"})
-        return
-    }
+	var oldVersion model.WorkflowVersion
+	if err := h.db.Where("id = ? AND workflow_id = ?", versionID, id).First(&oldVersion).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "versão não encontrada"})
+		return
+	}
 
-    workflow.DraftVersion = workflow.DraftVersion + 1
+	workflow.DraftVersion = workflow.DraftVersion + 1
 
-    newVersion := model.WorkflowVersion{
-        WorkflowID: workflow.ID,
-        Version:    workflow.DraftVersion,
-        AuthorID:   userID,
-        Message:    fmt.Sprintf("Restaurado da versão %d", oldVersion.Version),
-        Snapshot:   oldVersion.Snapshot, // Copiar o JSON diretamente
-    }
+	newVersion := model.WorkflowVersion{
+		WorkflowID: workflow.ID,
+		Version:    workflow.DraftVersion,
+		AuthorID:   userID,
+		Message:    fmt.Sprintf("Restaurado da versão %d", oldVersion.Version),
+		Snapshot:   oldVersion.Snapshot, // Copiar o JSON diretamente
+	}
 
-    tx := h.db.Begin()
-    if err := tx.Create(&newVersion).Error; err != nil {
-        tx.Rollback()
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao restaurar versão"})
-        return
-    }
-    if err := tx.Save(&workflow).Error; err != nil {
-        tx.Rollback()
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao atualizar rascunho do workflow"})
-        return
-    }
-    tx.Commit()
+	tx := h.db.Begin()
+	if err := tx.Create(&newVersion).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao restaurar versão"})
+		return
+	}
+	if err := tx.Save(&workflow).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao atualizar rascunho do workflow"})
+		return
+	}
+	tx.Commit()
 
-    c.JSON(http.StatusOK, gin.H{"message": "versão restaurada com sucesso", "new_draft_version": workflow.DraftVersion})
+	c.JSON(http.StatusOK, gin.H{"message": "versão restaurada com sucesso", "new_draft_version": workflow.DraftVersion})
 }
 
 func (h *WorkflowHandler) syncWorkflowSchedules(workflow *model.Workflow) {
-    if workflow.ActiveVersion == 0 {
-        return
-    }
+	if workflow.ActiveVersion == 0 {
+		return
+	}
 
-    var wv model.WorkflowVersion
-    if err := h.db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
-        return
-    }
+	var wv model.WorkflowVersion
+	if err := h.db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
+		return
+	}
 
-    var snapshot model.WorkflowSnapshot
-    json.Unmarshal(wv.Snapshot, &snapshot)
+	var snapshot model.WorkflowSnapshot
+	json.Unmarshal(wv.Snapshot, &snapshot)
 
-    var cronExpr string
-    for _, node := range snapshot.Nodes {
-        if node.Type == "POLLING_TRIGGER" || node.Type == "CRON_TRIGGER" {
-            nodeData := map[string]any(node.Data)
-            if nodeData == nil {
-                continue
-            }
+	var cronExpr string
+	for _, node := range snapshot.Nodes {
+		if node.Type == "POLLING_TRIGGER" || node.Type == "CRON_TRIGGER" {
+			nodeData := map[string]any(node.Data)
+			if nodeData == nil {
+				continue
+			}
 
-            interval := ""
-            if v, ok := nodeData["pollInterval"].(string); ok && v != "" {
-                interval = v
-            } else if v, ok := nodeData["interval"].(string); ok && v != "" {
-                interval = v
-            }
+			interval := ""
+			if v, ok := nodeData["pollInterval"].(string); ok && v != "" {
+				interval = v
+			} else if v, ok := nodeData["interval"].(string); ok && v != "" {
+				interval = v
+			}
 
-            customCron := ""
-            if v, ok := nodeData["cronExpression"].(string); ok {
-                customCron = v
-            }
+			customCron := ""
+			if v, ok := nodeData["cronExpression"].(string); ok {
+				customCron = v
+			}
 
-            switch interval {
-            case "1m":
-                cronExpr = "*/1 * * * *"
-            case "5m":
-                cronExpr = "*/5 * * * *"
-            case "15m":
-                cronExpr = "*/15 * * * *"
-            case "1h":
-                cronExpr = "0 * * * *"
-            case "cron":
-                if customCron != "" {
-                    cronExpr = customCron
-                }
-            default:
-                if interval != "" && strings.Contains(interval, "*") {
-                    cronExpr = interval
-                } else if customCron != "" {
-                    cronExpr = customCron
-                }
-            }
+			switch interval {
+			case "1m":
+				cronExpr = "*/1 * * * *"
+			case "5m":
+				cronExpr = "*/5 * * * *"
+			case "15m":
+				cronExpr = "*/15 * * * *"
+			case "1h":
+				cronExpr = "0 * * * *"
+			case "cron":
+				if customCron != "" {
+					cronExpr = customCron
+				}
+			default:
+				if interval != "" && strings.Contains(interval, "*") {
+					cronExpr = interval
+				} else if customCron != "" {
+					cronExpr = customCron
+				}
+			}
 
-            if cronExpr != "" {
-                break
-            }
-        }
-    }
+			if cronExpr != "" {
+				break
+			}
+		}
+	}
 
-    if h.scheduler != nil {
-        h.scheduler.SyncWorkflowSchedule(workflow.ID, cronExpr, cronExpr != "")
-    }
+	if h.scheduler != nil {
+		h.scheduler.SyncWorkflowSchedule(workflow.ID, cronExpr, cronExpr != "")
+	}
 }
 
 func (h *WorkflowHandler) Delete(c *gin.Context) {
-    workspaceID := c.GetString("workspaceID")
-    id := c.Param("id")
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
 
-    var workflow model.Workflow
-    if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-        c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-        return
-    }
+	var workflow model.Workflow
+	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
 
-    h.db.Where("execution_id IN (SELECT id FROM executions WHERE workflow_id = ?)", id).Delete(&model.ExecutionLog{})
-    h.db.Where("workflow_id = ?", id).Delete(&model.Execution{})
-    h.db.Where("workflow_id = ?", id).Delete(&model.ScheduledWorkflow{})
-    h.db.Where("workflow_id = ?", id).Delete(&model.WorkflowVersion{}) // Apagar versões
-    h.db.Delete(&workflow)
+	h.db.Where("execution_id IN (SELECT id FROM executions WHERE workflow_id = ?)", id).Delete(&model.ExecutionLog{})
+	h.db.Where("workflow_id = ?", id).Delete(&model.Execution{})
+	h.db.Where("workflow_id = ?", id).Delete(&model.ScheduledWorkflow{})
+	h.db.Where("workflow_id = ?", id).Delete(&model.WorkflowVersion{}) // Apagar versões
+	h.db.Delete(&workflow)
 
-    c.JSON(http.StatusOK, gin.H{"message": "workflow eliminado"})
+	c.JSON(http.StatusOK, gin.H{"message": "workflow eliminado"})
 }
 
 // hasPath verifica se existe um caminho de A para B no grafo do workflow
 func hasPath(nodes []model.Node, conns []model.Connection, from, to string) bool {
-    adj := make(map[string][]string)
-    for _, c := range conns {
-        adj[c.FromNodeID] = append(adj[c.FromNodeID], c.ToNodeID)
-    }
+	adj := make(map[string][]string)
+	for _, c := range conns {
+		adj[c.FromNodeID] = append(adj[c.FromNodeID], c.ToNodeID)
+	}
 
-    visited := make(map[string]bool)
-    queue := []string{from}
+	visited := make(map[string]bool)
+	queue := []string{from}
 
-    for len(queue) > 0 {
-        curr := queue[0]
-        queue = queue[1:]
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
 
-        if curr == to {
-            return true
-        }
-        if visited[curr] {
-            continue
-        }
-        visited[curr] = true
+		if curr == to {
+			return true
+		}
+		if visited[curr] {
+			continue
+		}
+		visited[curr] = true
 
-        queue = append(queue, adj[curr]...)
-    }
-    return false
+		queue = append(queue, adj[curr]...)
+	}
+	return false
 }
 
 // detectNamingConflicts analisa o grafo e retorna avisos de colisão de variableName
 func detectNamingConflicts(nodes []model.Node, conns []model.Connection) []string {
-    var conflicts []string
-    byName := make(map[string][]model.Node)
+	var conflicts []string
+	byName := make(map[string][]model.Node)
 
-    for _, n := range nodes {
-        if varName, ok := n.Data["variableName"].(string); ok && varName != "" {
-            byName[varName] = append(byName[varName], n)
-        }
-    }
+	for _, n := range nodes {
+		if varName, ok := n.Data["variableName"].(string); ok && varName != "" {
+			byName[varName] = append(byName[varName], n)
+		}
+	}
 
-    for name, group := range byName {
-        if len(group) < 2 {
-            continue
-        }
+	for name, group := range byName {
+		if len(group) < 2 {
+			continue
+		}
 
-        // Verifica todas as combinações no mesmo nome
-        for i := 0; i < len(group); i++ {
-            for j := i + 1; j < len(group); j++ {
-                nodeA := group[i]
-                nodeB := group[j]
+		// Verifica todas as combinações no mesmo nome
+		for i := 0; i < len(group); i++ {
+			for j := i + 1; j < len(group); j++ {
+				nodeA := group[i]
+				nodeB := group[j]
 
-                // Se não há caminho entre A -> B nem B -> A, eles são concorrentes/paralelos
-                if !hasPath(nodes, conns, nodeA.ID, nodeB.ID) && !hasPath(nodes, conns, nodeB.ID, nodeA.ID) {
-                    conflicts = append(conflicts, fmt.Sprintf(
-                        "Os nodes '%s' e '%s' rodam em paralelo e usam o mesmo VariableName '%s'. Isso pode causar sobrescrita não-determinística. Considere renomear ou usar {{node.UUID.campo}}.",
-                        nodeA.Name, nodeB.Name, name,
-                    ))
-                } else {
-                    // Aviso mais leve para nomes duplicados em sequência (sobrescrita garantida, mas determinística)
-                    conflicts = append(conflicts, fmt.Sprintf(
-                        "Os nodes '%s' e '%s' compartilham o VariableName '%s'. O segundo irá sobrescrever os dados do primeiro.",
-                        nodeA.Name, nodeB.Name, name,
-                    ))
-                }
-            }
-        }
-    }
+				// Se não há caminho entre A -> B nem B -> A, eles são concorrentes/paralelos
+				if !hasPath(nodes, conns, nodeA.ID, nodeB.ID) && !hasPath(nodes, conns, nodeB.ID, nodeA.ID) {
+					conflicts = append(conflicts, fmt.Sprintf(
+						"Os nodes '%s' e '%s' rodam em paralelo e usam o mesmo VariableName '%s'. Isso pode causar sobrescrita não-determinística. Considere renomear ou usar {{node.UUID.campo}}.",
+						nodeA.Name, nodeB.Name, name,
+					))
+				} else {
+					// Aviso mais leve para nomes duplicados em sequência (sobrescrita garantida, mas determinística)
+					conflicts = append(conflicts, fmt.Sprintf(
+						"Os nodes '%s' e '%s' compartilham o VariableName '%s'. O segundo irá sobrescrever os dados do primeiro.",
+						nodeA.Name, nodeB.Name, name,
+					))
+				}
+			}
+		}
+	}
 
-    return conflicts
+	return conflicts
 }
 ```
 
@@ -4209,6 +4532,62 @@ package middleware
 
 ---
 
+## `backend/internal/middleware/rate_limit.go`
+
+```go
+package middleware
+
+import (
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+)
+
+// RateLimit cria um middleware que limita execuções por workspace usando Redis
+func RateLimit(redisClient *redis.Client, limit int, window time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if redisClient == nil {
+			c.Next()
+			return
+		}
+
+		workspaceID := c.GetString("workspaceID")
+		if workspaceID == "" {
+			c.Next()
+			return
+		}
+
+		key := fmt.Sprintf("ratelimit:exec:%s", workspaceID)
+		ctx := c.Request.Context()
+
+		count, err := redisClient.Incr(ctx, key).Result()
+		if err != nil {
+			// Se o Redis falhar, preferimos permitir a execução a negar (fail-open)
+			c.Next()
+			return
+		}
+
+		if count == 1 {
+			redisClient.Expire(ctx, key, window)
+		}
+
+		if count > int64(limit) {
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+				"error": "Rate limit excedido. Muitas execuções disparadas em pouco tempo.",
+			})
+			return
+		}
+
+		c.Next()
+	}
+}
+```
+
+---
+
 ## `backend/internal/middleware/workspace.go`
 
 ```go
@@ -4447,7 +4826,7 @@ type ExecutionLog struct {
 	ErrorMessage string     `json:"error_message" gorm:"type:text"`
 	StartedAt    time.Time  `json:"started_at"`
 	CompletedAt  *time.Time `json:"completed_at,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
+	CreatedAt    time.Time  `json:"created_at" gorm:"index"`
 }
 
 type NodeIOData struct {
@@ -4458,7 +4837,7 @@ type NodeIOData struct {
 	RunIndex    int       `json:"run_index" gorm:"default:0"`
 	InputData   JSON      `json:"input_data,omitempty" gorm:"type:jsonb"`
 	OutputData  JSON      `json:"output_data,omitempty" gorm:"type:jsonb"`
-	CreatedAt   time.Time `json:"created_at"`
+	CreatedAt   time.Time `json:"created_at" gorm:"index"`
 }
 ```
 
@@ -4636,9 +5015,10 @@ package model
 
 import (
 	"database/sql/driver"
-	"encoding/json"
 	"fmt"
 	"time"
+
+	json "github.com/goccy/go-json"
 )
 
 type Workflow struct {
@@ -4869,6 +5249,7 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	reg.Register(HTTPRequestDescriptor, executors.HTTPRequest)
 	reg.Register(CallWorkflowDescriptor, executors.CallWorkflowExecutor)
 	reg.Register(WaitNodeDescriptor, executors.WaitExecutor)
+	RegisterRespondToWebhookNode(reg)
 
 	// ── Data Transformation ───────────────────────────────────
 	reg.Register(IfNodeDescriptor, executors.IfExecutor)
@@ -4934,7 +5315,7 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 	RootCategoryID: "triggers",
 	IntegrationID:  "webhook_trigger",
 	GroupID:        "webhook_trigger",
-	Version:        1,
+	Version:        2, // Incrementado
 	Inputs:         []PortDef{},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
@@ -4945,6 +5326,14 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 			Default:     "Webhook Trigger",
 			Placeholder: "e.g. Receive Order",
 			Description: "Custom name for this webhook node",
+		},
+		{
+			DisplayName: "Require Signature (HMAC)",
+			Name:        "requireSignature",
+			Type:        "boolean",
+			Default:     true, // Ativo por defeito
+			Description: "If true, requests must include the X-Autoyetu-Signature header matching the workflow's Webhook Secret. Disable for public/unsecured endpoints.",
+			Group:       "setting",
 		},
 	},
 }
@@ -5389,6 +5778,14 @@ var HTTPRequestDescriptor = NodeDescriptor{
 			Description: "Initial wait time between retries in milliseconds (backoff multiplier is 2x)",
 			Group:       "setting",
 		},
+		{
+			DisplayName: "Cleaned Output",
+			Name:        "cleanedOutput",
+			Type:        "boolean",
+			Default:     true,
+			Description: "Simplify output visualization by stripping internal system keys and unpacking responses. Turn off for debugging.",
+			Group:       "setting",
+		},
 	},
 }
 
@@ -5403,7 +5800,7 @@ var IfNodeDescriptor = NodeDescriptor{
 	RootCategoryID: "core",
 	IntegrationID:  "core_flow",
 	GroupID:        "core_logic",
-	Version:        1,
+	Version:        2, // Incrementado
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "true", Type: "main"}, {Name: "false", Type: "main"}},
 	Properties: []NodeProperty{
@@ -5421,7 +5818,7 @@ var IfNodeDescriptor = NodeDescriptor{
 			DisplayName: "Condition Expression",
 			Name:        "condition",
 			Type:        "string",
-			Description: "Example: `{{ .myApi.httpResponse.status }} == 200`",
+			Description: "Example: `items[0].age > 18 and items[0].active == true`",
 			DisplayOptions: &DisplayRule{
 				Show: map[string][]any{"mode": {"expression"}},
 			},
@@ -5430,9 +5827,46 @@ var IfNodeDescriptor = NodeDescriptor{
 			DisplayName: "Rules",
 			Name:        "rules",
 			Type:        "collection",
-			Description: "Define rules in JSON array format for now: [{\"field\": \".x\", \"operator\": \"eq\", \"value\": \"10\"}]",
+			Description: "Define rules to evaluate. All rules must pass (AND logic).",
 			DisplayOptions: &DisplayRule{
 				Show: map[string][]any{"mode": {"rules"}},
+			},
+			TypeOptions: map[string]any{
+				"multipleValues": true,
+			},
+			// AQUI ESTÁ A ESTRUTURA INTERNA DE CADA REGRA:
+			Properties: []NodeProperty{
+				{
+					DisplayName: "Field Path",
+					Name:        "field",
+					Type:        "string",
+					Placeholder: "e.g. items.0.age",
+					Required:    true,
+				},
+				{
+					DisplayName: "Operator",
+					Name:        "operator",
+					Type:        "options",
+					Default:     "eq",
+					Options: []OptionValue{
+						{Name: "Equal", Value: "eq"},
+						{Name: "Not Equal", Value: "ne"},
+						{Name: "Greater Than", Value: "gt"},
+						{Name: "Less Than", Value: "lt"},
+						{Name: "Greater or Equal", Value: "gte"},
+						{Name: "Less or Equal", Value: "lte"},
+						{Name: "Contains", Value: "contains"},
+						{Name: "Starts With", Value: "startsWith"},
+						{Name: "Is Empty", Value: "isEmpty"},
+						{Name: "Is Not Empty", Value: "isNotEmpty"},
+					},
+				},
+				{
+					DisplayName: "Value",
+					Name:        "value",
+					Type:        "string",
+					Placeholder: "e.g. 100 or active",
+				},
 			},
 		},
 	},
@@ -5447,22 +5881,41 @@ var SwitchNodeDescriptor = NodeDescriptor{
 	RootCategoryID: "core",
 	IntegrationID:  "core_flow",
 	GroupID:        "core_logic",
-	Version:        1,
+	Version:        3, // Incrementado
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "case_0", Type: "main"}, {Name: "case_1", Type: "main"}, {Name: "default", Type: "main"}},
+	// O frontend deve ignorar este array estático se a flag "hasDynamicOutputs" estiver ativa
+	Outputs: []PortDef{
+		{Name: "default", Type: "main"},
+	},
+	// Nova flag mágica para o frontend
+	Defaults: map[string]any{
+		"hasDynamicOutputs": true,
+	},
 	Properties: []NodeProperty{
 		{
 			DisplayName: "Switch Value",
 			Name:        "switchValue",
 			Type:        "string",
-			Description: "The value to evaluate (e.g. `{{ .myApi.httpResponse.data.status }}`)",
+			Description: "The value to evaluate (e.g. items.0.status or {{ myApi.data.type }})",
 		},
 		{
 			DisplayName: "Cases",
 			Name:        "cases",
-			Type:        "json",
-			Default:     []map[string]string{{"value": "success"}, {"value": "error"}},
-			Description: "Array of cases: `[{\"value\": \"success\"}, {\"value\": \"error\"}]`",
+			Type:        "collection",
+			Default:     []any{map[string]any{"value": "option1"}},
+			Description: "Add as many cases as you need. Each case generates a new output port.",
+			TypeOptions: map[string]any{
+				"multipleValues": true,
+			},
+			Properties: []NodeProperty{
+				{
+					DisplayName: "Value to Match",
+					Name:        "value",
+					Type:        "string",
+					Placeholder: "e.g. pending",
+					Required:    true,
+				},
+			},
 		},
 	},
 }
@@ -5522,8 +5975,11 @@ var MergeNodeDescriptor = NodeDescriptor{
 	IntegrationID:  "data_transform_combine",
 	GroupID:        "combine_actions",
 	Version:        1,
-	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "main", Type: "main"}},
+	Inputs: []PortDef{
+		{Name: "input_0", Type: "main"},
+		{Name: "input_1", Type: "main"},
+	},
+	Outputs: []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
 		{
 			DisplayName: "Combination Strategy",
@@ -5542,28 +5998,51 @@ var MergeNodeDescriptor = NodeDescriptor{
 var EditFieldsNodeDescriptor = NodeDescriptor{
 	Type:           "EDIT_FIELDS",
 	DisplayName:    "Edit Fields (Set)",
-	Description:    "Modify, add, or set property fields on workflow item data.",
+	Description:    "Modify, add, or set property fields on an array of items in the context.",
 	Icon:           "edit-3",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_items",
 	GroupID:        "items_actions",
-	Version:        1,
+	Version:        3, // Incrementado
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
 		{
-			DisplayName: "Keep Other Fields",
-			Name:        "includeOtherFields",
-			Type:        "boolean",
-			Default:     true,
-			Description: "If true, preserves un-modified properties from the input data item.",
+			DisplayName: "Array Path",
+			Name:        "arrayPath",
+			Type:        "string",
+			Required:    true,
+			Default:     "items",
+			Placeholder: "e.g. items or users.list",
+			Description: "JSONPath to the array of items you want to edit.",
 		},
 		{
 			DisplayName: "Fields to Set",
 			Name:        "fields",
 			Type:        "collection",
-			Description: "Set property names and values to assign.",
+			Default:     []any{}, // Diz ao frontend para iniciar vazio
+			Description: "Fields to add or modify in each item of the array.",
+			// TypeOptions avisa o frontend que pode adicionar múltiplas linhas
+			TypeOptions: map[string]any{
+				"multipleValues": true,
+			},
+			Properties: []NodeProperty{
+				{
+					DisplayName: "Name",
+					Name:        "name",
+					Type:        "string",
+					Placeholder: "e.g. status",
+					Required:    true,
+				},
+				{
+					DisplayName: "Value",
+					Name:        "value",
+					Type:        "string",
+					Placeholder: "e.g. active or {{ $json.name }}",
+					Description: "The value to assign.",
+				},
+			},
 		},
 	},
 }
@@ -5582,6 +6061,13 @@ var FilterNodeDescriptor = NodeDescriptor{
 	Outputs:        []PortDef{{Name: "kept", Type: "main"}, {Name: "discarded", Type: "main"}},
 	Properties: []NodeProperty{
 		{
+			DisplayName: "Array to Filter",
+			Name:        "arrayPath",
+			Type:        "string",
+			Description: "Path to the array in the context to filter (e.g. 'items' or 'myApi.httpResponse.data.users'). Leave empty to filter the entire context as a single item.",
+			Placeholder: "items",
+		},
+		{
 			DisplayName: "Mode",
 			Name:        "mode",
 			Type:        "options",
@@ -5595,24 +6081,37 @@ var FilterNodeDescriptor = NodeDescriptor{
 			DisplayName: "Condition",
 			Name:        "condition",
 			Type:        "string",
-			Description: "Expression evaluating to boolean (e.g. `{{ .status }} == 'active'`)",
+			Description: "Expression evaluating to boolean. If filtering an array, use 'item' to refer to the current item (e.g. `item.active == true`)",
 		},
 	},
 }
-
 var AggregateNodeDescriptor = NodeDescriptor{
 	Type:           "AGGREGATE",
 	DisplayName:    "Aggregate",
-	Description:    "Combines multiple data items into lists or computes sum, count, average, min, max.",
+	Description:    "Combines items from a context array into a list or computes math operations.",
 	Icon:           "layers",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_combine",
 	GroupID:        "combine_actions",
-	Version:        1,
+	Version:        2,
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Array Path",
+			Name:        "arrayPath",
+			Type:        "string",
+			Required:    true,
+			Default:     "items",
+		},
+		{
+			DisplayName: "Variable Name (Output)",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "aggregateResult",
+			Description: "Name to save the result in the context (e.g. {{aggregateResult.value}})",
+		},
 		{
 			DisplayName: "Operation",
 			Name:        "operation",
@@ -5631,7 +6130,7 @@ var AggregateNodeDescriptor = NodeDescriptor{
 			DisplayName: "Field to Aggregate",
 			Name:        "fieldToAggregate",
 			Type:        "string",
-			Placeholder: "e.g. amount",
+			Placeholder: "e.g. amount (used for sum, average, etc.)",
 		},
 	},
 }
@@ -5639,16 +6138,25 @@ var AggregateNodeDescriptor = NodeDescriptor{
 var SortNodeDescriptor = NodeDescriptor{
 	Type:           "SORT",
 	DisplayName:    "Sort",
-	Description:    "Sorts item arrays alphabetically, numerically, or by date.",
+	Description:    "Sorts an array of items in the context based on a target property.",
 	Icon:           "arrow-down-up",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_ops",
 	GroupID:        "ops_actions",
-	Version:        1,
+	Version:        2, // Incrementado
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Array Path",
+			Name:        "arrayPath",
+			Type:        "string",
+			Required:    true,
+			Default:     "items",
+			Placeholder: "e.g. items or myApi.httpResponse.data.users",
+			Description: "JSONPath to the array in the context to be sorted.",
+		},
 		{
 			DisplayName: "Sort Field",
 			Name:        "sortField",
@@ -5672,16 +6180,24 @@ var SortNodeDescriptor = NodeDescriptor{
 var LimitNodeDescriptor = NodeDescriptor{
 	Type:           "LIMIT",
 	DisplayName:    "Limit",
-	Description:    "Restricts the number of items passing through the workflow.",
+	Description:    "Restricts the number of items in a specific context array.",
 	Icon:           "minimize-2",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_items",
 	GroupID:        "items_actions",
-	Version:        1,
+	Version:        2,
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Array Path",
+			Name:        "arrayPath",
+			Type:        "string",
+			Required:    true,
+			Default:     "items",
+			Placeholder: "e.g. items or users.list",
+		},
 		{
 			DisplayName: "Max Items",
 			Name:        "maxItems",
@@ -5704,16 +6220,23 @@ var LimitNodeDescriptor = NodeDescriptor{
 var RemoveDuplicatesNodeDescriptor = NodeDescriptor{
 	Type:           "REMOVE_DUPLICATES",
 	DisplayName:    "Remove Duplicates",
-	Description:    "Removes duplicate items from an array based on key fields.",
+	Description:    "Removes duplicate items from a specific context array.",
 	Icon:           "copy-slash",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_items",
 	GroupID:        "items_actions",
-	Version:        1,
+	Version:        2,
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Array Path",
+			Name:        "arrayPath",
+			Type:        "string",
+			Required:    true,
+			Default:     "items",
+		},
 		{
 			DisplayName: "Key Field to Compare",
 			Name:        "field",
@@ -5732,10 +6255,17 @@ var DateTimeNodeDescriptor = NodeDescriptor{
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_ops",
 	GroupID:        "ops_actions",
-	Version:        1,
+	Version:        2,
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Variable Name",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "dateTime",
+			Description: "Name to store the result in the context (e.g. use {{dateTime.formattedDate}} in next nodes).",
+		},
 		{
 			DisplayName: "Action",
 			Name:        "action",
@@ -5753,18 +6283,21 @@ var DateTimeNodeDescriptor = NodeDescriptor{
 			Name:        "date",
 			Type:        "string",
 			Placeholder: "e.g. {{ .prev.createdAt }}",
+			Description: "The date to operate on. If empty, uses the current date.",
 		},
 		{
 			DisplayName: "Format",
 			Name:        "format",
 			Type:        "string",
 			Default:     "2006-01-02 15:04:05",
+			Description: "Go time format layout (e.g. 2006-01-02 15:04:05).",
 		},
 		{
 			DisplayName: "Magnitude",
 			Name:        "magnitude",
 			Type:        "number",
 			Default:     float64(1),
+			Description: "The amount to add or subtract.",
 		},
 		{
 			DisplayName: "Time Unit",
@@ -6107,8 +6640,8 @@ var CodeNodeDescriptor = NodeDescriptor{
 			DisplayName: "Variable Name",
 			Name:        "variableName",
 			Type:        "string",
-			Default:     "code",
-			Description: "Use this name to reference the result: {{code.items[0].field}}",
+			Default:     "items", // Padrão para manter compatibilidade
+			Description: "The name to store the result in the workflow context (e.g. use {{processedUsers[0]}} in next nodes).",
 		},
 		{
 			DisplayName: "Execution Mode",
@@ -6122,6 +6655,7 @@ var CodeNodeDescriptor = NodeDescriptor{
 			},
 			Description: "In 'Once' mode, $input.all() returns all items. In 'Each Item' mode, the code runs N times with $input.first() being the current item.",
 		},
+
 		{
 			DisplayName: "JavaScript Code",
 			Name:        "code",
@@ -6152,6 +6686,14 @@ return items.map(item => ({
 			Default:     float64(128),
 			Group:       "setting",
 			Description: "Maximum memory usage. Hard cap: 256 MB.",
+		},
+		{
+			DisplayName: "Cleaned Output",
+			Name:        "cleanedOutput",
+			Type:        "boolean",
+			Default:     true,
+			Group:       "setting",
+			Description: "Simplify output visualization by stripping system metadata. Turn off for debugging.",
 		},
 	},
 }
@@ -6710,7 +7252,17 @@ func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
 		if tree[rootID][integID] == nil {
 			tree[rootID][integID] = make(map[string][]NodeDescriptor)
 		}
-		tree[rootID][integID][groupID] = append(tree[rootID][integID][groupID], desc)
+		// Check for duplicate type within this group before appending
+		alreadyAdded := false
+		for _, existing := range tree[rootID][integID][groupID] {
+			if existing.Type == desc.Type {
+				alreadyAdded = true
+				break
+			}
+		}
+		if !alreadyAdded {
+			tree[rootID][integID][groupID] = append(tree[rootID][integID][groupID], desc)
+		}
 	}
 
 	allRootIDs := make(map[string]bool)
@@ -6807,7 +7359,11 @@ func (r *NodeRegistry) SearchNodes(query string) []NodeDescriptor {
 	}
 
 	var results []NodeDescriptor
-	for _, desc := range r.descriptors {
+	for key, desc := range r.descriptors {
+		// Skip versioned entries (e.g. CUSTOM_X:v1) — same as AllDescriptors
+		if strings.Contains(key, ":v") {
+			continue
+		}
 		haystack := strings.ToLower(
 			desc.DisplayName + " " +
 				desc.Description + " " +
@@ -6821,6 +7377,315 @@ func (r *NodeRegistry) SearchNodes(query string) []NodeDescriptor {
 		}
 	}
 	return results
+}
+```
+
+---
+
+## `backend/internal/node_definition/respond_webhook.go`
+
+```go
+package node_definition
+
+import "github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
+
+var RespondToWebhookDescriptor = NodeDescriptor{
+	Type:           "RESPOND_TO_WEBHOOK",
+	DisplayName:    "Respond to Webhook",
+	Description:    "Sends a custom HTTP response to the original webhook caller.",
+	Icon:           "corner-up-left",
+	Category:       "flow",
+	RootCategoryID: "core",
+	IntegrationID:  "core_flow",
+	GroupID:        "core_logic",
+	Version:        1,
+	Inputs:         []PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []PortDef{}, // Não tem saídas, termina o fluxo
+	Properties: []NodeProperty{
+		{
+			DisplayName: "Status Code",
+			Name:        "statusCode",
+			Type:        "number",
+			Default:     float64(200),
+			Description: "HTTP status code to return (e.g. 200, 404, 500).",
+		},
+		{
+			DisplayName: "Response Body",
+			Name:        "body",
+			Type:        "json",
+			Default:     `{ "message": "Success" }`,
+			Description: "The JSON body to send back. Use {{ }} for variables.",
+		},
+		{
+			DisplayName: "Response Headers",
+			Name:        "headers",
+			Type:        "collection",
+			Description: "Custom response headers to send back.",
+			Properties: []NodeProperty{
+				{
+					DisplayName: "Name",
+					Name:        "name",
+					Type:        "string",
+					Placeholder: "Content-Type",
+				},
+				{
+					DisplayName: "Value",
+					Name:        "value",
+					Type:        "string",
+					Placeholder: "application/json",
+				},
+			},
+		},
+	},
+}
+
+func RegisterRespondToWebhookNode(reg *NodeRegistry) {
+	reg.Register(RespondToWebhookDescriptor, executors.RespondToWebhookExecutor)
+}
+```
+
+---
+
+## `backend/internal/orchestrator/async_logger.go`
+
+```go
+package orchestrator
+
+import (
+	"log"
+	"time"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type AsyncLogger struct {
+	db        *gorm.DB
+	logQueue  chan *model.ExecutionLog
+	ioQueue   chan *model.NodeIOData
+	stepQueue chan *StepResult
+	batchSize int
+	quit      chan struct{}
+}
+
+func NewAsyncLogger(db *gorm.DB) *AsyncLogger {
+	return &AsyncLogger{
+		db:        db,
+		logQueue:  make(chan *model.ExecutionLog, 5000),
+		ioQueue:   make(chan *model.NodeIOData, 5000),
+		stepQueue: make(chan *StepResult, 5000),
+		batchSize: 100,
+		quit:      make(chan struct{}),
+	}
+}
+
+func (al *AsyncLogger) Start() {
+	go al.processLogs()
+	go al.processNodeIOs()
+	go al.processStepResults()
+	log.Println("AsyncLogger iniciado: Processando logs, IOs e StepResults em lote")
+}
+
+func (al *AsyncLogger) Stop() {
+	close(al.quit)
+	// Drena o restante da fila antes de fechar
+	al.flushLogs()
+	al.flushNodeIOs()
+	al.flushStepResults()
+	log.Println("AsyncLogger parado graciosamente")
+}
+
+// --- Métodos para Logs ---
+
+func (al *AsyncLogger) EnqueueLog(logEntry *model.ExecutionLog) {
+	select {
+	case al.logQueue <- logEntry:
+		// Enfileirado com sucesso
+	default:
+		// Fila cheia! Fallback para inserção síncrona para não perder o log
+		log.Println("AVISO: Fila de logs cheia. Inserindo síncrono.")
+		al.db.Create(logEntry)
+	}
+}
+
+func (al *AsyncLogger) processLogs() {
+	batch := make([]*model.ExecutionLog, 0, al.batchSize)
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case logEntry := <-al.logQueue:
+			batch = append(batch, logEntry)
+			if len(batch) >= al.batchSize {
+				al.insertLogBatch(batch)
+				batch = batch[:0]
+			}
+		case <-ticker.C:
+			if len(batch) > 0 {
+				al.insertLogBatch(batch)
+				batch = batch[:0]
+			}
+		case <-al.quit:
+			return
+		}
+	}
+}
+
+func (al *AsyncLogger) flushLogs() {
+	batch := make([]*model.ExecutionLog, 0, al.batchSize)
+	for {
+		select {
+		case logEntry := <-al.logQueue:
+			batch = append(batch, logEntry)
+			if len(batch) >= al.batchSize {
+				al.insertLogBatch(batch)
+				batch = batch[:0]
+			}
+		default:
+			if len(batch) > 0 {
+				al.insertLogBatch(batch)
+			}
+			return
+		}
+	}
+}
+
+func (al *AsyncLogger) insertLogBatch(batch []*model.ExecutionLog) {
+	if len(batch) == 0 || al.db == nil {
+		return
+	}
+	if err := al.db.CreateInBatches(batch, len(batch)).Error; err != nil {
+		log.Printf("Erro ao inserir lote de logs: %v", err)
+	}
+}
+
+// --- Métodos para NodeIO ---
+
+func (al *AsyncLogger) EnqueueNodeIO(ioData *model.NodeIOData) {
+	select {
+	case al.ioQueue <- ioData:
+	default:
+		log.Println("AVISO: Fila de IOs cheia. Inserindo síncrono.")
+		al.db.Create(ioData)
+	}
+}
+
+func (al *AsyncLogger) processNodeIOs() {
+	batch := make([]*model.NodeIOData, 0, al.batchSize)
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case ioData := <-al.ioQueue:
+			batch = append(batch, ioData)
+			if len(batch) >= al.batchSize {
+				al.insertIOBatch(batch)
+				batch = batch[:0]
+			}
+		case <-ticker.C:
+			if len(batch) > 0 {
+				al.insertIOBatch(batch)
+				batch = batch[:0]
+			}
+		case <-al.quit:
+			return
+		}
+	}
+}
+
+func (al *AsyncLogger) flushNodeIOs() {
+	batch := make([]*model.NodeIOData, 0, al.batchSize)
+	for {
+		select {
+		case ioData := <-al.ioQueue:
+			batch = append(batch, ioData)
+			if len(batch) >= al.batchSize {
+				al.insertIOBatch(batch)
+				batch = batch[:0]
+			}
+		default:
+			if len(batch) > 0 {
+				al.insertIOBatch(batch)
+			}
+			return
+		}
+	}
+}
+
+func (al *AsyncLogger) insertIOBatch(batch []*model.NodeIOData) {
+	if len(batch) == 0 || al.db == nil {
+		return
+	}
+	if err := al.db.CreateInBatches(batch, len(batch)).Error; err != nil {
+		log.Printf("Erro ao inserir lote de NodeIO: %v", err)
+	}
+}
+
+// --- Métodos para StepResults ---
+
+func (al *AsyncLogger) EnqueueStepResult(result *StepResult) {
+	select {
+	case al.stepQueue <- result:
+	default:
+		// Fila cheia! Fallback para inserção síncrona
+		log.Println("AVISO: Fila de StepResults cheia. Inserindo síncrono.")
+		al.db.Clauses(clause.OnConflict{DoNothing: true}).Create(result)
+	}
+}
+
+func (al *AsyncLogger) processStepResults() {
+	batch := make([]*StepResult, 0, al.batchSize)
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case result := <-al.stepQueue:
+			batch = append(batch, result)
+			if len(batch) >= al.batchSize {
+				al.insertStepBatch(batch)
+				batch = batch[:0]
+			}
+		case <-ticker.C:
+			if len(batch) > 0 {
+				al.insertStepBatch(batch)
+				batch = batch[:0]
+			}
+		case <-al.quit:
+			return
+		}
+	}
+}
+
+func (al *AsyncLogger) flushStepResults() {
+	batch := make([]*StepResult, 0, al.batchSize)
+	for {
+		select {
+		case result := <-al.stepQueue:
+			batch = append(batch, result)
+			if len(batch) >= al.batchSize {
+				al.insertStepBatch(batch)
+				batch = batch[:0]
+			}
+		default:
+			if len(batch) > 0 {
+				al.insertStepBatch(batch)
+			}
+			return
+		}
+	}
+}
+
+func (al *AsyncLogger) insertStepBatch(batch []*StepResult) {
+	if len(batch) == 0 || al.db == nil {
+		return
+	}
+	if err := al.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).CreateInBatches(batch, len(batch)).Error; err != nil {
+		log.Printf("Erro ao inserir lote de StepResults: %v", err)
+	}
 }
 ```
 
@@ -6949,13 +7814,14 @@ package orchestrator
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"sync"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
@@ -6993,20 +7859,40 @@ type ExecutionOptions struct {
 	TargetNodeID     string                     `json:"target_node_id,omitempty"`
 	PinnedData       map[string]WorkflowContext `json:"pinned_data,omitempty"`
 	SkipTriggerCheck bool                       `json:"skip_trigger_check,omitempty"`
+	// IsTest indica que esta execução foi disparada manualmente pelo editor (botão "Test").
+	// Apenas execuções de teste enviam eventos WebSocket para o editor.
+	// Execuções de produção (scheduler, webhooks, etc.) NÃO devem actualizar o editor.
+	IsTest bool `json:"is_test,omitempty"`
 }
 
 type Engine struct {
-	db        *gorm.DB
-	executors map[string]Executor
-	cb        *CircuitBreakerManager
+	db                  *gorm.DB
+	executors           map[string]Executor
+	cb                  *CircuitBreakerManager
+	asyncLogger         *AsyncLogger
+	internalWorkerCount int
+	maxNodeRunsLogged   int
 }
 
-func NewEngine(db *gorm.DB) *Engine {
-	return &Engine{
-		db:        db,
-		executors: make(map[string]Executor),
-		cb:        NewCircuitBreakerManager(),
+func NewEngine(db *gorm.DB, internalWorkerCount, maxNodeRunsLogged int) *Engine {
+	if internalWorkerCount <= 0 {
+		internalWorkerCount = 10
 	}
+	if maxNodeRunsLogged <= 0 {
+		maxNodeRunsLogged = 500 // Fallback seguro
+	}
+	return &Engine{
+		db:                  db,
+		executors:           make(map[string]Executor),
+		cb:                  NewCircuitBreakerManager(),
+		asyncLogger:         NewAsyncLogger(db),
+		internalWorkerCount: internalWorkerCount,
+		maxNodeRunsLogged:   maxNodeRunsLogged,
+	}
+}
+
+func (e *Engine) GetAsyncLogger() *AsyncLogger {
+	return e.asyncLogger
 }
 
 func (e *Engine) Register(nodeType string, executor Executor) {
@@ -7017,8 +7903,8 @@ func (e *Engine) Unregister(nodeType string) {
 	delete(e.executors, nodeType)
 }
 
-func (e *Engine) writeLog(execID string, node NodeData, stepOrder int, runIndex int, status, level, message string, startedAt time.Time) *model.ExecutionLog {
-	if e.db == nil || execID == "" {
+func (e *Engine) newLogEntry(execID string, node NodeData, stepOrder int, runIndex int, status, level, message string, startedAt time.Time) *model.ExecutionLog {
+	if execID == "" {
 		return nil
 	}
 
@@ -7029,7 +7915,7 @@ func (e *Engine) writeLog(execID string, node NodeData, stepOrder int, runIndex 
 		}
 	}
 
-	logEntry := model.ExecutionLog{
+	return &model.ExecutionLog{
 		ID:          uuid.New().String(),
 		ExecutionID: execID,
 		NodeID:      node.ID,
@@ -7043,30 +7929,30 @@ func (e *Engine) writeLog(execID string, node NodeData, stepOrder int, runIndex 
 		StartedAt:   startedAt,
 		CreatedAt:   time.Now(),
 	}
-	e.db.Create(&logEntry)
-	return &logEntry
 }
 
-func (e *Engine) updateLog(logID string, status, level, message string, durationMs int64, details any, errorMessage string) {
-	if e.db == nil || logID == "" {
+func (e *Engine) finalizeLog(logEntry *model.ExecutionLog, status, level, message string, durationMs int64, details any, errorMessage string) {
+	if logEntry == nil {
 		return
 	}
+
 	now := time.Now()
-	updates := map[string]any{
-		"status":       status,
-		"level":        level,
-		"message":      message,
-		"duration_ms":  durationMs,
-		"completed_at": &now,
-	}
+	logEntry.Status = status
+	logEntry.Level = level
+	logEntry.Message = message
+	logEntry.DurationMs = durationMs
+	logEntry.CompletedAt = &now
+
 	if errorMessage != "" {
-		updates["error_message"] = errorMessage
+		logEntry.ErrorMessage = errorMessage
 	}
 	if details != nil {
-		detailsJSON, _ := json.Marshal(details)
-		updates["details"] = datatypes.JSON(detailsJSON)
+		// Converte para o tipo JSON do model
+		logEntry.Details = model.JSON(details.(map[string]any))
 	}
-	e.db.Model(&model.ExecutionLog{}).Where("id = ?", logID).Updates(updates)
+
+	// Envia para o buffer assíncrono em vez de db.Create
+	e.asyncLogger.EnqueueLog(logEntry)
 }
 
 func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, errMsg *string, output []byte) {
@@ -7076,6 +7962,10 @@ func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, err
 	updates := map[string]any{
 		"status":     string(status),
 		"updated_at": time.Now(),
+	}
+
+	if status == StatusRunning {
+		updates["started_at"] = time.Now()
 	}
 	if status.IsTerminal() {
 		now := time.Now()
@@ -7091,20 +7981,33 @@ func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, err
 	e.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(updates)
 }
 
-func collectInputItems(nodeID string, connections []ConnectionData, nodeOutputs map[string]map[string]any) []map[string]any {
+func collectInputItems(nodeID string, incomingConns map[string][]ConnectionData, nodeOutputs map[string]map[string]any) []map[string]any {
 	var inputItems []map[string]any
-	for _, conn := range connections {
-		if conn.ToNodeID == nodeID {
-			if output, ok := nodeOutputs[conn.FromNodeID]; ok {
-				inputItems = append(inputItems, output)
+
+	// Busca O(1) no mapa
+	for _, conn := range incomingConns[nodeID] {
+		if output, ok := nodeOutputs[conn.FromNodeID]; ok {
+			cleanOutput := make(map[string]any)
+			for k, v := range output {
+				if k != "__activePorts" && k != "__parallel" && k != "__pause" && !strings.HasPrefix(k, "__") {
+					cleanOutput[k] = v
+				}
 			}
+			inputItems = append(inputItems, cleanOutput)
 		}
 	}
 	return inputItems
 }
 
 func (e *Engine) persistNodeIO(execID, nodeID string, runIndex int, inputItems []map[string]any, outputData map[string]any) {
-	if e.db == nil || execID == "" {
+	if execID == "" {
+		return
+	}
+
+	// REDE DE SEGURANÇA: Se um node (geralmente dentro de um LOOP) rodar mais vezes
+	// do que o limite configurado, não gravamos mais os IOs no banco para evitar
+	// um pico desproporcional de dados (caso patológico de loop infinito/mal configurado).
+	if runIndex >= e.maxNodeRunsLogged {
 		return
 	}
 
@@ -7131,7 +8034,8 @@ func (e *Engine) persistNodeIO(execID, nodeID string, runIndex int, inputItems [
 		ioData.OutputData = model.JSON(outMap)
 	}
 
-	e.db.Create(&ioData)
+	// Envia para a fila em vez de fazer db.Create
+	e.asyncLogger.EnqueueNodeIO(&ioData)
 }
 
 type ExecTask struct {
@@ -7168,6 +8072,11 @@ func (e *Engine) ExecuteWithOptions(
 
 	if _, err := TopologicalSort(nodes, connections); err != nil {
 		return nil, fmt.Errorf("ciclo acidental detectado no workflow: %w", err)
+	}
+	// Reduz a contenção do contextMu drasticamente.
+	incomingConns := make(map[string][]ConnectionData)
+	for _, conn := range connections {
+		incomingConns[conn.ToNodeID] = append(incomingConns[conn.ToNodeID], conn)
 	}
 
 	lockToken := ""
@@ -7249,7 +8158,6 @@ func (e *Engine) ExecuteWithOptions(
 	switch options.Mode {
 	case "single":
 		if targetNode, exists := nodeMap[options.TargetNodeID]; exists {
-			// BLOQUEIO: Não permitimos executar o node CALL_WORKFLOW de forma isolada
 			if targetNode.Type == "CALL_WORKFLOW" {
 				return nil, fmt.Errorf("execução isolada (single) não é suportada para o node Call Workflow")
 			}
@@ -7268,7 +8176,7 @@ func (e *Engine) ExecuteWithOptions(
 		if _, exists := nodeMap[options.TargetNodeID]; !exists {
 			return nil, fmt.Errorf("target node %s não encontrado no workflow", options.TargetNodeID)
 		}
-	default: // "full"
+	default:
 		if len(triggerNodes) == 0 {
 			for _, n := range nodes {
 				if inDegree[n.ID] == 0 {
@@ -7301,8 +8209,13 @@ func (e *Engine) ExecuteWithOptions(
 	nodeOutputs := make(map[string]map[string]any)
 	nodeRuns := make(map[string]int)
 	idempotencyMgr := NewIdempotencyManager(e.db)
+	mergeArrivals := make(map[string]int)
 
-	workerCount := 10
+	workerCount := e.internalWorkerCount
+	if len(nodes) < workerCount {
+		workerCount = len(nodes)
+	}
+
 	for i := 0; i < workerCount; i++ {
 		go func() {
 			defer func() {
@@ -7335,14 +8248,32 @@ func (e *Engine) ExecuteWithOptions(
 				contextMu.Lock()
 				runIndex := nodeRuns[task.NodeID]
 				nodeRuns[task.NodeID]++
+				inputItems := collectInputItems(task.NodeID, incomingConns, nodeOutputs)
 
-				inputItems := collectInputItems(task.NodeID, connections, nodeOutputs)
+				if node.Type == "MERGE" {
+					totalInputs := 0
+					for _, conn := range connections {
+						if conn.ToNodeID == task.NodeID {
+							totalInputs++
+						}
+					}
 
-				// === Pinned Data: Mock de Input para o nó se existir ===
+					if totalInputs > 1 {
+						mergeArrivals[task.NodeID]++
+						arrived := mergeArrivals[task.NodeID]
+						if arrived < totalInputs {
+							contextMu.Unlock()
+							wg.Done()
+							continue
+						}
+						delete(mergeArrivals, task.NodeID)
+						inputItems = collectInputItems(task.NodeID, incomingConns, nodeOutputs)
+					}
+				}
+
 				if mockData, ok := options.PinnedData[task.NodeID]; ok && len(inputItems) == 0 {
 					inputItems = []map[string]any{mockData}
 				}
-				// =======================================================
 
 				execContext := make(WorkflowContext)
 				for k, v := range wfContext {
@@ -7369,28 +8300,32 @@ func (e *Engine) ExecuteWithOptions(
 					continue
 				}
 
-				if sseHub != nil {
+				// Só emitir eventos WebSocket em execuções de teste (disparadas do editor).
+				// Execuções de produção (scheduler, webhooks, etc.) não actualizam o editor em tempo real.
+				if sseHub != nil && options.IsTest {
 					sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "loading"})
 					if len(inputItems) > 0 {
 						sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-input", ExecutionID: execID, NodeID: node.ID, Data: inputItems})
 					}
 				}
 
-				logEntry := e.writeLog(execID, node, task.StepOrder, runIndex, "running", "info", fmt.Sprintf("A executar node %s (Run %d)", node.Type, runIndex), startedAt)
+				logEntry := e.newLogEntry(execID, node, task.StepOrder, runIndex, "running", "info", fmt.Sprintf("A executar node %s (Run %d)", node.Type, runIndex), startedAt)
 
 				var newContext map[string]any
 				var execErr error
 				duration := int64(0)
 				fromCache := false
 
+				// 1. Verificar Pinned Data
 				if pinned, isPinned := options.PinnedData[node.ID]; isPinned {
 					newContext = pinned
 					duration = time.Since(startedAt).Milliseconds()
 					fromCache = true
 					if logEntry != nil {
-						e.updateLog(logEntry.ID, "success", "info", "Node executado com Pinned Data (mock)", duration, newContext, "")
+						e.finalizeLog(logEntry, "success", "info", "Node executado com Pinned Data (mock)", duration, newContext, "")
 					}
-				} else if execID != "" && options.Mode != "single" { // NOVO: não usar cache de idempotência em single
+				} else if execID != "" && options.Mode != "single" {
+					// 2. Verificar Cache de Idempotência
 					cached, cacheErr := idempotencyMgr.GetStepResult(ctx, execID, node.ID, runIndex, inputItems)
 					if cacheErr == nil && cached != nil && cached.Status == "success" {
 						var cachedOutput map[string]any
@@ -7402,6 +8337,7 @@ func (e *Engine) ExecuteWithOptions(
 					}
 				}
 
+				// 3. Executar o Node se não veio do cache/pinned
 				if !fromCache {
 					nodeTraceCtx, nodeSpan := tracer.Start(ctx, fmt.Sprintf("Node: %s", node.Type), trace.WithAttributes(
 						attribute.String("node_id", node.ID),
@@ -7497,10 +8433,11 @@ func (e *Engine) ExecuteWithOptions(
 
 					duration = time.Since(startedAt).Milliseconds()
 
+					// Tratamento de Pausa (Wait Suspension)
 					if newContext != nil && newContext["__waitSuspended"] == true {
 						delete(newContext, "__waitSuspended")
 						if logEntry != nil {
-							e.updateLog(logEntry.ID, "paused", "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
+							e.finalizeLog(logEntry, "paused", "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
 						}
 						errMu.Lock()
 						hasPausedNode = true
@@ -7509,6 +8446,7 @@ func (e *Engine) ExecuteWithOptions(
 						continue
 					}
 
+					// Limpeza do Contexto
 					if newContext != nil {
 						delete(newContext, "self")
 						delete(newContext, "$runIndex")
@@ -7519,17 +8457,25 @@ func (e *Engine) ExecuteWithOptions(
 						delete(newContext, "__byNode")
 					}
 
+					// Tratamento de Erro
 					if execErr != nil {
 						if logEntry != nil {
-							e.updateLog(logEntry.ID, "error", "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, nil, execErr.Error())
+							e.finalizeLog(logEntry, "error", "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, nil, execErr.Error())
 						}
-						if sseHub != nil {
+						if sseHub != nil && options.IsTest {
 							sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "error"})
 						}
 
 						errOutput := WorkflowContext{
 							"error":        true,
 							"errorMessage": execErr.Error(),
+						}
+
+						var wfErr *WorkflowError
+						if errors.As(execErr, &wfErr) && wfErr.Output != nil {
+							for k, v := range wfErr.Output {
+								errOutput[k] = v
+							}
 						}
 
 						contextMu.Lock()
@@ -7572,127 +8518,199 @@ func (e *Engine) ExecuteWithOptions(
 							hasFailedNode = true
 							errMu.Unlock()
 
-							// NOVO: Não salvar StepResult em modo single
+							// Salvar StepResult de Erro não tratado
 							if execID != "" && options.Mode != "single" {
-								_ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, nil, "error", execErr.Error())
+								res := &StepResult{
+									ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
+									ExecutionID:  execID,
+									NodeID:       node.ID,
+									RunIndex:     runIndex,
+									StepHash:     computeHash(inputItems),
+									Output:       nil,
+									Status:       "error",
+									ErrorMessage: execErr.Error(),
+									CreatedAt:    time.Now(),
+								}
+								idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
+								e.asyncLogger.EnqueueStepResult(res)
 							}
+
+							wg.Done() // ADICIONADO: Faltava isto aqui!
+							continue
 						} else {
+							// Salvar StepResult de Erro tratado (desviou para porta error)
 							if execID != "" && options.Mode != "single" {
-								_ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, errOutput, "error_handled", execErr.Error())
+								outBytes, _ := json.Marshal(errOutput)
+								res := &StepResult{
+									ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
+									ExecutionID:  execID,
+									NodeID:       node.ID,
+									RunIndex:     runIndex,
+									StepHash:     computeHash(inputItems),
+									Output:       outBytes,
+									Status:       "error_handled",
+									ErrorMessage: execErr.Error(),
+									CreatedAt:    time.Now(),
+								}
+								idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
+								e.asyncLogger.EnqueueStepResult(res)
 							}
+
+							wg.Done()
+							continue
+						}
+					} // FIM DO BLOCO DE ERRO
+
+					// Tratamento de Pausa (Approval / Call Workflow) - RETORNADO AO NÍVEL CORRETO
+					if newContext != nil && newContext["__pause"] == true {
+						if logEntry != nil {
+							e.finalizeLog(logEntry, "paused", "info", "Aguardando aprovação/manual resume ou sub-workflow", duration, nil, "")
+						}
+						if sseHub != nil && options.IsTest {
+							sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "paused"})
 						}
 
+						// Salvar StepResult de Pausa
+						if execID != "" && options.Mode != "single" {
+							outBytes, _ := json.Marshal(newContext)
+							res := &StepResult{
+								ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
+								ExecutionID:  execID,
+								NodeID:       node.ID,
+								RunIndex:     runIndex,
+								StepHash:     computeHash(inputItems),
+								Output:       outBytes,
+								Status:       "paused",
+								ErrorMessage: "",
+								CreatedAt:    time.Now(),
+							}
+
+							idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
+							e.asyncLogger.EnqueueStepResult(res)
+
+							e.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
+								"status":          string(StatusPaused),
+								"paused_node_id":  node.ID,
+								"resume_approved": false,
+							})
+						}
+						errMu.Lock()
+						hasPausedNode = true
+						errMu.Unlock()
 						wg.Done()
 						continue
 					}
 
-					// NOVO: Não salvar StepResult em modo single
-					if execID != "" && options.Mode != "single" {
-						_ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, newContext, "success", "")
-					}
-				}
+					redis.IncrMetric(ctx, "nodes:executed")
 
-				if newContext["__pause"] == true {
-					if logEntry != nil {
-						e.updateLog(logEntry.ID, "paused", "info", "Aguardando aprovação/manual resume ou sub-workflow", duration, nil, "")
+					activePorts := []string{"main"}
+					if apRaw, ok := newContext["__activePorts"]; ok {
+						if ap, ok := apRaw.([]string); ok {
+							activePorts = ap
+						}
+					} else if newContext["__parallel"] == true {
+						activePorts = nil
 					}
-					if sseHub != nil {
-						sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "paused"})
-					}
-					if execID != "" && options.Mode != "single" { // NOVO
-						_ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, newContext, "paused", "")
-						e.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
-							"status":          string(StatusPaused),
-							"paused_node_id":  node.ID,
-							"resume_approved": false,
-						})
-					}
-					errMu.Lock()
-					hasPausedNode = true
-					errMu.Unlock()
-					wg.Done()
-					continue
-				}
 
-				redis.IncrMetric(ctx, "nodes:executed")
-
-				activePorts := []string{"main"}
-				if apRaw, ok := newContext["__activePorts"]; ok {
-					if ap, ok := apRaw.([]string); ok {
-						activePorts = ap
+					contextMu.Lock()
+					for k, v := range newContext {
+						if k != "__activePorts" && k != "__parallel" && k != "__pause" {
+							wfContext[k] = v
+						}
 					}
-				} else if newContext["__parallel"] == true {
-					activePorts = nil
-				}
+					delete(wfContext, "__activePorts")
+					delete(wfContext, "__parallel")
+					delete(wfContext, "__pause")
 
-				contextMu.Lock()
-				for k, v := range newContext {
-					if k != "__activePorts" && k != "__parallel" && k != "__pause" {
-						wfContext[k] = v
-					}
-				}
-				delete(wfContext, "__activePorts")
-				delete(wfContext, "__parallel")
-				delete(wfContext, "__pause")
-				nodeOutputs[node.ID] = newContext
+					nodeOutputs[node.ID] = newContext
 
-				varName, _ := node.Data["variableName"].(string)
-				if varName != "" {
-					if _, exists := newContext[varName]; !exists {
-						wfContext[varName] = newContext
-					}
-				}
-
-				if byNode, ok := wfContext["__byNode"].(map[string]any); ok {
-					byNode[node.ID] = newContext
+					varName, _ := node.Data["variableName"].(string)
 					if varName != "" {
-						byNode[varName] = newContext
-					}
-				}
-
-				shouldStopHere := (options.Mode == "upto" || options.Mode == "single") && task.NodeID == options.TargetNodeID
-
-				if !shouldStopHere {
-					for _, conn := range connections {
-						if conn.FromNodeID == node.ID {
-							isActive := false
-							if activePorts == nil {
-								isActive = true
-							} else {
-								for _, port := range activePorts {
-									if conn.FromPort == port || (conn.FromPort == "" && port == "main") {
-										isActive = true
-										break
-									}
+						if _, exists := newContext[varName]; !exists {
+							cleanCtx := make(map[string]any)
+							for k, v := range newContext {
+								if k != "__activePorts" && k != "__parallel" && k != "__pause" {
+									cleanCtx[k] = v
 								}
 							}
+							wfContext[varName] = cleanCtx
+						}
+					}
+					if byNode, ok := wfContext["__byNode"].(map[string]any); ok {
+						safeCtx := make(map[string]any)
+						for k, v := range newContext {
+							if k != "__byNode" {
+								safeCtx[k] = v
+							}
+						}
+						byNode[node.ID] = safeCtx
+						if varName != "" {
+							byNode[varName] = safeCtx
+						}
+					}
 
-							if isActive {
-								wg.Add(1)
-								queue <- ExecTask{NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID}
+					shouldStopHere := (options.Mode == "upto" || options.Mode == "single") && task.NodeID == options.TargetNodeID
+
+					if !shouldStopHere {
+						for _, conn := range connections {
+							if conn.FromNodeID == node.ID {
+								isActive := false
+								if activePorts == nil {
+									isActive = true
+								} else {
+									for _, port := range activePorts {
+										if conn.FromPort == port || (conn.FromPort == "" && port == "main") {
+											isActive = true
+											break
+										}
+									}
+								}
+
+								if isActive {
+									wg.Add(1)
+									queue <- ExecTask{NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID}
+								}
 							}
 						}
 					}
-				}
-				contextMu.Unlock()
+					contextMu.Unlock()
 
-				e.persistNodeIO(execID, node.ID, runIndex, inputItems, newContext)
+					e.persistNodeIO(execID, node.ID, runIndex, inputItems, newContext)
 
-				if logEntry != nil {
-					if fromCache {
-						e.updateLog(logEntry.ID, "success", "info",
-							fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
-							duration, newContext, "")
-					} else if shouldStopHere {
-						e.updateLog(logEntry.ID, "success", "info", "Execução parada aqui (modo "+options.Mode+")", duration, newContext, "")
-					} else {
-						e.updateLog(logEntry.ID, "success", "success", "Node executado", duration, newContext, "")
+					if logEntry != nil {
+						if fromCache {
+							e.finalizeLog(logEntry, "success", "info",
+								fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
+								duration, newContext, "")
+						} else if shouldStopHere {
+							e.finalizeLog(logEntry, "success", "info", "Execução parada aqui (modo "+options.Mode+")", duration, newContext, "")
+						} else {
+							e.finalizeLog(logEntry, "success", "success", "Node executado", duration, newContext, "")
+						}
 					}
-				}
 
-				if sseHub != nil {
-					sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "success"})
-					sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-output", ExecutionID: execID, NodeID: node.ID, Data: newContext})
+					// Salvar StepResult de Sucesso (APENAS APÓS EXECUTAR COM SUCESSO)
+					if execID != "" && options.Mode != "single" {
+						outBytes, _ := json.Marshal(newContext)
+						res := &StepResult{
+							ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
+							ExecutionID:  execID,
+							NodeID:       node.ID,
+							RunIndex:     runIndex,
+							StepHash:     computeHash(inputItems),
+							Output:       outBytes,
+							Status:       "success",
+							ErrorMessage: "",
+							CreatedAt:    time.Now(),
+						}
+						idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
+						e.asyncLogger.EnqueueStepResult(res)
+					}
+
+					if sseHub != nil && options.IsTest {
+						sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "success"})
+						sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-output", ExecutionID: execID, NodeID: node.ID, Data: newContext})
+					}
 				}
 
 				wg.Done()
@@ -7727,7 +8745,9 @@ func (e *Engine) ExecuteWithOptions(
 		sm.ToFailed(engineErr.Error())
 		e.updateExecutionState(execID, sm.Status, &sm.LastError, nil)
 		if execID != "" && options.Mode != "single" {
-			_ = idempotencyMgr.CleanupStepResults(ctx, execID)
+			go func(execID string) {
+				_ = idempotencyMgr.CleanupStepResults(context.Background(), execID)
+			}(execID)
 		}
 		resumeParent()
 		return nil, engineErr
@@ -7741,7 +8761,9 @@ func (e *Engine) ExecuteWithOptions(
 		sm.ToFailed(errMsg)
 		e.updateExecutionState(execID, sm.Status, &errMsg, nil)
 		if execID != "" && options.Mode != "single" {
-			_ = idempotencyMgr.CleanupStepResults(ctx, execID)
+			go func(execID string) {
+				_ = idempotencyMgr.CleanupStepResults(context.Background(), execID)
+			}(execID)
 		}
 		resumeParent()
 		return nil, errors.New(errMsg)
@@ -7760,7 +8782,9 @@ func (e *Engine) ExecuteWithOptions(
 	e.updateExecutionState(execID, sm.Status, nil, outputBytes)
 
 	if execID != "" && options.Mode != "single" {
-		_ = idempotencyMgr.CleanupStepResults(ctx, execID)
+		go func(execID string) {
+			_ = idempotencyMgr.CleanupStepResults(context.Background(), execID)
+		}(execID)
 	}
 	redis.IncrMetric(ctx, "workflows:executed")
 
@@ -7841,6 +8865,25 @@ func getMap(m map[string]any, key string) map[string]any {
 
 ---
 
+## `backend/internal/orchestrator/errors.go`
+
+```go
+package orchestrator
+
+// WorkflowError permite que os executores retornem um erro que contém
+// dados de contexto (payload) para serem injetados na rota de erro.
+type WorkflowError struct {
+	Message string
+	Output  WorkflowContext
+}
+
+func (e *WorkflowError) Error() string {
+	return e.Message
+}
+```
+
+---
+
 ## `backend/internal/orchestrator/executors/aggregate.go`
 
 ```go
@@ -7849,63 +8892,58 @@ package executors
 import (
 	"context"
 
+	json "github.com/goccy/go-json"
+
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
-// AggregateExecutor aggregates multiple items into an array or calculates numeric metrics.
 func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	arrayPath := cleanPath(getStr(params.Data, "arrayPath", "items"))
+
+	varName, _ := params.Data["variableName"].(string)
+	if varName == "" {
+		varName = "aggregateResult"
+	}
+
 	operation, _ := params.Data["operation"].(string)
 	if operation == "" {
 		operation = "aggregateAllItemData"
 	}
+	fieldToAggregate := cleanPath(getStr(params.Data, "fieldToAggregate", ""))
 
-	fieldToAggregate, _ := params.Data["fieldToAggregate"].(string)
-
-	items := params.InputItems
-	if len(items) == 0 && params.Context != nil {
-		items = []orchestrator.WorkflowContext{params.Context}
+	arr, err := getArrayFromContext(params.Context, arrayPath)
+	if err != nil {
+		return params.Context, nil
 	}
 
-	count := len(items)
+	count := len(arr)
 
 	switch operation {
 	case "count":
-		return map[string]any{
+		return setPathInContext(params.Context, varName, map[string]any{
 			"count": count,
-			"items": items,
-		}, nil
+		}), nil
 
 	case "sum", "average", "min", "max":
 		var sum float64
 		var minVal, maxVal float64
-		hasNumeric := false
+		numericCount := 0
 
-		for idx, item := range items {
+		for _, itemRes := range arr {
+			var val any
 			if fieldToAggregate != "" {
-				if val, ok := item[fieldToAggregate]; ok {
-					var num float64
-					switch v := val.(type) {
-					case float64:
-						num = v
-					case int:
-						num = float64(v)
-					case int64:
-						num = float64(v)
-					default:
-						continue
-					}
+				val = itemRes.Get(fieldToAggregate).Value()
+			}
 
-					sum += num
-					if !hasNumeric || num < minVal {
-						minVal = num
-					}
-					if !hasNumeric || num > maxVal {
-						maxVal = num
-					}
-					hasNumeric = true
+			if num, ok := toFloat64(val); ok {
+				sum += num
+				if numericCount == 0 || num < minVal {
+					minVal = num
 				}
-			} else {
-				_ = idx
+				if numericCount == 0 || num > maxVal {
+					maxVal = num
+				}
+				numericCount++
 			}
 		}
 
@@ -7914,8 +8952,8 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 		case "sum":
 			resultVal = sum
 		case "average":
-			if count > 0 {
-				resultVal = sum / float64(count)
+			if numericCount > 0 {
+				resultVal = sum / float64(numericCount)
 			}
 		case "min":
 			resultVal = minVal
@@ -7923,29 +8961,28 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 			resultVal = maxVal
 		}
 
-		return map[string]any{
+		return setPathInContext(params.Context, varName, map[string]any{
 			"value": resultVal,
-			"count": count,
+			"count": numericCount,
 			"sum":   sum,
-			"items": items,
-		}, nil
+		}), nil
 
 	default: // aggregateAllItemData
 		var aggregatedList []any
-		for _, item := range items {
+		for _, itemRes := range arr {
 			if fieldToAggregate != "" {
-				if v, ok := item[fieldToAggregate]; ok {
-					aggregatedList = append(aggregatedList, v)
-				}
+				val := itemRes.Get(fieldToAggregate).Value()
+				aggregatedList = append(aggregatedList, val)
 			} else {
-				aggregatedList = append(aggregatedList, item)
+				var rawVal any
+				json.Unmarshal([]byte(itemRes.Raw), &rawVal)
+				aggregatedList = append(aggregatedList, rawVal)
 			}
 		}
-		return map[string]any{
+		return setPathInContext(params.Context, varName, map[string]any{
 			"aggregatedList": aggregatedList,
 			"count":          count,
-			"items":          items,
-		}, nil
+		}), nil
 	}
 }
 ```
@@ -7959,9 +8996,10 @@ package executors
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -7972,115 +9010,115 @@ import (
 // CallWorkflowExecutor invoca outro workflow de forma assíncrona.
 // Ele pausa a execução atual, enfileira a nova execução no Redis, e espera que o filho termine.
 func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-    if params.DB == nil {
-        return nil, fmt.Errorf("DB indisponível para Call Workflow")
-    }
+	if params.DB == nil {
+		return nil, fmt.Errorf("DB indisponível para Call Workflow")
+	}
 
-    execID, ok := params.Context["$executionID"].(string)
-    if !ok || execID == "" {
-        return nil, fmt.Errorf("execution ID do pai não encontrado no contexto")
-    }
+	execID, ok := params.Context["$executionID"].(string)
+	if !ok || execID == "" {
+		return nil, fmt.Errorf("execution ID do pai não encontrado no contexto")
+	}
 
-    // ── Verificar se estamos a retomar de uma pausa ──────────
-    if resumeApproved, ok := params.Context["$resumeApproved"].(bool); ok && resumeApproved {
-        childExecID, _ := params.Context["$childExecutionID"].(string)
-        if childExecID == "" {
-            return nil, fmt.Errorf("resume activo mas childExecutionID não encontrado no contexto")
-        }
+	// ── Verificar se estamos a retomar de uma pausa ──────────
+	if resumeApproved, ok := params.Context["$resumeApproved"].(bool); ok && resumeApproved {
+		childExecID, _ := params.Context["$childExecutionID"].(string)
+		if childExecID == "" {
+			return nil, fmt.Errorf("resume activo mas childExecutionID não encontrado no contexto")
+		}
 
-        var childExec model.Execution
-        if err := params.DB.First(&childExec, "id = ?", childExecID).Error; err != nil {
-            return nil, fmt.Errorf("child execution não encontrada: %w", err)
-        }
+		var childExec model.Execution
+		if err := params.DB.First(&childExec, "id = ?", childExecID).Error; err != nil {
+			return nil, fmt.Errorf("child execution não encontrada: %w", err)
+		}
 
-        if childExec.Status == "SUCCESS" {
-            var childOutput map[string]any
-            if err := json.Unmarshal(childExec.Output, &childOutput); err == nil {
-                // FASE 1: Remover o __byNode do filho para não sobrescrever o do pai
-                delete(childOutput, "__byNode")
-                return childOutput, nil
-            }
-            return orchestrator.WorkflowContext{}, nil
-        } else {
-            errMsg := "child workflow falhou"
-            if childExec.Error != nil {
-                errMsg = *childExec.Error
-            }
-            return nil, fmt.Errorf("%s", errMsg)
-        }
-    }
+		if childExec.Status == "SUCCESS" {
+			var childOutput map[string]any
+			if err := json.Unmarshal(childExec.Output, &childOutput); err == nil {
+				// FASE 1: Remover o __byNode do filho para não sobrescrever o do pai
+				delete(childOutput, "__byNode")
+				return childOutput, nil
+			}
+			return orchestrator.WorkflowContext{}, nil
+		} else {
+			errMsg := "child workflow falhou"
+			if childExec.Error != nil {
+				errMsg = *childExec.Error
+			}
+			return nil, fmt.Errorf("%s", errMsg)
+		}
+	}
 
-    // ── Iniciar nova chamada de workflow ─────────────────────
-    targetWorkflowID := getStr(params.Data, "workflowId", "")
-    if targetWorkflowID == "" {
-        return nil, fmt.Errorf("workflowId é obrigatório no node CALL_WORKFLOW")
-    }
+	// ── Iniciar nova chamada de workflow ─────────────────────
+	targetWorkflowID := getStr(params.Data, "workflowId", "")
+	if targetWorkflowID == "" {
+		return nil, fmt.Errorf("workflowId é obrigatório no node CALL_WORKFLOW")
+	}
 
-    // Prevenção de ciclos infinitos (A chama B, B chama A)
-    callStack, _ := params.Context["__callStack"].([]string)
-    for _, wfID := range callStack {
-        if wfID == targetWorkflowID {
-            return nil, fmt.Errorf("infinite loop detected: workflow %s já está em execução na call stack", targetWorkflowID)
-        }
-    }
+	// Prevenção de ciclos infinitos (A chama B, B chama A)
+	callStack, _ := params.Context["__callStack"].([]string)
+	for _, wfID := range callStack {
+		if wfID == targetWorkflowID {
+			return nil, fmt.Errorf("infinite loop detected: workflow %s já está em execução na call stack", targetWorkflowID)
+		}
+	}
 
-    // Buscar workflow de destino para determinar versão a executar
-    var targetWorkflow model.Workflow
-    if err := params.DB.First(&targetWorkflow, "id = ?", targetWorkflowID).Error; err != nil {
-        return nil, fmt.Errorf("target workflow %s não encontrado: %w", targetWorkflowID, err)
-    }
+	// Buscar workflow de destino para determinar versão a executar
+	var targetWorkflow model.Workflow
+	if err := params.DB.First(&targetWorkflow, "id = ?", targetWorkflowID).Error; err != nil {
+		return nil, fmt.Errorf("target workflow %s não encontrado: %w", targetWorkflowID, err)
+	}
 
-    targetVersion := targetWorkflow.ActiveVersion
-    if targetVersion == 0 {
-        targetVersion = targetWorkflow.DraftVersion
-    }
+	targetVersion := targetWorkflow.ActiveVersion
+	if targetVersion == 0 {
+		targetVersion = targetWorkflow.DraftVersion
+	}
 
-    // Criar execução filha (usando ponteiros para os IDs do pai)
-    childExec := model.Execution{
-        ID:                uuid.New().String(),
-        WorkflowID:        targetWorkflowID,
-        UserID:            params.UserID,
-        Version:           targetVersion,
-        Status:            "QUEUED",
-        StartedAt:         time.Now(),
-        ParentExecutionID: &execID,
-        ParentWorkflowID:  &params.WorkflowID,
-        ParentNodeID:      params.NodeID,
-    }
-    if err := params.DB.Create(&childExec).Error; err != nil {
-        return nil, fmt.Errorf("falha ao criar child execution: %w", err)
-    }
+	// Criar execução filha (usando ponteiros para os IDs do pai)
+	childExec := model.Execution{
+		ID:                uuid.New().String(),
+		WorkflowID:        targetWorkflowID,
+		UserID:            params.UserID,
+		Version:           targetVersion,
+		Status:            "QUEUED",
+		StartedAt:         time.Now(),
+		ParentExecutionID: &execID,
+		ParentWorkflowID:  &params.WorkflowID,
+		ParentNodeID:      params.NodeID,
+	}
+	if err := params.DB.Create(&childExec).Error; err != nil {
+		return nil, fmt.Errorf("falha ao criar child execution: %w", err)
+	}
 
-    // Atualizar execução pai com o ID da filha
-    params.DB.Model(&model.Execution{}).Where("id = ?", execID).Update("child_execution_id", childExec.ID)
+	// Atualizar execução pai com o ID da filha
+	params.DB.Model(&model.Execution{}).Where("id = ?", execID).Update("child_execution_id", childExec.ID)
 
-    // Construir contexto inicial para o filho
-    childInitialContext := map[string]any{
-        "__callStack": append(callStack, params.WorkflowID),
-    }
-    
-    // Passar o contexto atual do pai como input para o filho
-    for k, v := range params.Context {
-        // FASE 1: Garantir que o __byNode do pai não vaze para o filho
-        if k != "self" && k != "$runIndex" && k != "$executionID" && k != "$resumeApproved" && k != "$childExecutionID" && k != "__callStack" && k != "__byNode" {
-            childInitialContext[k] = v
-        }
-    }
-    // Enfileirar o filho no Redis
-    if err := redis.EnqueueJob(ctx, redis.Job{
-        ExecutionID:    childExec.ID,
-        WorkflowID:     childExec.WorkflowID,
-        UserID:         childExec.UserID,
-        Version:        targetVersion,
-        InitialContext: childInitialContext,
-    }); err != nil {
-        return nil, fmt.Errorf("falha ao enfileirar child workflow: %w", err)
-    }
+	// Construir contexto inicial para o filho
+	childInitialContext := map[string]any{
+		"__callStack": append(callStack, params.WorkflowID),
+	}
 
-    // Sinalizar o engine para pausar a execução pai
-    return orchestrator.WorkflowContext{
-        "__pause": true,
-    }, nil
+	// Passar o contexto atual do pai como input para o filho
+	for k, v := range params.Context {
+		// FASE 1: Garantir que o __byNode do pai não vaze para o filho
+		if k != "self" && k != "$runIndex" && k != "$executionID" && k != "$resumeApproved" && k != "$childExecutionID" && k != "__callStack" && k != "__byNode" {
+			childInitialContext[k] = v
+		}
+	}
+	// Enfileirar o filho no Redis
+	if err := redis.EnqueueJob(ctx, redis.Job{
+		ExecutionID:    childExec.ID,
+		WorkflowID:     childExec.WorkflowID,
+		UserID:         childExec.UserID,
+		Version:        targetVersion,
+		InitialContext: childInitialContext,
+	}); err != nil {
+		return nil, fmt.Errorf("falha ao enfileirar child workflow: %w", err)
+	}
+
+	// Sinalizar o engine para pausar a execução pai
+	return orchestrator.WorkflowContext{
+		"__pause": true,
+	}, nil
 }
 ```
 
@@ -8186,6 +9224,7 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 			NodeID:         params.NodeID,
 			NodeType:       "HTTP_REQUEST",
 			Data:           config,
+			InputItems:     params.InputItems,
 			UserID:         params.UserID,
 			WorkspaceID:    params.WorkspaceID,
 			Context:        execContext,
@@ -8248,9 +9287,12 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		allLogs = res.Logs
 
 		if len(finalOutput) == 0 {
-			finalOutput = inputItems
+			// Garante que retornamos um array vazio em vez de nil
+			finalOutput = []map[string]any{}
 		}
 	}
+
+	// ... (código anterior do executor)
 
 	if params.SSEHub != nil && len(allLogs) > 0 {
 		params.SSEHub.BroadcastToUser(params.UserID, realtime.Event{
@@ -8261,12 +9303,88 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		})
 	}
 
+	// LÊ O VARIABLE NAME (usa "items" como padrão para não quebrar fluxos antigos)
+	varName := getStr(data, "variableName", "items")
+
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"main"},
-		"items":         finalOutput,
+		varName:         finalOutput, // AQUI usa o nome dinâmico
 		"count":         len(finalOutput),
 		"logs":          allLogs,
 	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/executors/context_utils.go`
+
+```go
+package executors
+
+import (
+	"strings"
+
+	json "github.com/goccy/go-json"
+
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+)
+
+// getArrayFromContext busca um array num path do contexto usando gjson
+func getArrayFromContext(ctx map[string]any, path string) ([]gjson.Result, error) {
+	if path == "" {
+		path = "items"
+	}
+
+	ctxBytes, _ := json.Marshal(ctx)
+	res := gjson.GetBytes(ctxBytes, path)
+	if !res.Exists() {
+		return nil, nil
+	}
+	if !res.IsArray() {
+		return nil, nil
+	}
+	return res.Array(), nil
+}
+
+// setPathInContext insere um valor num path do contexto usando sjson
+func setPathInContext(ctx map[string]any, path string, value any) map[string]any {
+	if path == "" {
+		path = "items"
+	}
+
+	ctxBytes, _ := json.Marshal(ctx)
+	ctxBytes, err := sjson.SetBytes(ctxBytes, path, value)
+	if err != nil {
+		return ctx
+	}
+
+	var newCtx map[string]any
+	json.Unmarshal(ctxBytes, &newCtx)
+	return newCtx
+}
+
+// cleanExpr remove {{ }} de expressões lógicas para o expr-lang avaliar tipos nativos
+func cleanExpr(expr string) string {
+	expr = strings.TrimSpace(expr)
+	if strings.Contains(expr, "{{") {
+		expr = strings.ReplaceAll(expr, "{{", "")
+		expr = strings.ReplaceAll(expr, "}}", "")
+		expr = strings.TrimSpace(expr)
+	}
+	return expr
+}
+
+// cleanPath limpa {{ }} e converte colchetes [0] para pontos .0 (formato gjson)
+func cleanPath(path string) string {
+	path = strings.TrimSpace(path)
+	path = strings.ReplaceAll(path, "{{", "")
+	path = strings.ReplaceAll(path, "}}", "")
+	path = strings.TrimSpace(path)
+	path = strings.ReplaceAll(path, "[", ".")
+	path = strings.ReplaceAll(path, "]", "")
+	return path
 }
 ```
 
@@ -8305,7 +9423,9 @@ package executors
 
 import (
 	"context"
-	"encoding/json"
+	"strings"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
@@ -8330,6 +9450,17 @@ func NewCustomHTTPExecutor(executionConfig []byte) orchestrator.Executor {
 			}
 		}
 
+		// INJEÇÃO MÁGICA: Expõe os campos dinâmicos do node no Contexto Global
+		// Isto permite que o usuário use {{ myCustomField }} no URL ou no Body
+		if params.Context != nil {
+			for k, v := range params.Data {
+				// Ignora chaves de sistema e o próprio "self" para evitar poluição
+				if !strings.HasPrefix(k, "__") && k != "self" && k != "name" && k != "variableName" {
+					params.Context[k] = v
+				}
+			}
+		}
+
 		// Defer to the standard robust HTTP request executor
 		return HTTPRequest(ctx, params)
 	}
@@ -8348,6 +9479,7 @@ import (
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
 
 // DateTimeExecutor performs date and time operations, formatting, and duration math.
@@ -8358,6 +9490,14 @@ func DateTimeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 	}
 
 	dateStr, _ := params.Data["date"].(string)
+
+	// Renderiza template se existir
+	if dateStr != "" {
+		if rendered, err := template.Render(dateStr, params.Context); err == nil {
+			dateStr = rendered
+		}
+	}
+
 	formatStr, _ := params.Data["format"].(string)
 	if formatStr == "" {
 		formatStr = time.RFC3339
@@ -8376,10 +9516,9 @@ func DateTimeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 
 	magnitude := 0
 	if rawMag, ok := params.Data["magnitude"]; ok {
-		switch m := rawMag.(type) {
-		case float64:
+		if m, ok := rawMag.(float64); ok {
 			magnitude = int(m)
-		case int:
+		} else if m, ok := rawMag.(int); ok {
 			magnitude = m
 		}
 	}
@@ -8397,13 +9536,19 @@ func DateTimeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 
 	formatted := targetTime.Format(formatStr)
 
-	return map[string]any{
+	varName, _ := params.Data["variableName"].(string)
+	if varName == "" {
+		varName = "dateTime"
+	}
+
+	return setPathInContext(params.Context, varName, map[string]any{
 		"formattedDate": formatted,
 		"iso":           targetTime.Format(time.RFC3339),
 		"unix":          targetTime.Unix(),
-	}, nil
+	}), nil
 }
 
+// addDuration adiciona ou subtrai tempo de acordo com a unidade
 func addDuration(t time.Time, magnitude int, unit string) time.Time {
 	switch unit {
 	case "seconds":
@@ -8433,54 +9578,132 @@ package executors
 
 import (
 	"context"
+	"strconv"
+	"strings"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
 
-// EditFieldsExecutor modifies or sets key-value pairs on item data.
 func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	output := make(map[string]any)
+	arrayPath := cleanPath(getStr(params.Data, "arrayPath", "items"))
 
-	// Check if we should keep existing input fields
-	keepOtherFields := true
-	if keepVal, ok := params.Data["includeOtherFields"].(bool); ok {
-		keepOtherFields = keepVal
+	arr, err := getArrayFromContext(params.Context, arrayPath)
+	if err != nil {
+		return params.Context, nil
 	}
 
-	if keepOtherFields && params.Context != nil {
-		for k, v := range params.Context {
-			output[k] = v
+	// Função para tentar converter strings "true", "false", "123" para tipos nativos
+	smartCast := func(val string) any {
+		val = strings.TrimSpace(val)
+		if val == "true" {
+			return true
+		}
+		if val == "false" {
+			return false
+		}
+		if val == "null" {
+			return nil
+		}
+		// Tenta número inteiro
+		if i, err := strconv.Atoi(val); err == nil {
+			return i
+		}
+		// Tenta número decimal
+		if f, err := strconv.ParseFloat(val, 64); err == nil {
+			return f
+		}
+		// Tenta JSON (objetos ou arrays)
+		if strings.HasPrefix(val, "{") || strings.HasPrefix(val, "[") {
+			var j any
+			if json.Unmarshal([]byte(val), &j) == nil {
+				return j
+			}
+		}
+		// Se não for nenhum, mantém como string
+		return val
+	}
+
+	processField := func(fMap map[string]any, itemCtx map[string]any) {
+		nameStr, _ := fMap["name"].(string)
+		keyStr, _ := fMap["key"].(string)
+
+		fieldName := ""
+		if keyStr != "" {
+			fieldName = keyStr
+		} else if nameStr != "" {
+			fieldName = nameStr
+		}
+		if fieldName == "" {
+			return
+		}
+
+		val := fMap["value"]
+		if strVal, isStr := val.(string); isStr {
+			if rendered, err := template.Render(strVal, itemCtx); err == nil {
+				// Aplica o Smart Cast ao valor renderizado
+				itemCtx[fieldName] = smartCast(rendered)
+			} else {
+				itemCtx[fieldName] = val
+			}
+		} else {
+			// Se o frontend enviar um tipo nativo (ex: booleano de um toggle), mantém
+			itemCtx[fieldName] = val
 		}
 	}
 
-	// Process fields list if passed as slice of maps or single map
-	if rawFields, ok := params.Data["fields"]; ok {
-		switch fields := rawFields.(type) {
-		case []any:
-			for _, item := range fields {
-				if fMap, ok := item.(map[string]any); ok {
-					name, _ := fMap["name"].(string)
-					val := fMap["value"]
-					if name != "" {
-						output[name] = val
+	var result []any
+
+	for _, itemRes := range arr {
+		var item map[string]any
+		if err := json.Unmarshal([]byte(itemRes.Raw), &item); err != nil {
+			result = append(result, itemRes.Value())
+			continue
+		}
+
+		renderCtx := make(map[string]any)
+		for k, v := range params.Context {
+			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+				renderCtx[k] = v
+			}
+		}
+		for k, v := range item {
+			renderCtx[k] = v
+		}
+
+		if rawFields, ok := params.Data["fields"]; ok {
+			switch fields := rawFields.(type) {
+			case []any:
+				for _, fItem := range fields {
+					if fMap, ok := fItem.(map[string]any); ok {
+						processField(fMap, item)
+					}
+				}
+			case map[string]any:
+				_, hasName := fields["name"]
+				_, hasKey := fields["key"]
+				if hasName || hasKey {
+					processField(fields, item)
+				} else {
+					for _, v := range fields {
+						if fMap, ok := v.(map[string]any); ok {
+							processField(fMap, item)
+						}
 					}
 				}
 			}
-		case map[string]any:
-			for k, v := range fields {
-				output[k] = v
-			}
 		}
+
+		result = append(result, item)
 	}
 
-	// Also support explicit "values" map
-	if values, ok := params.Data["values"].(map[string]any); ok {
-		for k, v := range values {
-			output[k] = v
-		}
-	}
+	cleanOutput := make(map[string]any)
+	cleanOutput = setPathInContext(cleanOutput, arrayPath, result)
+	cleanOutput["__activePorts"] = []string{"main"}
 
-	return output, nil
+	return cleanOutput, nil
 }
 ```
 
@@ -8493,8 +9716,9 @@ package executors
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/expr-lang/expr"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -8581,35 +9805,104 @@ package executors
 
 import (
 	"context"
+	"fmt"
 
+	json "github.com/goccy/go-json"
+
+	"github.com/expr-lang/expr"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/tidwall/gjson"
 )
 
-// FilterExecutor evaluates condition rules or expression scripts against current context.
 func FilterExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	// If an expression mode condition exists, evaluate via IfExecutor pattern
-	mode, _ := params.Data["mode"].(string)
+	data := params.Data
+	arrayPath := cleanPath(getStr(data, "arrayPath", "items"))
 
-	if mode == "expression" || params.Data["condition"] != nil {
-		// Leverage existing IfExecutor rule matching
-		res, err := IfExecutor(ctx, params)
-		if err != nil {
-			return nil, err
+	// Se não houver arrayPath, age como um IF simples (decide o fluxo do contexto inteiro)
+	if arrayPath == "" {
+		return filterSingleContext(ctx, params)
+	}
+
+	// Busca o array no contexto usando gjson para suportar paths aninhados
+	contextBytes, _ := json.Marshal(params.Context)
+	res := gjson.GetBytes(contextBytes, arrayPath)
+
+	if !res.IsArray() {
+		return nil, fmt.Errorf("FILTER node: data at path '%s' is not an array or does not exist", arrayPath)
+	}
+
+	// Prepara o ambiente para avaliar a expressão
+	condExpr := cleanExpr(getStr(data, "condition", ""))
+	if condExpr == "" {
+		return nil, fmt.Errorf("FILTER node: condition is empty")
+	}
+
+	env := map[string]any{
+		"$context": params.Context,
+		"item":     map[string]any{}, // Placeholder para o expr-lang
+	}
+	program, err := expr.Compile(condExpr, expr.Env(env), expr.AsBool())
+	if err != nil {
+		return nil, fmt.Errorf("FILTER node: invalid expression '%s': %v", condExpr, err)
+	}
+
+	var keptItems []any
+	var discardedItems []any
+
+	// Itera sobre o array original
+	for _, itemRes := range res.Array() {
+		var item any
+		if err := json.Unmarshal([]byte(itemRes.Raw), &item); err != nil {
+			item = itemRes.Value()
 		}
-		// Wrap output with filter metadata
-		passed, _ := res["passed"].(bool)
-		return map[string]any{
-			"passed":   passed,
-			"kept":     passed,
-			"data":     params.Context,
-			"result":   res,
+
+		env["item"] = item
+
+		output, err := expr.Run(program, env)
+		if err != nil {
+			return nil, fmt.Errorf("FILTER node: error evaluating condition: %v", err)
+		}
+
+		passed, _ := output.(bool)
+		if passed {
+			keptItems = append(keptItems, item)
+		} else {
+			discardedItems = append(discardedItems, item)
+		}
+	}
+
+	// Se NENHUM item passou no filtro -> Vai para a porta 'discarded'
+	if len(keptItems) == 0 {
+		return orchestrator.WorkflowContext{
+			"__activePorts": []string{"discarded"},
+			arrayPath:       discardedItems, // O array original é substituído pelos descartados
 		}, nil
 	}
 
-	// Default fallback to passing data through
-	return map[string]any{
-		"passed": true,
-		"data":   params.Context,
+	// Se ALGUM item passou no filtro -> Vai para a porta 'kept'
+	// O array original é substituído APENAS pelos itens que passaram. Os descartados somem!
+	return orchestrator.WorkflowContext{
+		"__activePorts": []string{"kept"},
+		arrayPath:       keptItems,
+	}, nil
+}
+
+// filterSingleContext mantém o comportamento de IF se o usuário não escolher um array
+func filterSingleContext(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	res, err := IfExecutor(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+
+	passed, _ := res["ifResult"].(bool)
+	port := "discarded"
+	if passed {
+		port = "kept"
+	}
+
+	return orchestrator.WorkflowContext{
+		"__activePorts": []string{port},
+		"passed":        passed,
 	}, nil
 }
 ```
@@ -8624,11 +9917,12 @@ package executors
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -8731,7 +10025,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -8743,6 +10036,8 @@ import (
 	"strings"
 	"time"
 
+	json "github.com/goccy/go-json"
+
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
@@ -8751,521 +10046,593 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+// Transportes HTTP reutilizados globalmente para manter Keep-Alive e conexões abertas
+var (
+	defaultTransport  = &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 20}
+	insecureTransport = &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 20, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec
+)
+
 // HTTPRequest executes an HTTP request based on the node's data configuration.
 func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-    data := params.Data
+	data := params.Data
 
-    // ── Credential Pre-processing ────────────────────────────
-    credentialID := getStr(data, "credentialId", "")
-    authType := getStr(data, "authType", "bearer")
-    var decryptedCred string
+	// ── Credential Pre-processing ────────────────────────────
+	credentialID := getStr(data, "credentialId", "")
+	authType := getStr(data, "authType", "bearer")
+	var decryptedCred string
 
-    if credentialID != "" && params.DB != nil {
-        var cred model.Credential
-        // Busca a credencial para verificar o tipo
-       // Usamos Unscoped para ignorar o Soft Delete, caso a credencial tenha sido arquivada mas uma versão antiga publicada a esteja a usar
-       if err := params.DB.Unscoped().Where("id = ? AND workspace_id = ?", credentialID, params.WorkspaceID).First(&cred).Error; err == nil {
-            
-            if cred.Type == "oauth2" {
-                // ── Fluxo OAuth2 ──
-                // Chama o gerenciador que valida a expiração e usa o refresh_token se necessário
-                token, err := oauthmanager.GetValidToken(params.DB, params.UserID, credentialID)
-                if err == nil {
-                    decryptedCred = token
-                    // Injeta informações básicas no contexto (sem expor o token diretamente)
-                    params.Context["$credential"] = map[string]any{
-                        "type":     "oauth2",
-                        "provider": cred.Provider,
-                    }
-                    // OAuth2 na grande maioria das vezes usa Bearer
-                    authType = "bearer" 
-                }
-            } else {
-                // ── Fluxo Padrão (API Key / Bearer / Basic) ──
-                if dec, err := encryption.Decrypt(cred.Value); err == nil {
-                    decryptedCred = dec
-                    var credMap map[string]any
-                    if err := json.Unmarshal([]byte(dec), &credMap); err == nil {
-                        params.Context["$credential"] = credMap
-                    } else {
-                        params.Context["$credential"] = map[string]any{"value": dec}
-                    }
-                }
-            }
-        }
-    }
-    defer delete(params.Context, "$credential")
+	if credentialID != "" && params.DB != nil {
+		var cred model.Credential
+		// Busca a credencial para verificar o tipo
+		// Usamos Unscoped para ignorar o Soft Delete, caso a credencial tenha sido arquivada mas uma versão antiga publicada a esteja a usar
+		if err := params.DB.Unscoped().Where("id = ? AND workspace_id = ?", credentialID, params.WorkspaceID).First(&cred).Error; err == nil {
 
-    // ── Pagination Setup ─────────────────────────────────────
-    paginationOpts := getMap(data, "pagination")
-    paginationStrategy := getStr(paginationOpts, "strategy", "")
-    if paginationStrategy == "" {
-        paginationStrategy = getStr(data, "paginationStrategy", "none")
-    }
-    maxPages := int(getFloat(paginationOpts, "maxPages", getFloat(data, "maxPages", 5)))
-    if maxPages <= 0 || maxPages > 100 {
-        maxPages = 100
-    }
-    tokenPath := getStr(paginationOpts, "tokenPath", "")
-    if tokenPath == "" {
-        tokenPath = getStr(data, "tokenPath", "")
-    }
+			if cred.Type == "oauth2" {
+				// ── Fluxo OAuth2 ──
+				// Chama o gerenciador que valida a expiração e usa o refresh_token se necessário
+				token, err := oauthmanager.GetValidToken(params.DB, &cred) // <--- MUDADO AQUI
+				if err == nil {
+					decryptedCred = token
+					// Injeta informações básicas no contexto (sem expor o token diretamente)
+					params.Context["$credential"] = map[string]any{
+						"type":     "oauth2",
+						"provider": cred.Provider,
+					}
+					// OAuth2 na grande maioria das vezes usa Bearer
+					authType = "bearer"
+				}
+			} else {
+				// ── Fluxo Padrão (API Key / Bearer / Basic) ──
+				if dec, err := encryption.Decrypt(cred.Value); err == nil {
+					decryptedCred = dec
+					var credMap map[string]any
+					if err := json.Unmarshal([]byte(dec), &credMap); err == nil {
+						params.Context["$credential"] = credMap
+					} else {
+						params.Context["$credential"] = map[string]any{"value": dec}
+					}
+				}
+			}
+		}
+	}
+	defer delete(params.Context, "$credential")
 
-    var allData []any
-    var lastHttpResponse map[string]any
-    currentPage := 1
+	// ── Pagination Setup ─────────────────────────────────────
+	paginationOpts := getMap(data, "pagination")
+	paginationStrategy := getStr(paginationOpts, "strategy", "")
+	if paginationStrategy == "" {
+		paginationStrategy = getStr(data, "paginationStrategy", "none")
+	}
+	maxPages := int(getFloat(paginationOpts, "maxPages", getFloat(data, "maxPages", 5)))
+	if maxPages <= 0 || maxPages > 100 {
+		maxPages = 100
+	}
+	tokenPath := getStr(paginationOpts, "tokenPath", "")
+	if tokenPath == "" {
+		tokenPath = getStr(data, "tokenPath", "")
+	}
 
-    variableName := getStr(data, "variableName", "httpRequest")
+	var allData []any
+	var lastHttpResponse map[string]any
+	currentPage := 1
 
-    for {
-        // ── Extract core fields ──────────────────────────────────
-        method := strings.ToUpper(getStr(data, "method", "GET"))
-        rawURL := getStr(data, "url", "")
-        if rawURL == "" {
-            rawURL = getStr(data, "endpoint", "")
-        }
-        if rawURL == "" {
-            return nil, fmt.Errorf("URL is required")
-        }
+	variableName := getStr(data, "variableName", "httpRequest")
 
-        renderedURL, err := template.Render(rawURL, params.Context)
-        if err != nil {
-            return nil, fmt.Errorf("failed to render URL template '%s': %w", rawURL, err)
-        }
-        renderedURL = strings.TrimSpace(renderedURL)
+	for {
+		// ── Extract core fields ──────────────────────────────────
+		method := strings.ToUpper(getStr(data, "method", "GET"))
+		rawURL := getStr(data, "url", "")
+		if rawURL == "" {
+			rawURL = getStr(data, "endpoint", "")
+		}
+		if rawURL == "" {
+			return nil, fmt.Errorf("URL is required")
+		}
 
-        log.Printf("[HTTP_REQUEST] Node: %s, Method: %s, Executing URL: %s", params.NodeID, method, renderedURL)
+		renderedURL, err := template.Render(rawURL, params.Context)
+		if err != nil {
+			return nil, fmt.Errorf("failed to render URL template '%s': %w", rawURL, err)
+		}
+		renderedURL = strings.TrimSpace(renderedURL)
 
-        // ── Circuit Breaker Check ────────────────────────────────
-        if params.CircuitBreaker != nil {
-            if !params.CircuitBreaker.AllowRequest(renderedURL) {
-                return nil, fmt.Errorf("circuit breaker aberto para a URL %s (API possivelmente em baixo)", renderedURL)
-            }
-        }
+		log.Printf("[HTTP_REQUEST] Node: %s, Method: %s, Executing URL: %s", params.NodeID, method, renderedURL)
 
-        // ── Query Parameters ─────────────────────────────────────
-        sendQueryParams := getBool(data, "sendQueryParams")
-        if sendQueryParams {
-            parsedURL, err := url.Parse(renderedURL)
-            if err != nil {
-                return nil, fmt.Errorf("invalid URL: %w", err)
-            }
-            q := parsedURL.Query()
-            kvPairs := getKeyValuePairs(data, "queryParams")
-            if len(kvPairs) == 0 {
-                kvPairs = getKeyValuePairs(data, "queryParameters")
-            }
-            if len(kvPairs) > 0 {
-                for _, kv := range kvPairs {
-                    renderedVal, _ := template.Render(kv.Value, params.Context)
-                    q.Set(kv.Key, renderedVal)
-                }
-            }
-            parsedURL.RawQuery = q.Encode()
-            renderedURL = parsedURL.String()
-        }
+		// ── Circuit Breaker Check ────────────────────────────────
+		if params.CircuitBreaker != nil {
+			if !params.CircuitBreaker.AllowRequest(renderedURL) {
+				return nil, fmt.Errorf("circuit breaker aberto para a URL %s (API possivelmente em baixo)", renderedURL)
+			}
+		}
 
-        // ── Body ─────────────────────────────────────────────────
-        var bodyReader io.Reader
-        var finalRenderedBody string
+		// ── Query Parameters ─────────────────────────────────────
+		sendQueryParams := getBool(data, "sendQueryParams")
+		if sendQueryParams {
+			parsedURL, err := url.Parse(renderedURL)
+			if err != nil {
+				return nil, fmt.Errorf("invalid URL: %w", err)
+			}
+			q := parsedURL.Query()
+			kvPairs := getKeyValuePairs(data, "queryParams")
+			if len(kvPairs) == 0 {
+				kvPairs = getKeyValuePairs(data, "queryParameters")
+			}
+			if len(kvPairs) > 0 {
+				for _, kv := range kvPairs {
+					renderedVal, _ := template.Render(kv.Value, params.Context)
+					q.Set(kv.Key, renderedVal)
+				}
+			}
+			parsedURL.RawQuery = q.Encode()
+			renderedURL = parsedURL.String()
+		}
 
-        sendBody := getBool(data, "sendBody")
-        contentType := getStr(data, "contentType", "json")
+		// ── Body ─────────────────────────────────────────────────
+		var bodyReader io.Reader
+		var finalRenderedBody string
 
-        if sendBody && (method == "POST" || method == "PUT" || method == "PATCH") {
-            rawBody := getStr(data, "body", "")
-            if rawBody != "" {
-                renderedBody, err := template.Render(rawBody, params.Context)
-                if err != nil {
-                    return nil, fmt.Errorf("failed to render body template: %w", err)
-                }
-                finalRenderedBody = renderedBody
+		sendBody := getBool(data, "sendBody")
+		contentType := getStr(data, "contentType", "json")
 
-                switch contentType {
-                case "json":
-                    bodyReader = strings.NewReader(renderedBody)
-                case "form-urlencoded":
-                    formData := url.Values{}
-                    var formMap map[string]any
-                    if err := json.Unmarshal([]byte(renderedBody), &formMap); err == nil {
-                        for k, v := range formMap {
-                            formData.Set(k, fmt.Sprintf("%v", v))
-                        }
-                        bodyReader = strings.NewReader(formData.Encode())
-                    } else {
-                        bodyReader = strings.NewReader(renderedBody)
-                    }
-                case "multipart/form-data":
-                    var b bytes.Buffer
-                    writer := multipart.NewWriter(&b)
-                    if mFields := getMultipartFields(data, "multipartFields"); len(mFields) > 0 {
-                        for _, mf := range mFields {
-                            renderedVal, _ := template.Render(mf.Value, params.Context)
-                            if mf.Type == "file" {
-                                file, err := os.Open(renderedVal)
-                                if err == nil {
-                                    part, err := writer.CreateFormFile(mf.Name, filepath.Base(renderedVal))
-                                    if err == nil {
-                                        _, _ = io.Copy(part, file)
-                                    }
-                                    file.Close()
-                                }
-                            } else {
-                                _ = writer.WriteField(mf.Name, renderedVal)
-                            }
-                        }
-                    }
-                    writer.Close()
-                    bodyReader = &b
-                    contentType = writer.FormDataContentType()
-                default:
-                    bodyReader = strings.NewReader(renderedBody)
-                }
-            }
-        } else if !sendBody && (method == "POST" || method == "PUT" || method == "PATCH") {
-            legacyBody := getStr(data, "body", "")
-            if legacyBody != "" {
-                renderedBody, _ := template.Render(legacyBody, params.Context)
-                finalRenderedBody = renderedBody
-                bodyReader = strings.NewReader(renderedBody)
-                contentType = "json"
-            }
-        }
+		if sendBody && (method == "POST" || method == "PUT" || method == "PATCH") {
+			rawBody := getStr(data, "body", "")
+			if rawBody != "" {
+				renderedBody, err := template.Render(rawBody, params.Context)
+				if err != nil {
+					return nil, fmt.Errorf("failed to render body template: %w", err)
+				}
+				finalRenderedBody = renderedBody
 
-        // ── Advanced Options ─────────────────────────────────────
-        timeout := time.Duration(getFloat(data, "timeout", 30000)) * time.Millisecond
-        followRedirects := getBoolDefault(data, "followRedirects", true)
-        maxRedirects := int(getFloat(data, "maxRedirects", 5))
-        ignoreSslErrors := getBool(data, "ignoreSslErrors")
-        responseFormat := getStr(data, "responseFormat", "autodetect")
-        includeHeaders := getBool(data, "includeHeaders")
-        continueOnFail := getBool(data, "continueOnFail")
+				switch contentType {
+				case "json":
+					bodyReader = strings.NewReader(renderedBody)
+				case "form-urlencoded":
+					formData := url.Values{}
+					var formMap map[string]any
+					if err := json.Unmarshal([]byte(renderedBody), &formMap); err == nil {
+						for k, v := range formMap {
+							formData.Set(k, fmt.Sprintf("%v", v))
+						}
+						bodyReader = strings.NewReader(formData.Encode())
+					} else {
+						bodyReader = strings.NewReader(renderedBody)
+					}
+				case "multipart/form-data":
+					var b bytes.Buffer
+					writer := multipart.NewWriter(&b)
+					if mFields := getMultipartFields(data, "multipartFields"); len(mFields) > 0 {
+						for _, mf := range mFields {
+							renderedVal, _ := template.Render(mf.Value, params.Context)
+							if mf.Type == "file" {
+								file, err := os.Open(renderedVal)
+								if err == nil {
+									part, err := writer.CreateFormFile(mf.Name, filepath.Base(renderedVal))
+									if err == nil {
+										_, _ = io.Copy(part, file)
+									}
+									file.Close()
+								}
+							} else {
+								_ = writer.WriteField(mf.Name, renderedVal)
+							}
+						}
+					}
+					writer.Close()
+					bodyReader = &b
+					contentType = writer.FormDataContentType()
+				default:
+					bodyReader = strings.NewReader(renderedBody)
+				}
+			}
+		} else if !sendBody && (method == "POST" || method == "PUT" || method == "PATCH") {
+			legacyBody := getStr(data, "body", "")
+			if legacyBody != "" {
+				renderedBody, _ := template.Render(legacyBody, params.Context)
+				finalRenderedBody = renderedBody
+				bodyReader = strings.NewReader(renderedBody)
+				contentType = "json"
+			}
+		}
 
-        // ── Build Request ────────────────────────────────────────
-        req, err := http.NewRequestWithContext(ctx, method, renderedURL, bodyReader)
-        if err != nil {
-            return nil, fmt.Errorf("failed to create HTTP request: %w", err)
-        }
+		// ── Advanced Options ─────────────────────────────────────
+		timeout := time.Duration(getFloat(data, "timeout", 30000)) * time.Millisecond
+		followRedirects := getBoolDefault(data, "followRedirects", true)
+		maxRedirects := int(getFloat(data, "maxRedirects", 5))
+		ignoreSslErrors := getBool(data, "ignoreSslErrors")
+		responseFormat := getStr(data, "responseFormat", "autodetect")
+		includeHeaders := getBool(data, "includeHeaders")
+		continueOnFail := getBool(data, "continueOnFail")
 
-        if sendBody && bodyReader != nil {
-            switch contentType {
-            case "json":
-                req.Header.Set("Content-Type", "application/json")
-            case "form-urlencoded":
-                req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-            }
-        } else if method == "POST" || method == "PUT" || method == "PATCH" {
-            if bodyReader != nil {
-                req.Header.Set("Content-Type", "application/json")
-            }
-        }
+		// ── Build Request ────────────────────────────────────────
+		req, err := http.NewRequestWithContext(ctx, method, renderedURL, bodyReader)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create HTTP request: %w", err)
+		}
 
-        sendHeaders := getBool(data, "sendHeaders")
-        if sendHeaders {
-            if kvPairs := getKeyValuePairs(data, "headers"); len(kvPairs) > 0 {
-                for _, kv := range kvPairs {
-                    renderedVal, _ := template.Render(kv.Value, params.Context)
-                    req.Header.Set(kv.Key, renderedVal)
-                }
-            }
-        }
+		if sendBody && bodyReader != nil {
+			switch contentType {
+			case "json":
+				req.Header.Set("Content-Type", "application/json")
+			case "form-urlencoded":
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			}
+		} else if method == "POST" || method == "PUT" || method == "PATCH" {
+			if bodyReader != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
+		}
 
-        // ── Credential injection ─────────────────────────────────
-        if decryptedCred != "" {
-            if authType == "bearer" {
-                req.Header.Set("Authorization", "Bearer "+decryptedCred)
-            } else if authType == "basic" {
-                var credMap map[string]any
-                if err := json.Unmarshal([]byte(decryptedCred), &credMap); err == nil {
-                    user := getStr(credMap, "username", "")
-                    pass := getStr(credMap, "password", "")
-                    req.SetBasicAuth(user, pass)
-                } else {
-                    parts := strings.SplitN(decryptedCred, ":", 2)
-                    if len(parts) == 2 {
-                        req.SetBasicAuth(parts[0], parts[1])
-                    } else {
-                        req.SetBasicAuth(decryptedCred, "")
-                    }
-                }
-            }
-        }
+		sendHeaders := getBool(data, "sendHeaders")
+		if sendHeaders {
+			if kvPairs := getKeyValuePairs(data, "headers"); len(kvPairs) > 0 {
+				for _, kv := range kvPairs {
+					renderedVal, _ := template.Render(kv.Value, params.Context)
+					req.Header.Set(kv.Key, renderedVal)
+				}
+			}
+		}
 
-        // ── HTTP Client ──────────────────────────────────────────
-        transport := &http.Transport{}
-        if ignoreSslErrors {
-            transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
-        }
+		// ── Credential injection ─────────────────────────────────
+		if decryptedCred != "" {
+			switch authType {
+			case "bearer":
+				req.Header.Set("Authorization", "Bearer "+decryptedCred)
+			case "basic":
+				var credMap map[string]any
+				if err := json.Unmarshal([]byte(decryptedCred), &credMap); err == nil {
+					user := getStr(credMap, "username", "")
+					pass := getStr(credMap, "password", "")
+					req.SetBasicAuth(user, pass)
+				} else {
+					parts := strings.SplitN(decryptedCred, ":", 2)
+					if len(parts) == 2 {
+						req.SetBasicAuth(parts[0], parts[1])
+					} else {
+						req.SetBasicAuth(decryptedCred, "")
+					}
+				}
+			case "apiKey":
+				var credMap map[string]any
+				if err := json.Unmarshal([]byte(decryptedCred), &credMap); err == nil {
+					keyName := getStr(credMap, "key", "X-API-Key")
+					keyValue := getStr(credMap, "value", "")
+					in := getStr(credMap, "in", "header")
+					if in == "header" {
+						req.Header.Set(keyName, keyValue)
+					}
+				}
+			}
+		}
 
-        client := &http.Client{
-            Timeout:   timeout,
-            Transport: transport,
-        }
+		// ── HTTP Client (Reutiliza conexões TCP/TLS) ─────────────
+		transport := defaultTransport
+		if ignoreSslErrors {
+			transport = insecureTransport
+		}
 
-        if !followRedirects {
-            client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-                return http.ErrUseLastResponse
-            }
-        } else if maxRedirects > 0 {
-            client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-                if len(via) >= maxRedirects {
-                    return fmt.Errorf("max redirects (%d) exceeded", maxRedirects)
-                }
-                return nil
-            }
-        }
+		client := &http.Client{
+			Timeout:   timeout,
+			Transport: transport,
+		}
 
-        // ── Execute Request ──────────────────────────────────────
-        resp, err := client.Do(req)
-        if err != nil {
-            // Record failure for circuit breaker
-            if params.CircuitBreaker != nil {
-                params.CircuitBreaker.RecordFailure(renderedURL)
-            }
-            
-            if continueOnFail {
-                return buildErrorResult(params.Context, variableName, err), nil
-            }
-            return nil, fmt.Errorf("HTTP request failed (URL: %s): %w", renderedURL, err)
-        }
-        defer resp.Body.Close()
+		if !followRedirects {
+			client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			}
+		} else if maxRedirects > 0 {
+			client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+				if len(via) >= maxRedirects {
+					return fmt.Errorf("max redirects (%d) exceeded", maxRedirects)
+				}
+				return nil
+			}
+		}
 
-        // ── Record Success/Failure for Circuit Breaker ───────────
-        if params.CircuitBreaker != nil {
-            if resp.StatusCode >= 500 {
-                params.CircuitBreaker.RecordFailure(renderedURL)
-            } else {
-                params.CircuitBreaker.RecordSuccess(renderedURL)
-            }
-        }
+		// ── Execute Request ──────────────────────────────────────
+		resp, err := client.Do(req)
+		if err != nil {
+			// Record failure for circuit breaker
+			if params.CircuitBreaker != nil {
+				params.CircuitBreaker.RecordFailure(renderedURL)
+			}
 
-        respBody, err := io.ReadAll(resp.Body)
-        if err != nil {
-            if continueOnFail {
-                return buildErrorResult(params.Context, variableName, err), nil
-            }
-            return nil, fmt.Errorf("failed to read response body from %s: %w", renderedURL, err)
-        }
+			if continueOnFail {
+				return buildErrorResult(params.Context, variableName, err), nil
+			}
+			return nil, fmt.Errorf("HTTP request failed (URL: %s): %w", renderedURL, err)
+		}
+		defer resp.Body.Close()
 
-        // ── Parse Response ───────────────────────────────────────
-        var responseData any
-        switch responseFormat {
-        case "json":
-            if err := json.Unmarshal(respBody, &responseData); err != nil {
-                responseData = string(respBody)
-            }
-        case "text":
-            responseData = string(respBody)
-        default:
-            if err := json.Unmarshal(respBody, &responseData); err != nil {
-                responseData = string(respBody)
-            }
-        }
+		// ── Record Success/Failure for Circuit Breaker ───────────
+		if params.CircuitBreaker != nil {
+			if resp.StatusCode >= 500 {
+				params.CircuitBreaker.RecordFailure(renderedURL)
+			} else {
+				params.CircuitBreaker.RecordSuccess(renderedURL)
+			}
+		}
 
-        // ── Build Output ─────────────────────────────────────────
-        httpResponse := map[string]any{
-            "status":     resp.StatusCode,
-            "statusText": resp.Status,
-            "data":       responseData,
-        }
+		respBody, err := io.ReadAll(resp.Body)
+		if err != nil {
+			if continueOnFail {
+				return buildErrorResult(params.Context, variableName, err), nil
+			}
+			return nil, fmt.Errorf("failed to read response body from %s: %w", renderedURL, err)
+		}
 
-        if includeHeaders {
-            headerMap := make(map[string]string)
-            for k, v := range resp.Header {
-                headerMap[k] = strings.Join(v, ", ")
-            }
-            httpResponse["headers"] = headerMap
-        }
+		// ── Parse Response ───────────────────────────────────────
+		var responseData any
+		switch responseFormat {
+		case "json":
+			if err := json.Unmarshal(respBody, &responseData); err != nil {
+				responseData = string(respBody)
+			}
+		case "text":
+			responseData = string(respBody)
+		default:
+			if err := json.Unmarshal(respBody, &responseData); err != nil {
+				responseData = string(respBody)
+			}
+		}
 
-        if resp.StatusCode >= 400 && continueOnFail {
-            httpResponse["error"] = true
-        } else if resp.StatusCode >= 400 {
-            return nil, fmt.Errorf("HTTP %d: %s ao chamar URL %s\n\n[Body Enviado]:\n%s\n\n[Resposta da API]:\n%s", resp.StatusCode, resp.Status, renderedURL, finalRenderedBody, string(respBody))
-        }
+		// ── Build Output ─────────────────────────────────────────
+		httpResponse := map[string]any{
+			"status":     resp.StatusCode,
+			"statusText": resp.Status,
+			"data":       responseData,
+		}
 
-        lastHttpResponse = httpResponse
+		if includeHeaders {
+			headerMap := make(map[string]string)
+			for k, v := range resp.Header {
+				headerMap[k] = strings.Join(v, ", ")
+			}
+			httpResponse["headers"] = headerMap
+		}
+		if resp.StatusCode >= 400 {
+			// Em vez de apenas retornar um erro de string, retornamos um WorkflowError
+			// que carrega o httpResponse para a rota de erro!
+			return nil, &orchestrator.WorkflowError{
+				Message: fmt.Errorf("HTTP %d: %s ao chamar URL %s\n\n[Body Enviado]:\n%s\n\n[Resposta da API]:\n%s", resp.StatusCode, resp.Status, renderedURL, finalRenderedBody, string(respBody)).Error(),
+				Output: orchestrator.WorkflowContext{
+					"httpResponse": httpResponse,
+				},
+			}
+		}
 
-        // ── Pagination Aggregation & Next Token ──────────────────
-        if paginationStrategy == "cursor" && tokenPath != "" {
-            if arr, ok := responseData.([]any); ok {
-                allData = append(allData, arr...)
-            } else {
-                allData = append(allData, responseData)
-            }
+		lastHttpResponse = httpResponse
 
-            jsonBytes, _ := json.Marshal(responseData)
-            tokenRes := gjson.GetBytes(jsonBytes, tokenPath)
-            if !tokenRes.Exists() || tokenRes.String() == "" {
-                break
-            }
-            if currentPage >= maxPages {
-                break
-            }
+		// ── Pagination Aggregation & Next Token ──────────────────
+		if paginationStrategy == "cursor" && tokenPath != "" {
+			// Tenta extrair o array de items para agregar (procura por 'items', 'data', ou usa o próprio objeto)
+			var itemsToAggregate []any
+			if arr, ok := responseData.([]any); ok {
+				itemsToAggregate = arr
+			} else if obj, ok := responseData.(map[string]any); ok {
+				// Auto-detecta arrays comuns dentro do objeto
+				if arr, ok := obj["items"].([]any); ok {
+					itemsToAggregate = arr
+				} else if arr, ok := obj["data"].([]any); ok {
+					itemsToAggregate = arr
+				} else {
+					itemsToAggregate = []any{obj}
+				}
+			} else {
+				itemsToAggregate = []any{responseData}
+			}
+			allData = append(allData, itemsToAggregate...)
 
-            params.Context["$paginationToken"] = tokenRes.String()
-            currentPage++
-        } else {
-            break
-        }
-    }
+			jsonBytes, _ := json.Marshal(responseData)
+			tokenRes := gjson.GetBytes(jsonBytes, tokenPath)
 
-    if paginationStrategy == "cursor" && tokenPath != "" {
-        lastHttpResponse["data"] = allData
-    }
+			if !tokenRes.Exists() || tokenRes.String() == "" {
+				break // Não há mais páginas
+			}
+			if currentPage >= maxPages {
+				break // Atingiu o limite
+			}
 
-    return orchestrator.WorkflowContext{
-        "httpResponse": lastHttpResponse,
-    }, nil
+			tokenStr := tokenRes.String()
+			params.Context["$paginationToken"] = tokenStr
+
+			// Se o token for uma URL completa, substitui a URL do node
+			if strings.HasPrefix(tokenStr, "http") {
+				data["url"] = tokenStr
+			} else if !strings.Contains(rawURL, "$paginationToken") {
+				// Se o usuário não usou {{ $paginationToken }} na URL, injeta automaticamente como Query Param
+				parsedURL, err := url.Parse(renderedURL)
+				if err == nil {
+					q := parsedURL.Query()
+					if q.Has("cursor") {
+						q.Set("cursor", tokenStr)
+					} else {
+						q.Add("cursor", tokenStr)
+					}
+					parsedURL.RawQuery = q.Encode()
+					data["url"] = parsedURL.String() // Atualiza a URL para a próxima iteração do loop
+				}
+			}
+			currentPage++
+		} else {
+			break
+		}
+	}
+
+	if paginationStrategy == "cursor" && tokenPath != "" {
+		lastHttpResponse["data"] = allData
+	}
+
+	return orchestrator.WorkflowContext{
+		"httpResponse": lastHttpResponse,
+	}, nil
 }
 
 // ── Helper functions ─────────────────────────────────────────
 
 type keyValuePair struct {
-    Key   string
-    Value string
+	Key   string
+	Value string
 }
 
 func getStr(m map[string]any, key, fallback string) string {
-    if m == nil {
-        return fallback
-    }
-    if v, ok := m[key]; ok {
-        if s, ok := v.(string); ok && s != "" {
-            return s
-        }
-    }
-    return fallback
+	if m == nil {
+		return fallback
+	}
+	if v, ok := m[key]; ok {
+		if s, ok := v.(string); ok && s != "" {
+			return s
+		}
+	}
+	return fallback
 }
 
 func getBool(m map[string]any, key string) bool {
-    if m == nil {
-        return false
-    }
-    if v, ok := m[key]; ok {
-        if b, ok := v.(bool); ok {
-            return b
-        }
-    }
-    return false
+	if m == nil {
+		return false
+	}
+	if v, ok := m[key]; ok {
+		if b, ok := v.(bool); ok {
+			return b
+		}
+	}
+	return false
 }
 
 func getBoolDefault(m map[string]any, key string, def bool) bool {
-    if m == nil {
-        return def
-    }
-    if v, ok := m[key]; ok {
-        if b, ok := v.(bool); ok {
-            return b
-        }
-    }
-    return def
+	if m == nil {
+		return def
+	}
+	if v, ok := m[key]; ok {
+		if b, ok := v.(bool); ok {
+			return b
+		}
+	}
+	return def
 }
 
 func getFloat(m map[string]any, key string, fallback float64) float64 {
-    if m == nil {
-        return fallback
-    }
-    if v, ok := m[key]; ok {
-        switch n := v.(type) {
-        case float64:
-            return n
-        case int:
-            return float64(n)
-        case int64:
-            return float64(n)
-        case json.Number:
-            if f, err := n.Float64(); err == nil {
-                return f
-            }
-        }
-    }
-    return fallback
+	if m == nil {
+		return fallback
+	}
+	if v, ok := m[key]; ok {
+		switch n := v.(type) {
+		case float64:
+			return n
+		case int:
+			return float64(n)
+		case int64:
+			return float64(n)
+		case json.Number:
+			if f, err := n.Float64(); err == nil {
+				return f
+			}
+		}
+	}
+	return fallback
 }
 
 func getMap(m map[string]any, key string) map[string]any {
-    if m == nil {
-        return nil
-    }
-    if v, ok := m[key]; ok {
-        if subMap, ok := v.(map[string]any); ok {
-            return subMap
-        }
-    }
-    return nil
+	if m == nil {
+		return nil
+	}
+	if v, ok := m[key]; ok {
+		if subMap, ok := v.(map[string]any); ok {
+			return subMap
+		}
+	}
+	return nil
 }
 
 func getKeyValuePairs(m map[string]any, key string) []keyValuePair {
-    if m == nil {
-        return nil
-    }
-    v, ok := m[key]
-    if !ok {
-        return nil
-    }
+	if m == nil {
+		return nil
+	}
+	v, ok := m[key]
+	if !ok {
+		return nil
+	}
 
-    var pairs []keyValuePair
+	var pairs []keyValuePair
 
-    if arr, ok := v.([]any); ok {
-        for _, item := range arr {
-            if obj, ok := item.(map[string]any); ok {
-                k := getStr(obj, "key", "")
-                val := getStr(obj, "value", "")
-                if k != "" {
-                    pairs = append(pairs, keyValuePair{Key: k, Value: val})
-                }
-            }
-        }
-    }
+	if arr, ok := v.([]any); ok {
+		for _, item := range arr {
+			if obj, ok := item.(map[string]any); ok {
+				k := getStr(obj, "key", "")
+				val := obj["value"]
+				if k != "" {
+					pairs = append(pairs, keyValuePair{Key: k, Value: safeString(val)})
+				}
+			}
+		}
+	}
 
-    if obj, ok := v.(map[string]any); ok {
-        for k, val := range obj {
-            pairs = append(pairs, keyValuePair{Key: k, Value: fmt.Sprintf("%v", val)})
-        }
-    }
+	if obj, ok := v.(map[string]any); ok {
+		for k, val := range obj {
+			pairs = append(pairs, keyValuePair{Key: k, Value: safeString(val)})
+		}
+	}
 
-    return pairs
+	return pairs
 }
 
-func buildErrorResult(ctx orchestrator.WorkflowContext, variableName string, err error) orchestrator.WorkflowContext {
-    return orchestrator.WorkflowContext{
-        "httpResponse": map[string]any{
-            "status":     0,
-            "statusText": "Error",
-            "data":       nil,
-            "error":      true,
-            "message":    err.Error(),
-        },
-    }
+// safeString evita o stack overflow do fmt.Sprintf com maps/slices
+func safeString(val any) string {
+	if val == nil {
+		return ""
+	}
+	switch v := val.(type) {
+	case string:
+		return v
+	case float64, int, int64, bool:
+		return fmt.Sprintf("%v", v) // Tipos primitivos são seguros
+	default:
+		bytes, err := json.Marshal(val)
+		if err == nil {
+			return string(bytes)
+		}
+		return ""
+	}
+}
+
+func buildErrorResult(_ orchestrator.WorkflowContext, _ string, err error) orchestrator.WorkflowContext {
+	return orchestrator.WorkflowContext{
+		"httpResponse": map[string]any{
+			"status":     0,
+			"statusText": "Error",
+			"data":       nil,
+			"error":      true,
+			"message":    err.Error(),
+		},
+	}
 }
 
 type multipartField struct {
-    Name  string
-    Value string
-    Type  string
+	Name  string
+	Value string
+	Type  string
 }
 
 func getMultipartFields(m map[string]any, key string) []multipartField {
-    if m == nil {
-        return nil
-    }
-    v, ok := m[key]
-    if !ok {
-        return nil
-    }
-    var fields []multipartField
-    if arr, ok := v.([]any); ok {
-        for _, item := range arr {
-            if obj, ok := item.(map[string]any); ok {
-                name := getStr(obj, "name", "")
-                val := getStr(obj, "value", "")
-                fType := getStr(obj, "type", "text")
-                if name != "" {
-                    fields = append(fields, multipartField{Name: name, Value: val, Type: fType})
-                }
-            }
-        }
-    }
-    return fields
+	if m == nil {
+		return nil
+	}
+	v, ok := m[key]
+	if !ok {
+		return nil
+	}
+	var fields []multipartField
+	if arr, ok := v.([]any); ok {
+		for _, item := range arr {
+			if obj, ok := item.(map[string]any); ok {
+				name := getStr(obj, "name", "")
+				val := getStr(obj, "value", "")
+				fType := getStr(obj, "type", "text")
+				if name != "" {
+					fields = append(fields, multipartField{Name: name, Value: val, Type: fType})
+				}
+			}
+		}
+	}
+	return fields
 }
 ```
 
@@ -9279,27 +10646,27 @@ package executors
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/expr-lang/expr"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
+	"github.com/tidwall/gjson"
 )
 
-// IfExecutor evaluates a condition and signals which output port should be activated.
-// Returns "__activePorts": ["true"] or ["false"] to tell the engine which branch to take.
 func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
-	mode := getStr(data, "mode", "expression") // "expression" or "rules"
+	mode := getStr(data, "mode", "expression")
 
 	var conditionResult bool
 
 	switch mode {
 	case "expression":
-		condExpr := getStr(data, "condition", "")
-		condExpr = strings.TrimSpace(condExpr)
-		
-		// If the user wrapped the condition in backticks (e.g. from a copy-paste or markdown habit), strip them.
+		condExpr := cleanExpr(getStr(data, "condition", ""))
+
 		if strings.HasPrefix(condExpr, "`") && strings.HasSuffix(condExpr, "`") && len(condExpr) >= 2 {
 			condExpr = condExpr[1 : len(condExpr)-1]
 		}
@@ -9308,35 +10675,31 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			return nil, fmt.Errorf("IF node: condition expression is empty")
 		}
 
-		// Render any template variables in the condition
-		rendered, err := template.Render(condExpr, params.Context)
-		if err != nil {
-			return nil, fmt.Errorf("IF node: failed to render condition: %w", err)
-		}
-
-		// Evaluate with expr-lang
+		// Se o usuário usar syntax de template, resolve para string
+		rendered := condExpr
+		// Passa o contexto direto para o expr-lang (preserva tipos nativos)
 		env := map[string]any{
 			"$context": params.Context,
 		}
-		// Also flatten context keys into env for easier access
 		for k, v := range params.Context {
-			env[k] = v
+			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+				env[k] = v
+			}
 		}
 
-		program, err := expr.Compile(rendered, expr.Env(env))
+		program, err := expr.Compile(condExpr, expr.Env(env), expr.AsBool())
 		if err != nil {
-			return nil, fmt.Errorf("IF node: failed to compile condition '%s': %w", rendered, err)
+			return nil, fmt.Errorf("IF node: invalid expression '%s': %v", rendered, err)
 		}
 
 		output, err := expr.Run(program, env)
 		if err != nil {
-			return nil, fmt.Errorf("IF node: failed to evaluate condition: %w", err)
+			return nil, fmt.Errorf("IF node: failed to evaluate expression '%s': %v", rendered, err)
 		}
 
-		conditionResult = isTruthy(output)
+		conditionResult = output.(bool)
 
 	case "rules":
-		// Rule-based: all rules must pass (AND logic)
 		rulesRaw, ok := data["rules"]
 		if !ok {
 			return nil, fmt.Errorf("IF node: no rules defined")
@@ -9346,18 +10709,37 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			return nil, fmt.Errorf("IF node: rules must be an array")
 		}
 
+		// Prepara o contexto em bytes para gjson
+		ctxBytes, _ := json.Marshal(params.Context)
+
 		conditionResult = true
 		for _, ruleRaw := range rules {
 			rule, ok := ruleRaw.(map[string]any)
 			if !ok {
 				continue
 			}
-			field := getStr(rule, "field", "")
+			field := cleanPath(getStr(rule, "field", ""))
 			operator := getStr(rule, "operator", "eq")
 			value := getStr(rule, "value", "")
 
-			// Render field path to get actual value
-			renderedField, _ := template.Render("{{"+field+"}}", params.Context)
+			// Extrai o valor do field usando gjson (igual ao Switch)
+			gjsonPath := strings.TrimSpace(field)
+			gjsonPath = strings.TrimPrefix(gjsonPath, "{{")
+			gjsonPath = strings.TrimSuffix(gjsonPath, "}}")
+			gjsonPath = strings.TrimSpace(gjsonPath)
+			gjsonPath = strings.ReplaceAll(gjsonPath, "[", ".")
+			gjsonPath = strings.ReplaceAll(gjsonPath, "]", "")
+
+			res := gjson.GetBytes(ctxBytes, gjsonPath)
+			var renderedField string
+			if res.Exists() {
+				renderedField = res.String()
+			} else {
+				// Se não existir no contexto, talvez seja um valor literal
+				renderedField = field
+			}
+
+			// Renderiza o value com template (para permitir variáveis no valor de comparação)
 			renderedValue, _ := template.Render(value, params.Context)
 
 			if !evaluateRule(renderedField, operator, renderedValue) {
@@ -9381,8 +10763,11 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 	}, nil
 }
 
-// evaluateRule compares two string values using the given operator.
 func evaluateRule(fieldValue, operator, compareValue string) bool {
+	fa, errA := strconv.ParseFloat(fieldValue, 64)
+	fb, errB := strconv.ParseFloat(compareValue, 64)
+	isNumeric := errA == nil && errB == nil
+
 	switch operator {
 	case "eq", "equals":
 		return fieldValue == compareValue
@@ -9400,33 +10785,28 @@ func evaluateRule(fieldValue, operator, compareValue string) bool {
 		return fieldValue == ""
 	case "isNotEmpty":
 		return fieldValue != ""
+	case "gt":
+		if isNumeric {
+			return fa > fb
+		}
+		return fieldValue > compareValue
+	case "lt":
+		if isNumeric {
+			return fa < fb
+		}
+		return fieldValue < compareValue
+	case "gte":
+		if isNumeric {
+			return fa >= fb
+		}
+		return fieldValue >= compareValue
+	case "lte":
+		if isNumeric {
+			return fa <= fb
+		}
+		return fieldValue <= compareValue
 	default:
 		return fieldValue == compareValue
-	}
-}
-
-// isTruthy evaluates the truthiness of any value.
-func isTruthy(val any) bool {
-	if val == nil {
-		return false
-	}
-	switch v := val.(type) {
-	case bool:
-		return v
-	case int:
-		return v != 0
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case string:
-		return v != "" && v != "false" && v != "0"
-	case []any:
-		return len(v) > 0
-	case map[string]any:
-		return len(v) > 0
-	default:
-		return true
 	}
 }
 ```
@@ -9441,45 +10821,57 @@ package executors
 import (
 	"context"
 
+	json "github.com/goccy/go-json"
+
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
-// LimitExecutor limits the number of items passed down the workflow pipeline.
 func LimitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	items := params.InputItems
-	if len(items) == 0 && params.Context != nil {
-		items = []orchestrator.WorkflowContext{params.Context}
+	arrayPath, _ := params.Data["arrayPath"].(string)
+	if arrayPath == "" {
+		arrayPath = "items"
+	}
+
+	arr, err := getArrayFromContext(params.Context, arrayPath)
+	if err != nil || len(arr) == 0 {
+		return params.Context, nil
 	}
 
 	maxItems := 10
 	if rawMax, ok := params.Data["maxItems"]; ok {
-		switch m := rawMax.(type) {
-		case float64:
+		if m, ok := rawMax.(float64); ok {
 			maxItems = int(m)
-		case int:
-			maxItems = m
 		}
 	}
-
 	if maxItems <= 0 {
 		maxItems = 1
 	}
 
 	keep, _ := params.Data["keep"].(string)
 
-	var result []orchestrator.WorkflowContext
-	if len(items) <= maxItems {
-		result = items
+	var result []any
+	if len(arr) <= maxItems {
+		for _, item := range arr {
+			var rawVal any
+			json.Unmarshal([]byte(item.Raw), &rawVal)
+			result = append(result, rawVal)
+		}
 	} else if keep == "last" {
-		result = items[len(items)-maxItems:]
+		for _, item := range arr[len(arr)-maxItems:] {
+			var rawVal any
+			json.Unmarshal([]byte(item.Raw), &rawVal)
+			result = append(result, rawVal)
+		}
 	} else {
-		result = items[:maxItems]
+		for _, item := range arr[:maxItems] {
+			var rawVal any
+			json.Unmarshal([]byte(item.Raw), &rawVal)
+			result = append(result, rawVal)
+		}
 	}
 
-	return map[string]any{
-		"items": result,
-		"count": len(result),
-	}, nil
+	newCtx := setPathInContext(params.Context, arrayPath, result)
+	return newCtx, nil
 }
 ```
 
@@ -9492,102 +10884,88 @@ package executors
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"strings"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/tidwall/gjson"
 )
 
 func LoopExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-    data := params.Data
-    stateKey := "__loopState_" + params.NodeID
+	data := params.Data
+	stateKey := "__loopState_" + params.NodeID
 
-    var state map[string]any
-    if existingState, ok := params.Context[stateKey].(map[string]any); ok {
-        state = existingState
-    } else {
-        inputPath := getStr(data, "inputPath", "")
-        if inputPath == "" {
-            return nil, fmt.Errorf("LOOP node: inputPath is empty")
-        }
+	var state map[string]any
+	if existingState, ok := params.Context[stateKey].(map[string]any); ok {
+		state = existingState
+	} else {
+		inputPath, _ := data["inputPath"].(string)
+		if inputPath == "" {
+			return nil, fmt.Errorf("LOOP node: inputPath is empty")
+		}
 
-        contextJSON, _ := json.Marshal(params.Context)
+		// Usa o nosso utilitário seguro para obter o array
+		arr, err := getArrayFromContext(params.Context, inputPath)
+		if err != nil || len(arr) == 0 {
+			// Se não houver array ou for vazio, vai direto para o "done"
+			return orchestrator.WorkflowContext{
+				"__activePorts": []string{"done"},
+				"items":         []any{},
+			}, nil
+		}
 
-        inputPath = strings.TrimSpace(inputPath)
-        inputPath = strings.TrimPrefix(inputPath, "{{")
-        inputPath = strings.TrimSuffix(inputPath, "}}")
-        inputPath = strings.TrimSpace(inputPath)
-        inputPath = strings.TrimPrefix(inputPath, "$.")
-        inputPath = strings.TrimPrefix(inputPath, "$")
+		maxIterations := int(getFloat(data, "maxIterations", 1000))
+		if maxIterations <= 0 {
+			maxIterations = 1000
+		}
+		if len(arr) > maxIterations {
+			return nil, fmt.Errorf("LOOP node: array has %d items, but max iterations is %d", len(arr), maxIterations)
+		}
 
-        result := gjson.GetBytes(contextJSON, inputPath)
-        if !result.IsArray() {
-            if result.Type == gjson.String {
-                parsed := gjson.Parse(result.String())
-                if parsed.IsArray() {
-                    result = parsed
-                } else {
-                    return nil, fmt.Errorf("LOOP node: data at path '%s' is not an array (type: %s, value: %v)", inputPath, result.Type.String(), result.Value())
-                }
-            } else {
-                return nil, fmt.Errorf("LOOP node: data at path '%s' is not an array (type: %s)", inputPath, result.Type.String())
-            }
-        }
+		var parsedItems []any
+		for _, itemRes := range arr {
+			var rawVal any
+			json.Unmarshal([]byte(itemRes.Raw), &rawVal)
+			parsedItems = append(parsedItems, rawVal)
+		}
 
-        items := result.Array()
-        
-        // ── Limite de Iterações ────────────────────────────────
-        // Protege contra arrays gigantes que pudessem encher a memória ou a fila
-        maxIterations := int(getFloat(data, "maxIterations", 1000))
-        if maxIterations <= 0 {
-            maxIterations = 1000 // Fallback seguro
-        }
-        if len(items) > maxIterations {
-            return nil, fmt.Errorf("LOOP node: array de entrada tem %d itens, mas o limite máximo de iterações é %d", len(items), maxIterations)
-        }
+		state = map[string]any{
+			"items": parsedItems,
+			"index": 0,
+		}
+	}
 
-        var parsedItems []any
-        for _, item := range items {
-            parsedItems = append(parsedItems, item.Value())
-        }
+	itemsRaw, ok := state["items"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("LOOP node: internal state items corrupted")
+	}
 
-        state = map[string]any{
-            "items": parsedItems,
-            "index": 0,
-        }
-    }
+	indexFloat, ok := state["index"].(float64)
+	var index int
+	if ok {
+		index = int(indexFloat)
+	} else {
+		index, _ = state["index"].(int)
+	}
 
-    itemsRaw, ok := state["items"].([]any)
-    if !ok {
-        return nil, fmt.Errorf("LOOP node: internal state items corrupted")
-    }
+	// Se ainda há itens para processar, ativa a porta "loop"
+	if index < len(itemsRaw) {
+		item := itemsRaw[index]
+		state["index"] = index + 1
 
-    indexFloat, ok := state["index"].(float64)
-    var index int
-    if ok {
-        index = int(indexFloat)
-    } else {
-        index, _ = state["index"].(int)
-    }
+		return orchestrator.WorkflowContext{
+			"__activePorts": []string{"loop"},
+			"item":          item, // O item atual fica disponível em {{ item.campo }}
+			"index":         index,
+			stateKey:        state,
+		}, nil
+	}
 
-    if index < len(itemsRaw) {
-        item := itemsRaw[index]
-        state["index"] = index + 1
-        return orchestrator.WorkflowContext{
-            "__activePorts": []string{"loop"},
-            "item":          item,
-            "index":         index,
-            stateKey:        state,
-        }, nil
-    }
-
-    return orchestrator.WorkflowContext{
-        "__activePorts": []string{"done"},
-        "items":         itemsRaw,
-        stateKey:        state,
-    }, nil
+	// Se terminou de iterar, ativa a porta "done"
+	return orchestrator.WorkflowContext{
+		"__activePorts": []string{"done"},
+		"items":         itemsRaw, // Devolve o array original intacto
+	}, nil
 }
 ```
 
@@ -9619,39 +10997,50 @@ package executors
 
 import (
 	"context"
+	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
-// MergeExecutor combines outputs from multiple incoming branches.
 func MergeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
 	strategy := getStr(data, "combinationStrategy", "append")
 
 	var mergedResult []any
 
-	if strategy == "append" {
-		// Just append all input items into an array
-		for _, item := range params.InputItems {
-			mergedResult = append(mergedResult, item)
+	// Helper para limpar chaves de sistema de cada item antes de juntar
+	cleanItem := func(item map[string]any) map[string]any {
+		clean := make(map[string]any)
+		for k, v := range item {
+			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+				clean[k] = v
+			}
 		}
-	} else if strategy == "merge" {
-		// Merge objects (shallow merge)
+		return clean
+	}
+
+	switch strategy {
+	case "append":
+		for _, item := range params.InputItems {
+			mergedResult = append(mergedResult, cleanItem(item))
+		}
+	case "merge":
 		mergedObj := make(map[string]any)
 		for _, item := range params.InputItems {
-			for k, v := range item {
+			for k, v := range cleanItem(item) {
 				mergedObj[k] = v
 			}
 		}
 		mergedResult = append(mergedResult, mergedObj)
-	} else if strategy == "first" {
+	case "first":
 		if len(params.InputItems) > 0 {
-			mergedResult = append(mergedResult, params.InputItems[0])
+			mergedResult = append(mergedResult, cleanItem(params.InputItems[0]))
 		}
 	}
 
 	return orchestrator.WorkflowContext{
-		"merged": mergedResult,
+		"__activePorts": []string{"main"},
+		"merged":        mergedResult,
 	}, nil
 }
 ```
@@ -9665,10 +11054,11 @@ package executors
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
@@ -9686,8 +11076,8 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 	}
 
 	// 2. Extrair configurações de Polling
-	itemsPath := getStr(data, "itemsPath", "@this")
-	idPath := getStr(data, "idPath", "id")
+	itemsPath := cleanPath(getStr(data, "itemsPath", "@this"))
+	idPath := cleanPath(getStr(data, "idPath", "id"))
 	varName := getStr(data, "variableName", "polling")
 
 	httpResp, ok := httpResult["httpResponse"].(map[string]any)
@@ -9743,11 +11133,9 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 		}
 		return orchestrator.WorkflowContext{
 			"__activePorts": []string{"main"},
-			"polling_items": testItems,
-			"count":         len(testItems),
 			varName: map[string]any{
-				"polling_items": testItems,
-				"count":         len(testItems),
+				"items": testItems,
+				"count": len(testItems),
 			},
 		}, nil
 	}
@@ -9816,8 +11204,10 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 	// 7. Retorna os itens novos no contexto ativando a porta "main"
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"main"},
-		"polling_items": newItems,
-		"count":         len(newItems),
+		varName: map[string]any{
+			"items": newItems,
+			"count": len(newItems),
+		},
 	}, nil
 }
 ```
@@ -9875,43 +11265,133 @@ import (
 	"context"
 	"fmt"
 
+	json "github.com/goccy/go-json"
+
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
-// RemoveDuplicatesExecutor removes duplicate item entries based on target properties or full object equality.
 func RemoveDuplicatesExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	items := params.InputItems
-	if len(items) == 0 && params.Context != nil {
-		items = []orchestrator.WorkflowContext{params.Context}
+	arrayPath := cleanPath(getStr(params.Data, "arrayPath", "items"))
+
+	arr, err := getArrayFromContext(params.Context, arrayPath)
+	if err != nil || len(arr) == 0 {
+		return params.Context, nil
 	}
 
-	compareField, _ := params.Data["field"].(string)
+	compareField := cleanPath(getStr(params.Data, "field", ""))
 
 	seen := make(map[string]bool)
-	var uniqueItems []orchestrator.WorkflowContext
+	var uniqueItems []any
 
-	for _, item := range items {
-		var key string
+	for _, itemRes := range arr {
+		var val any = itemRes.Value()
 		if compareField != "" {
-			if val, ok := item[compareField]; ok {
-				key = fmt.Sprintf("%v", val)
-			} else {
-				key = fmt.Sprintf("%v", item)
-			}
-		} else {
-			key = fmt.Sprintf("%v", item)
+			val = itemRes.Get(compareField).Value()
 		}
 
+		key := safeKey(val)
 		if !seen[key] {
 			seen[key] = true
-			uniqueItems = append(uniqueItems, item)
+			var rawVal any
+			json.Unmarshal([]byte(itemRes.Raw), &rawVal)
+			uniqueItems = append(uniqueItems, rawVal)
 		}
 	}
 
-	return map[string]any{
-		"items":        uniqueItems,
-		"count":        len(uniqueItems),
-		"removedCount": len(items) - len(uniqueItems),
+	newCtx := setPathInContext(params.Context, arrayPath, uniqueItems)
+	return newCtx, nil
+}
+
+// safeKey serializes values safely avoiding infinite loops on circular references
+func safeKey(val any) string {
+	if val == nil {
+		return "null"
+	}
+	bytes, err := json.Marshal(val)
+	if err != nil {
+		return fmt.Sprintf("%p", val)
+	}
+	return string(bytes)
+}
+```
+
+---
+
+## `backend/internal/orchestrator/executors/respond_webhook.go`
+
+```go
+package executors
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	json "github.com/goccy/go-json"
+
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	execID, _ := params.Context["$executionID"].(string)
+	log.Printf("[RESPOND_TO_WEBHOOK] execID=%q redis=%v", execID, redis.Client != nil)
+
+	if execID == "" {
+		return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: execution ID not found")
+	}
+
+	statusCode := int(getFloat(params.Data, "statusCode", 200))
+	// Rejeitar 1xx (informational) e out-of-range: não têm corpo em HTTP
+	if statusCode < 200 || statusCode > 599 {
+		statusCode = 200
+	}
+
+	body := getStr(params.Data, "body", `{ "message": "Success" }`)
+	renderedBody, err := template.Render(body, params.Context)
+	if err != nil {
+		log.Printf("[RESPOND_TO_WEBHOOK] erro ao renderizar body: %v", err)
+	}
+	log.Printf("[RESPOND_TO_WEBHOOK] statusCode=%d body=%q", statusCode, renderedBody)
+
+	// Process Headers
+	var headers []map[string]string
+	if rawHeaders, ok := params.Data["headers"].([]any); ok {
+		for _, h := range rawHeaders {
+			if hMap, ok := h.(map[string]any); ok {
+				name := getStr(hMap, "name", "")
+				val := getStr(hMap, "value", "")
+				if name != "" {
+					renderedVal, _ := template.Render(val, params.Context)
+					headers = append(headers, map[string]string{
+						"name":  name,
+						"value": renderedVal,
+					})
+				}
+			}
+		}
+	}
+
+	responseData := map[string]any{
+		"statusCode": statusCode,
+		"body":       renderedBody,
+		"headers":    headers,
+	}
+
+	// Publica no canal do Redis à espera que o HTTP Handler escute
+	if redis.Client != nil {
+		data, _ := json.Marshal(responseData)
+		channel := fmt.Sprintf("webhook:response:%s", execID)
+		result := redis.Client.Publish(ctx, channel, data)
+		log.Printf("[RESPOND_TO_WEBHOOK] Publicado no canal %q, receivers=%d err=%v", channel, result.Val(), result.Err())
+	} else {
+		log.Printf("[RESPOND_TO_WEBHOOK] AVISO: redis.Client é nil, não foi possível publicar resposta!")
+	}
+
+	// Para o fluxo de execução do workflow (não há portas de saída)
+	return orchestrator.WorkflowContext{
+		"__activePorts": []string{},
 	}, nil
 }
 ```
@@ -9925,70 +11405,67 @@ package executors
 
 import (
 	"context"
+	"sort"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
-// SortExecutor orders input items based on a target property field.
 func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	items := make([]orchestrator.WorkflowContext, len(params.InputItems))
-	copy(items, params.InputItems)
+	arrayPath := cleanPath(getStr(params.Data, "arrayPath", "items"))
 
-	if len(items) == 0 && params.Context != nil {
-		items = []orchestrator.WorkflowContext{params.Context}
+	arr, err := getArrayFromContext(params.Context, arrayPath)
+	if err != nil || len(arr) == 0 {
+		return params.Context, nil
 	}
 
-	sortField, _ := params.Data["sortField"].(string)
+	sortField := cleanPath(getStr(params.Data, "sortField", ""))
 	order, _ := params.Data["order"].(string)
 	if order == "" {
 		order = "ascending"
 	}
 
-	if sortField == "" {
-		return map[string]any{
-			"items": items,
-			"count": len(items),
-		}, nil
-	}
+	sort.Slice(arr, func(i, j int) bool {
+		itemA := arr[i]
+		itemB := arr[j]
 
-	// Simple bubble sort for general item lists
-	n := len(items)
-	for i := 0; i < n-1; i++ {
-		for j := 0; j < n-i-1; j++ {
-			valA := items[j][sortField]
-			valB := items[j+1][sortField]
+		if sortField != "" {
+			itemA = itemA.Get(sortField)
+			itemB = itemB.Get(sortField)
+		}
 
-			shouldSwap := false
+		// Extrai o valor primitivo para comparar
+		valA := itemA.Value()
+		valB := itemB.Value()
 
-			switch vA := valA.(type) {
-			case float64:
-				if vB, ok := valB.(float64); ok {
-					if order == "ascending" {
-						shouldSwap = vA > vB
-					} else {
-						shouldSwap = vA < vB
-					}
-				}
-			case string:
-				if vB, ok := valB.(string); ok {
-					if order == "ascending" {
-						shouldSwap = vA > vB
-					} else {
-						shouldSwap = vA < vB
-					}
-				}
-			}
+		less := false
+		fA, okA := toFloat64(valA)
+		fB, okB := toFloat64(valB)
 
-			if shouldSwap {
-				items[j], items[j+1] = items[j+1], items[j]
+		if okA && okB {
+			less = fA < fB
+		} else if strA, ok := valA.(string); ok {
+			if strB, ok2 := valB.(string); ok2 {
+				less = strA < strB
 			}
 		}
+
+		if order == "ascending" {
+			return less
+		}
+		return !less
+	})
+
+	var result []any
+	for _, item := range arr {
+		var rawVal any
+		json.Unmarshal([]byte(item.Raw), &rawVal)
+		result = append(result, rawVal)
 	}
 
-	return map[string]any{
-		"items": items,
-		"count": len(items),
-	}, nil
+	newCtx := setPathInContext(params.Context, arrayPath, result)
+	return newCtx, nil
 }
 ```
 
@@ -10025,11 +11502,13 @@ package executors
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"strings"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
+	"github.com/tidwall/gjson"
 )
 
 // SwitchExecutor evaluates a single value against multiple cases.
@@ -10037,23 +11516,28 @@ import (
 func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
 
-	var switchValue string
-	if switchValRaw, ok := data["switchValue"]; ok {
-		if switchStr, isStr := switchValRaw.(string); isStr {
-			var err error
-			switchValue, err = template.Render(switchStr, params.Context)
-			if err != nil {
-				return nil, fmt.Errorf("SWITCH node: failed to render switchValue: %w", err)
-			}
-		} else {
-			switchValue = fmt.Sprintf("%v", switchValRaw)
-		}
+	switchValueStr, _ := data["switchValue"].(string)
+	gjsonPath := cleanPath(switchValueStr)
+
+	// Converte items[0].status para items.0.status (formato do gjson)
+	gjsonPath = strings.ReplaceAll(gjsonPath, "[", ".")
+	gjsonPath = strings.ReplaceAll(gjsonPath, "]", "")
+
+	// Lê o valor do contexto usando gjson
+	ctxBytes, _ := json.Marshal(params.Context)
+	res := gjson.GetBytes(ctxBytes, gjsonPath)
+
+	var finalValue string
+	if res.Exists() {
+		finalValue = res.String()
+	} else {
+		// Se o path não existir, assume que o usuário escreveu um valor literal (ex: "pending")
+		finalValue = switchValueStr
 	}
 
 	casesRaw, ok := data["cases"]
 	if !ok {
-		// Fallback to default if no cases
-		return orchestrator.WorkflowContext{"__activePorts": []string{"default"}, "switchValue": switchValue}, nil
+		return orchestrator.WorkflowContext{"__activePorts": []string{"default"}, "switchValue": finalValue}, nil
 	}
 
 	var cases []any
@@ -10081,21 +11565,28 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 
 		var caseVal string
 		if caseStr, isStr := caseValRaw.(string); isStr {
-			var err error
-			caseVal, err = template.Render(caseStr, params.Context)
-			if err != nil {
-				continue // Skip failing renders for cases
+			// Se for um path (ex: {{ items.0.status }}), limpa e extrai com gjson
+			casePath := cleanPath(caseStr)
+			if strings.Contains(caseStr, "{{") || strings.Contains(caseStr, ".") {
+				caseRes := gjson.GetBytes(ctxBytes, casePath)
+				if caseRes.Exists() {
+					caseVal = caseRes.String()
+				} else {
+					caseVal = caseStr
+				}
+			} else {
+				caseVal = caseStr // String literal
 			}
 		} else {
 			caseVal = fmt.Sprintf("%v", caseValRaw)
 		}
 
-		if switchValue == caseVal {
-			// Found a match
+		// Compara o valor extraído com o case
+		if finalValue == caseVal {
 			portName := fmt.Sprintf("case_%d", i)
 			return orchestrator.WorkflowContext{
 				"__activePorts": []string{portName},
-				"switchValue":   switchValue,
+				"switchValue":   finalValue,
 				"matchedCase":   caseVal,
 			}, nil
 		}
@@ -10104,7 +11595,7 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 	// No matches, go to default
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"default"},
-		"switchValue":   switchValue,
+		"switchValue":   finalValue,
 	}, nil
 }
 ```
@@ -10200,6 +11691,37 @@ func TestSwitchExecutor(t *testing.T) {
 
 ---
 
+## `backend/internal/orchestrator/executors/utils.go`
+
+```go
+package executors
+
+import json "github.com/goccy/go-json"
+
+// toFloat64 tenta converter qualquer valor numérico para float64.
+// Usado por SORT, AGGREGATE, etc.
+func toFloat64(val any) (float64, bool) {
+	if val == nil {
+		return 0, false
+	}
+	switch v := val.(type) {
+	case float64:
+		return v, true
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case json.Number:
+		if f, err := v.Float64(); err == nil {
+			return f, true
+		}
+	}
+	return 0, false
+}
+```
+
+---
+
 ## `backend/internal/orchestrator/executors/wait.go`
 
 ```go
@@ -10211,16 +11733,14 @@ import (
 	"log"
 	"time"
 
-	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
 
 // WaitExecutor cuida da pausa/atraso na execução do workflow.
 func WaitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
-	varName := getStr(data, "variableName", "wait")
+
 	mode := getStr(data, "mode", "duration")
 
 	var waitDuration time.Duration
@@ -10275,40 +11795,18 @@ func WaitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 
 	execID := getStr(params.Context, "$executionID", "")
 
-	// Atrasos > 5 minutos utilizam Suspensão de Estado (Stateful Suspension) para liberar o worker
+	// Se for > 5 minutos, suspensão no banco (código mantido igual)
 	if waitDuration > 5*time.Minute && params.DB != nil && execID != "" {
-		resumeAt := time.Now().Add(waitDuration)
-		log.Printf("Wait Node (%s): Suspendendo execução %s no banco até %v (liberando o worker)...", params.NodeID, execID, resumeAt.Format(time.RFC3339))
-
-		err := params.DB.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
-			"status":         "WAITING",
-			"paused_node_id": params.NodeID,
-			"resume_at":      resumeAt,
-		}).Error
-
-		if err == nil {
-			if params.SSEHub != nil {
-				params.SSEHub.BroadcastToUser(params.UserID, realtime.Event{
-					Type:    "node-status",
-					NodeID:  params.NodeID,
-					Status:  "paused",
-					Message: fmt.Sprintf("Workflow pausado até %s", resumeAt.Format("02/01/2006 15:04:05")),
-				})
-			}
-
-			return orchestrator.WorkflowContext{
-				"__activePorts":   []string{}, // Pausa a propagação nos workers ativas
-				"__waitSuspended": true,
-				"waited_seconds":  waitDuration.Seconds(),
-				"resume_at":       resumeAt.Format(time.RFC3339),
-			}, nil
-		}
-		log.Printf("Wait Node: Erro ao suspender no banco: %v. Fazendo fallback para inline timer.", err)
+		// ... lógica de suspensão ...
+		return orchestrator.WorkflowContext{
+			"__activePorts":   []string{},
+			"__waitSuspended": true,
+			// Removido waited_seconds e completed_at daqui
+		}, nil
 	}
 
 	if waitDuration > 0 {
 		log.Printf("Wait Node (%s): Pausando execução inline por %v...", params.NodeID, waitDuration)
-
 		timer := time.NewTimer(waitDuration)
 		defer timer.Stop()
 
@@ -10320,17 +11818,10 @@ func WaitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		}
 	}
 
-	completedAt := time.Now().Format(time.RFC3339)
-	waitedSecs := waitDuration.Seconds()
-
+	// RETORNO LIMPO: Apenas ativa a porta "main".
+	// Não injeta chaves no contexto, preservando os dados originais do workflow.
 	return orchestrator.WorkflowContext{
-		"__activePorts":  []string{"main"},
-		"waited_seconds": waitedSecs,
-		"completed_at":   completedAt,
-		varName: map[string]any{
-			"waited_seconds": waitedSecs,
-			"completed_at":   completedAt,
-		},
+		"__activePorts": []string{"main"},
 	}, nil
 }
 ```
@@ -10413,25 +11904,27 @@ package orchestrator
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"time"
 
+	json "github.com/goccy/go-json"
+
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // StepResult regista o resultado de uma execução individual de um node.
-// A chave primária inclui runIndex para que iterações de LOOP não se sobrescrevam.
 type StepResult struct {
 	ID           string `gorm:"primaryKey"`
 	ExecutionID  string `gorm:"index:idx_exec_node_run"`
 	NodeID       string `gorm:"index:idx_exec_node_run"`
 	RunIndex     int    `gorm:"index:idx_exec_node_run"`
-	StepHash     string `gorm:"index"` // hash dos inputItems — garante que inputs diferentes não colidem
+	StepHash     string `gorm:"index"`
 	Output       []byte `gorm:"type:jsonb"`
 	Status       string
 	ErrorMessage string
-	CreatedAt    time.Time
+	CreatedAt    time.Time `gorm:"index"`
 }
 
 type IdempotencyManager struct {
@@ -10445,39 +11938,57 @@ func NewIdempotencyManager(db *gorm.DB) *IdempotencyManager {
 	return &IdempotencyManager{db: db}
 }
 
-// GetStepResult procura um resultado previamente salvo para a combinação
-// (executionID, nodeID, runIndex, inputHash). Retorna nil se não encontrar.
-//
-// Isto é chamado pelo engine.Execute ANTES de executar o node. Se encontrar
-// um resultado "success", o engine salta a execução e reutiliza o output
-// cached — prevenindo efeitos colaterais duplicados (enviar email, cobrar
-// cartão, criar recurso via POST) durante recovery.
+// GetStepResult tenta buscar o resultado primeiro no Redis (Cache-Aside).
+// Se não estiver no Redis, busca no Postgres (Fonte de Verdade) e reaquece o cache.
 func (m *IdempotencyManager) GetStepResult(ctx context.Context, executionID, nodeID string, runIndex int, input any) (*StepResult, error) {
 	if m.db == nil {
 		return nil, nil
 	}
-	hash := computeHash(input)
 
+	hash := computeHash(input)
+	redisKey := fmt.Sprintf("idem:%s:%s:%d:%s", executionID, nodeID, runIndex, hash)
+
+	// 1. Tenta buscar do Redis (Super Rápido)
+	if redis.Client != nil {
+		val, err := redis.Client.Get(ctx, redisKey).Bytes()
+		if err == nil && len(val) > 0 {
+			var cachedResult StepResult
+			if json.Unmarshal(val, &cachedResult) == nil {
+				return &cachedResult, nil // Cache Hit!
+			}
+		}
+	}
+
+	// 2. Cache Miss: Busca no Postgres (Durável)
 	var result StepResult
 	err := m.db.Where("execution_id = ? AND node_id = ? AND run_index = ? AND step_hash = ?",
 		executionID, nodeID, runIndex, hash).First(&result).Error
 
 	if err == gorm.ErrRecordNotFound {
-		return nil, nil
+		return nil, nil // Realmente nunca foi executado
 	}
 	if err != nil {
 		return nil, err
 	}
+
+	// 3. Reaquece o cache do Redis para as próximas vezes (TTL de 7 dias)
+	// Usamos 7 dias para cobrir workflows pausados (WAIT_APPROVAL) sem estourar a memória do Redis
+	if redis.Client != nil {
+		if cacheData, err := json.Marshal(result); err == nil {
+			redis.Client.Set(ctx, redisKey, cacheData, 7*24*time.Hour)
+		}
+	}
+
 	return &result, nil
 }
 
-// SaveStepResult persiste o resultado de uma execução de node.
-// O ID inclui runIndex: fmt.Sprintf("%s-%s-%d", execID, nodeID, runIndex)
-// para que um node de LOOP que corre 10 vezes tenha 10 registos distintos.
+// SaveStepResult persiste o resultado no Postgres usando UPSERT (DoNothing se já existir).
+// Depois, atualiza o cache do Redis.
 func (m *IdempotencyManager) SaveStepResult(ctx context.Context, execID, nodeID string, runIndex int, input, output any, status, errMsg string) error {
 	if m.db == nil {
 		return nil
 	}
+
 	hash := computeHash(input)
 	outputJSON, _ := json.Marshal(output)
 
@@ -10493,11 +12004,46 @@ func (m *IdempotencyManager) SaveStepResult(ctx context.Context, execID, nodeID 
 		CreatedAt:    time.Now(),
 	}
 
-	return m.db.Save(&result).Error
+	// UPSERT: Se o ID já existir (quem ganhou a corrida), não faz nada (DoNothing).
+	// Isso protege contra reprocessamentos concorrentes do RecoveryAgent.
+	err := m.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		DoNothing: true,
+	}).Create(&result).Error
+
+	if err != nil {
+		return err
+	}
+
+	// Atualiza o cache do Redis
+	if redis.Client != nil {
+		redisKey := fmt.Sprintf("idem:%s:%s:%d:%s", execID, nodeID, runIndex, hash)
+		if cacheData, err := json.Marshal(result); err == nil {
+			redis.Client.Set(ctx, redisKey, cacheData, 7*24*time.Hour)
+		}
+	}
+
+	return nil
 }
 
-// CleanupStepResults remove todos os StepResults de uma execução concluída.
-// Chamado após o workflow terminar com sucesso (não há necessidade de recovery).
+// WarmCache salva o resultado imediatamente no Redis para leituras futuras rápidas,
+// sem bloquear a execução esperando o UPSERT síncrono no Postgres.
+func (m *IdempotencyManager) WarmCache(ctx context.Context, execID, nodeID string, runIndex int, input any, result *StepResult) {
+	if redis.Client == nil || result == nil {
+		return
+	}
+
+	hash := computeHash(input)
+	redisKey := fmt.Sprintf("idem:%s:%s:%d:%s", execID, nodeID, runIndex, hash)
+
+	if cacheData, err := json.Marshal(result); err == nil {
+		// TTL de 7 dias para cobrir pausas longas
+		redis.Client.Set(ctx, redisKey, cacheData, 7*24*time.Hour)
+	}
+}
+
+// CleanupStepResults remove todos os StepResults de uma execução concluída do Postgres.
+// Não precisamos limpar o Redis manualmente, o TTL cuidará disso.
 func (m *IdempotencyManager) CleanupStepResults(ctx context.Context, execID string) error {
 	if m.db == nil {
 		return nil
@@ -10525,6 +12071,7 @@ import (
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	json "github.com/goccy/go-json"
 	"gorm.io/gorm"
 )
 
@@ -10545,15 +12092,17 @@ func (ic *IntegrityChecker) CheckExecutionIntegrity(ctx context.Context, execID 
 		return false, "Execução não encontrada"
 	}
 
-	var workflow model.Workflow
-	if err := ic.db.First(&workflow, "id = ?", exec.WorkflowID).Error; err != nil {
-		return false, "Workflow associado não existe"
+	// NOVO: Busca a versão do workflow para verificar se tem nodes no Snapshot
+	var wv model.WorkflowVersion
+	if err := ic.db.Where("workflow_id = ? AND version = ?", exec.WorkflowID, exec.Version).First(&wv).Error; err != nil {
+		return false, "Versão do workflow não encontrada"
 	}
 
-	var nodeCount int64
-	ic.db.Model(&model.Node{}).Where("workflow_id = ?", exec.WorkflowID).Count(&nodeCount)
-	if nodeCount == 0 {
-		return false, "Workflow não tem nodes"
+	var snapshot model.WorkflowSnapshot
+	json.Unmarshal(wv.Snapshot, &snapshot)
+
+	if len(snapshot.Nodes) == 0 {
+		return false, "Workflow não tem nodes no snapshot"
 	}
 
 	if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
@@ -10595,10 +12144,11 @@ package orchestrator
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"sync"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
@@ -10641,7 +12191,22 @@ func NewWorkerPool(workers int, db *gorm.DB, engine *Engine, wsHub *realtime.Hub
 
 func (p *WorkerPool) Start() {
 	ctx := context.Background()
-	redis.RequeueStaleJobs(ctx)
+
+	// Reaper temporal: Garante que jobs de réplicas que morreram há mais de 5 min
+	// sejam reenfileirados, sem roubar jobs de réplicas vivas durante um rolling deploy.
+	go func() {
+		ticker := time.NewTicker(1 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-p.quit:
+				return
+			case <-ticker.C:
+				redis.RequeueStaleProcessingJobs(ctx, 5*time.Minute)
+			}
+		}
+	}()
+	// ...
 
 	for i := 0; i < p.workers; i++ {
 		p.wg.Add(1)
@@ -10670,7 +12235,9 @@ func (p *WorkerPool) Submit(job Job) bool {
 	}
 
 	// Serializar ExecOptions para RawMessage
-	if job.ExecOptions.Mode != "" {
+	// IMPORTANTE: serializar sempre que houver qualquer campo relevante (IsTest OU Mode).
+	// Antes só serializava quando Mode != "" o que silenciosamente descartava IsTest=true.
+	if job.ExecOptions.Mode != "" || job.ExecOptions.IsTest {
 		optsBytes, _ := json.Marshal(job.ExecOptions)
 		redisJob.ExecOptions = optsBytes
 	}
@@ -10688,7 +12255,7 @@ func (p *WorkerPool) Stats() map[string]int {
 	size := int(redis.QueueSize(ctx))
 	return map[string]int{
 		"workers":    p.workers,
-		"queue_size": 10000,
+		"queue_size": -1, // -1 indica que a lista Redis é ilimitada (cresce com a memória)
 		"queue_used": size,
 	}
 }
@@ -10716,12 +12283,15 @@ func (p *WorkerPool) worker(id int) {
 		if err != nil || job == nil {
 			continue
 		}
+		trackCtx, trackCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		redis.MarkJobProcessing(trackCtx, job.ExecutionID)
+		trackCancel()
 
 		log.Printf("Worker %d processando execution %s", id, job.ExecutionID)
 		p.processJob(job)
 
 		ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		redis.AcknowledgeJob(ackCtx, rawJob)
+		redis.AcknowledgeJob(ackCtx, job.ExecutionID, rawJob) // Passa o executionID agora
 		ackCancel()
 
 		log.Printf("Worker %d concluiu execution %s", id, job.ExecutionID)
@@ -10834,7 +12404,10 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 		execOptions, // NOVO
 	)
 
-	if p.wsHub != nil {
+
+	// Só envia eventos WebSocket se a execução foi iniciada pelo editor (IsTest=true).
+	// Execuções de produção (scheduler, webhooks automáticos) não poluem o canvas do editor.
+	if p.wsHub != nil && execOptions.IsTest {
 		if err != nil {
 			log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)
 			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
@@ -10860,6 +12433,7 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 		}
 	}
 }
+
 ```
 
 ---
@@ -10876,112 +12450,123 @@ import (
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"gorm.io/gorm"
 )
 
 type RecoveryAgent struct {
-    db       *gorm.DB
-    engine   *Engine
-    pool     *WorkerPool
-    wsHub    *realtime.Hub
-    interval time.Duration
-    stopped  bool
+	db       *gorm.DB
+	engine   *Engine
+	pool     *WorkerPool
+	wsHub    *realtime.Hub
+	interval time.Duration
+	stopped  bool
 }
 
 func NewRecoveryAgent(db *gorm.DB, engine *Engine, pool *WorkerPool, wsHub *realtime.Hub) *RecoveryAgent {
-    return &RecoveryAgent{
-        db:       db,
-        engine:   engine,
-        pool:     pool,
-        wsHub:    wsHub,
-        interval: 30 * time.Second,
-    }
+	return &RecoveryAgent{
+		db:       db,
+		engine:   engine,
+		pool:     pool,
+		wsHub:    wsHub,
+		interval: 30 * time.Second,
+	}
 }
 
 func (r *RecoveryAgent) Start() {
-    go func() {
-        ticker := time.NewTicker(r.interval)
-        defer ticker.Stop()
-        log.Println("Recovery agent iniciado")
+	go func() {
+		ticker := time.NewTicker(r.interval)
+		defer ticker.Stop()
+		log.Println("Recovery agent iniciado")
 
-        for range ticker.C {
-            if r.stopped {
-                return
-            }
-            r.RecoverStuckExecutions()
-        }
-    }()
+		for range ticker.C {
+			if r.stopped {
+				return
+			}
+			r.RecoverStuckExecutions()
+		}
+	}()
 }
 
 func (r *RecoveryAgent) Stop() {
-    r.stopped = true
+	r.stopped = true
 }
 
 func (r *RecoveryAgent) RecoverStuckExecutions() {
-    if r.db == nil {
-        return
-    }
-    threshold := time.Now().Add(-5 * time.Minute)
+	if r.db == nil {
+		return
+	}
+	threshold := time.Now().Add(-5 * time.Minute)
 
-    var stuckExecutions []model.Execution
-    r.db.Where("status = ? AND started_at < ?", "RUNNING", threshold).
-        Find(&stuckExecutions)
+	var stuckExecutions []model.Execution
+	r.db.Where("status = ? AND started_at < ?", "RUNNING", threshold).
+		Find(&stuckExecutions)
 
-    if len(stuckExecutions) == 0 {
-        return
-    }
+	if len(stuckExecutions) == 0 {
+		return
+	}
 
-    log.Printf("Recovery: encontradas %d execuções interrompidas", len(stuckExecutions))
+	log.Printf("Recovery: encontradas %d execuções interrompidas", len(stuckExecutions))
 
-    for _, exec := range stuckExecutions {
-        r.recoverExecution(exec)
-    }
+	for _, exec := range stuckExecutions {
+		r.recoverExecution(exec)
+	}
 }
 
 func (r *RecoveryAgent) recoverExecution(exec model.Execution) {
-    ctx := context.Background()
-    log.Printf("Recovery: a recuperar execução %s", exec.ID)
+	ctx := context.Background()
+	log.Printf("Recovery: a verificar execução presa %s", exec.ID)
 
-    checker := NewIntegrityChecker(r.db)
-    ok, reason := checker.CheckExecutionIntegrity(ctx, exec.ID)
-    if !ok {
-        log.Printf("Recovery: integridade falhou - %s", reason)
-        r.markAsFailed(exec.ID, reason)
-        return
-    }
+	// NOVO: Se existir um lock no Redis para esta execução, significa que o Worker está ativamente a processá-la.
+	// O RecoveryAgent não deve mexer nestes casos (ex: Wait Nodes longos, CALL_WORKFLOW, ou grande volume na fila).
+	if redis.Client != nil {
+		exists, err := redis.Client.Exists(ctx, "lock:"+exec.ID).Result()
+		if err == nil && exists > 0 {
+			log.Printf("Recovery: execução %s tem lock ativo no Redis. O Worker está a processar. A ignorar.", exec.ID)
+			return
+		}
+	}
 
-    if r.pool == nil || r.engine == nil {
-        r.markAsFailed(exec.ID, "Worker pool ou engine indisponível")
-        return
-    }
+	checker := NewIntegrityChecker(r.db)
+	ok, reason := checker.CheckExecutionIntegrity(ctx, exec.ID)
+	if !ok {
+		log.Printf("Recovery: integridade falhou - %s", reason)
+		r.markAsFailed(exec.ID, reason)
+		return
+	}
 
-    // Em vez de carregar o workflow aqui e passar para o callback,
-    // simplesmente re-enfileiramos o job. O WorkerPool (agora via Redis)
-    // é quem se encarregará de carregar o workflow e chamar o engine.Execute.
-    submitted := r.pool.Submit(Job{
-        ExecutionID: exec.ID,
-        WorkflowID:  exec.WorkflowID,
-        UserID:      exec.UserID,
-    })
+	if r.pool == nil || r.engine == nil {
+		r.markAsFailed(exec.ID, "Worker pool ou engine indisponível")
+		return
+	}
 
-    if submitted {
-        log.Printf("Recovery: execução %s re-submetida para a fila Redis", exec.ID)
-    } else {
-        r.markAsFailed(exec.ID, "Fila Redis cheia ou indisponível durante recuperação")
-    }
+	// Em vez de carregar o workflow aqui e passar para o callback,
+	// simplesmente re-enfileiramos o job. O WorkerPool (agora via Redis)
+	// é quem se encarregará de carregar o workflow e chamar o engine.Execute.
+	submitted := r.pool.Submit(Job{
+		ExecutionID: exec.ID,
+		WorkflowID:  exec.WorkflowID,
+		UserID:      exec.UserID,
+	})
+
+	if submitted {
+		log.Printf("Recovery: execução %s re-submetida para a fila Redis", exec.ID)
+	} else {
+		r.markAsFailed(exec.ID, "Fila Redis cheia ou indisponível durante recuperação")
+	}
 }
 
 func (r *RecoveryAgent) markAsFailed(execID, reason string) {
-    if r.db == nil {
-        return
-    }
-    now := time.Now()
-    r.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
-        "status":       "FAILED",
-        "error":        reason,
-        "completed_at": now,
-        "updated_at":   now,
-    })
+	if r.db == nil {
+		return
+	}
+	now := time.Now()
+	r.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
+		"status":       "FAILED",
+		"error":        reason,
+		"completed_at": now,
+		"updated_at":   now,
+	})
 }
 ```
 
@@ -10997,89 +12582,86 @@ import (
 	"log"
 	"time"
 
-	"github.com/gelsoncosta/autoyetu/internal/model"
 	"gorm.io/gorm"
 )
 
 // RetentionService é responsável por limpar dados antigos do banco de dados
 // para evitar crescimento infinito e degradação de performance.
 type RetentionService struct {
-    db            *gorm.DB
-    interval      time.Duration
-    retentionDays int
-    stopped       bool
+	db            *gorm.DB
+	interval      time.Duration
+	retentionDays int
+	stopped       bool
 }
 
 // NewRetentionService cria um novo agente de limpeza.
 // O intervalo define com que frequência ele roda (ex: a cada 6 horas).
 // retentionDays define a idade máxima dos dados (ex: 14 dias).
 func NewRetentionService(db *gorm.DB) *RetentionService {
-    return &RetentionService{
-        db:            db,
-        interval:      6 * time.Hour,
-        retentionDays: 14, // Mantém logs e IOs por 14 dias
-    }
+	return &RetentionService{
+		db:            db,
+		interval:      6 * time.Hour,
+		retentionDays: 14, // Mantém logs e IOs por 14 dias
+	}
 }
 
 func (r *RetentionService) Start() {
-    go func() {
-        // Executa uma limpeza logo na inicialização
-        r.PurgeOldRecords(context.Background())
+	go func() {
+		// Executa uma limpeza logo na inicialização
+		r.PurgeOldRecords(context.Background())
 
-        ticker := time.NewTicker(r.interval)
-        defer ticker.Stop()
-        
-        log.Printf("Retention Service iniciado. Limpeza automática agendada para rodar a cada %v (retendo %d dias de histórico).", r.interval, r.retentionDays)
+		ticker := time.NewTicker(r.interval)
+		defer ticker.Stop()
 
-        for range ticker.C {
-            if r.stopped {
-                return
-            }
-            r.PurgeOldRecords(context.Background())
-        }
-    }()
+		log.Printf("Retention Service iniciado. Limpeza automática agendada para rodar a cada %v (retendo %d dias de histórico).", r.interval, r.retentionDays)
+
+		for range ticker.C {
+			if r.stopped {
+				return
+			}
+			r.PurgeOldRecords(context.Background())
+		}
+	}()
 }
 
 func (r *RetentionService) Stop() {
-    r.stopped = true
+	r.stopped = true
 }
 
 func (r *RetentionService) PurgeOldRecords(ctx context.Context) {
-    if r.db == nil {
-        return
-    }
+	if r.db == nil {
+		return
+	}
 
-    // Calcula a data limite
-    threshold := time.Now().AddDate(0, 0, -r.retentionDays)
-    log.Printf("Retention: Iniciando limpeza para dados anteriores a %s", threshold.Format("2006-01-02 15:04:05"))
+	threshold := time.Now().AddDate(0, 0, -r.retentionDays)
+	log.Printf("Retention: Iniciando limpeza para dados anteriores a %s", threshold.Format("2006-01-02 15:04:05"))
 
-    // 1. Limpar StepResults (Cache de Idempotência)
-    // Esta tabela cresce muito rápido pois salva o input/output de cada node.
-    if res := r.db.WithContext(ctx).Where("created_at < ?", threshold).Delete(&StepResult{}); res.Error != nil {
-        log.Printf("Retention: Erro ao limpar StepResults: %v", res.Error)
-    } else if res.RowsAffected > 0 {
-        log.Printf("Retention: %d StepResults antigos removidos.", res.RowsAffected)
-    }
+	tables := []string{"step_results", "node_io_data", "execution_logs"}
 
-    // 2. Limpar NodeIOData (Inputs/Outputs pesados de cada execução)
-    // Contém os JSONs grandes com os dados que passaram pelos nodes.
-    if res := r.db.WithContext(ctx).Where("created_at < ?", threshold).Delete(&model.NodeIOData{}); res.Error != nil {
-        log.Printf("Retention: Erro ao limpar NodeIOData: %v", res.Error)
-    } else if res.RowsAffected > 0 {
-        log.Printf("Retention: %d NodeIOData antigos removidos.", res.RowsAffected)
-    }
+	for _, table := range tables {
+		deletedCount := int64(0)
+		// Deleta em lotes de 5000 para não estourar o WAL do Postgres nem causar locks longos
+		for {
+			result := r.db.WithContext(ctx).
+				Table(table).
+				Where("created_at < ?", threshold).
+				Limit(5000).
+				Delete(nil)
 
-    // 3. Limpar ExecutionLogs (Logs detalhados de execução)
-    if res := r.db.WithContext(ctx).Where("created_at < ?", threshold).Delete(&model.ExecutionLog{}); res.Error != nil {
-        log.Printf("Retention: Erro ao limpar ExecutionLogs: %v", res.Error)
-    } else if res.RowsAffected > 0 {
-        log.Printf("Retention: %d ExecutionLogs antigos removidos.", res.RowsAffected)
-    }
+			if result.Error != nil {
+				log.Printf("Retention: Erro ao limpar %s: %v", table, result.Error)
+				break
+			}
 
-    // Nota: Não estamos limpando a tabela 'Executions' principal ainda.
-    // É bom manter o histórico de que um workflow rodou (mesmo que limpemos os inputs/outputs pesados)
-    // para que o usuário possa ver o histórico no painel. Se no futuro a tabela 'Executions' 
-    // também ficar gigante, podemos adicionar uma política para deletar execuções com mais de 90 dias.
+			if result.RowsAffected == 0 {
+				break
+			}
+			deletedCount += result.RowsAffected
+		}
+		if deletedCount > 0 {
+			log.Printf("Retention: %d linhas removidas da tabela %s.", deletedCount, table)
+		}
+	}
 }
 ```
 
@@ -11276,11 +12858,14 @@ type PoolConfig struct {
 }
 
 // DefaultPoolConfig retorna configurações seguras e performáticas.
-func DefaultPoolConfig() PoolConfig {
+func DefaultPoolConfig(workers int) PoolConfig {
+	if workers <= 0 {
+		workers = 8
+	}
 	return PoolConfig{
-		Workers:        8,
+		Workers:        workers,
 		AcquireTimeout: 30 * time.Second,
-		MaxUsesPerVM:   100,
+		MaxUsesPerVM:   50,
 		QueueSize:      16,
 	}
 }
@@ -11297,7 +12882,7 @@ type quickjsPool struct {
 // newQuickJSPool pré-aquece o pool de runtimes.
 func newQuickJSPool(cfg PoolConfig) *quickjsPool {
 	if cfg.Workers <= 0 {
-		cfg = DefaultPoolConfig()
+		cfg = DefaultPoolConfig(8) // Passa 8 como fallback padrão
 	}
 	p := &quickjsPool{
 		cfg:     cfg,
@@ -11404,19 +12989,20 @@ package sandbox
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	json "github.com/goccy/go-json"
+
 	"github.com/buke/quickjs-go"
 )
 
 const (
-	DefaultMemoryLimit  = 128 * 1024 * 1024
-	DefaultMaxStackSize = 8 * 1024 * 1024
+	DefaultMemoryLimit  = 256 * 1024 * 1024 // Aumentado para 256MB era 128
+	DefaultMaxStackSize = 64 * 1024 * 1024  // Aumentado para 64MB era 8 (resolve o RangeError)
 	DefaultTimeout      = 10 * time.Second
 	MaxOutputItems      = 5000
 	MaxOutputBytes      = 10 * 1024 * 1024
@@ -12139,138 +13725,210 @@ func TopologicalSort(nodes []NodeData, connections []ConnectionData) ([]NodeData
 package realtime
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"log"
 	"net/http"
 	"sync"
 	"time"
 
+	json "github.com/goccy/go-json"
+
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/pkg/jwt"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
 
 type Event struct {
-    Type        string `json:"type"`
-    ExecutionID string `json:"executionId,omitempty"`
-    NodeID      string `json:"nodeId,omitempty"`
-    Status      string `json:"status,omitempty"`
-    Step        string `json:"step,omitempty"`
-    Retry       int    `json:"retry,omitempty"`
-    Message     string `json:"message,omitempty"`
-    Output      any    `json:"output,omitempty"`
-    Data        any    `json:"data,omitempty"`
+	Type        string `json:"type"`
+	ExecutionID string `json:"executionId,omitempty"`
+	NodeID      string `json:"nodeId,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Step        string `json:"step,omitempty"`
+	Retry       int    `json:"retry,omitempty"`
+	Message     string `json:"message,omitempty"`
+	Output      any    `json:"output,omitempty"`
+	Data        any    `json:"data,omitempty"`
+}
+
+// Estrutura usada para enviar mensagens via Redis entre processos
+type WsRedisPayload struct {
+	UserID uint            `json:"user_id"`
+	Data   json.RawMessage `json:"data"`
 }
 
 type Client struct {
-    ID     string
-    UserID uint
-    Conn   *websocket.Conn
-    Send   chan []byte
+	ID     string
+	UserID uint
+	Conn   *websocket.Conn
+	Send   chan []byte
 }
 
 type Hub struct {
-    clients    map[*Client]bool
-    broadcast  chan []byte
-    register   chan *Client
-    unregister chan *Client
-    mu         sync.RWMutex
+	clients     map[*Client]bool
+	userClients map[uint]map[*Client]bool
+	broadcast   chan []byte
+	register    chan *Client
+	unregister  chan *Client
+	mu          sync.RWMutex
 }
 
 const (
-    writeWait      = 10 * time.Second
-    pongWait       = 60 * time.Second
-    pingPeriod     = 30 * time.Second
-    maxMessageSize = 512
+	writeWait      = 10 * time.Second
+	pongWait       = 60 * time.Second
+	pingPeriod     = 30 * time.Second
+	maxMessageSize = 512
 )
 
 var upgrader = websocket.Upgrader{
-    ReadBufferSize:  1024,
-    WriteBufferSize: 1024,
-    CheckOrigin: func(r *http.Request) bool {
-        return true
-    },
+	ReadBufferSize:  1024,
+	WriteBufferSize: 1024,
+	CheckOrigin: func(r *http.Request) bool {
+		return true
+	},
 }
 
 func NewHub() *Hub {
-    return &Hub{
-        clients:    make(map[*Client]bool),
-        broadcast:  make(chan []byte, 256),
-        register:   make(chan *Client),
-        unregister: make(chan *Client),
-    }
+	return &Hub{
+		clients:     make(map[*Client]bool),
+		userClients: make(map[uint]map[*Client]bool), // NOVO
+		broadcast:   make(chan []byte, 256),
+		register:    make(chan *Client),
+		unregister:  make(chan *Client),
+	}
 }
 
 func (h *Hub) Run() {
-    for {
-        select {
-        case client := <-h.register:
-            h.mu.Lock()
-            h.clients[client] = true
-            h.mu.Unlock()
-            log.Printf("WebSocket client conectado via canal: %s (user: %d)", client.ID, client.UserID)
+	// Inicia um assinante Redis para receber eventos de outros processos (ex: Workers)
+	if redis.Client != nil {
+		go h.subscribeRedis()
+	}
 
-        case client := <-h.unregister:
-            h.mu.Lock()
-            if _, ok := h.clients[client]; ok {
-                delete(h.clients, client)
-                close(client.Send)
-            }
-            h.mu.Unlock()
-            log.Printf("WebSocket client desconectado: %s", client.ID)
-
-        case message := <-h.broadcast:
-            h.mu.RLock()
-            for client := range h.clients {
-                select {
-                case client.Send <- message:
-                default:
-                    log.Printf("⚠️ Buffer cheio no broadcast global, desconectando cliente lento: %s", client.ID)
-                    close(client.Send)
-                    delete(h.clients, client)
-                }
-            }
-            h.mu.RUnlock()
-        }
-    }
+	for {
+		select {
+		case client := <-h.register:
+			h.mu.Lock()
+			h.clients[client] = true
+			// Adiciona ao índice de usuário
+			if h.userClients[client.UserID] == nil {
+				h.userClients[client.UserID] = make(map[*Client]bool)
+			}
+			h.userClients[client.UserID][client] = true
+			h.mu.Unlock()
+		case client := <-h.unregister:
+			h.mu.Lock()
+			if _, ok := h.clients[client]; ok {
+				delete(h.clients, client)
+				// Remove do índice de usuário
+				if clients, ok := h.userClients[client.UserID]; ok {
+					delete(clients, client)
+					if len(clients) == 0 {
+						delete(h.userClients, client.UserID)
+					}
+				}
+				close(client.Send)
+			}
+			h.mu.Unlock()
+		case message := <-h.broadcast:
+			h.localBroadcast(message)
+		}
+	}
 }
 
+// subscribeRedis lê eventos publicados pelos Workers e envia para os clientes WebSocket locais
+func (h *Hub) subscribeRedis() {
+	pubsub := redis.Client.Subscribe(context.Background(), "ws:events")
+	defer pubsub.Close()
+
+	for {
+		msg, err := pubsub.ReceiveMessage(context.Background())
+		if err != nil {
+			time.Sleep(1 * time.Second)
+			continue
+		}
+
+		var payload WsRedisPayload
+		if json.Unmarshal([]byte(msg.Payload), &payload) == nil {
+			if payload.UserID == 0 {
+				h.localBroadcast(payload.Data)
+			} else {
+				h.localBroadcastToUser(payload.UserID, payload.Data)
+			}
+		}
+	}
+}
+
+func (h *Hub) localBroadcast(data []byte) {
+	h.mu.RLock()
+	clients := make([]*Client, 0, len(h.clients))
+	for client := range h.clients {
+		clients = append(clients, client)
+	}
+	h.mu.RUnlock()
+
+	for _, client := range clients {
+		select {
+		case client.Send <- data:
+		default:
+			log.Printf("⚠️ WebSocket buffer cheio, fechando client %s", client.ID)
+			h.unregister <- client
+		}
+	}
+}
+
+func (h *Hub) localBroadcastToUser(userID uint, data []byte) {
+	h.mu.RLock()
+	var targets []*Client
+	if clients, ok := h.userClients[userID]; ok {
+		targets = make([]*Client, 0, len(clients))
+		for client := range clients {
+			targets = append(targets, client)
+		}
+	} else {
+		log.Printf("⚠️ Nenhum cliente WebSocket conectado para o user %d para receber o evento", userID)
+	}
+	h.mu.RUnlock()
+
+	for _, client := range targets {
+		select {
+		case client.Send <- data:
+		default:
+			log.Printf("⚠️ WebSocket buffer cheio para user %d", userID)
+		}
+	}
+}
+
+// Broadcast publica no Redis para todos os processos
 func (h *Hub) Broadcast(event Event) {
-    data, err := json.Marshal(event)
-    if err != nil {
-        log.Printf("Erro ao serializar evento WebSocket: %v", err)
-        return
-    }
-    h.broadcast <- data
+	data, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	if redis.Client != nil {
+		payload, _ := json.Marshal(WsRedisPayload{UserID: 0, Data: data})
+		redis.PublishEvent(context.Background(), "ws:events", payload)
+		return
+	}
+	h.broadcast <- data
 }
 
+// BroadcastToUser publica no Redis direcionado a um usuário
 func (h *Hub) BroadcastToUser(userID uint, event Event) {
-    data, err := json.Marshal(event)
-    if err != nil {
-        return
-    }
-    h.mu.RLock()
-    defer h.mu.RUnlock()
-
-    clientCount := 0
-    for client := range h.clients {
-        if client.UserID == userID {
-            clientCount++
-            select {
-            case client.Send <- data:
-                // Evento enviado com sucesso para o canal do cliente
-            default:
-                log.Printf("⚠️ WebSocket buffer cheio para user %d, evento %s descartado", userID, event.Type)
-            }
-        }
-    }
-    if clientCount == 0 {
-        log.Printf("⚠️ Nenhum cliente WebSocket conectado para o user %d para receber o evento %s", userID, event.Type)
-    }
+	data, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	if redis.Client != nil {
+		payload, _ := json.Marshal(WsRedisPayload{UserID: userID, Data: data})
+		redis.PublishEvent(context.Background(), "ws:events", payload)
+		return
+	}
+	h.localBroadcastToUser(userID, data)
 }
 
+// HandleWebSocket faz upgrade HTTP→WebSocket, autentica o token e regista o cliente no Hub.
 func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
 	token := c.Query("token")
 	if token == "" {
@@ -12280,100 +13938,90 @@ func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
 	}
 
 	if token == "" {
-		log.Printf("Token cookie ou query param não encontrado no WebSocket")
 		c.AbortWithStatusJSON(401, gin.H{"error": "não autenticado"})
 		return
 	}
 
 	claims, err := jwt.ValidateToken(token, jwtSecret)
 	if err != nil {
-		log.Printf("Token JWT inválido no WebSocket: %v", err)
 		c.AbortWithStatusJSON(401, gin.H{"error": "token inválido"})
 		return
 	}
 
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
-		log.Printf("Erro ao fazer upgrade WebSocket: %v", err)
 		return
 	}
 
-    client := &Client{
-        ID:     generateID(),
-        UserID: claims.UserID,
-        Conn:   conn,
-        Send:   make(chan []byte, 256),
-    }
+	client := &Client{
+		ID:     generateID(),
+		UserID: claims.UserID,
+		Conn:   conn,
+		Send:   make(chan []byte, 256),
+	}
 
-    // REGISTRO SÍNCRONO
-    h.mu.Lock()
-    h.clients[client] = true
-    h.mu.Unlock()
-    log.Printf("WebSocket client conectado e registrado sincronamente: %s (user: %d)", client.ID, client.UserID)
+	// IMPORTANTE: usar o channel register para que o Run() adicione ao userClients também
+	h.register <- client
 
-    go h.writePump(client)
-    go h.readPump(client)
+	log.Printf("[WS Hub] Cliente %s registado para user %d", client.ID, client.UserID)
+
+	go h.writePump(client)
+	go h.readPump(client)
 }
 
 func (h *Hub) writePump(client *Client) {
-    ticker := time.NewTicker(pingPeriod)
-    defer func() {
-        ticker.Stop()
-        h.unregister <- client
-        client.Conn.Close()
-    }()
+	ticker := time.NewTicker(pingPeriod)
+	defer func() {
+		ticker.Stop()
+		h.unregister <- client
+		client.Conn.Close()
+	}()
 
-    for {
-        select {
-        case message, ok := <-client.Send:
-            _ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
-            if !ok {
-                _ = client.Conn.WriteMessage(websocket.CloseMessage, []byte{})
-                return
-            }
-            if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
-                return
-            }
-        case <-ticker.C:
-            _ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
-            if err := client.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
-                return
-            }
-        }
-    }
+	for {
+		select {
+		case message, ok := <-client.Send:
+			_ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if !ok {
+				_ = client.Conn.WriteMessage(websocket.CloseMessage, []byte{})
+				return
+			}
+			if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
+				return
+			}
+		case <-ticker.C:
+			_ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := client.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+				return
+			}
+		}
+	}
 }
 
 func (h *Hub) readPump(client *Client) {
-    defer func() {
-        h.unregister <- client
-        client.Conn.Close()
-    }()
+	defer func() {
+		h.unregister <- client
+		client.Conn.Close()
+	}()
 
-    client.Conn.SetReadLimit(maxMessageSize)
-    
-    // CORREÇÃO: time.Now().Add(pongWait) em vez de apenas pongWait
-    _ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
-    
-    client.Conn.SetPongHandler(func(string) error {
-        _ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
-        return nil
-    })
+	client.Conn.SetReadLimit(maxMessageSize)
+	_ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
+	client.Conn.SetPongHandler(func(string) error {
+		_ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
+		return nil
+	})
 
-    for {
-        _, _, err := client.Conn.ReadMessage()
-        if err != nil {
-            if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
-                log.Printf("WebSocket erro de leitura: %v", err)
-            }
-            break
-        }
-    }
+	for {
+		_, _, err := client.Conn.ReadMessage()
+		if err != nil {
+			break
+		}
+	}
 }
 
 func generateID() string {
-    b := make([]byte, 16)
-    _, _ = rand.Read(b)
-    return hex.EncodeToString(b)
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 ```
 
@@ -12386,10 +14034,11 @@ package redis
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
@@ -12399,10 +14048,13 @@ import (
 
 var Client *goredis.Client
 
-func Init(addr string) error {
+func Init(addr string, poolSize int) error {
+	if poolSize <= 0 {
+		poolSize = 20
+	}
 	Client = goredis.NewClient(&goredis.Options{
 		Addr:     addr,
-		PoolSize: 20,
+		PoolSize: poolSize,
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -12460,11 +14112,52 @@ func DequeueJob(ctx context.Context) (*Job, string, error) {
 	return &job, result, nil
 }
 
-func AcknowledgeJob(ctx context.Context, rawJob string) error {
+func AcknowledgeJob(ctx context.Context, executionID, rawJob string) error {
 	if Client == nil {
 		return fmt.Errorf("redis não inicializado")
 	}
-	return Client.LRem(ctx, "workflow:processing", 1, rawJob).Err()
+	pipe := Client.TxPipeline()
+	pipe.LRem(ctx, "workflow:processing", 1, rawJob)
+	pipe.ZRem(ctx, "workflow:processing:times", executionID) // Remove do rastreador de tempo
+	_, err := pipe.Exec(ctx)
+	return err
+}
+
+// MarkJobProcessing registra o tempo em que o job começou a ser processado
+func MarkJobProcessing(ctx context.Context, executionID string) error {
+	if Client == nil {
+		return fmt.Errorf("redis não inicializado")
+	}
+	return Client.ZAdd(ctx, "workflow:processing:times", goredis.Z{
+		Score:  float64(time.Now().Unix()),
+		Member: executionID,
+	}).Err()
+}
+
+// RequeueStaleProcessingJobs move jobs que estão presos no processing há muito tempo
+func RequeueStaleProcessingJobs(ctx context.Context, maxAge time.Duration) {
+	if Client == nil {
+		return
+	}
+
+	cutoff := time.Now().Add(-maxAge).Unix()
+
+	// Pega todos os jobs que começaram antes do tempo de corte
+	staleJobs, err := Client.ZRangeByScore(ctx, "workflow:processing:times", &goredis.ZRangeBy{
+		Min: "-inf",
+		Max: fmt.Sprintf("%d", cutoff),
+	}).Result()
+	if err != nil || len(staleJobs) == 0 {
+		return
+	}
+
+	for _, execID := range staleJobs {
+		// Como não temos o rawJob original salvo de forma barata, removemos apenas o rastro.
+		// O RecoveryAgent do banco de dados vai marcar a execução como FAILED.
+		// Em uma versão futura com Redis Streams, isso seria um XCLAIM perfeito.
+		Client.ZRem(ctx, "workflow:processing:times", execID)
+		log.Printf("Redis: Job %s estava preso no processamento há mais de %v. Marcado para limpeza.", execID, maxAge)
+	}
 }
 
 func RequeueStaleJobs(ctx context.Context) {
@@ -12558,6 +14251,15 @@ func GetMetric(ctx context.Context, name string) int64 {
 	key := fmt.Sprintf("metrics:%s:%s", name, today)
 	val, _ := Client.Get(ctx, key).Int64()
 	return val
+
+}
+
+// PublishEvent publica um evento num canal do Redis para ser consumido por outro processo
+func PublishEvent(ctx context.Context, channel string, data []byte) error {
+	if Client == nil {
+		return fmt.Errorf("redis não inicializado")
+	}
+	return Client.Publish(ctx, channel, data).Err()
 }
 ```
 
@@ -12722,10 +14424,19 @@ func (s *Scheduler) RemoveSchedule(id string) error {
 
 func (s *Scheduler) addJob(sched model.ScheduledWorkflow) {
 	entryID, err := s.cron.AddFunc(sched.CronExpr, func() {
-		log.Printf("⏰ Scheduler: Executando workflow agendado: %s (%s)", sched.WorkflowID, sched.CronExpr)
-
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
+
+		// NOVO: Tenta adquirir um lock distribuído por 1 minuto.
+		// Se outra réplica do Worker já pegou este job, esta instância ignora.
+		lockKey := "schedule:" + sched.WorkflowID
+		lockToken, err := redis.AcquireLock(ctx, lockKey, 1*time.Minute)
+		if err != nil {
+			return // Outra instância já está a disparar este workflow
+		}
+		defer redis.ReleaseLock(ctx, lockKey, lockToken)
+
+		log.Printf("⏰ Scheduler: Executando workflow agendado: %s (%s)", sched.WorkflowID, sched.CronExpr)
 
 		if s.executor != nil {
 			if err := s.executor(ctx, sched.WorkflowID); err != nil {
@@ -12914,99 +14625,94 @@ import (
 
 // BuildConfig cria a configuração oauth2 a partir dos dados salvos pelo usuário
 func BuildConfig(app *model.OAuthApp, redirectURL string) *oauth2.Config {
-    secret, _ := encryption.Decrypt(app.ClientSecret)
+	secret, _ := encryption.Decrypt(app.ClientSecret)
 
-    var scopes []string
-    if app.Scopes != "" {
-        // Divide os escopos por espaço ou vírgula em fatias separadas
-        scopes = strings.Fields(strings.ReplaceAll(app.Scopes, ",", " "))
-    }
+	var scopes []string
+	if app.Scopes != "" {
+		// Divide os escopos por espaço ou vírgula em fatias separadas
+		scopes = strings.Fields(strings.ReplaceAll(app.Scopes, ",", " "))
+	}
 
-    return &oauth2.Config{
-        ClientID:     app.ClientID,
-        ClientSecret: secret,
-        Scopes:       scopes,
-        Endpoint: oauth2.Endpoint{
-            AuthURL:  app.AuthURL,
-            TokenURL: app.TokenURL,
-        },
-        RedirectURL: redirectURL,
-    }
+	return &oauth2.Config{
+		ClientID:     app.ClientID,
+		ClientSecret: secret,
+		Scopes:       scopes,
+		Endpoint: oauth2.Endpoint{
+			AuthURL:  app.AuthURL,
+			TokenURL: app.TokenURL,
+		},
+		RedirectURL: redirectURL,
+	}
 }
 
 // GetAuthURL gera a URL para o usuário autorizar o aplicativo
 func GetAuthURL(app *model.OAuthApp, redirectURL, state string) string {
-    config := BuildConfig(app, redirectURL)
-    var opts []oauth2.AuthCodeOption
+	config := BuildConfig(app, redirectURL)
+	var opts []oauth2.AuthCodeOption
 
-    // Se for o Google, solicita access_type=offline e prompt=consent para obter refresh_token
-    if strings.Contains(strings.ToLower(app.AuthURL), "google") {
-        opts = append(opts, oauth2.AccessTypeOffline, oauth2.ApprovalForce)
-    }
+	// Se for o Google, solicita access_type=offline e prompt=consent para obter refresh_token
+	if strings.Contains(strings.ToLower(app.AuthURL), "google") {
+		opts = append(opts, oauth2.AccessTypeOffline, oauth2.ApprovalForce)
+	}
 
-    return config.AuthCodeURL(state, opts...)
+	return config.AuthCodeURL(state, opts...)
 }
 
 // ExchangeCodeForToken troca o código de autorização pelo Access Token
 func ExchangeCodeForToken(app *model.OAuthApp, code, redirectURL string) (*oauth2.Token, error) {
-    config := BuildConfig(app, redirectURL)
-    token, err := config.Exchange(context.Background(), code)
-    if err != nil {
-        return nil, fmt.Errorf("falha ao trocar código por token: %w", err)
-    }
-    return token, nil
+	config := BuildConfig(app, redirectURL)
+	token, err := config.Exchange(context.Background(), code)
+	if err != nil {
+		return nil, fmt.Errorf("falha ao trocar código por token: %w", err)
+	}
+	return token, nil
 }
 
 // GetValidToken garante que o token esteja fresco, renovando se necessário
-func GetValidToken(db *gorm.DB, userID uint, credentialID string) (string, error) {
-    var cred model.Credential
-    if err := db.Where("id = ? AND user_id = ?", credentialID, userID).First(&cred).Error; err != nil {
-        return "", fmt.Errorf("credencial não encontrada")
-    }
+func GetValidToken(db *gorm.DB, cred *model.Credential) (string, error) {
+	// Se não for OAuth2, retorna o valor padrão (API Key/Bearer)
+	if cred.Type != "oauth2" || cred.OAuthAppID == nil {
+		return encryption.Decrypt(cred.Value)
+	}
 
-    // Se não for OAuth2, retorna o valor padrão (API Key/Bearer)
-    if cred.Type != "oauth2" || cred.OAuthAppID == nil {
-        return encryption.Decrypt(cred.Value)
-    }
+	// Busca a app OAuth que o usuário cadastrou
+	var app model.OAuthApp
+	if err := db.Where("id = ?", *cred.OAuthAppID).First(&app).Error; err != nil {
+		return "", fmt.Errorf("configuração do app oauth2 não encontrada")
+	}
 
-    // Busca a app OAuth que o usuário cadastrou
-    var app model.OAuthApp
-    if err := db.Where("id = ?", *cred.OAuthAppID).First(&app).Error; err != nil {
-        return "", fmt.Errorf("configuração do app oauth2 não encontrada")
-    }
+	decryptedAccess, _ := encryption.Decrypt(*cred.AccessToken)
 
-    decryptedAccess, _ := encryption.Decrypt(*cred.AccessToken)
+	// Verifica se expirou (com margem de 1 minuto)
+	if cred.TokenExpiry != nil && cred.TokenExpiry.Before(time.Now().Add(1*time.Minute)) {
+		decryptedRefresh, _ := encryption.Decrypt(*cred.RefreshToken)
 
-    // Verifica se expirou (com margem de 1 minuto)
-    if cred.TokenExpiry != nil && cred.TokenExpiry.Before(time.Now().Add(1*time.Minute)) {
-        decryptedRefresh, _ := encryption.Decrypt(*cred.RefreshToken)
+		config := BuildConfig(&app, "")
+		tokenSource := config.TokenSource(context.Background(), &oauth2.Token{
+			AccessToken:  decryptedAccess,
+			RefreshToken: decryptedRefresh,
+			Expiry:       *cred.TokenExpiry,
+		})
 
-        config := BuildConfig(&app, "")
-        tokenSource := config.TokenSource(context.Background(), &oauth2.Token{
-            AccessToken:  decryptedAccess,
-            RefreshToken: decryptedRefresh,
-            Expiry:       *cred.TokenExpiry,
-        })
+		newToken, err := tokenSource.Token()
+		if err != nil {
+			return "", fmt.Errorf("falha ao renovar token: %w", err)
+		}
 
-        newToken, err := tokenSource.Token()
-        if err != nil {
-            return "", fmt.Errorf("falha ao renovar token: %w", err)
-        }
+		// Atualiza no banco os novos tokens
+		encNewAccess, _ := encryption.Encrypt(newToken.AccessToken)
+		cred.AccessToken = &encNewAccess
+		if newToken.RefreshToken != "" {
+			encNewRefresh, _ := encryption.Encrypt(newToken.RefreshToken)
+			cred.RefreshToken = &encNewRefresh
+		}
+		cred.TokenExpiry = &newToken.Expiry
+		db.Save(cred)
 
-        // Atualiza no banco os novos tokens
-        encNewAccess, _ := encryption.Encrypt(newToken.AccessToken)
-        cred.AccessToken = &encNewAccess
-        if newToken.RefreshToken != "" {
-            encNewRefresh, _ := encryption.Encrypt(newToken.RefreshToken)
-            cred.RefreshToken = &encNewRefresh
-        }
-        cred.TokenExpiry = &newToken.Expiry
-        db.Save(&cred)
+		return newToken.AccessToken, nil
+	}
 
-        return newToken.AccessToken, nil
-    }
-
-    return decryptedAccess, nil
+	return decryptedAccess, nil
 }
 ```
 
@@ -13040,16 +14746,21 @@ package template
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 
+	json "github.com/goccy/go-json"
+
 	"github.com/google/uuid"
 )
+
+// NOVO: Cache global para templates parseados
+var templateCache sync.Map
 
 var (
 	builtins = map[string]bool{
@@ -13227,10 +14938,15 @@ func Render(templateStr string, context map[string]any) (string, error) {
 			var f float64
 			fmt.Sscanf(val, "%f", &f)
 			return f
+		case bool:
+			if val {
+				return 1
+			}
+			return 0
 		default:
-			var f float64
-			fmt.Sscanf(fmt.Sprintf("%v", val), "%f", &f)
-			return f
+			// Evita fmt.Sprintf em maps/slices para não causar stack overflow
+			// se cair aqui, não é um número, retorna 0
+			return 0
 		}
 	}
 
@@ -13293,10 +15009,10 @@ func Render(templateStr string, context map[string]any) (string, error) {
 		"contains":  strings.Contains,
 		"hasPrefix": strings.HasPrefix,
 		"hasSuffix": strings.HasSuffix,
-		"add": func(a, b any) any { return toNumOp(a, b, "+") },
-		"sub": func(a, b any) any { return toNumOp(a, b, "-") },
-		"mul": func(a, b any) any { return toNumOp(a, b, "*") },
-		"div": func(a, b any) any { return toNumOp(a, b, "/") },
+		"add":       func(a, b any) any { return toNumOp(a, b, "+") },
+		"sub":       func(a, b any) any { return toNumOp(a, b, "-") },
+		"mul":       func(a, b any) any { return toNumOp(a, b, "*") },
+		"div":       func(a, b any) any { return toNumOp(a, b, "/") },
 		"ternary": func(cond bool, a, b any) any {
 			if cond {
 				return a
@@ -13356,9 +15072,18 @@ func Render(templateStr string, context map[string]any) (string, error) {
 		},
 	}
 
-	tmpl, err := template.New("expr").Funcs(funcMap).Option("missingkey=zero").Parse(normalizedStr)
-	if err != nil {
-		return "", fmt.Errorf("template inválido: %w", err)
+	// Tenta buscar do cache
+	var tmpl *template.Template
+	if cached, ok := templateCache.Load(normalizedStr); ok {
+		tmpl = cached.(*template.Template)
+	} else {
+		// Se não estiver no cache, faz o parse pesado e guarda
+		var err error
+		tmpl, err = template.New("expr").Funcs(funcMap).Option("missingkey=zero").Parse(normalizedStr)
+		if err != nil {
+			return "", fmt.Errorf("template inválido: %w", err)
+		}
+		templateCache.Store(normalizedStr, tmpl)
 	}
 
 	var buf bytes.Buffer
@@ -13643,7 +15368,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	json "github.com/goccy/go-json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"

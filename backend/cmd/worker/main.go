@@ -42,7 +42,7 @@ func main() {
 	// 1. Database Setup
 	gormCfg := &gorm.Config{
 		Logger:      gormLogger.Default.LogMode(gormLogger.Silent),
-		PrepareStmt: true,
+		PrepareStmt: cfg.DBPrepareStmt,
 	}
 	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), gormCfg)
 	if err != nil {
@@ -53,8 +53,12 @@ func main() {
 	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)
 	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour)
 
-	encryption.Init(cfg.EncryptionKey)
-	redis.Init(cfg.RedisURL, cfg.RedisPoolSize)
+	if err := encryption.Init(cfg.EncryptionKey); err != nil {
+		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
+	}
+	if err := redis.Init(cfg.RedisURL, cfg.RedisPoolSize); err != nil {
+		log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
+	}
 
 	// 2. Inicializa o Sandbox QuickJS
 	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig(cfg.SandboxPoolSize))
@@ -97,7 +101,6 @@ func main() {
 	// 6. Worker Pool (Aqui os workers reais começam a consumir a fila)
 	pool := orchestrator.NewWorkerPool(cfg.WorkerPoolSize, db, engine, wsHub)
 	pool.Start()
-	defer pool.Stop()
 
 	// 7. Background Tasks (Devem rodar no Worker, não na API)
 	integrity := orchestrator.NewIntegrityChecker(db)
@@ -114,9 +117,22 @@ func main() {
 
 	log.Println("Worker pronto para processar jobs.")
 
-	// Bloqueia o main thread aguardando sinal de desligamento graceful
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	log.Println("Desligando Worker graciosamente...")
+	log.Println("Sinal de desligamento recebido. Aguardando execuções em andamento (máx 60s)...")
+
+	// Canal para sinalizar quando o pool parar completamente
+	done := make(chan struct{})
+	go func() {
+		pool.Stop() // Isso fecha o canal 'quit' interno e espera as WaitGroups
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		log.Println("Worker parado graciosamente. Todas as execuções concluídas.")
+	case <-time.After(60 * time.Second):
+		log.Println("Timeout de 60s atingido. Forçando encerramento do Worker (execuções em andamento podem ser interrompidas).")
+	}
 }

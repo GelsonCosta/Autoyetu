@@ -80,11 +80,52 @@ func DequeueJob(ctx context.Context) (*Job, string, error) {
 	return &job, result, nil
 }
 
-func AcknowledgeJob(ctx context.Context, rawJob string) error {
+func AcknowledgeJob(ctx context.Context, executionID, rawJob string) error {
 	if Client == nil {
 		return fmt.Errorf("redis não inicializado")
 	}
-	return Client.LRem(ctx, "workflow:processing", 1, rawJob).Err()
+	pipe := Client.TxPipeline()
+	pipe.LRem(ctx, "workflow:processing", 1, rawJob)
+	pipe.ZRem(ctx, "workflow:processing:times", executionID) // Remove do rastreador de tempo
+	_, err := pipe.Exec(ctx)
+	return err
+}
+
+// MarkJobProcessing registra o tempo em que o job começou a ser processado
+func MarkJobProcessing(ctx context.Context, executionID string) error {
+	if Client == nil {
+		return fmt.Errorf("redis não inicializado")
+	}
+	return Client.ZAdd(ctx, "workflow:processing:times", goredis.Z{
+		Score:  float64(time.Now().Unix()),
+		Member: executionID,
+	}).Err()
+}
+
+// RequeueStaleProcessingJobs move jobs que estão presos no processing há muito tempo
+func RequeueStaleProcessingJobs(ctx context.Context, maxAge time.Duration) {
+	if Client == nil {
+		return
+	}
+
+	cutoff := time.Now().Add(-maxAge).Unix()
+
+	// Pega todos os jobs que começaram antes do tempo de corte
+	staleJobs, err := Client.ZRangeByScore(ctx, "workflow:processing:times", &goredis.ZRangeBy{
+		Min: "-inf",
+		Max: fmt.Sprintf("%d", cutoff),
+	}).Result()
+	if err != nil || len(staleJobs) == 0 {
+		return
+	}
+
+	for _, execID := range staleJobs {
+		// Como não temos o rawJob original salvo de forma barata, removemos apenas o rastro.
+		// O RecoveryAgent do banco de dados vai marcar a execução como FAILED.
+		// Em uma versão futura com Redis Streams, isso seria um XCLAIM perfeito.
+		Client.ZRem(ctx, "workflow:processing:times", execID)
+		log.Printf("Redis: Job %s estava preso no processamento há mais de %v. Marcado para limpeza.", execID, maxAge)
+	}
 }
 
 func RequeueStaleJobs(ctx context.Context) {

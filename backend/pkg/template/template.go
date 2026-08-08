@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 
@@ -14,6 +15,9 @@ import (
 
 	"github.com/google/uuid"
 )
+
+// NOVO: Cache global para templates parseados
+var templateCache sync.Map
 
 var (
 	builtins = map[string]bool{
@@ -325,9 +329,18 @@ func Render(templateStr string, context map[string]any) (string, error) {
 		},
 	}
 
-	tmpl, err := template.New("expr").Funcs(funcMap).Option("missingkey=zero").Parse(normalizedStr)
-	if err != nil {
-		return "", fmt.Errorf("template inválido: %w", err)
+	// Tenta buscar do cache
+	var tmpl *template.Template
+	if cached, ok := templateCache.Load(normalizedStr); ok {
+		tmpl = cached.(*template.Template)
+	} else {
+		// Se não estiver no cache, faz o parse pesado e guarda
+		var err error
+		tmpl, err = template.New("expr").Funcs(funcMap).Option("missingkey=zero").Parse(normalizedStr)
+		if err != nil {
+			return "", fmt.Errorf("template inválido: %w", err)
+		}
+		templateCache.Store(normalizedStr, tmpl)
 	}
 
 	var buf bytes.Buffer

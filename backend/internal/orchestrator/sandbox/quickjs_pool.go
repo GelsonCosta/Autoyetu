@@ -25,7 +25,7 @@ func DefaultPoolConfig(workers int) PoolConfig {
 	return PoolConfig{
 		Workers:        workers,
 		AcquireTimeout: 30 * time.Second,
-		MaxUsesPerVM:   100,
+		MaxUsesPerVM:   50,
 		QueueSize:      16,
 	}
 }

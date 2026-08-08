@@ -35,6 +35,7 @@ frontend/.next/
 frontend/out/
 frontend/.turbo/
 frontend/.vercel/
+frontend/dist
 
 # ═══════════════════════════════════════════════════════════════
 #  Environment / Secrets

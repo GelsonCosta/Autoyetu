@@ -7,110 +7,121 @@ import (
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"gorm.io/gorm"
 )
 
 type RecoveryAgent struct {
-    db       *gorm.DB
-    engine   *Engine
-    pool     *WorkerPool
-    wsHub    *realtime.Hub
-    interval time.Duration
-    stopped  bool
+	db       *gorm.DB
+	engine   *Engine
+	pool     *WorkerPool
+	wsHub    *realtime.Hub
+	interval time.Duration
+	stopped  bool
 }
 
 func NewRecoveryAgent(db *gorm.DB, engine *Engine, pool *WorkerPool, wsHub *realtime.Hub) *RecoveryAgent {
-    return &RecoveryAgent{
-        db:       db,
-        engine:   engine,
-        pool:     pool,
-        wsHub:    wsHub,
-        interval: 30 * time.Second,
-    }
+	return &RecoveryAgent{
+		db:       db,
+		engine:   engine,
+		pool:     pool,
+		wsHub:    wsHub,
+		interval: 30 * time.Second,
+	}
 }
 
 func (r *RecoveryAgent) Start() {
-    go func() {
-        ticker := time.NewTicker(r.interval)
-        defer ticker.Stop()
-        log.Println("Recovery agent iniciado")
+	go func() {
+		ticker := time.NewTicker(r.interval)
+		defer ticker.Stop()
+		log.Println("Recovery agent iniciado")
 
-        for range ticker.C {
-            if r.stopped {
-                return
-            }
-            r.RecoverStuckExecutions()
-        }
-    }()
+		for range ticker.C {
+			if r.stopped {
+				return
+			}
+			r.RecoverStuckExecutions()
+		}
+	}()
 }
 
 func (r *RecoveryAgent) Stop() {
-    r.stopped = true
+	r.stopped = true
 }
 
 func (r *RecoveryAgent) RecoverStuckExecutions() {
-    if r.db == nil {
-        return
-    }
-    threshold := time.Now().Add(-5 * time.Minute)
+	if r.db == nil {
+		return
+	}
+	threshold := time.Now().Add(-5 * time.Minute)
 
-    var stuckExecutions []model.Execution
-    r.db.Where("status = ? AND started_at < ?", "RUNNING", threshold).
-        Find(&stuckExecutions)
+	var stuckExecutions []model.Execution
+	r.db.Where("status = ? AND started_at < ?", "RUNNING", threshold).
+		Find(&stuckExecutions)
 
-    if len(stuckExecutions) == 0 {
-        return
-    }
+	if len(stuckExecutions) == 0 {
+		return
+	}
 
-    log.Printf("Recovery: encontradas %d execuções interrompidas", len(stuckExecutions))
+	log.Printf("Recovery: encontradas %d execuções interrompidas", len(stuckExecutions))
 
-    for _, exec := range stuckExecutions {
-        r.recoverExecution(exec)
-    }
+	for _, exec := range stuckExecutions {
+		r.recoverExecution(exec)
+	}
 }
 
 func (r *RecoveryAgent) recoverExecution(exec model.Execution) {
-    ctx := context.Background()
-    log.Printf("Recovery: a recuperar execução %s", exec.ID)
+	ctx := context.Background()
+	log.Printf("Recovery: a verificar execução presa %s", exec.ID)
 
-    checker := NewIntegrityChecker(r.db)
-    ok, reason := checker.CheckExecutionIntegrity(ctx, exec.ID)
-    if !ok {
-        log.Printf("Recovery: integridade falhou - %s", reason)
-        r.markAsFailed(exec.ID, reason)
-        return
-    }
+	// NOVO: Se existir um lock no Redis para esta execução, significa que o Worker está ativamente a processá-la.
+	// O RecoveryAgent não deve mexer nestes casos (ex: Wait Nodes longos, CALL_WORKFLOW, ou grande volume na fila).
+	if redis.Client != nil {
+		exists, err := redis.Client.Exists(ctx, "lock:"+exec.ID).Result()
+		if err == nil && exists > 0 {
+			log.Printf("Recovery: execução %s tem lock ativo no Redis. O Worker está a processar. A ignorar.", exec.ID)
+			return
+		}
+	}
 
-    if r.pool == nil || r.engine == nil {
-        r.markAsFailed(exec.ID, "Worker pool ou engine indisponível")
-        return
-    }
+	checker := NewIntegrityChecker(r.db)
+	ok, reason := checker.CheckExecutionIntegrity(ctx, exec.ID)
+	if !ok {
+		log.Printf("Recovery: integridade falhou - %s", reason)
+		r.markAsFailed(exec.ID, reason)
+		return
+	}
 
-    // Em vez de carregar o workflow aqui e passar para o callback,
-    // simplesmente re-enfileiramos o job. O WorkerPool (agora via Redis)
-    // é quem se encarregará de carregar o workflow e chamar o engine.Execute.
-    submitted := r.pool.Submit(Job{
-        ExecutionID: exec.ID,
-        WorkflowID:  exec.WorkflowID,
-        UserID:      exec.UserID,
-    })
+	if r.pool == nil || r.engine == nil {
+		r.markAsFailed(exec.ID, "Worker pool ou engine indisponível")
+		return
+	}
 
-    if submitted {
-        log.Printf("Recovery: execução %s re-submetida para a fila Redis", exec.ID)
-    } else {
-        r.markAsFailed(exec.ID, "Fila Redis cheia ou indisponível durante recuperação")
-    }
+	// Em vez de carregar o workflow aqui e passar para o callback,
+	// simplesmente re-enfileiramos o job. O WorkerPool (agora via Redis)
+	// é quem se encarregará de carregar o workflow e chamar o engine.Execute.
+	submitted := r.pool.Submit(Job{
+		ExecutionID: exec.ID,
+		WorkflowID:  exec.WorkflowID,
+		UserID:      exec.UserID,
+	})
+
+	if submitted {
+		log.Printf("Recovery: execução %s re-submetida para a fila Redis", exec.ID)
+	} else {
+		r.markAsFailed(exec.ID, "Fila Redis cheia ou indisponível durante recuperação")
+	}
 }
 
 func (r *RecoveryAgent) markAsFailed(execID, reason string) {
-    if r.db == nil {
-        return
-    }
-    now := time.Now()
-    r.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
-        "status":       "FAILED",
-        "error":        reason,
-        "completed_at": now,
-        "updated_at":   now,
-    })
+	if r.db == nil {
+		return
+	}
+	now := time.Now()
+	r.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
+		"status":       "FAILED",
+		"error":        reason,
+		"completed_at": now,
+		"updated_at":   now,
+	})
 }

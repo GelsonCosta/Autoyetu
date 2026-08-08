@@ -43,11 +43,12 @@ type Client struct {
 }
 
 type Hub struct {
-	clients    map[*Client]bool
-	broadcast  chan []byte
-	register   chan *Client
-	unregister chan *Client
-	mu         sync.RWMutex
+	clients     map[*Client]bool
+	userClients map[uint]map[*Client]bool
+	broadcast   chan []byte
+	register    chan *Client
+	unregister  chan *Client
+	mu          sync.RWMutex
 }
 
 const (
@@ -67,10 +68,11 @@ var upgrader = websocket.Upgrader{
 
 func NewHub() *Hub {
 	return &Hub{
-		clients:    make(map[*Client]bool),
-		broadcast:  make(chan []byte, 256),
-		register:   make(chan *Client),
-		unregister: make(chan *Client),
+		clients:     make(map[*Client]bool),
+		userClients: make(map[uint]map[*Client]bool), // NOVO
+		broadcast:   make(chan []byte, 256),
+		register:    make(chan *Client),
+		unregister:  make(chan *Client),
 	}
 }
 
@@ -85,11 +87,23 @@ func (h *Hub) Run() {
 		case client := <-h.register:
 			h.mu.Lock()
 			h.clients[client] = true
+			// Adiciona ao índice de usuário
+			if h.userClients[client.UserID] == nil {
+				h.userClients[client.UserID] = make(map[*Client]bool)
+			}
+			h.userClients[client.UserID][client] = true
 			h.mu.Unlock()
 		case client := <-h.unregister:
 			h.mu.Lock()
 			if _, ok := h.clients[client]; ok {
 				delete(h.clients, client)
+				// Remove do índice de usuário
+				if clients, ok := h.userClients[client.UserID]; ok {
+					delete(clients, client)
+					if len(clients) == 0 {
+						delete(h.userClients, client.UserID)
+					}
+				}
 				close(client.Send)
 			}
 			h.mu.Unlock()
@@ -124,27 +138,40 @@ func (h *Hub) subscribeRedis() {
 
 func (h *Hub) localBroadcast(data []byte) {
 	h.mu.RLock()
-	defer h.mu.RUnlock()
+	clients := make([]*Client, 0, len(h.clients))
 	for client := range h.clients {
+		clients = append(clients, client)
+	}
+	h.mu.RUnlock()
+
+	for _, client := range clients {
 		select {
 		case client.Send <- data:
 		default:
-			close(client.Send)
-			delete(h.clients, client)
+			log.Printf("⚠️ WebSocket buffer cheio, fechando client %s", client.ID)
+			h.unregister <- client
 		}
 	}
 }
 
 func (h *Hub) localBroadcastToUser(userID uint, data []byte) {
 	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for client := range h.clients {
-		if client.UserID == userID {
-			select {
-			case client.Send <- data:
-			default:
-				log.Printf("⚠️ WebSocket buffer cheio para user %d", userID)
-			}
+	var targets []*Client
+	if clients, ok := h.userClients[userID]; ok {
+		targets = make([]*Client, 0, len(clients))
+		for client := range clients {
+			targets = append(targets, client)
+		}
+	} else {
+		log.Printf("⚠️ Nenhum cliente WebSocket conectado para o user %d para receber o evento", userID)
+	}
+	h.mu.RUnlock()
+
+	for _, client := range targets {
+		select {
+		case client.Send <- data:
+		default:
+			log.Printf("⚠️ WebSocket buffer cheio para user %d", userID)
 		}
 	}
 }
@@ -177,7 +204,7 @@ func (h *Hub) BroadcastToUser(userID uint, event Event) {
 	h.localBroadcastToUser(userID, data)
 }
 
-// HandleWebSocket e outras funções permanecem idênticas...
+// HandleWebSocket faz upgrade HTTP→WebSocket, autentica o token e regista o cliente no Hub.
 func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
 	token := c.Query("token")
 	if token == "" {
@@ -209,9 +236,10 @@ func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
 		Send:   make(chan []byte, 256),
 	}
 
-	h.mu.Lock()
-	h.clients[client] = true
-	h.mu.Unlock()
+	// IMPORTANTE: usar o channel register para que o Run() adicione ao userClients também
+	h.register <- client
+
+	log.Printf("[WS Hub] Cliente %s registado para user %d", client.ID, client.UserID)
 
 	go h.writePump(client)
 	go h.readPump(client)

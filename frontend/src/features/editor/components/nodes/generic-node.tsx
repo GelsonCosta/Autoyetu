@@ -6,7 +6,7 @@ import { BaseExecutionNode } from "@/features/executions/components/base-executi
 import { BaseTriggerNode } from "@/features/triggers/components/base-trigger-node";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
-import type { NodeDescriptor } from "../../types/node-descriptor.types";
+import type { NodeDescriptor, PortDef } from "../../types/node-descriptor.types";
 import { WebhookTriggerDialog } from "@/features/triggers/components/webhook-trigger/dialog";
 import {
   GlobeIcon,

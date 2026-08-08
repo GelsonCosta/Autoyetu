@@ -28,6 +28,7 @@ type Config struct {
 	MaxNodeRunsLogged int
 
 	RedisPoolSize int
+	DBPrepareStmt bool
 }
 
 func Load() *Config {
@@ -41,8 +42,8 @@ func Load() *Config {
 		JWTSecret:     getEnv("JWT_SECRET", "minha_chave_secreta_muda_em_producao"),
 		EncryptionKey: getEnv("ENCRYPTION_KEY", "12345678901234567890123456789012"),
 
-		DBMaxOpenConns:       getEnvInt("DB_MAX_OPEN_CONNS", 25),
-		DBMaxIdleConns:       getEnvInt("DB_MAX_IDLE_CONNS", 5),
+		DBMaxOpenConns:       getEnvInt("DB_MAX_OPEN_CONNS", 50),
+		DBMaxIdleConns:       getEnvInt("DB_MAX_IDLE_CONNS", 25),
 		DBConnMaxLifetimeHrs: getEnvInt("DB_CONN_MAX_LIFETIME_HRS", 1),
 
 		// Defaults seguros para concorrência
@@ -54,12 +55,21 @@ func Load() *Config {
 		// paramos de gravar o Input/Output no banco para não estourar a tabela.
 		MaxNodeRunsLogged: getEnvInt("MAX_NODE_RUNS_LOGGED", 500),
 		RedisPoolSize:     getEnvInt("REDIS_POOL_SIZE", 20),
+		// Desativado por padrão para compatibilidade com o modo transaction do PgBouncer
+		DBPrepareStmt: getEnvBool("DB_PREPARE_STMT", false),
 	}
 }
 
 func getEnv(key, fallback string) string {
 	if val := os.Getenv(key); val != "" {
 		return val
+	}
+	return fallback
+}
+
+func getEnvBool(key string, fallback bool) bool {
+	if val := os.Getenv(key); val != "" {
+		return val == "true" || val == "1"
 	}
 	return fallback
 }

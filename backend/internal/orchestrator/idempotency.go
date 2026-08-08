@@ -39,46 +39,47 @@ func NewIdempotencyManager(db *gorm.DB) *IdempotencyManager {
 
 // GetStepResult tenta buscar o resultado primeiro no Redis (Cache-Aside).
 // Se não estiver no Redis, busca no Postgres (Fonte de Verdade) e reaquece o cache.
-func (m *IdempotencyManager) GetStepResult(ctx context.Context, executionID, nodeID string, runIndex int, input any) (*StepResult, error) {
-	if m.db == nil {
-		return nil, nil
-	}
+// GetStepResult tenta buscar o resultado primeiro no Redis.
+// Se não estiver no Redis e checkPostgres for true, busca no Postgres (Fonte de Verdade) e reaquece o cache.
+// Para execuções novas (checkPostgres=false), poupamos uma viagem ao banco de dados.
+func (m *IdempotencyManager) GetStepResult(ctx context.Context, executionID, nodeID string, runIndex int, input any, checkPostgres bool) (*StepResult, error) {
+    if redis.Client == nil {
+        return nil, nil
+    }
 
-	hash := computeHash(input)
-	redisKey := fmt.Sprintf("idem:%s:%s:%d:%s", executionID, nodeID, runIndex, hash)
+    hash := computeHash(input)
+    redisKey := fmt.Sprintf("idem:%s:%s:%d:%s", executionID, nodeID, runIndex, hash)
 
-	// 1. Tenta buscar do Redis (Super Rápido)
-	if redis.Client != nil {
-		val, err := redis.Client.Get(ctx, redisKey).Bytes()
-		if err == nil && len(val) > 0 {
-			var cachedResult StepResult
-			if json.Unmarshal(val, &cachedResult) == nil {
-				return &cachedResult, nil // Cache Hit!
-			}
-		}
-	}
+    // 1. Tenta buscar do Redis (Super Rápido)
+    val, err := redis.Client.Get(ctx, redisKey).Bytes()
+    if err == nil && len(val) > 0 {
+        var cachedResult StepResult
+        if json.Unmarshal(val, &cachedResult) == nil {
+            return &cachedResult, nil // Cache Hit!
+        }
+    }
 
-	// 2. Cache Miss: Busca no Postgres (Durável)
-	var result StepResult
-	err := m.db.Where("execution_id = ? AND node_id = ? AND run_index = ? AND step_hash = ?",
-		executionID, nodeID, runIndex, hash).First(&result).Error
+    // 2. Se não estiver no Redis e for um resume/retry, busca no Postgres (Durável)
+    if checkPostgres && m.db != nil {
+        var result StepResult
+        err := m.db.Where("execution_id = ? AND node_id = ? AND run_index = ? AND step_hash = ?",
+            executionID, nodeID, runIndex, hash).First(&result).Error
 
-	if err == gorm.ErrRecordNotFound {
-		return nil, nil // Realmente nunca foi executado
-	}
-	if err != nil {
-		return nil, err
-	}
+        if err == gorm.ErrRecordNotFound {
+            return nil, nil // Realmente nunca foi executado
+        }
+        if err != nil {
+            return nil, err
+        }
 
-	// 3. Reaquece o cache do Redis para as próximas vezes (TTL de 7 dias)
-	// Usamos 7 dias para cobrir workflows pausados (WAIT_APPROVAL) sem estourar a memória do Redis
-	if redis.Client != nil {
-		if cacheData, err := json.Marshal(result); err == nil {
-			redis.Client.Set(ctx, redisKey, cacheData, 7*24*time.Hour)
-		}
-	}
+        // 3. Reaquece o cache do Redis para as próximas vezes (TTL de 7 dias)
+        if cacheData, err := json.Marshal(result); err == nil {
+            redis.Client.Set(ctx, redisKey, cacheData, 7*24*time.Hour)
+        }
+        return &result, nil
+    }
 
-	return &result, nil
+    return nil, nil // Cache miss em execução nova = nunca executou
 }
 
 // SaveStepResult persiste o resultado no Postgres usando UPSERT (DoNothing se já existir).

@@ -1,4 +1,4 @@
-version: '3.8'
+version: "3.8"
 
 services:
   postgres:
@@ -12,6 +12,25 @@ services:
       - "5433:5432"
     volumes:
       - autoyetu_pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    container_name: autoyetu-pgbouncer
+    environment:
+      DB_USER: user
+      DB_PASSWORD: password
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: autoyetu
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 1000
+      DEFAULT_POOL_SIZE: 50
+    volumes:
+      - ./pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+    ports:
+      - "6432:6432"
+    depends_on:
+      - postgres
     restart: unless-stopped
 
   redis:

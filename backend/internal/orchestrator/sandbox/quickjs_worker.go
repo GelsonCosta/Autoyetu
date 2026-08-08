@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	DefaultMemoryLimit  = 128 * 1024 * 1024
-	DefaultMaxStackSize = 8 * 1024 * 1024
+	DefaultMemoryLimit  = 256 * 1024 * 1024 // Aumentado para 256MB era 128
+	DefaultMaxStackSize = 64 * 1024 * 1024  // Aumentado para 64MB era 8 (resolve o RangeError)
 	DefaultTimeout      = 10 * time.Second
 	MaxOutputItems      = 5000
 	MaxOutputBytes      = 10 * 1024 * 1024

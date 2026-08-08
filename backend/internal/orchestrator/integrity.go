@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	json "github.com/goccy/go-json"
 	"gorm.io/gorm"
 )
 
@@ -26,15 +27,17 @@ func (ic *IntegrityChecker) CheckExecutionIntegrity(ctx context.Context, execID 
 		return false, "Execução não encontrada"
 	}
 
-	var workflow model.Workflow
-	if err := ic.db.First(&workflow, "id = ?", exec.WorkflowID).Error; err != nil {
-		return false, "Workflow associado não existe"
+	// NOVO: Busca a versão do workflow para verificar se tem nodes no Snapshot
+	var wv model.WorkflowVersion
+	if err := ic.db.Where("workflow_id = ? AND version = ?", exec.WorkflowID, exec.Version).First(&wv).Error; err != nil {
+		return false, "Versão do workflow não encontrada"
 	}
 
-	var nodeCount int64
-	ic.db.Model(&model.Node{}).Where("workflow_id = ?", exec.WorkflowID).Count(&nodeCount)
-	if nodeCount == 0 {
-		return false, "Workflow não tem nodes"
+	var snapshot model.WorkflowSnapshot
+	json.Unmarshal(wv.Snapshot, &snapshot)
+
+	if len(snapshot.Nodes) == 0 {
+		return false, "Workflow não tem nodes no snapshot"
 	}
 
 	if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {

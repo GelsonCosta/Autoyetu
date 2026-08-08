@@ -61,8 +61,6 @@ export function CustomNodePreview({ descriptor }: CustomNodePreviewProps) {
                 descriptor={descriptor}
                 values={descriptor.defaults || {}}
                 onChange={() => {}}
-                onExecute={() => {}}
-                isExecuting={false}
               />
             ) : (
               <div className="p-6 text-center text-xs text-muted-foreground border border-dashed rounded-lg">

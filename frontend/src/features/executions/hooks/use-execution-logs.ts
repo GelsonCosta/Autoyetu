@@ -5,13 +5,11 @@ import { useRouter } from "next/navigation";
 import { ExecutionLog } from "../types/execution.types";
 
 
-import { fetchApi } from "@/lib/api";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
-const WS_BASE = API_BASE.replace(/^http/, "ws");
+import { fetchApi, getWsUrl } from "@/lib/api";
 
 interface WsLogEvent {
   type: string;
+  executionId?: string;
   nodeId?: string;
   status?: string;
   message?: string;
@@ -42,8 +40,7 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
     }
     if (!token) return;
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${protocol}//${window.location.host}/api/ws?token=${encodeURIComponent(token)}`;
+    const url = getWsUrl(token);
     const ws = new WebSocket(url);
     wsRef.current = ws;
 
@@ -60,18 +57,20 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
           return;
         }
 
-        if (data.type === "execution-log" && data.nodeId && data.status) {
+        if ((data.type === "execution-log" || data.type === "node-status") && data.nodeId && data.status) {
           setLogs((prev) => {
             const existingIndex = prev.findIndex(
-              (l) => l.node_id === data.nodeId && l.status === "running"
+              (l) => l.node_id === data.nodeId && (l.status === "running" || (l.status as string) === "loading")
             );
+
+            const normalizedStatus = (data.status === "loading" ? "running" : data.status) as ExecutionLog["status"];
 
             if (existingIndex >= 0) {
               // Atualizar log existente
               const updated = [...prev];
               updated[existingIndex] = {
                 ...updated[existingIndex],
-                status: data.status as ExecutionLog["status"],
+                status: normalizedStatus,
                 message: data.message || updated[existingIndex].message,
               };
               return updated;
@@ -80,12 +79,12 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
             // Criar novo log
             const newLog: ExecutionLog = {
               id: crypto.randomUUID(),
-              execution_id: "",
+              execution_id: data.executionId || "",
               node_id: data.nodeId || "",
               node_type: "",
               node_name: "",
               step_order: data.step ? parseInt(data.step) : prev.length,
-              status: data.status as ExecutionLog["status"],
+              status: normalizedStatus,
               level: data.status === "error" ? "ERROR" : "SUCCESS",
               message: data.message || "",
               created_at: new Date().toISOString(),

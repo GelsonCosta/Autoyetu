@@ -49,7 +49,22 @@ func NewWorkerPool(workers int, db *gorm.DB, engine *Engine, wsHub *realtime.Hub
 
 func (p *WorkerPool) Start() {
 	ctx := context.Background()
-	redis.RequeueStaleJobs(ctx)
+
+	// Reaper temporal: Garante que jobs de réplicas que morreram há mais de 5 min
+	// sejam reenfileirados, sem roubar jobs de réplicas vivas durante um rolling deploy.
+	go func() {
+		ticker := time.NewTicker(1 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-p.quit:
+				return
+			case <-ticker.C:
+				redis.RequeueStaleProcessingJobs(ctx, 5*time.Minute)
+			}
+		}
+	}()
+	// ...
 
 	for i := 0; i < p.workers; i++ {
 		p.wg.Add(1)
@@ -78,7 +93,9 @@ func (p *WorkerPool) Submit(job Job) bool {
 	}
 
 	// Serializar ExecOptions para RawMessage
-	if job.ExecOptions.Mode != "" {
+	// IMPORTANTE: serializar sempre que houver qualquer campo relevante (IsTest OU Mode).
+	// Antes só serializava quando Mode != "" o que silenciosamente descartava IsTest=true.
+	if job.ExecOptions.Mode != "" || job.ExecOptions.IsTest {
 		optsBytes, _ := json.Marshal(job.ExecOptions)
 		redisJob.ExecOptions = optsBytes
 	}
@@ -124,12 +141,15 @@ func (p *WorkerPool) worker(id int) {
 		if err != nil || job == nil {
 			continue
 		}
+		trackCtx, trackCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		redis.MarkJobProcessing(trackCtx, job.ExecutionID)
+		trackCancel()
 
 		log.Printf("Worker %d processando execution %s", id, job.ExecutionID)
 		p.processJob(job)
 
 		ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		redis.AcknowledgeJob(ackCtx, rawJob)
+		redis.AcknowledgeJob(ackCtx, job.ExecutionID, rawJob) // Passa o executionID agora
 		ackCancel()
 
 		log.Printf("Worker %d concluiu execution %s", id, job.ExecutionID)
@@ -242,7 +262,10 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 		execOptions, // NOVO
 	)
 
-	if p.wsHub != nil {
+
+	// Só envia eventos WebSocket se a execução foi iniciada pelo editor (IsTest=true).
+	// Execuções de produção (scheduler, webhooks automáticos) não poluem o canvas do editor.
+	if p.wsHub != nil && execOptions.IsTest {
 		if err != nil {
 			log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)
 			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
@@ -268,3 +291,4 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 		}
 	}
 }
+

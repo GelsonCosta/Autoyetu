@@ -11,12 +11,7 @@ import {
   editorModeAtom,
 } from "../store/atoms";
 import { NodeStatus } from "@/components/node-status-indicator";
-
-
 import { fetchApi } from "@/lib/api";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
-const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 interface WsEvent {
   type: string;
@@ -36,9 +31,17 @@ export function useWorkflowWebSocket() {
   const [, setNodeIOData] = useAtom(nodeIODataAtom);
   const activeExecutionId = useAtomValue(activeExecutionIdAtom);
   const activeExecutionIdRef = useRef(activeExecutionId);
-  const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
+  const _setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
   const setEditorMode = useSetAtom(editorModeAtom);
 
+  // Wrapper que actualiza o ref imediatamente (síncrono) E o atom (assíncrono via re-render).
+  // Resolve a race condition: eventos WS podem chegar antes do useEffect sincronizar o ref.
+  const setActiveExecutionId = useCallback((id: string | null) => {
+    activeExecutionIdRef.current = id; // imediato — sem esperar re-render
+    _setActiveExecutionId(id);
+  }, [_setActiveExecutionId]);
+
+  // useEffect como backup para manter o ref sincronizado com mudanças externas ao hook
   useEffect(() => {
     activeExecutionIdRef.current = activeExecutionId;
   }, [activeExecutionId]);
@@ -46,8 +49,9 @@ export function useWorkflowWebSocket() {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const reconnectAttempts = useRef(0);
-  const maxReconnectAttempts = 5;
+  const maxReconnectAttempts = 10;
   const executionStartedRef = useRef(false);
+
 
   const resetNodesToInitial = useCallback(() => {
     setNodes((prev) =>
@@ -63,7 +67,6 @@ export function useWorkflowWebSocket() {
         style: {},
       })),
     );
-    // Clear I/O data for new execution
     setNodeIOData({});
   }, [setNodes, setEdges, setNodeIOData]);
 
@@ -71,15 +74,20 @@ export function useWorkflowWebSocket() {
     (data: WsEvent) => {
       console.log("[Editor WebSocket Event]", data);
 
-      // Regra de Ouro: Ignora eventos de nodes se o evento tiver um executionId diferente do activeExecutionId.
-      // Se não houver activeExecutionId definido (EDIT_MODE), ignoramos atualizações visuais de execuções em background.
+      // Filtro estrito por executionId para eventos de nodes.
+      // Só processa eventos onde executionId === activeExecutionId exactamente.
+      // Isto protege o editor de execuções de produção (scheduler, webhooks em prod, etc.)
+      // mesmo que o backend envie algum evento inesperadamente.
       if (
         data.type === "node-status" ||
         data.type === "node-input" ||
         data.type === "node-output"
       ) {
-        if (!activeExecutionIdRef.current) return;
-        if (data.executionId && data.executionId !== activeExecutionIdRef.current) return;
+        const activeId = activeExecutionIdRef.current;
+        // Sem execução de teste activa no editor → ignora qualquer evento de node
+        if (!activeId) return;
+        // executionId do evento não coincide com a execução activa → ignora
+        if (data.executionId && data.executionId !== activeId) return;
       }
 
       switch (data.type) {
@@ -151,13 +159,15 @@ export function useWorkflowWebSocket() {
         }
 
         case "node-output": {
-          if (!data.nodeId || !data.data) return;
-          console.log(`[WS Node Output] Node: ${data.nodeId}`, data.data);
+          if (!data.nodeId) return;
+          const outputData = data.data ?? data.output;
+          if (!outputData) return;
+          console.log(`[WS Node Output] Node: ${data.nodeId}`, outputData);
           setNodeIOData((prev) => ({
             ...prev,
             [data.nodeId!]: {
               ...prev[data.nodeId!],
-              output: data.data,
+              output: outputData,
             },
           }));
           break;
@@ -165,7 +175,8 @@ export function useWorkflowWebSocket() {
 
         case "execution-completed": {
           console.log(`[WS Execution Completed] Status: ${data.status}`, data.message);
-          if (!data.executionId || !activeExecutionIdRef.current || data.executionId === activeExecutionIdRef.current) {
+          const activeId = activeExecutionIdRef.current;
+          if (!data.executionId || !activeId || data.executionId === activeId) {
             setTimeout(() => {
               executionStartedRef.current = false;
               setEdges((prev) =>
@@ -192,6 +203,9 @@ export function useWorkflowWebSocket() {
   );
 
   const connect = useCallback(async () => {
+    // Não abrir uma segunda conexão se já há uma activa
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+
     let token = "";
     try {
       const res = await fetchApi("/auth/ws-token");
@@ -201,8 +215,11 @@ export function useWorkflowWebSocket() {
     }
     if (!token) return;
 
+    // Usar window.location para passar pelo proxy Vite (ws: true em vite.config.ts → localhost:8080)
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${protocol}//${window.location.host}/api/ws?token=${encodeURIComponent(token)}`;
+
+    console.log("[WS] Connecting to:", url);
     const ws = new WebSocket(url);
     wsRef.current = ws;
 
@@ -222,11 +239,12 @@ export function useWorkflowWebSocket() {
     };
 
     ws.onclose = (event) => {
-      console.log("[WS] Editor WebSocket closed:", event.reason || "Connection lost");
+      console.log("[WS] Editor WebSocket closed:", event.code, event.reason || "Connection lost");
       wsRef.current = null;
       if (reconnectAttempts.current < maxReconnectAttempts) {
         const delay = Math.min(1000 * 2 ** reconnectAttempts.current, 30000);
         reconnectAttempts.current++;
+        console.log(`[WS] Reconnecting in ${delay}ms (attempt ${reconnectAttempts.current}/${maxReconnectAttempts})`);
         reconnectTimeoutRef.current = setTimeout(() => connect(), delay);
       }
     };
