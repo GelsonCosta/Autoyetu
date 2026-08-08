@@ -28,3 +28,5 @@ Estado: Já funciona assim.
 Campos de Condição Lógica (IF Expression, Switch Value, Filter Condition):
 O Problema: Aqui mora o perigo. Se obrigar o usuário a escrever {{ items[0].age }} == 25, o nosso template.Render vai resolver a variável para "25" (string), e a comparação "25" == 25 falha no expr-lang! O bug de tipagem que corrigimos anteriormente voltava!
 A Melhor Solução: Dar liberdade total ao usuário. Se ele escrever {{ items[0].age }} == 25, nós removemos as chaves silenciosamente e passamos a expressão pura (items[0].age == 25) para o expr-lang avaliar contra o contexto nativo.
+
+persistNodeIO continua incondicional — grava IO completo de todo nó, em toda execução, mesmo indo para o buffer assíncrono agora (o que já reduz bastante a pressão de escrita). Se o volume de NodeIOData continuar a crescer rápido, ainda vale tornar isso opt-in por execução (save_io flag), mas isto é otimização, não bug — pode esperar.

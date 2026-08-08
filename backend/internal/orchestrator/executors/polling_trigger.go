@@ -2,10 +2,11 @@ package executors
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/redis"

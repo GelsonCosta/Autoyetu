@@ -55,7 +55,7 @@ type ExecutionLog struct {
 	ErrorMessage string     `json:"error_message" gorm:"type:text"`
 	StartedAt    time.Time  `json:"started_at"`
 	CompletedAt  *time.Time `json:"completed_at,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
+	CreatedAt    time.Time  `json:"created_at" gorm:"index"`
 }
 
 type NodeIOData struct {
@@ -66,5 +66,5 @@ type NodeIOData struct {
 	RunIndex    int       `json:"run_index" gorm:"default:0"`
 	InputData   JSON      `json:"input_data,omitempty" gorm:"type:jsonb"`
 	OutputData  JSON      `json:"output_data,omitempty" gorm:"type:jsonb"`
-	CreatedAt   time.Time `json:"created_at"`
+	CreatedAt   time.Time `json:"created_at" gorm:"index"`
 }

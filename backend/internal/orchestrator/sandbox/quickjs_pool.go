@@ -18,9 +18,12 @@ type PoolConfig struct {
 }
 
 // DefaultPoolConfig retorna configurações seguras e performáticas.
-func DefaultPoolConfig() PoolConfig {
+func DefaultPoolConfig(workers int) PoolConfig {
+	if workers <= 0 {
+		workers = 8
+	}
 	return PoolConfig{
-		Workers:        8,
+		Workers:        workers,
 		AcquireTimeout: 30 * time.Second,
 		MaxUsesPerVM:   100,
 		QueueSize:      16,
@@ -39,7 +42,7 @@ type quickjsPool struct {
 // newQuickJSPool pré-aquece o pool de runtimes.
 func newQuickJSPool(cfg PoolConfig) *quickjsPool {
 	if cfg.Workers <= 0 {
-		cfg = DefaultPoolConfig()
+		cfg = DefaultPoolConfig(8) // Passa 8 como fallback padrão
 	}
 	p := &quickjsPool{
 		cfg:     cfg,

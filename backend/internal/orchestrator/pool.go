@@ -2,10 +2,11 @@ package orchestrator
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"sync"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
@@ -95,7 +96,7 @@ func (p *WorkerPool) Stats() map[string]int {
 	size := int(redis.QueueSize(ctx))
 	return map[string]int{
 		"workers":    p.workers,
-		"queue_size": 10000,
+		"queue_size": -1, // -1 indica que a lista Redis é ilimitada (cresce com a memória)
 		"queue_used": size,
 	}
 }

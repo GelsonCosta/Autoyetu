@@ -2,9 +2,10 @@ package executors
 
 import (
 	"context"
-	"encoding/json"
 	"strconv"
 	"strings"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/template"

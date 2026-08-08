@@ -2,13 +2,14 @@ package orchestrator
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"sync"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
@@ -49,17 +50,33 @@ type ExecutionOptions struct {
 }
 
 type Engine struct {
-	db        *gorm.DB
-	executors map[string]Executor
-	cb        *CircuitBreakerManager
+	db                  *gorm.DB
+	executors           map[string]Executor
+	cb                  *CircuitBreakerManager
+	asyncLogger         *AsyncLogger
+	internalWorkerCount int
+	maxNodeRunsLogged   int
 }
 
-func NewEngine(db *gorm.DB) *Engine {
-	return &Engine{
-		db:        db,
-		executors: make(map[string]Executor),
-		cb:        NewCircuitBreakerManager(),
+func NewEngine(db *gorm.DB, internalWorkerCount, maxNodeRunsLogged int) *Engine {
+	if internalWorkerCount <= 0 {
+		internalWorkerCount = 10
 	}
+	if maxNodeRunsLogged <= 0 {
+		maxNodeRunsLogged = 500 // Fallback seguro
+	}
+	return &Engine{
+		db:                  db,
+		executors:           make(map[string]Executor),
+		cb:                  NewCircuitBreakerManager(),
+		asyncLogger:         NewAsyncLogger(db),
+		internalWorkerCount: internalWorkerCount,
+		maxNodeRunsLogged:   maxNodeRunsLogged,
+	}
+}
+
+func (e *Engine) GetAsyncLogger() *AsyncLogger {
+	return e.asyncLogger
 }
 
 func (e *Engine) Register(nodeType string, executor Executor) {
@@ -70,8 +87,8 @@ func (e *Engine) Unregister(nodeType string) {
 	delete(e.executors, nodeType)
 }
 
-func (e *Engine) writeLog(execID string, node NodeData, stepOrder int, runIndex int, status, level, message string, startedAt time.Time) *model.ExecutionLog {
-	if e.db == nil || execID == "" {
+func (e *Engine) newLogEntry(execID string, node NodeData, stepOrder int, runIndex int, status, level, message string, startedAt time.Time) *model.ExecutionLog {
+	if execID == "" {
 		return nil
 	}
 
@@ -82,7 +99,7 @@ func (e *Engine) writeLog(execID string, node NodeData, stepOrder int, runIndex 
 		}
 	}
 
-	logEntry := model.ExecutionLog{
+	return &model.ExecutionLog{
 		ID:          uuid.New().String(),
 		ExecutionID: execID,
 		NodeID:      node.ID,
@@ -96,30 +113,30 @@ func (e *Engine) writeLog(execID string, node NodeData, stepOrder int, runIndex 
 		StartedAt:   startedAt,
 		CreatedAt:   time.Now(),
 	}
-	e.db.Create(&logEntry)
-	return &logEntry
 }
 
-func (e *Engine) updateLog(logID string, status, level, message string, durationMs int64, details any, errorMessage string) {
-	if e.db == nil || logID == "" {
+func (e *Engine) finalizeLog(logEntry *model.ExecutionLog, status, level, message string, durationMs int64, details any, errorMessage string) {
+	if logEntry == nil {
 		return
 	}
+
 	now := time.Now()
-	updates := map[string]any{
-		"status":       status,
-		"level":        level,
-		"message":      message,
-		"duration_ms":  durationMs,
-		"completed_at": &now,
-	}
+	logEntry.Status = status
+	logEntry.Level = level
+	logEntry.Message = message
+	logEntry.DurationMs = durationMs
+	logEntry.CompletedAt = &now
+
 	if errorMessage != "" {
-		updates["error_message"] = errorMessage
+		logEntry.ErrorMessage = errorMessage
 	}
 	if details != nil {
-		detailsJSON, _ := json.Marshal(details)
-		updates["details"] = datatypes.JSON(detailsJSON)
+		// Converte para o tipo JSON do model
+		logEntry.Details = model.JSON(details.(map[string]any))
 	}
-	e.db.Model(&model.ExecutionLog{}).Where("id = ?", logID).Updates(updates)
+
+	// Envia para o buffer assíncrono em vez de db.Create
+	e.asyncLogger.EnqueueLog(logEntry)
 }
 
 func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, errMsg *string, output []byte) {
@@ -164,7 +181,14 @@ func collectInputItems(nodeID string, connections []ConnectionData, nodeOutputs 
 }
 
 func (e *Engine) persistNodeIO(execID, nodeID string, runIndex int, inputItems []map[string]any, outputData map[string]any) {
-	if e.db == nil || execID == "" {
+	if execID == "" {
+		return
+	}
+
+	// REDE DE SEGURANÇA: Se um node (geralmente dentro de um LOOP) rodar mais vezes
+	// do que o limite configurado, não gravamos mais os IOs no banco para evitar
+	// um pico desproporcional de dados (caso patológico de loop infinito/mal configurado).
+	if runIndex >= e.maxNodeRunsLogged {
 		return
 	}
 
@@ -191,7 +215,8 @@ func (e *Engine) persistNodeIO(execID, nodeID string, runIndex int, inputItems [
 		ioData.OutputData = model.JSON(outMap)
 	}
 
-	e.db.Create(&ioData)
+	// Envia para a fila em vez de fazer db.Create
+	e.asyncLogger.EnqueueNodeIO(&ioData)
 }
 
 type ExecTask struct {
@@ -365,7 +390,11 @@ func (e *Engine) ExecuteWithOptions(
 	// within this single workflow execution. Non-blocking alternative to the polling loop.
 	mergeArrivals := make(map[string]int)
 
-	workerCount := 10
+	workerCount := e.internalWorkerCount
+	if len(nodes) < workerCount {
+		workerCount = len(nodes)
+	}
+	// Corrigido para usar a variável workerCount calculada
 	for i := 0; i < workerCount; i++ {
 		go func() {
 			defer func() {
@@ -467,7 +496,7 @@ func (e *Engine) ExecuteWithOptions(
 					}
 				}
 
-				logEntry := e.writeLog(execID, node, task.StepOrder, runIndex, "running", "info", fmt.Sprintf("A executar node %s (Run %d)", node.Type, runIndex), startedAt)
+				logEntry := e.newLogEntry(execID, node, task.StepOrder, runIndex, "running", "info", fmt.Sprintf("A executar node %s (Run %d)", node.Type, runIndex), startedAt)
 
 				var newContext map[string]any
 				var execErr error
@@ -479,18 +508,24 @@ func (e *Engine) ExecuteWithOptions(
 					duration = time.Since(startedAt).Milliseconds()
 					fromCache = true
 					if logEntry != nil {
-						e.updateLog(logEntry.ID, "success", "info", "Node executado com Pinned Data (mock)", duration, newContext, "")
+						e.finalizeLog(logEntry, "success", "info", "Node executado com Pinned Data (mock)", duration, newContext, "")
 					}
-				} else if execID != "" && options.Mode != "single" { // NOVO: não usar cache de idempotência em single
-					cached, cacheErr := idempotencyMgr.GetStepResult(ctx, execID, node.ID, runIndex, inputItems)
-					if cacheErr == nil && cached != nil && cached.Status == "success" {
-						var cachedOutput map[string]any
-						if jsonErr := json.Unmarshal(cached.Output, &cachedOutput); jsonErr == nil {
-							newContext = cachedOutput
-							duration = time.Since(startedAt).Milliseconds()
-							fromCache = true
-						}
+				} else if execID != "" && options.Mode != "single" {
+					outBytes, _ := json.Marshal(newContext)
+					res := &StepResult{
+						ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
+						ExecutionID:  execID,
+						NodeID:       node.ID,
+						RunIndex:     runIndex,
+						StepHash:     computeHash(inputItems),
+						Output:       outBytes,
+						Status:       "success",
+						ErrorMessage: "",
+						CreatedAt:    time.Now(),
 					}
+
+					idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
+					e.asyncLogger.EnqueueStepResult(res)
 				}
 
 				if !fromCache {
@@ -591,7 +626,7 @@ func (e *Engine) ExecuteWithOptions(
 					if newContext != nil && newContext["__waitSuspended"] == true {
 						delete(newContext, "__waitSuspended")
 						if logEntry != nil {
-							e.updateLog(logEntry.ID, "paused", "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
+							e.finalizeLog(logEntry, "paused", "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
 						}
 						errMu.Lock()
 						hasPausedNode = true
@@ -612,7 +647,7 @@ func (e *Engine) ExecuteWithOptions(
 
 					if execErr != nil {
 						if logEntry != nil {
-							e.updateLog(logEntry.ID, "error", "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, nil, execErr.Error())
+							e.finalizeLog(logEntry, "error", "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, nil, execErr.Error())
 						}
 						if sseHub != nil {
 							sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "error"})
@@ -670,144 +705,171 @@ func (e *Engine) ExecuteWithOptions(
 							hasFailedNode = true
 							errMu.Unlock()
 
-							// NOVO: Não salvar StepResult em modo single
 							if execID != "" && options.Mode != "single" {
-								_ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, nil, "error", execErr.Error())
+								res := &StepResult{
+									ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
+									ExecutionID:  execID,
+									NodeID:       node.ID,
+									RunIndex:     runIndex,
+									StepHash:     computeHash(inputItems),
+									Output:       nil,
+									Status:       "error",
+									ErrorMessage: execErr.Error(),
+									CreatedAt:    time.Now(),
+								}
+								idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
+								e.asyncLogger.EnqueueStepResult(res)
 							}
 						} else {
 							if execID != "" && options.Mode != "single" {
-								_ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, errOutput, "error_handled", execErr.Error())
+								outBytes, _ := json.Marshal(errOutput)
+								res := &StepResult{
+									ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
+									ExecutionID:  execID,
+									NodeID:       node.ID,
+									RunIndex:     runIndex,
+									StepHash:     computeHash(inputItems),
+									Output:       outBytes,
+									Status:       "error_handled",
+									ErrorMessage: execErr.Error(),
+									CreatedAt:    time.Now(),
+								}
+								idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
+								e.asyncLogger.EnqueueStepResult(res)
 							}
+
+							wg.Done()
+							continue
 						}
 
+						// NOVO: Não salvar StepResult em modo single
+						if execID != "" && options.Mode != "single" {
+							outBytes, _ := json.Marshal(newContext)
+							res := &StepResult{
+								ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
+								ExecutionID:  execID,
+								NodeID:       node.ID,
+								RunIndex:     runIndex,
+								StepHash:     computeHash(inputItems),
+								Output:       outBytes,
+								Status:       "paused",
+								ErrorMessage: "",
+								CreatedAt:    time.Now(),
+							}
+
+							idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
+							e.asyncLogger.EnqueueStepResult(res)
+
+							e.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
+								"status":          string(StatusPaused),
+								"paused_node_id":  node.ID,
+								"resume_approved": false,
+							})
+						}
+						errMu.Lock()
+						hasPausedNode = true
+						errMu.Unlock()
 						wg.Done()
 						continue
 					}
 
-					// NOVO: Não salvar StepResult em modo single
-					if execID != "" && options.Mode != "single" {
-						_ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, newContext, "success", "")
-					}
-				}
+					redis.IncrMetric(ctx, "nodes:executed")
 
-				if newContext["__pause"] == true {
-					if logEntry != nil {
-						e.updateLog(logEntry.ID, "paused", "info", "Aguardando aprovação/manual resume ou sub-workflow", duration, nil, "")
-					}
-					if sseHub != nil {
-						sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "paused"})
-					}
-					if execID != "" && options.Mode != "single" { // NOVO
-						_ = idempotencyMgr.SaveStepResult(ctx, execID, node.ID, runIndex, inputItems, newContext, "paused", "")
-						e.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
-							"status":          string(StatusPaused),
-							"paused_node_id":  node.ID,
-							"resume_approved": false,
-						})
-					}
-					errMu.Lock()
-					hasPausedNode = true
-					errMu.Unlock()
-					wg.Done()
-					continue
-				}
-
-				redis.IncrMetric(ctx, "nodes:executed")
-
-				activePorts := []string{"main"}
-				if apRaw, ok := newContext["__activePorts"]; ok {
-					if ap, ok := apRaw.([]string); ok {
-						activePorts = ap
-					}
-				} else if newContext["__parallel"] == true {
-					activePorts = nil
-				}
-
-				contextMu.Lock()
-				for k, v := range newContext {
-					if k != "__activePorts" && k != "__parallel" && k != "__pause" {
-						wfContext[k] = v
-					}
-				}
-				delete(wfContext, "__activePorts")
-				delete(wfContext, "__parallel")
-				delete(wfContext, "__pause")
-
-				nodeOutputs[node.ID] = newContext
-
-				varName, _ := node.Data["variableName"].(string)
-				if varName != "" {
-					if _, exists := newContext[varName]; !exists {
-						// Limpa as chaves de sistema ANTES de guardar no varName para evitar poluição
-						cleanCtx := make(map[string]any)
-						for k, v := range newContext {
-							if k != "__activePorts" && k != "__parallel" && k != "__pause" {
-								cleanCtx[k] = v
-							}
+					activePorts := []string{"main"}
+					if apRaw, ok := newContext["__activePorts"]; ok {
+						if ap, ok := apRaw.([]string); ok {
+							activePorts = ap
 						}
-						wfContext[varName] = cleanCtx
+					} else if newContext["__parallel"] == true {
+						activePorts = nil
 					}
-				}
-				if byNode, ok := wfContext["__byNode"].(map[string]any); ok {
-					// Criar uma cópia profunda rasa sem o __byNode para evitar referência circular
-					safeCtx := make(map[string]any)
+
+					contextMu.Lock()
 					for k, v := range newContext {
-						if k != "__byNode" {
-							safeCtx[k] = v
+						if k != "__activePorts" && k != "__parallel" && k != "__pause" {
+							wfContext[k] = v
 						}
 					}
-					byNode[node.ID] = safeCtx
+					delete(wfContext, "__activePorts")
+					delete(wfContext, "__parallel")
+					delete(wfContext, "__pause")
+
+					nodeOutputs[node.ID] = newContext
+
+					varName, _ := node.Data["variableName"].(string)
 					if varName != "" {
-						byNode[varName] = safeCtx
-					}
-				}
-
-				shouldStopHere := (options.Mode == "upto" || options.Mode == "single") && task.NodeID == options.TargetNodeID
-
-				if !shouldStopHere {
-					for _, conn := range connections {
-						if conn.FromNodeID == node.ID {
-							isActive := false
-							if activePorts == nil {
-								isActive = true
-							} else {
-								for _, port := range activePorts {
-									if conn.FromPort == port || (conn.FromPort == "" && port == "main") {
-										isActive = true
-										break
-									}
+						if _, exists := newContext[varName]; !exists {
+							// Limpa as chaves de sistema ANTES de guardar no varName para evitar poluição
+							cleanCtx := make(map[string]any)
+							for k, v := range newContext {
+								if k != "__activePorts" && k != "__parallel" && k != "__pause" {
+									cleanCtx[k] = v
 								}
 							}
+							wfContext[varName] = cleanCtx
+						}
+					}
+					if byNode, ok := wfContext["__byNode"].(map[string]any); ok {
+						// Criar uma cópia profunda rasa sem o __byNode para evitar referência circular
+						safeCtx := make(map[string]any)
+						for k, v := range newContext {
+							if k != "__byNode" {
+								safeCtx[k] = v
+							}
+						}
+						byNode[node.ID] = safeCtx
+						if varName != "" {
+							byNode[varName] = safeCtx
+						}
+					}
 
-							if isActive {
-								wg.Add(1)
-								queue <- ExecTask{NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID}
+					shouldStopHere := (options.Mode == "upto" || options.Mode == "single") && task.NodeID == options.TargetNodeID
+
+					if !shouldStopHere {
+						for _, conn := range connections {
+							if conn.FromNodeID == node.ID {
+								isActive := false
+								if activePorts == nil {
+									isActive = true
+								} else {
+									for _, port := range activePorts {
+										if conn.FromPort == port || (conn.FromPort == "" && port == "main") {
+											isActive = true
+											break
+										}
+									}
+								}
+
+								if isActive {
+									wg.Add(1)
+									queue <- ExecTask{NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID}
+								}
 							}
 						}
 					}
-				}
-				contextMu.Unlock()
+					contextMu.Unlock()
 
-				e.persistNodeIO(execID, node.ID, runIndex, inputItems, newContext)
+					e.persistNodeIO(execID, node.ID, runIndex, inputItems, newContext)
 
-				if logEntry != nil {
-					if fromCache {
-						e.updateLog(logEntry.ID, "success", "info",
-							fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
-							duration, newContext, "")
-					} else if shouldStopHere {
-						e.updateLog(logEntry.ID, "success", "info", "Execução parada aqui (modo "+options.Mode+")", duration, newContext, "")
-					} else {
-						e.updateLog(logEntry.ID, "success", "success", "Node executado", duration, newContext, "")
+					if logEntry != nil {
+						if fromCache {
+							e.finalizeLog(logEntry, "success", "info",
+								fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
+								duration, newContext, "")
+						} else if shouldStopHere {
+							e.finalizeLog(logEntry, "success", "info", "Execução parada aqui (modo "+options.Mode+")", duration, newContext, "")
+						} else {
+							e.finalizeLog(logEntry, "success", "success", "Node executado", duration, newContext, "")
+						}
 					}
-				}
 
-				if sseHub != nil {
-					sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "success"})
-					sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-output", ExecutionID: execID, NodeID: node.ID, Data: newContext})
-				}
+					if sseHub != nil {
+						sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "success"})
+						sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-output", ExecutionID: execID, NodeID: node.ID, Data: newContext})
+					}
 
-				wg.Done()
+					wg.Done()
+				}
 			}
 		}()
 	}

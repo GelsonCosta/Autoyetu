@@ -3,13 +3,14 @@ package template
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
 	"text/template"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/google/uuid"
 )

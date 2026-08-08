@@ -2,10 +2,11 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -88,7 +89,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 			}
 		}
 	}
-	
+
 	// Adicionar pinnedData dos próprios nós do snapshot
 	for _, node := range nodes {
 		if pinned, ok := node.Data["pinnedData"]; ok && pinned != nil {

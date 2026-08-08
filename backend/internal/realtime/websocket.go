@@ -1,138 +1,183 @@
 package realtime
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"log"
 	"net/http"
 	"sync"
 	"time"
 
+	json "github.com/goccy/go-json"
+
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/pkg/jwt"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
 
 type Event struct {
-    Type        string `json:"type"`
-    ExecutionID string `json:"executionId,omitempty"`
-    NodeID      string `json:"nodeId,omitempty"`
-    Status      string `json:"status,omitempty"`
-    Step        string `json:"step,omitempty"`
-    Retry       int    `json:"retry,omitempty"`
-    Message     string `json:"message,omitempty"`
-    Output      any    `json:"output,omitempty"`
-    Data        any    `json:"data,omitempty"`
+	Type        string `json:"type"`
+	ExecutionID string `json:"executionId,omitempty"`
+	NodeID      string `json:"nodeId,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Step        string `json:"step,omitempty"`
+	Retry       int    `json:"retry,omitempty"`
+	Message     string `json:"message,omitempty"`
+	Output      any    `json:"output,omitempty"`
+	Data        any    `json:"data,omitempty"`
+}
+
+// Estrutura usada para enviar mensagens via Redis entre processos
+type WsRedisPayload struct {
+	UserID uint            `json:"user_id"`
+	Data   json.RawMessage `json:"data"`
 }
 
 type Client struct {
-    ID     string
-    UserID uint
-    Conn   *websocket.Conn
-    Send   chan []byte
+	ID     string
+	UserID uint
+	Conn   *websocket.Conn
+	Send   chan []byte
 }
 
 type Hub struct {
-    clients    map[*Client]bool
-    broadcast  chan []byte
-    register   chan *Client
-    unregister chan *Client
-    mu         sync.RWMutex
+	clients    map[*Client]bool
+	broadcast  chan []byte
+	register   chan *Client
+	unregister chan *Client
+	mu         sync.RWMutex
 }
 
 const (
-    writeWait      = 10 * time.Second
-    pongWait       = 60 * time.Second
-    pingPeriod     = 30 * time.Second
-    maxMessageSize = 512
+	writeWait      = 10 * time.Second
+	pongWait       = 60 * time.Second
+	pingPeriod     = 30 * time.Second
+	maxMessageSize = 512
 )
 
 var upgrader = websocket.Upgrader{
-    ReadBufferSize:  1024,
-    WriteBufferSize: 1024,
-    CheckOrigin: func(r *http.Request) bool {
-        return true
-    },
+	ReadBufferSize:  1024,
+	WriteBufferSize: 1024,
+	CheckOrigin: func(r *http.Request) bool {
+		return true
+	},
 }
 
 func NewHub() *Hub {
-    return &Hub{
-        clients:    make(map[*Client]bool),
-        broadcast:  make(chan []byte, 256),
-        register:   make(chan *Client),
-        unregister: make(chan *Client),
-    }
+	return &Hub{
+		clients:    make(map[*Client]bool),
+		broadcast:  make(chan []byte, 256),
+		register:   make(chan *Client),
+		unregister: make(chan *Client),
+	}
 }
 
 func (h *Hub) Run() {
-    for {
-        select {
-        case client := <-h.register:
-            h.mu.Lock()
-            h.clients[client] = true
-            h.mu.Unlock()
-            log.Printf("WebSocket client conectado via canal: %s (user: %d)", client.ID, client.UserID)
+	// Inicia um assinante Redis para receber eventos de outros processos (ex: Workers)
+	if redis.Client != nil {
+		go h.subscribeRedis()
+	}
 
-        case client := <-h.unregister:
-            h.mu.Lock()
-            if _, ok := h.clients[client]; ok {
-                delete(h.clients, client)
-                close(client.Send)
-            }
-            h.mu.Unlock()
-            log.Printf("WebSocket client desconectado: %s", client.ID)
-
-        case message := <-h.broadcast:
-            h.mu.RLock()
-            for client := range h.clients {
-                select {
-                case client.Send <- message:
-                default:
-                    log.Printf("⚠️ Buffer cheio no broadcast global, desconectando cliente lento: %s", client.ID)
-                    close(client.Send)
-                    delete(h.clients, client)
-                }
-            }
-            h.mu.RUnlock()
-        }
-    }
+	for {
+		select {
+		case client := <-h.register:
+			h.mu.Lock()
+			h.clients[client] = true
+			h.mu.Unlock()
+		case client := <-h.unregister:
+			h.mu.Lock()
+			if _, ok := h.clients[client]; ok {
+				delete(h.clients, client)
+				close(client.Send)
+			}
+			h.mu.Unlock()
+		case message := <-h.broadcast:
+			h.localBroadcast(message)
+		}
+	}
 }
 
+// subscribeRedis lê eventos publicados pelos Workers e envia para os clientes WebSocket locais
+func (h *Hub) subscribeRedis() {
+	pubsub := redis.Client.Subscribe(context.Background(), "ws:events")
+	defer pubsub.Close()
+
+	for {
+		msg, err := pubsub.ReceiveMessage(context.Background())
+		if err != nil {
+			time.Sleep(1 * time.Second)
+			continue
+		}
+
+		var payload WsRedisPayload
+		if json.Unmarshal([]byte(msg.Payload), &payload) == nil {
+			if payload.UserID == 0 {
+				h.localBroadcast(payload.Data)
+			} else {
+				h.localBroadcastToUser(payload.UserID, payload.Data)
+			}
+		}
+	}
+}
+
+func (h *Hub) localBroadcast(data []byte) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for client := range h.clients {
+		select {
+		case client.Send <- data:
+		default:
+			close(client.Send)
+			delete(h.clients, client)
+		}
+	}
+}
+
+func (h *Hub) localBroadcastToUser(userID uint, data []byte) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for client := range h.clients {
+		if client.UserID == userID {
+			select {
+			case client.Send <- data:
+			default:
+				log.Printf("⚠️ WebSocket buffer cheio para user %d", userID)
+			}
+		}
+	}
+}
+
+// Broadcast publica no Redis para todos os processos
 func (h *Hub) Broadcast(event Event) {
-    data, err := json.Marshal(event)
-    if err != nil {
-        log.Printf("Erro ao serializar evento WebSocket: %v", err)
-        return
-    }
-    h.broadcast <- data
+	data, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	if redis.Client != nil {
+		payload, _ := json.Marshal(WsRedisPayload{UserID: 0, Data: data})
+		redis.PublishEvent(context.Background(), "ws:events", payload)
+		return
+	}
+	h.broadcast <- data
 }
 
+// BroadcastToUser publica no Redis direcionado a um usuário
 func (h *Hub) BroadcastToUser(userID uint, event Event) {
-    data, err := json.Marshal(event)
-    if err != nil {
-        return
-    }
-    h.mu.RLock()
-    defer h.mu.RUnlock()
-
-    clientCount := 0
-    for client := range h.clients {
-        if client.UserID == userID {
-            clientCount++
-            select {
-            case client.Send <- data:
-                // Evento enviado com sucesso para o canal do cliente
-            default:
-                log.Printf("⚠️ WebSocket buffer cheio para user %d, evento %s descartado", userID, event.Type)
-            }
-        }
-    }
-    if clientCount == 0 {
-        log.Printf("⚠️ Nenhum cliente WebSocket conectado para o user %d para receber o evento %s", userID, event.Type)
-    }
+	data, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	if redis.Client != nil {
+		payload, _ := json.Marshal(WsRedisPayload{UserID: userID, Data: data})
+		redis.PublishEvent(context.Background(), "ws:events", payload)
+		return
+	}
+	h.localBroadcastToUser(userID, data)
 }
 
+// HandleWebSocket e outras funções permanecem idênticas...
 func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
 	token := c.Query("token")
 	if token == "" {
@@ -142,98 +187,87 @@ func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
 	}
 
 	if token == "" {
-		log.Printf("Token cookie ou query param não encontrado no WebSocket")
 		c.AbortWithStatusJSON(401, gin.H{"error": "não autenticado"})
 		return
 	}
 
 	claims, err := jwt.ValidateToken(token, jwtSecret)
 	if err != nil {
-		log.Printf("Token JWT inválido no WebSocket: %v", err)
 		c.AbortWithStatusJSON(401, gin.H{"error": "token inválido"})
 		return
 	}
 
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
-		log.Printf("Erro ao fazer upgrade WebSocket: %v", err)
 		return
 	}
 
-    client := &Client{
-        ID:     generateID(),
-        UserID: claims.UserID,
-        Conn:   conn,
-        Send:   make(chan []byte, 256),
-    }
+	client := &Client{
+		ID:     generateID(),
+		UserID: claims.UserID,
+		Conn:   conn,
+		Send:   make(chan []byte, 256),
+	}
 
-    // REGISTRO SÍNCRONO
-    h.mu.Lock()
-    h.clients[client] = true
-    h.mu.Unlock()
-    log.Printf("WebSocket client conectado e registrado sincronamente: %s (user: %d)", client.ID, client.UserID)
+	h.mu.Lock()
+	h.clients[client] = true
+	h.mu.Unlock()
 
-    go h.writePump(client)
-    go h.readPump(client)
+	go h.writePump(client)
+	go h.readPump(client)
 }
 
 func (h *Hub) writePump(client *Client) {
-    ticker := time.NewTicker(pingPeriod)
-    defer func() {
-        ticker.Stop()
-        h.unregister <- client
-        client.Conn.Close()
-    }()
+	ticker := time.NewTicker(pingPeriod)
+	defer func() {
+		ticker.Stop()
+		h.unregister <- client
+		client.Conn.Close()
+	}()
 
-    for {
-        select {
-        case message, ok := <-client.Send:
-            _ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
-            if !ok {
-                _ = client.Conn.WriteMessage(websocket.CloseMessage, []byte{})
-                return
-            }
-            if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
-                return
-            }
-        case <-ticker.C:
-            _ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
-            if err := client.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
-                return
-            }
-        }
-    }
+	for {
+		select {
+		case message, ok := <-client.Send:
+			_ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if !ok {
+				_ = client.Conn.WriteMessage(websocket.CloseMessage, []byte{})
+				return
+			}
+			if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
+				return
+			}
+		case <-ticker.C:
+			_ = client.Conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := client.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+				return
+			}
+		}
+	}
 }
 
 func (h *Hub) readPump(client *Client) {
-    defer func() {
-        h.unregister <- client
-        client.Conn.Close()
-    }()
+	defer func() {
+		h.unregister <- client
+		client.Conn.Close()
+	}()
 
-    client.Conn.SetReadLimit(maxMessageSize)
-    
-    // CORREÇÃO: time.Now().Add(pongWait) em vez de apenas pongWait
-    _ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
-    
-    client.Conn.SetPongHandler(func(string) error {
-        _ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
-        return nil
-    })
+	client.Conn.SetReadLimit(maxMessageSize)
+	_ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
+	client.Conn.SetPongHandler(func(string) error {
+		_ = client.Conn.SetReadDeadline(time.Now().Add(pongWait))
+		return nil
+	})
 
-    for {
-        _, _, err := client.Conn.ReadMessage()
-        if err != nil {
-            if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
-                log.Printf("WebSocket erro de leitura: %v", err)
-            }
-            break
-        }
-    }
+	for {
+		_, _, err := client.Conn.ReadMessage()
+		if err != nil {
+			break
+		}
+	}
 }
 
 func generateID() string {
-    b := make([]byte, 16)
-    _, _ = rand.Read(b)
-    return hex.EncodeToString(b)
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }

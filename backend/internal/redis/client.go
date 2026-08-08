@@ -2,10 +2,11 @@ package redis
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
@@ -15,10 +16,13 @@ import (
 
 var Client *goredis.Client
 
-func Init(addr string) error {
+func Init(addr string, poolSize int) error {
+	if poolSize <= 0 {
+		poolSize = 20
+	}
 	Client = goredis.NewClient(&goredis.Options{
 		Addr:     addr,
-		PoolSize: 20,
+		PoolSize: poolSize,
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -174,4 +178,13 @@ func GetMetric(ctx context.Context, name string) int64 {
 	key := fmt.Sprintf("metrics:%s:%s", name, today)
 	val, _ := Client.Get(ctx, key).Int64()
 	return val
+
+}
+
+// PublishEvent publica um evento num canal do Redis para ser consumido por outro processo
+func PublishEvent(ctx context.Context, channel string, data []byte) error {
+	if Client == nil {
+		return fmt.Errorf("redis não inicializado")
+	}
+	return Client.Publish(ctx, channel, data).Err()
 }

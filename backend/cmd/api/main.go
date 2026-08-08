@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
 	"github.com/gelsoncosta/autoyetu/internal/handler"
@@ -16,7 +17,6 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/sandbox"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
@@ -26,6 +26,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormLogger "gorm.io/gorm/logger" // Novo import necessário
 )
 
 func main() {
@@ -42,14 +43,30 @@ func main() {
 	logger.Setup(logger.LogLevelInfo)
 	log.Printf("Autoyetu API iniciando na porta %s", cfg.Port)
 
-	// NOVA LINHA: Inicializa o Pool de QuickJS para o Node CODE
-	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig())
-	defer executors.ShutdownCodeSandboxPool() // Garante o fechamento gracioso
-	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{})
+	// Configuração otimizada do GORM
+	gormCfg := &gorm.Config{
+		Logger:      gormLogger.Default.LogMode(gormLogger.Silent), // Desativa logs de SQL no terminal (essencial em prod)
+		PrepareStmt: true,                                          // Reutiliza prepared statements (boost massivo de performance)
+	}
+
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), gormCfg)
 	if err != nil {
 		log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
 	}
 
+	// Extrai o sql.DB genérico para configurar o pool de conexões
+	sqlDB, err := db.DB()
+	if err != nil {
+		log.Fatalf("Falha ao obter a instância sql.DB do GORM: %v", err)
+	}
+
+	// Aplica as configurações do pool de conexões
+	sqlDB.SetMaxOpenConns(cfg.DBMaxOpenConns)                                     // Máximo de conexões simultâneas abertas no banco
+	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)                                     // Máximo de conexões inativas mantidas vivas no pool
+	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour) // Renova conexões velhas para evitar resets do DB
+
+	log.Printf("Pool do Postgres configurado: MaxOpen=%d, MaxIdle=%d, Lifetime=%dh",
+		cfg.DBMaxOpenConns, cfg.DBMaxIdleConns, cfg.DBConnMaxLifetimeHrs)
 	// AutoMigrate com os novos modelos de Workspace e Folder
 	err = db.AutoMigrate(
 		&model.User{},
@@ -79,7 +96,7 @@ func main() {
 		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
 	}
 
-	if err := redis.Init(cfg.RedisURL); err != nil {
+	if err := redis.Init(cfg.RedisURL, cfg.RedisPoolSize); err != nil {
 		log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
 	}
 
@@ -106,28 +123,18 @@ func main() {
 			nodeRegistry.RegisterCustom(desc, exec)
 		}
 	}
-
-	engine := orchestrator.NewEngine(db)
+	engine := orchestrator.NewEngine(db, cfg.EngineWorkerPoolSize, cfg.MaxNodeRunsLogged)
 	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}
 
+	// INICIA O LOGGER ASSÍNCRONO NA API TAMBÉM!
+	// Necessário porque a API executa o motor diretamente para testes síncronos e webhooks
+	engine.GetAsyncLogger().Start()
+	defer engine.GetAsyncLogger().Stop()
+
 	// WorkerPool agora recebe db, engine e wsHub para poder consumir do Redis e executar
-	pool := orchestrator.NewWorkerPool(10, db, engine, wsHub)
-	pool.Start()
-	defer pool.Stop()
-
-	integrity := orchestrator.NewIntegrityChecker(db)
-	integrity.RepairOrphanedExecutions(context.Background())
-
-	recovery := orchestrator.NewRecoveryAgent(db, engine, pool, wsHub)
-	recovery.Start()
-	defer recovery.Stop()
-	recovery.RecoverStuckExecutions()
-
-	retention := orchestrator.NewRetentionService(db)
-	retention.Start()
-	defer retention.Stop()
+	pool := orchestrator.NewWorkerPool(0, nil, nil, wsHub)
 
 	sched := scheduler.NewScheduler(db, func(ctx context.Context, workflowID string) error {
 		var wf model.Workflow

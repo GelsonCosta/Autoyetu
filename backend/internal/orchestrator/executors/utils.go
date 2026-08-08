@@ -1,6 +1,6 @@
 package executors
 
-import "encoding/json"
+import json "github.com/goccy/go-json"
 
 // toFloat64 tenta converter qualquer valor numérico para float64.
 // Usado por SORT, AGGREGATE, etc.

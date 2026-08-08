@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -16,12 +15,20 @@ import (
 	"strings"
 	"time"
 
+	json "github.com/goccy/go-json"
+
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
 	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 	"github.com/tidwall/gjson"
+)
+
+// Transportes HTTP reutilizados globalmente para manter Keep-Alive e conexões abertas
+var (
+	defaultTransport  = &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 20}
+	insecureTransport = &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 20, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec
 )
 
 // HTTPRequest executes an HTTP request based on the node's data configuration.
@@ -275,10 +282,10 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			}
 		}
 
-		// ── HTTP Client ──────────────────────────────────────────
-		transport := &http.Transport{}
+		// ── HTTP Client (Reutiliza conexões TCP/TLS) ─────────────
+		transport := defaultTransport
 		if ignoreSslErrors {
-			transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
+			transport = insecureTransport
 		}
 
 		client := &http.Client{
