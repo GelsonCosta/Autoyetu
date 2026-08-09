@@ -18,10 +18,17 @@ export function ExecutionsView() {
   const searchParams = (useSearch({ strict: false }) as Record<string, any>) || {};
   const page = searchParams.page || "1";
   const limit = searchParams.limit || "10";
+  const status = searchParams.status || "all";
 
   const { data, isLoading } = useQuery<ExecutionListResponse | null>({
-    queryKey: ["executions", page, limit],
-    queryFn: () => fetchApi(`/executions?page=${page}&limit=${limit}`),
+    queryKey: ["executions", page, limit, status],
+    queryFn: () => {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (status && status !== "all") {
+        params.set("status", status);
+      }
+      return fetchApi(`/executions?${params.toString()}`);
+    },
   });
 
   return (

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useTransition, useState } from "react";
 import { toast } from "sonner";
-import { CheckCircle2, XCircle, Clock, PlayCircle, Eye, Play } from "lucide-react";
+import { CheckCircle2, XCircle, Clock, PlayCircle, Eye, Play, Filter } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -13,6 +13,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { usePathname, useRouter, useSearchParams } from "@/lib/next-compat";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -34,6 +36,23 @@ interface ExecutionsTableProps {
 export function ExecutionsTable({ data }: ExecutionsTableProps) {
   const [isPending, startTransition] = useTransition();
   const [executionToResume, setExecutionToResume] = useState<string | null>(null);
+
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+
+  const currentStatus = searchParams.get("status") || "all";
+
+  const handleStatusChange = (newStatus: string) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (newStatus && newStatus !== "all") {
+      params.set("status", newStatus);
+    } else {
+      params.delete("status");
+    }
+    params.set("page", "1");
+    router.push(pathname + "?" + params.toString());
+  };
 
   const page = data?.page || 1;
   const totalPages = data?.totalPages || 1;
@@ -97,14 +116,41 @@ export function ExecutionsTable({ data }: ExecutionsTableProps) {
     }
   };
 
+  const formatDuration = (ms?: number) => {
+    if (ms === undefined || ms === null || ms <= 0) return "-";
+    if (ms < 1000) return `${ms}ms`;
+    if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+    const minutes = Math.floor(ms / 60000);
+    const seconds = Math.floor((ms % 60000) / 1000);
+    return `${minutes}m ${seconds}s`;
+  };
+
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center gap-4">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h2 className="text-xl font-bold tracking-tight">Histórico de Execuções</h2>
           <p className="text-sm text-muted-foreground">
             Acompanhe o estado de todas as execuções manuais e agendadas dos seus workflows.
           </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <Filter className="w-4 h-4 text-muted-foreground" />
+          <NativeSelect
+            value={currentStatus}
+            onChange={(e) => handleStatusChange(e.target.value)}
+            size="sm"
+            className="w-44"
+          >
+            <NativeSelectOption value="all">Todos os Estados</NativeSelectOption>
+            <NativeSelectOption value="SUCCESS">Sucesso</NativeSelectOption>
+            <NativeSelectOption value="FAILED">Falhou</NativeSelectOption>
+            <NativeSelectOption value="RUNNING">A Executar</NativeSelectOption>
+            <NativeSelectOption value="PAUSED">Pausado</NativeSelectOption>
+            <NativeSelectOption value="QUEUED">Em Fila</NativeSelectOption>
+            <NativeSelectOption value="RETRYING">A Retentar</NativeSelectOption>
+            <NativeSelectOption value="CANCELLED">Cancelado</NativeSelectOption>
+          </NativeSelect>
         </div>
       </div>
 
@@ -115,6 +161,7 @@ export function ExecutionsTable({ data }: ExecutionsTableProps) {
               <TableHead className="py-4 px-6">ID da Execução</TableHead>
               <TableHead className="py-4 px-6">Workflow</TableHead>
               <TableHead className="py-4 px-6">Estado</TableHead>
+              <TableHead className="py-4 px-6">Duração</TableHead>
               <TableHead className="py-4 px-6">Iniciado em</TableHead>
               <TableHead className="text-right py-4 px-6">Logs</TableHead>
             </TableRow>
@@ -122,7 +169,7 @@ export function ExecutionsTable({ data }: ExecutionsTableProps) {
           <TableBody>
             {(!data || !data.executions || data.executions.length === 0) ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center h-32 text-muted-foreground">
+                <TableCell colSpan={6} className="text-center h-32 text-muted-foreground">
                   Nenhuma execução registada até ao momento.
                 </TableCell>
               </TableRow>
@@ -137,6 +184,9 @@ export function ExecutionsTable({ data }: ExecutionsTableProps) {
                   </TableCell>
                   <TableCell className="py-4 px-6">
                     {renderStatusBadge(exec.status)}
+                  </TableCell>
+                  <TableCell className="py-4 px-6 text-xs font-mono text-muted-foreground">
+                    {formatDuration(exec.duration_ms)}
                   </TableCell>
                   <TableCell className="py-4 px-6 text-sm text-muted-foreground">
                     {new Date(exec.started_at).toLocaleString("pt-PT")}

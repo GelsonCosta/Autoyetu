@@ -4,7 +4,7 @@ import { check, sleep } from "k6";
 
 // Configurações do seu Autoyetu
 const BASE_URL = "http://host.docker.internal:8080";
-const WORKFLOW_ID = "c0af8ed4-8d82-456f-acb5-723ac992815c";
+const WORKFLOW_ID = "94ff248b-a7d9-4a5f-ada6-0fbd89dc286e";
 const WEBHOOK_SECRET = ""; // Deixe vazio ('') se o Require Signature estiver desligado
 
 // Configuração do Teste de Carga

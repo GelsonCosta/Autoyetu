@@ -150,7 +150,7 @@ func main() {
 		execution := model.Execution{
 			ID:         uuid.New().String(),
 			WorkflowID: workflowID,
-			UserID:     wf.CreatedByUserID, // Atualizado para o novo modelo
+			UserID:     wf.CreatedByUserID,
 			Status:     "QUEUED",
 			StartedAt:  time.Now(),
 		}
@@ -162,7 +162,8 @@ func main() {
 			ExecutionID: execution.ID,
 			WorkflowID:  workflowID,
 			UserID:      wf.CreatedByUserID,
-			WorkspaceID: wf.WorkspaceID, // Atualizado para o novo modelo
+			WorkspaceID: wf.WorkspaceID,
+			IsFreshJob:  true,
 		}) {
 			return fmt.Errorf("fila cheia ou redis indisponível")
 		}

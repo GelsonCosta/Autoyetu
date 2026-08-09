@@ -56,7 +56,8 @@ func (r *RecoveryAgent) RecoverStuckExecutions() {
 	threshold := time.Now().Add(-5 * time.Minute)
 
 	var stuckExecutions []model.Execution
-	r.db.Where("status = ? AND started_at < ?", "RUNNING", threshold).
+	// CORREÇÃO: Procurar também execuções presas em QUEUED (Bug 1)
+	r.db.Where("(status = ? OR status = ?) AND started_at < ?", "RUNNING", "QUEUED", threshold).
 		Find(&stuckExecutions)
 
 	if len(stuckExecutions) == 0 {
@@ -72,10 +73,9 @@ func (r *RecoveryAgent) RecoverStuckExecutions() {
 
 func (r *RecoveryAgent) recoverExecution(exec model.Execution) {
 	ctx := context.Background()
-	log.Printf("Recovery: a verificar execução presa %s", exec.ID)
+	log.Printf("Recovery: a verificar execução presa %s (status=%s)", exec.ID, exec.Status)
 
-	// NOVO: Se existir um lock no Redis para esta execução, significa que o Worker está ativamente a processá-la.
-	// O RecoveryAgent não deve mexer nestes casos (ex: Wait Nodes longos, CALL_WORKFLOW, ou grande volume na fila).
+	// Se existir um lock no Redis para esta execução, significa que o Worker está ativamente a processá-la.
 	if redis.Client != nil {
 		exists, err := redis.Client.Exists(ctx, "lock:"+exec.ID).Result()
 		if err == nil && exists > 0 {
@@ -97,9 +97,14 @@ func (r *RecoveryAgent) recoverExecution(exec model.Execution) {
 		return
 	}
 
-	// Em vez de carregar o workflow aqui e passar para o callback,
-	// simplesmente re-enfileiramos o job. O WorkerPool (agora via Redis)
-	// é quem se encarregará de carregar o workflow e chamar o engine.Execute.
+	// === CORREÇÃO CRÍTICA (Bug 2) ===
+	// 1. Ativar ResumeApproved para que o engine consulte o cache idempotente
+	// e pule nodes já concluídos com sucesso, em vez de reexecutar tudo do zero.
+	r.db.Model(&model.Execution{}).Where("id = ?", exec.ID).Update("resume_approved", true)
+
+	// 2. Limpar ExecutionLogs da tentativa anterior para evitar timeline duplicada
+	r.db.Where("execution_id = ?", exec.ID).Delete(&model.ExecutionLog{})
+
 	submitted := r.pool.Submit(Job{
 		ExecutionID: exec.ID,
 		WorkflowID:  exec.WorkflowID,
@@ -107,7 +112,7 @@ func (r *RecoveryAgent) recoverExecution(exec model.Execution) {
 	})
 
 	if submitted {
-		log.Printf("Recovery: execução %s re-submetida para a fila Redis", exec.ID)
+		log.Printf("Recovery: execução %s re-submetida (resume_approved=true, logs antigos limpos)", exec.ID)
 	} else {
 		r.markAsFailed(exec.ID, "Fila Redis cheia ou indisponível durante recuperação")
 	}

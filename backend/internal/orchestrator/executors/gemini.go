@@ -16,6 +16,15 @@ import (
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
 
+// OTIMIZAÇÃO: Cliente HTTP global reutilizando conexões (Keep-Alive)
+var geminiHTTPClient = &http.Client{
+	Timeout: 60 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 20,
+	},
+}
+
 // GeminiTextMessage executa um prompt de texto no Gemini.
 func GeminiTextMessage(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
@@ -55,8 +64,7 @@ func GeminiTextMessage(ctx context.Context, params orchestrator.ExecutorParams) 
 	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := geminiHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("gemini API request failed: %w", err)
 	}

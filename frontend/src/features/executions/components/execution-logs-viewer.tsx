@@ -124,6 +124,15 @@ export function ExecutionLogsViewer({
   // Ordenar por step_order
   const sortedLogs = [...logs].sort((a, b) => a.step_order - b.step_order);
 
+  const formatDuration = (ms?: number) => {
+    if (ms === undefined || ms === null || ms <= 0) return "-";
+    if (ms < 1000) return `${ms}ms`;
+    if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+    const minutes = Math.floor(ms / 60000);
+    const seconds = Math.floor((ms % 60000) / 1000);
+    return `${minutes}m ${seconds}s`;
+  };
+
   return (
     <div className="space-y-6">
       {/* Banner de Retomar Execução */}
@@ -200,7 +209,7 @@ export function ExecutionLogsViewer({
           </div>
           <div>{renderStatusBadge(execution.status)}</div>
         </CardHeader>
-        <CardContent className="pt-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+        <CardContent className="pt-4 grid grid-cols-1 md:grid-cols-4 gap-4 text-sm">
           <div>
             <span className="text-muted-foreground block text-xs">
               Iniciado em:
@@ -217,6 +226,14 @@ export function ExecutionLogsViewer({
               {execution.completed_at
                 ? new Date(execution.completed_at).toLocaleString("pt-PT")
                 : "-"}
+            </span>
+          </div>
+          <div>
+            <span className="text-muted-foreground block text-xs">
+              Duração:
+            </span>
+            <span className="font-medium font-mono">
+              {formatDuration(execution.duration_ms)}
             </span>
           </div>
           <div>

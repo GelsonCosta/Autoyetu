@@ -70,11 +70,20 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 	nodeID := c.Query("nodeId")
 	mode := c.DefaultQuery("mode", "full")
 
-	// IsTest=true quando disparado pelo editor (param editor=true).
-	// Só execuções iniciadas no editor enviam eventos node-status/node-output ao canvas via WebSocket.
-	// Execuções de produção (scheduler, webhooks automáticos, API externa) NÃO enviam eventos ao editor.
-	// Nota: o param "test" (separado) controla apenas $isTest no contexto de execução.
 	execOptions.IsTest = c.Query("editor") == "true"
+
+	// ====================================================================
+	// LÓGICA DE PERSISTÊNCIA (Onde resolvemos o seu erro)
+	// ====================================================================
+	if execOptions.IsTest {
+		// Testes no editor rodam 100% na RAM para não liar o banco e serem instantâneos
+		execOptions.PersistenceMode = "in_memory"
+	} else {
+		// Execuções reais usam apenas o Redis para idempotência (aliviando o Postgres)
+		// Se preferires máxima segurança para produção, mude para "postgres"
+		execOptions.PersistenceMode = "redis_only"
+	}
+	// ====================================================================
 
 	if nodeID != "" && mode != "full" {
 		execOptions.Mode = mode
@@ -161,7 +170,8 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 		WorkspaceID:    workspaceID,
 		Version:        version,
 		InitialContext: initialCtx,
-		ExecOptions:    execOptions, // NOVO
+		ExecOptions:    execOptions,
+		IsFreshJob:     true,
 	}
 
 	if h.pool != nil {

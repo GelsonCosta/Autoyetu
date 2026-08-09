@@ -21,10 +21,10 @@ type AsyncLogger struct {
 func NewAsyncLogger(db *gorm.DB) *AsyncLogger {
 	return &AsyncLogger{
 		db:        db,
-		logQueue:  make(chan *model.ExecutionLog, 5000),
-		ioQueue:   make(chan *model.NodeIOData, 5000),
-		stepQueue: make(chan *StepResult, 5000),
-		batchSize: 100,
+		logQueue:  make(chan *model.ExecutionLog, 10000), // Aumentado buffer
+		ioQueue:   make(chan *model.NodeIOData, 10000),   // Aumentado buffer
+		stepQueue: make(chan *StepResult, 10000),         // Aumentado buffer
+		batchSize: 200,
 		quit:      make(chan struct{}),
 	}
 }
@@ -38,7 +38,6 @@ func (al *AsyncLogger) Start() {
 
 func (al *AsyncLogger) Stop() {
 	close(al.quit)
-	// Drena o restante da fila antes de fechar
 	al.flushLogs()
 	al.flushNodeIOs()
 	al.flushStepResults()
@@ -50,11 +49,13 @@ func (al *AsyncLogger) Stop() {
 func (al *AsyncLogger) EnqueueLog(logEntry *model.ExecutionLog) {
 	select {
 	case al.logQueue <- logEntry:
-		// Enfileirado com sucesso
 	default:
-		// Fila cheia! Fallback para inserção síncrona para não perder o log
-		log.Println("AVISO: Fila de logs cheia. Inserindo síncrono.")
-		al.db.Create(logEntry)
+		// CORREÇÃO: Se a fila encher, descarta em background para não bloquear o motor
+		go func(l *model.ExecutionLog) {
+			if al.db != nil {
+				al.db.Create(l)
+			}
+		}(logEntry)
 	}
 }
 
@@ -116,8 +117,11 @@ func (al *AsyncLogger) EnqueueNodeIO(ioData *model.NodeIOData) {
 	select {
 	case al.ioQueue <- ioData:
 	default:
-		log.Println("AVISO: Fila de IOs cheia. Inserindo síncrono.")
-		al.db.Create(ioData)
+		go func(d *model.NodeIOData) {
+			if al.db != nil {
+				al.db.Create(d)
+			}
+		}(ioData)
 	}
 }
 
@@ -179,9 +183,11 @@ func (al *AsyncLogger) EnqueueStepResult(result *StepResult) {
 	select {
 	case al.stepQueue <- result:
 	default:
-		// Fila cheia! Fallback para inserção síncrona
-		log.Println("AVISO: Fila de StepResults cheia. Inserindo síncrono.")
-		al.db.Clauses(clause.OnConflict{DoNothing: true}).Create(result)
+		go func(r *StepResult) {
+			if al.db != nil {
+				al.db.Clauses(clause.OnConflict{DoNothing: true}).Create(r)
+			}
+		}(result)
 	}
 }
 

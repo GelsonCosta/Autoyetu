@@ -159,7 +159,7 @@ func main() {
 		execution := model.Execution{
 			ID:         uuid.New().String(),
 			WorkflowID: workflowID,
-			UserID:     wf.CreatedByUserID, // Atualizado para o novo modelo
+			UserID:     wf.CreatedByUserID,
 			Status:     "QUEUED",
 			StartedAt:  time.Now(),
 		}
@@ -171,7 +171,8 @@ func main() {
 			ExecutionID: execution.ID,
 			WorkflowID:  workflowID,
 			UserID:      wf.CreatedByUserID,
-			WorkspaceID: wf.WorkspaceID, // Atualizado para o novo modelo
+			WorkspaceID: wf.WorkspaceID,
+			IsFreshJob:  true,
 		}) {
 			return fmt.Errorf("fila cheia ou redis indisponível")
 		}
@@ -537,6 +538,9 @@ func main() {
 	sqlDB.SetMaxOpenConns(cfg.DBMaxOpenConns)
 	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)
 	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour)
+
+	// NOVO: Garante que a tabela de StepResult existe no Worker (caso seja iniciado isolado)
+	_ = db.AutoMigrate(&orchestrator.StepResult{})
 
 	if err := encryption.Init(cfg.EncryptionKey); err != nil {
 		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
@@ -1673,11 +1677,20 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 	nodeID := c.Query("nodeId")
 	mode := c.DefaultQuery("mode", "full")
 
-	// IsTest=true quando disparado pelo editor (param editor=true).
-	// Só execuções iniciadas no editor enviam eventos node-status/node-output ao canvas via WebSocket.
-	// Execuções de produção (scheduler, webhooks automáticos, API externa) NÃO enviam eventos ao editor.
-	// Nota: o param "test" (separado) controla apenas $isTest no contexto de execução.
 	execOptions.IsTest = c.Query("editor") == "true"
+
+	// ====================================================================
+	// LÓGICA DE PERSISTÊNCIA (Onde resolvemos o seu erro)
+	// ====================================================================
+	if execOptions.IsTest {
+		// Testes no editor rodam 100% na RAM para não liar o banco e serem instantâneos
+		execOptions.PersistenceMode = "in_memory"
+	} else {
+		// Execuções reais usam apenas o Redis para idempotência (aliviando o Postgres)
+		// Se preferires máxima segurança para produção, mude para "postgres"
+		execOptions.PersistenceMode = "redis_only"
+	}
+	// ====================================================================
 
 	if nodeID != "" && mode != "full" {
 		execOptions.Mode = mode
@@ -1764,7 +1777,8 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 		WorkspaceID:    workspaceID,
 		Version:        version,
 		InitialContext: initialCtx,
-		ExecOptions:    execOptions, // NOVO
+		ExecOptions:    execOptions,
+		IsFreshJob:     true,
 	}
 
 	if h.pool != nil {
@@ -1847,152 +1861,163 @@ import (
 )
 
 type ExecutionHandler struct {
-    db   *gorm.DB
-    pool *orchestrator.WorkerPool
+	db   *gorm.DB
+	pool *orchestrator.WorkerPool
 }
 
 func NewExecutionHandler(db *gorm.DB, pool *orchestrator.WorkerPool) *ExecutionHandler {
-    return &ExecutionHandler{db: db, pool: pool}
+	return &ExecutionHandler{db: db, pool: pool}
 }
 
-// List - Lista apenas as execuções do Workspace atual
+// List - Lista apenas as execuções do Workspace atual com filtro opcional por estado
 func (h *ExecutionHandler) List(c *gin.Context) {
-    workspaceID := c.GetString("workspaceID")
+	workspaceID := c.GetString("workspaceID")
 
-    page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-    limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
-    if page < 1 {
-        page = 1
-    }
-    if limit < 1 || limit > 100 {
-        limit = 10
-    }
-    offset := (page - 1) * limit
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+	status := c.Query("status")
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 10
+	}
+	offset := (page - 1) * limit
 
-    var executions []model.Execution
-    // Filtra execuções indiretamente pelo WorkspaceID do Workflow ao qual pertencem
-    h.db.
-        Preload("Workflow").
-        Joins("JOIN workflows ON workflows.id = executions.workflow_id").
-        Where("workflows.workspace_id = ?", workspaceID).
-        Order("started_at DESC").
-        Limit(limit).
-        Offset(offset).
-        Find(&executions)
+	query := h.db.
+		Preload("Workflow").
+		Joins("JOIN workflows ON workflows.id = executions.workflow_id").
+		Where("workflows.workspace_id = ?", workspaceID)
 
-    var total int64
-    h.db.
-        Model(&model.Execution{}).
-        Joins("JOIN workflows ON workflows.id = executions.workflow_id").
-        Where("workflows.workspace_id = ?", workspaceID).
-        Count(&total)
+	if status != "" && status != "all" {
+		query = query.Where("executions.status = ?", status)
+	}
 
-    c.JSON(http.StatusOK, gin.H{
-        "executions": executions,
-        "page":       page,
-        "limit":      limit,
-        "total":      total,
-        "totalPages": (total + int64(limit) - 1) / int64(limit),
-    })
+	var executions []model.Execution
+	query.
+		Order("started_at DESC").
+		Limit(limit).
+		Offset(offset).
+		Find(&executions)
+
+	countQuery := h.db.
+		Model(&model.Execution{}).
+		Joins("JOIN workflows ON workflows.id = executions.workflow_id").
+		Where("workflows.workspace_id = ?", workspaceID)
+
+	if status != "" && status != "all" {
+		countQuery = countQuery.Where("executions.status = ?", status)
+	}
+
+	var total int64
+	countQuery.Count(&total)
+
+	c.JSON(http.StatusOK, gin.H{
+		"executions": executions,
+		"page":       page,
+		"limit":      limit,
+		"total":      total,
+		"totalPages": (total + int64(limit) - 1) / int64(limit),
+	})
 }
 
 // Get - Busca detalhes de uma execução garantindo isolamento estrito
 func (h *ExecutionHandler) Get(c *gin.Context) {
-    userID := c.GetUint("userID")
-    role, _ := c.Get("userRole")
-    workspaceID := c.GetString("workspaceID")
-    id := c.Param("id")
+	userID := c.GetUint("userID")
+	role, _ := c.Get("userRole")
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
 
-    var execution model.Execution
-    if err := h.db.
-        Preload("Workflow").
-        Where("id = ?", id).
-        First(&execution).Error; err != nil {
-        c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
-        return
-    }
+	var execution model.Execution
+	if err := h.db.
+		Preload("Workflow").
+		Where("id = ?", id).
+		First(&execution).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
+		return
+	}
 
-    // Verificação de posse por Workspace
-    if execution.Workflow.WorkspaceID != workspaceID {
-        c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
-        return
-    }
+	// Verificação de posse por Workspace
+	if execution.Workflow.WorkspaceID != workspaceID {
+		c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
+		return
+	}
 
-    if execution.UserID != userID {
-        if role == "admin" {
-            c.JSON(http.StatusForbidden, gin.H{
-                "error": "Administradores não têm acesso aos inputs e outputs confidenciais das execuções dos utilizadores.",
-            })
-            return
-        }
-        c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
-        return
-    }
+	if execution.UserID != userID {
+		if role == "admin" {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": "Administradores não têm acesso aos inputs e outputs confidenciais das execuções dos utilizadores.",
+			})
+			return
+		}
+		c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
+		return
+	}
 
-    c.JSON(http.StatusOK, execution)
+	c.JSON(http.StatusOK, execution)
 }
 
 // Resume - Retoma uma execução pausada (WAIT_APPROVAL)
 func (h *ExecutionHandler) Resume(c *gin.Context) {
-    userID := c.GetUint("userID")
-    role, _ := c.Get("userRole")
-    workspaceID := c.GetString("workspaceID")
-    id := c.Param("id")
+	userID := c.GetUint("userID")
+	role, _ := c.Get("userRole")
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
 
-    var execution model.Execution
-    if err := h.db.Where("id = ?", id).First(&execution).Error; err != nil {
-        c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
-        return
-    }
+	var execution model.Execution
+	if err := h.db.Where("id = ?", id).First(&execution).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
+		return
+	}
 
-    // Acesso restrito ao Workspace
-    var wf model.Workflow
-    if err := h.db.First(&wf, "id = ?", execution.WorkflowID).Error; err != nil || wf.WorkspaceID != workspaceID {
-        c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
-        return
-    }
+	// Acesso restrito ao Workspace
+	var wf model.Workflow
+	if err := h.db.First(&wf, "id = ?", execution.WorkflowID).Error; err != nil || wf.WorkspaceID != workspaceID {
+		c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
+		return
+	}
 
-    if execution.UserID != userID {
-        if role == "admin" {
-            c.JSON(http.StatusForbidden, gin.H{"error": "Administradores não podem retomar execuções de utilizadores."})
-            return
-        }
-        c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
-        return
-    }
+	if execution.UserID != userID {
+		if role == "admin" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Administradores não podem retomar execuções de utilizadores."})
+			return
+		}
+		c.JSON(http.StatusNotFound, gin.H{"error": "execução não encontrada"})
+		return
+	}
 
-    if execution.Status != "PAUSED" {
-        c.JSON(http.StatusBadRequest, gin.H{"error": "execução não está pausada"})
-        return
-    }
+	if execution.Status != "PAUSED" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "execução não está pausada"})
+		return
+	}
 
-    // Marca como aprovada e voltar a QUEUE
-    if err := h.db.Model(&execution).Updates(map[string]any{
-        "resume_approved": true,
-        "status":          "QUEUED",
-    }).Error; err != nil {
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao aprovar execução"})
-        return
-    }
+	// Marca como aprovada e voltar a QUEUE
+	if err := h.db.Model(&execution).Updates(map[string]any{
+		"resume_approved": true,
+		"status":          "QUEUED",
+	}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao aprovar execução"})
+		return
+	}
 
-    if h.pool == nil {
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "worker pool indisponível"})
-        return
-    }
+	if h.pool == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "worker pool indisponível"})
+		return
+	}
 
-    // Re-enfileirar o job. O engine vai ver que resume_approved=true e prosseguir.
-    submitted := h.pool.Submit(orchestrator.Job{
-        ExecutionID: execution.ID,
-        WorkflowID:  execution.WorkflowID,
-        UserID:      execution.UserID,
-        WorkspaceID: workspaceID,
-    })
-    if !submitted {
-        c.JSON(http.StatusServiceUnavailable, gin.H{"error": "fila Redis cheia ou indisponível"})
-        return
-    }
+	// Re-enfileirar o job. O engine vai ver que resume_approved=true e prosseguir.
+	submitted := h.pool.Submit(orchestrator.Job{
+		ExecutionID: execution.ID,
+		WorkflowID:  execution.WorkflowID,
+		UserID:      execution.UserID,
+		WorkspaceID: workspaceID,
+	})
+	if !submitted {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "fila Redis cheia ou indisponível"})
+		return
+	}
 
-    c.JSON(http.StatusOK, gin.H{"message": "execução retomada com sucesso"})
+	c.JSON(http.StatusOK, gin.H{"message": "execução retomada com sucesso"})
 }
 ```
 
@@ -3226,9 +3251,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	json "github.com/goccy/go-json"
@@ -3258,18 +3283,64 @@ func NewWebhookHandler(db *gorm.DB, engine *orchestrator.Engine, pool *orchestra
 	}
 }
 
+type WebhookConfig struct {
+	ActiveVersion    int    `json:"active_version"`
+	WebhookSecret    string `json:"webhook_secret"`
+	RequireSignature bool   `json:"require_signature"`
+	HasRespondNode   bool   `json:"has_respond_node"`
+	UserID           uint   `json:"created_by_user_id"`
+	WorkspaceID      string `json:"workspace_id"`
+}
+
 func (h *WebhookHandler) Trigger(c *gin.Context) {
 	workflowID := c.Param("workflowId")
 
-	var workflow model.Workflow
-	if err := h.db.Where("id = ?", workflowID).First(&workflow).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-		return
+	// OTIMIZAÇÃO: Tentar ler a config do webhook direto do Redis (0 idas ao Postgres)
+	var wfCfg WebhookConfig
+	redisKey := fmt.Sprintf("wf:webhookcfg:%s", workflowID)
+
+	if redis.Client != nil {
+		raw, err := redis.Client.Get(c.Request.Context(), redisKey).Bytes()
+		if err == nil && len(raw) > 0 {
+			json.Unmarshal(raw, &wfCfg)
+		}
 	}
 
-	if workflow.ActiveVersion == 0 {
-		c.JSON(http.StatusForbidden, gin.H{"error": "workflow não está publicado"})
-		return
+	// Fallback: Se não estiver no Redis, lê do Postgres e aquece o cache
+	if wfCfg.ActiveVersion == 0 {
+		var workflow model.Workflow
+		if err := h.db.Where("id = ?", workflowID).First(&workflow).Error; err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+			return
+		}
+		if workflow.ActiveVersion == 0 {
+			c.JSON(http.StatusForbidden, gin.H{"error": "workflow não está publicado"})
+			return
+		}
+
+		var wv model.WorkflowVersion
+		if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
+			return
+		}
+
+		var snapshot model.WorkflowSnapshot
+		json.Unmarshal(wv.Snapshot, &snapshot)
+
+		requireSig, hasRespondNode := extractWebhookFlags(snapshot.Nodes)
+		wfCfg = WebhookConfig{
+			ActiveVersion:    workflow.ActiveVersion,
+			WebhookSecret:    workflow.WebhookSecret,
+			RequireSignature: requireSig,
+			HasRespondNode:   hasRespondNode,
+			UserID:           workflow.CreatedByUserID,
+			WorkspaceID:      workflow.WorkspaceID,
+		}
+
+		if redis.Client != nil {
+			b, _ := json.Marshal(wfCfg)
+			redis.Client.Set(c.Request.Context(), redisKey, b, 0)
+		}
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
@@ -3280,45 +3351,15 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	}
 	defer c.Request.Body.Close()
 
-	// Carrega o snapshot para ler as configurações do node de Trigger
-	var wv model.WorkflowVersion
-	if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
-		return
-	}
-
-	var snapshot model.WorkflowSnapshot
-	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
-		log.Printf("[WEBHOOK] ERRO ao desserializar snapshot: %v", err)
-	}
-
-	// Verifica se o trigger exige assinatura (default: true se não especificado)
-	// E se o workflow tem um node RESPOND_TO_WEBHOOK para modo síncrono
-	requireSig := true
-	hasRespondNode := false
-	log.Printf("[WEBHOOK] Snapshot tem %d nodes", len(snapshot.Nodes))
-	for _, n := range snapshot.Nodes {
-		log.Printf("[WEBHOOK]   node id=%s type=%q", n.ID, n.Type)
-		if n.Type == "WEBHOOK_TRIGGER" {
-			if val, ok := n.Data["requireSignature"].(bool); ok {
-				requireSig = val
-			}
-		}
-		if n.Type == "RESPOND_TO_WEBHOOK" {
-			hasRespondNode = true
-		}
-	}
-	log.Printf("[WEBHOOK] hasRespondNode=%v redis.Client=%v requireSig=%v", hasRespondNode, redis.Client != nil, requireSig)
-
-	// Só valida a assinatura se o toggle estiver ativo E houver um segredo definido
-	if requireSig && workflow.WebhookSecret != "" {
+	// Validação de Assinatura
+	if wfCfg.RequireSignature && wfCfg.WebhookSecret != "" {
 		sig := c.GetHeader("X-Autoyetu-Signature")
 		if sig == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "header X-Autoyetu-Signature em falta"})
 			return
 		}
 
-		mac := hmac.New(sha256.New, []byte(workflow.WebhookSecret))
+		mac := hmac.New(sha256.New, []byte(wfCfg.WebhookSecret))
 		mac.Write(body)
 		expectedSig := hex.EncodeToString(mac.Sum(nil))
 
@@ -3331,14 +3372,10 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	execution := model.Execution{
 		ID:         uuid.New().String(),
 		WorkflowID: workflowID,
-		UserID:     workflow.CreatedByUserID,
-		Version:    workflow.ActiveVersion,
+		UserID:     wfCfg.UserID,
+		Version:    wfCfg.ActiveVersion,
 		Status:     "QUEUED",
 		StartedAt:  time.Now(),
-	}
-	if err := h.db.Create(&execution).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao registrar execução"})
-		return
 	}
 
 	webhookData := map[string]any{
@@ -3350,39 +3387,45 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		},
 	}
 
+	// OTIMIZAÇÃO: Paralelizar o INSERT no Postgres com o RPush no Redis
+	var wg sync.WaitGroup
+	var insertErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		insertErr = h.db.Create(&execution).Error
+	}()
+
 	// === MODO SÍNCRONO (Respond to Webhook) ===
-	log.Printf("[WEBHOOK] Entrando modo: hasRespondNode=%v redis=%v", hasRespondNode, redis.Client != nil)
-	if hasRespondNode && redis.Client != nil {
+	if wfCfg.HasRespondNode && redis.Client != nil {
 		syncCtx, syncCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer syncCancel()
 
 		channel := fmt.Sprintf("webhook:response:%s", execution.ID)
-
-		// 1. Criar a subscrição
 		pubsub := redis.Client.Subscribe(syncCtx, channel)
 		defer pubsub.Close()
 
-		// 2. Aguardar confirmação da subscrição pelo Redis (evita race condition)
-		//    Receive() bloqueia até receber o "subscribe" acknowledgement do servidor Redis
 		if _, err := pubsub.Receive(syncCtx); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar subscrição Redis"})
 			return
 		}
 
-		// 3. Só AGORA submeter o job (a subscrição está garantidamente activa)
-		if !h.pool.Submit(orchestrator.Job{
+		submitted := h.pool.Submit(orchestrator.Job{
 			ExecutionID:    execution.ID,
 			WorkflowID:     workflowID,
-			UserID:         workflow.CreatedByUserID,
-			WorkspaceID:    workflow.WorkspaceID,
-			Version:        workflow.ActiveVersion,
+			UserID:         wfCfg.UserID,
+			WorkspaceID:    wfCfg.WorkspaceID,
+			Version:        wfCfg.ActiveVersion,
 			InitialContext: webhookData,
-		}) {
+			IsFreshJob:     true, // NOVO
+		})
+		wg.Wait() // Espera o INSERT terminar para garantir consistência caso o worker seja muito rápido
+
+		if !submitted {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 			return
 		}
 
-		// 4. Ficar à espera da resposta do Node RESPOND_TO_WEBHOOK
 		select {
 		case msg := <-pubsub.Channel():
 			var respData map[string]any
@@ -3393,16 +3436,12 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 
 			statusCode, _ := respData["statusCode"].(float64)
 			status := int(statusCode)
-			// Rejeitar 1xx (informational) e out-of-range: não têm body em HTTP
 			if status < 200 || status > 599 {
 				status = 200
 			}
 			bodyStr, _ := respData["body"].(string)
 
-			// Determinar Content-Type: começa com application/json por omissão
 			contentType := "application/json; charset=utf-8"
-
-			// Aplicar Headers customizados
 			if hdrs, ok := respData["headers"].([]any); ok {
 				for _, hVal := range hdrs {
 					if hm, ok := hVal.(map[string]any); ok {
@@ -3418,7 +3457,6 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 				}
 			}
 
-			// Usar c.Data() em vez de c.String() para não ser sobrescrito pelo Gin
 			c.Data(status, contentType, []byte(bodyStr))
 			return
 
@@ -3427,15 +3465,24 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 			return
 		}
 	}
+
 	// === MODO ASSÍNCRONO (Padrão) ===
-	if !h.pool.Submit(orchestrator.Job{
+	submitted := h.pool.Submit(orchestrator.Job{
 		ExecutionID:    execution.ID,
 		WorkflowID:     workflowID,
-		UserID:         workflow.CreatedByUserID,
-		WorkspaceID:    workflow.WorkspaceID,
-		Version:        workflow.ActiveVersion,
+		UserID:         wfCfg.UserID,
+		WorkspaceID:    wfCfg.WorkspaceID,
+		Version:        wfCfg.ActiveVersion,
 		InitialContext: webhookData,
-	}) {
+		IsFreshJob:     true, // NOVO
+	})
+	wg.Wait()
+
+	if insertErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao registrar execução"})
+		return
+	}
+	if !submitted {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 		return
 	}
@@ -3496,7 +3543,6 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 			"path":    c.Request.URL.Path,
 		},
 	}
-
 	if h.pool != nil {
 		submitted := h.pool.Submit(orchestrator.Job{
 			ExecutionID:    execution.ID,
@@ -3505,6 +3551,7 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 			WorkspaceID:    workspaceID,
 			Version:        version,
 			InitialContext: webhookData,
+			IsFreshJob:     true, // NOVO
 		})
 		if !submitted {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
@@ -3514,7 +3561,6 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 		var nodes []orchestrator.NodeData
 		var connections []orchestrator.ConnectionData
 		go func() {
-			// CORRIGIDO: Usar ExecuteWithOptions com ExecutionOptions vazia
 			_, err := h.engine.ExecuteWithOptions(context.Background(), workflowID, execution.ID, nodes, connections, userID, workspaceID, h.wsHub, webhookData, orchestrator.ExecutionOptions{})
 			if err != nil {
 				h.wsHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
@@ -3554,14 +3600,17 @@ func parseBody(body []byte, contentType string) any {
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -3576,6 +3625,53 @@ type WorkflowHandler struct {
 
 func NewWorkflowHandler(db *gorm.DB, sched *scheduler.Scheduler) *WorkflowHandler {
 	return &WorkflowHandler{db: db, scheduler: sched}
+}
+
+// cacheWorkflowSnapshot salva o snapshot no Redis para leitura ultra-rápida pelos workers
+func (h *WorkflowHandler) cacheWorkflowSnapshot(workflowID string, version int, snapshotBytes []byte) {
+	if redis.Client == nil {
+		return
+	}
+	key := fmt.Sprintf("wf:snapshot:%s:%d", workflowID, version)
+	redis.Client.Set(context.Background(), key, snapshotBytes, 1*time.Hour)
+}
+
+// NOVO: Extrai as flags do webhook e cachefica para o handler do webhook não ir ao Postgres
+func extractWebhookFlags(nodes []model.Node) (bool, bool) {
+	requireSig := true
+	hasRespondNode := false
+	for _, n := range nodes {
+		if n.Type == "WEBHOOK_TRIGGER" {
+			if val, ok := n.Data["requireSignature"].(bool); ok {
+				requireSig = val
+			}
+		}
+		if n.Type == "RESPOND_TO_WEBHOOK" {
+			hasRespondNode = true
+		}
+	}
+	return requireSig, hasRespondNode
+}
+
+func (h *WorkflowHandler) cacheWebhookConfig(workflowID string, wf model.Workflow, snapshotBytes []byte) {
+	if redis.Client == nil {
+		return
+	}
+	var snapshot model.WorkflowSnapshot
+	json.Unmarshal(snapshotBytes, &snapshot)
+
+	requireSig, hasRespondNode := extractWebhookFlags(snapshot.Nodes)
+
+	cfg := map[string]any{
+		"active_version":     wf.ActiveVersion,
+		"webhook_secret":     wf.WebhookSecret,
+		"require_signature":  requireSig,
+		"has_respond_node":   hasRespondNode,
+		"created_by_user_id": wf.CreatedByUserID,
+		"workspace_id":       wf.WorkspaceID,
+	}
+	b, _ := json.Marshal(cfg)
+	redis.Client.Set(context.Background(), "wf:webhookcfg:"+workflowID, b, 0) // Sem TTL, invalidado no próximo publish
 }
 
 func (h *WorkflowHandler) Create(c *gin.Context) {
@@ -3609,7 +3705,6 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 		return
 	}
 
-	// Criar a versão 1 (rascunho vazia)
 	snapshot := model.WorkflowSnapshot{
 		Nodes:       []model.Node{},
 		Connections: []model.Connection{},
@@ -3630,6 +3725,9 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 	}
 
 	tx.Commit()
+
+	h.cacheWorkflowSnapshot(workflow.ID, 1, snapshotBytes)
+
 	c.JSON(http.StatusCreated, workflow)
 }
 
@@ -3657,7 +3755,6 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 		query = query.Where("LOWER(name) LIKE ?", searchTerm)
 
 		if folderID != "" && folderID != "all" && folderID != "*" && !all {
-			// Obter todas as pastas para construir a hierarquia e encontrar descendentes
 			var allFolders []model.Folder
 			h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
 
@@ -3683,7 +3780,6 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 
 			query = query.Where("folder_id IN ?", descendantIDs)
 		}
-		// Se folderID for "" ou "all", pesquisa em todo o workspace (não filtra por folder_id)
 	} else {
 		if all {
 			// Do not filter by folder_id, return workflows across all folders
@@ -3704,7 +3800,6 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 	var workflows []model.Workflow
 	query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&workflows)
 
-	// Construir caminhos das pastas para a resposta
 	folderPaths := make(map[string]string)
 	if search != "" || all {
 		var allFolders []model.Folder
@@ -3719,7 +3814,6 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 			if wf.FolderID != nil && folderPaths[*wf.FolderID] == "" {
 				path := ""
 				currID := *wf.FolderID
-				// Limitar profundidade
 				for depth := 0; depth < 20 && currID != ""; depth++ {
 					if f, ok := folderMap[currID]; ok {
 						if path == "" {
@@ -3781,7 +3875,6 @@ func (h *WorkflowHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, workflow)
 }
 
-// Substitua o início da função Update por este bloco:
 func (h *WorkflowHandler) Update(c *gin.Context) {
 	userID := c.GetUint("userID")
 	workspaceID := c.GetString("workspaceID")
@@ -3805,9 +3898,6 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// ──────────────────────────────────────────────────────────────────────────
-	// FASE 0: Validação de chaves reservadas em variableName
-	// ──────────────────────────────────────────────────────────────────────────
 	for _, node := range req.Nodes {
 		if varName, ok := node.Data["variableName"].(string); ok && strings.HasPrefix(varName, "__") {
 			c.JSON(http.StatusBadRequest, gin.H{
@@ -3829,12 +3919,10 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		workflow.FolderID = req.FolderID
 	}
 
-	// Se o rascunho for igual à versão publicada, criamos uma nova versão de rascunho
 	if workflow.ActiveVersion > 0 && workflow.ActiveVersion == workflow.DraftVersion {
 		workflow.DraftVersion = workflow.DraftVersion + 1
 	}
 
-	// Criar a nova versão do rascunho
 	snapshot := model.WorkflowSnapshot{
 		Nodes:       req.Nodes,
 		Connections: req.Connections,
@@ -3865,7 +3953,6 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		}
 	}
 
-	// Limpeza: Manter apenas as últimas 50 versões
 	var versionsToDelete []string
 	tx.Model(&model.WorkflowVersion{}).
 		Where("workflow_id = ?", workflow.ID).
@@ -3884,17 +3971,12 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 
 	tx.Commit()
 
-	// ──────────────────────────────────────────────────────────────────────────
-	// FASE 3: Validação estática de conflitos (Avisos não bloqueantes)
-	// ──────────────────────────────────────────────────────────────────────────
-	warnings := detectNamingConflicts(req.Nodes, req.Connections)
+	h.cacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, snapshotBytes)
 
-	// Retornar o workflow com os dados recebidos para o frontend não precisar de fazer refresh
+	warnings := detectNamingConflicts(req.Nodes, req.Connections)
 	workflow.Nodes = req.Nodes
 	workflow.Connections = req.Connections
 
-	// Se houver warnings, retornamos HTTP 200 com a chave "warnings".
-	// O frontend deve exibi-los como um toast amarelo de alerta.
 	c.JSON(http.StatusOK, gin.H{
 		"workflow": workflow,
 		"warnings": warnings,
@@ -3916,6 +3998,7 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
 		return
 	}
 
+	var publishedSnapshotBytes []byte
 	if req.Version > 0 {
 		var wv model.WorkflowVersion
 		if err := h.db.Where("workflow_id = ? AND version = ?", id, req.Version).Order("created_at DESC").First(&wv).Error; err != nil {
@@ -3923,8 +4006,13 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
 			return
 		}
 		workflow.ActiveVersion = req.Version
+		publishedSnapshotBytes = wv.Snapshot
 	} else {
 		workflow.ActiveVersion = workflow.DraftVersion
+		var draftWv model.WorkflowVersion
+		if err := h.db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.DraftVersion).First(&draftWv).Error; err == nil {
+			publishedSnapshotBytes = draftWv.Snapshot
+		}
 	}
 
 	tx := h.db.Begin()
@@ -3934,18 +4022,22 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
 		return
 	}
 
-	// Atualizar a mensagem da versão publicada
 	tx.Model(&model.WorkflowVersion{}).
 		Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).
 		Update("message", "Versão publicada")
 	tx.Commit()
+
+	// OTIMIZAÇÃO: Cachear snapshot e config do webhook no Redis
+	if len(publishedSnapshotBytes) > 0 {
+		h.cacheWorkflowSnapshot(workflow.ID, workflow.ActiveVersion, publishedSnapshotBytes)
+		h.cacheWebhookConfig(workflow.ID, workflow, publishedSnapshotBytes)
+	}
 
 	h.syncWorkflowSchedules(&workflow)
 
 	c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
 }
 
-// ListVersions - Retorna o histórico de versões de um workflow
 func (h *WorkflowHandler) ListVersions(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 	id := c.Param("id")
@@ -3962,7 +4054,6 @@ func (h *WorkflowHandler) ListVersions(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"versions": versions})
 }
 
-// RestoreVersion - Restaura uma versão antiga, criando um novo rascunho a partir dela
 func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
 	userID := c.GetUint("userID")
 	workspaceID := c.GetString("workspaceID")
@@ -3988,7 +4079,7 @@ func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
 		Version:    workflow.DraftVersion,
 		AuthorID:   userID,
 		Message:    fmt.Sprintf("Restaurado da versão %d", oldVersion.Version),
-		Snapshot:   oldVersion.Snapshot, // Copiar o JSON diretamente
+		Snapshot:   oldVersion.Snapshot,
 	}
 
 	tx := h.db.Begin()
@@ -4003,6 +4094,8 @@ func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
 		return
 	}
 	tx.Commit()
+
+	h.cacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, oldVersion.Snapshot)
 
 	c.JSON(http.StatusOK, gin.H{"message": "versão restaurada com sucesso", "new_draft_version": workflow.DraftVersion})
 }
@@ -4085,13 +4178,12 @@ func (h *WorkflowHandler) Delete(c *gin.Context) {
 	h.db.Where("execution_id IN (SELECT id FROM executions WHERE workflow_id = ?)", id).Delete(&model.ExecutionLog{})
 	h.db.Where("workflow_id = ?", id).Delete(&model.Execution{})
 	h.db.Where("workflow_id = ?", id).Delete(&model.ScheduledWorkflow{})
-	h.db.Where("workflow_id = ?", id).Delete(&model.WorkflowVersion{}) // Apagar versões
+	h.db.Where("workflow_id = ?", id).Delete(&model.WorkflowVersion{})
 	h.db.Delete(&workflow)
 
 	c.JSON(http.StatusOK, gin.H{"message": "workflow eliminado"})
 }
 
-// hasPath verifica se existe um caminho de A para B no grafo do workflow
 func hasPath(nodes []model.Node, conns []model.Connection, from, to string) bool {
 	adj := make(map[string][]string)
 	for _, c := range conns {
@@ -4118,7 +4210,6 @@ func hasPath(nodes []model.Node, conns []model.Connection, from, to string) bool
 	return false
 }
 
-// detectNamingConflicts analisa o grafo e retorna avisos de colisão de variableName
 func detectNamingConflicts(nodes []model.Node, conns []model.Connection) []string {
 	var conflicts []string
 	byName := make(map[string][]model.Node)
@@ -4134,20 +4225,17 @@ func detectNamingConflicts(nodes []model.Node, conns []model.Connection) []strin
 			continue
 		}
 
-		// Verifica todas as combinações no mesmo nome
 		for i := 0; i < len(group); i++ {
 			for j := i + 1; j < len(group); j++ {
 				nodeA := group[i]
 				nodeB := group[j]
 
-				// Se não há caminho entre A -> B nem B -> A, eles são concorrentes/paralelos
 				if !hasPath(nodes, conns, nodeA.ID, nodeB.ID) && !hasPath(nodes, conns, nodeB.ID, nodeA.ID) {
 					conflicts = append(conflicts, fmt.Sprintf(
 						"Os nodes '%s' e '%s' rodam em paralelo e usam o mesmo VariableName '%s'. Isso pode causar sobrescrita não-determinística. Considere renomear ou usar {{node.UUID.campo}}.",
 						nodeA.Name, nodeB.Name, name,
 					))
 				} else {
-					// Aviso mais leve para nomes duplicados em sequência (sobrescrita garantida, mas determinística)
 					conflicts = append(conflicts, fmt.Sprintf(
 						"Os nodes '%s' e '%s' compartilham o VariableName '%s'. O segundo irá sobrescrever os dados do primeiro.",
 						nodeA.Name, nodeB.Name, name,
@@ -4788,6 +4876,7 @@ type Execution struct {
 	Output      datatypes.JSON `json:"output,omitempty" gorm:"type:jsonb"`
 	StartedAt   time.Time      `json:"started_at"`
 	CompletedAt *time.Time     `json:"completed_at,omitempty"`
+	DurationMs  int64          `json:"duration_ms" gorm:"default:0"`
 
 	// Human-in-the-loop & Stateful Wait
 	PausedNodeID   string     `json:"paused_node_id,omitempty" gorm:"size:255"`
@@ -7472,10 +7561,10 @@ type AsyncLogger struct {
 func NewAsyncLogger(db *gorm.DB) *AsyncLogger {
 	return &AsyncLogger{
 		db:        db,
-		logQueue:  make(chan *model.ExecutionLog, 5000),
-		ioQueue:   make(chan *model.NodeIOData, 5000),
-		stepQueue: make(chan *StepResult, 5000),
-		batchSize: 100,
+		logQueue:  make(chan *model.ExecutionLog, 10000), // Aumentado buffer
+		ioQueue:   make(chan *model.NodeIOData, 10000),   // Aumentado buffer
+		stepQueue: make(chan *StepResult, 10000),         // Aumentado buffer
+		batchSize: 200,
 		quit:      make(chan struct{}),
 	}
 }
@@ -7489,7 +7578,6 @@ func (al *AsyncLogger) Start() {
 
 func (al *AsyncLogger) Stop() {
 	close(al.quit)
-	// Drena o restante da fila antes de fechar
 	al.flushLogs()
 	al.flushNodeIOs()
 	al.flushStepResults()
@@ -7501,11 +7589,13 @@ func (al *AsyncLogger) Stop() {
 func (al *AsyncLogger) EnqueueLog(logEntry *model.ExecutionLog) {
 	select {
 	case al.logQueue <- logEntry:
-		// Enfileirado com sucesso
 	default:
-		// Fila cheia! Fallback para inserção síncrona para não perder o log
-		log.Println("AVISO: Fila de logs cheia. Inserindo síncrono.")
-		al.db.Create(logEntry)
+		// CORREÇÃO: Se a fila encher, descarta em background para não bloquear o motor
+		go func(l *model.ExecutionLog) {
+			if al.db != nil {
+				al.db.Create(l)
+			}
+		}(logEntry)
 	}
 }
 
@@ -7567,8 +7657,11 @@ func (al *AsyncLogger) EnqueueNodeIO(ioData *model.NodeIOData) {
 	select {
 	case al.ioQueue <- ioData:
 	default:
-		log.Println("AVISO: Fila de IOs cheia. Inserindo síncrono.")
-		al.db.Create(ioData)
+		go func(d *model.NodeIOData) {
+			if al.db != nil {
+				al.db.Create(d)
+			}
+		}(ioData)
 	}
 }
 
@@ -7630,9 +7723,11 @@ func (al *AsyncLogger) EnqueueStepResult(result *StepResult) {
 	select {
 	case al.stepQueue <- result:
 	default:
-		// Fila cheia! Fallback para inserção síncrona
-		log.Println("AVISO: Fila de StepResults cheia. Inserindo síncrono.")
-		al.db.Clauses(clause.OnConflict{DoNothing: true}).Create(result)
+		go func(r *StepResult) {
+			if al.db != nil {
+				al.db.Clauses(clause.OnConflict{DoNothing: true}).Create(r)
+			}
+		}(result)
 	}
 }
 
@@ -7853,16 +7948,15 @@ type ExecutorParams struct {
 	CircuitBreaker *CircuitBreakerManager
 }
 
-// ExecutionOptions controla modos especiais de execução (estilo n8n).
 type ExecutionOptions struct {
 	Mode             string                     `json:"mode,omitempty"`
 	TargetNodeID     string                     `json:"target_node_id,omitempty"`
 	PinnedData       map[string]WorkflowContext `json:"pinned_data,omitempty"`
 	SkipTriggerCheck bool                       `json:"skip_trigger_check,omitempty"`
-	// IsTest indica que esta execução foi disparada manualmente pelo editor (botão "Test").
-	// Apenas execuções de teste enviam eventos WebSocket para o editor.
-	// Execuções de produção (scheduler, webhooks, etc.) NÃO devem actualizar o editor.
-	IsTest bool `json:"is_test,omitempty"`
+	IsTest           bool                       `json:"is_test,omitempty"`
+	PersistenceMode  string                     `json:"persistence_mode,omitempty"`
+	Version          int                        `json:"version,omitempty"`
+	IsFreshJob       bool                       `json:"is_fresh_job,omitempty"`
 }
 
 type Engine struct {
@@ -7870,8 +7964,49 @@ type Engine struct {
 	executors           map[string]Executor
 	cb                  *CircuitBreakerManager
 	asyncLogger         *AsyncLogger
+	idempotencyMgr      *IdempotencyManager
 	internalWorkerCount int
 	maxNodeRunsLogged   int
+	topoCache           sync.Map
+
+	taskQueue chan ExecTask
+	taskWg    sync.WaitGroup
+}
+
+type topoCacheVal struct {
+	Err error
+}
+
+type executionCtx struct {
+	e              *Engine
+	ctx            context.Context
+	execID         string
+	workflowID     string
+	userID         uint
+	workspaceID    string
+	options        ExecutionOptions
+	currentExec    model.Execution
+	tracer         trace.Tracer
+	sseHub         *realtime.Hub
+	idempotencyMgr *IdempotencyManager
+
+	nodes         []NodeData
+	connections   []ConnectionData
+	incomingConns map[string][]ConnectionData
+	nodeMap       map[string]NodeData
+
+	wfContext     WorkflowContext
+	nodeOutputs   map[string]map[string]any
+	nodeRuns      map[string]int
+	mergeArrivals map[string]int
+
+	wg        sync.WaitGroup
+	errMu     sync.Mutex
+	contextMu sync.Mutex
+
+	engineErr     error
+	hasFailedNode bool
+	hasPausedNode bool
 }
 
 func NewEngine(db *gorm.DB, internalWorkerCount, maxNodeRunsLogged int) *Engine {
@@ -7879,16 +8014,28 @@ func NewEngine(db *gorm.DB, internalWorkerCount, maxNodeRunsLogged int) *Engine 
 		internalWorkerCount = 10
 	}
 	if maxNodeRunsLogged <= 0 {
-		maxNodeRunsLogged = 500 // Fallback seguro
+		maxNodeRunsLogged = 500
 	}
-	return &Engine{
+	e := &Engine{
 		db:                  db,
 		executors:           make(map[string]Executor),
 		cb:                  NewCircuitBreakerManager(),
 		asyncLogger:         NewAsyncLogger(db),
+		idempotencyMgr:      NewIdempotencyManager(db),
 		internalWorkerCount: internalWorkerCount,
 		maxNodeRunsLogged:   maxNodeRunsLogged,
+		taskQueue:           make(chan ExecTask, 50000),
 	}
+	e.Start()
+	return e
+}
+
+func (e *Engine) Start() {
+	for i := 0; i < e.internalWorkerCount; i++ {
+		e.taskWg.Add(1)
+		go e.workerLoop()
+	}
+	log.Printf("Engine iniciado com %d workers persistentes", e.internalWorkerCount)
 }
 
 func (e *Engine) GetAsyncLogger() *AsyncLogger {
@@ -7907,14 +8054,12 @@ func (e *Engine) newLogEntry(execID string, node NodeData, stepOrder int, runInd
 	if execID == "" {
 		return nil
 	}
-
 	nodeName := ""
 	if name, ok := node.Data["name"]; ok {
 		if nameStr, ok := name.(string); ok {
 			nodeName = nameStr
 		}
 	}
-
 	return &model.ExecutionLog{
 		ID:          uuid.New().String(),
 		ExecutionID: execID,
@@ -7935,7 +8080,6 @@ func (e *Engine) finalizeLog(logEntry *model.ExecutionLog, status, level, messag
 	if logEntry == nil {
 		return
 	}
-
 	now := time.Now()
 	logEntry.Status = status
 	logEntry.Level = level
@@ -7947,15 +8091,14 @@ func (e *Engine) finalizeLog(logEntry *model.ExecutionLog, status, level, messag
 		logEntry.ErrorMessage = errorMessage
 	}
 	if details != nil {
-		// Converte para o tipo JSON do model
 		logEntry.Details = model.JSON(details.(map[string]any))
 	}
-
-	// Envia para o buffer assíncrono em vez de db.Create
 	e.asyncLogger.EnqueueLog(logEntry)
 }
 
-func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, errMsg *string, output []byte) {
+// CORREÇÃO CRÍTICA: Proteção contra Race Condition de ordenação no banco de dados.
+// Impede que um update assíncrono atrasado de "RUNNING" sobrescreva um estado terminal.
+func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, errMsg *string, output []byte, durationMs int64) {
 	if e.db == nil || execID == "" {
 		return
 	}
@@ -7963,13 +8106,15 @@ func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, err
 		"status":     string(status),
 		"updated_at": time.Now(),
 	}
-
 	if status == StatusRunning {
 		updates["started_at"] = time.Now()
 	}
 	if status.IsTerminal() {
 		now := time.Now()
 		updates["completed_at"] = &now
+		if durationMs > 0 {
+			updates["duration_ms"] = durationMs
+		}
 	}
 	if errMsg != nil {
 		updates["error"] = *errMsg
@@ -7978,13 +8123,19 @@ func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, err
 		updates["output"] = datatypes.JSON(output)
 	}
 
-	e.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(updates)
+	q := e.db.Model(&model.Execution{}).Where("id = ?", execID)
+	if !status.IsTerminal() {
+		// nunca deixa um update "RUNNING" atrasado sobrescrever um status já terminal
+		q = q.Where("status NOT IN ?", []string{string(StatusSuccess), string(StatusFailed), string(StatusCancelled)})
+	}
+
+	if err := q.Updates(updates).Error; err != nil {
+		log.Printf("[updateExecutionState] falha ao atualizar execução %s para %s: %v", execID, status, err)
+	}
 }
 
 func collectInputItems(nodeID string, incomingConns map[string][]ConnectionData, nodeOutputs map[string]map[string]any) []map[string]any {
 	var inputItems []map[string]any
-
-	// Busca O(1) no mapa
 	for _, conn := range incomingConns[nodeID] {
 		if output, ok := nodeOutputs[conn.FromNodeID]; ok {
 			cleanOutput := make(map[string]any)
@@ -8003,21 +8154,15 @@ func (e *Engine) persistNodeIO(execID, nodeID string, runIndex int, inputItems [
 	if execID == "" {
 		return
 	}
-
-	// REDE DE SEGURANÇA: Se um node (geralmente dentro de um LOOP) rodar mais vezes
-	// do que o limite configurado, não gravamos mais os IOs no banco para evitar
-	// um pico desproporcional de dados (caso patológico de loop infinito/mal configurado).
 	if runIndex >= e.maxNodeRunsLogged {
 		return
 	}
-
 	ioData := model.NodeIOData{
 		ID:          uuid.New().String(),
 		ExecutionID: execID,
 		NodeID:      nodeID,
 		RunIndex:    runIndex,
 	}
-
 	if len(inputItems) > 0 {
 		inputMap := make(map[string]any)
 		for i, item := range inputItems {
@@ -8025,7 +8170,6 @@ func (e *Engine) persistNodeIO(execID, nodeID string, runIndex int, inputItems [
 		}
 		ioData.InputData = model.JSON(inputMap)
 	}
-
 	if outputData != nil {
 		outMap := make(map[string]any)
 		for k, v := range outputData {
@@ -8033,12 +8177,11 @@ func (e *Engine) persistNodeIO(execID, nodeID string, runIndex int, inputItems [
 		}
 		ioData.OutputData = model.JSON(outMap)
 	}
-
-	// Envia para a fila em vez de fazer db.Create
 	e.asyncLogger.EnqueueNodeIO(&ioData)
 }
 
 type ExecTask struct {
+	State     *executionCtx
 	NodeID    string
 	StepOrder int
 	FromNode  string
@@ -8069,11 +8212,26 @@ func (e *Engine) ExecuteWithOptions(
 	initialContext WorkflowContext,
 	options ExecutionOptions,
 ) (WorkflowContext, error) {
+	workflowStartTime := time.Now()
 
-	if _, err := TopologicalSort(nodes, connections); err != nil {
-		return nil, fmt.Errorf("ciclo acidental detectado no workflow: %w", err)
+	if options.PersistenceMode == "" {
+		options.PersistenceMode = "postgres"
 	}
-	// Reduz a contenção do contextMu drasticamente.
+
+	cacheKey := fmt.Sprintf("%s:%d", workflowID, options.Version)
+	if options.Version > 0 {
+		if _, ok := e.topoCache.Load(cacheKey); !ok {
+			if _, err := TopologicalSort(nodes, connections); err != nil {
+				return nil, fmt.Errorf("ciclo acidental detectado no workflow: %w", err)
+			}
+			e.topoCache.Store(cacheKey, &topoCacheVal{Err: nil})
+		}
+	} else {
+		if _, err := TopologicalSort(nodes, connections); err != nil {
+			return nil, fmt.Errorf("ciclo acidental detectado no workflow: %w", err)
+		}
+	}
+
 	incomingConns := make(map[string][]ConnectionData)
 	for _, conn := range connections {
 		incomingConns[conn.ToNodeID] = append(incomingConns[conn.ToNodeID], conn)
@@ -8109,7 +8267,7 @@ func (e *Engine) ExecuteWithOptions(
 
 	sm := NewStateMachine(execID, 3)
 	if err := sm.Transition(StatusRunning, ""); err == nil {
-		e.updateExecutionState(execID, sm.Status, nil, nil)
+		go e.updateExecutionState(execID, sm.Status, nil, nil, 0)
 	}
 
 	defer func() {
@@ -8126,7 +8284,7 @@ func (e *Engine) ExecuteWithOptions(
 	defer span.End()
 
 	var currentExec model.Execution
-	if execID != "" {
+	if !options.IsFreshJob && execID != "" {
 		e.db.First(&currentExec, "id = ?", execID)
 	}
 
@@ -8134,7 +8292,6 @@ func (e *Engine) ExecuteWithOptions(
 	for k, v := range initialContext {
 		wfContext[k] = v
 	}
-
 	wfContext["__byNode"] = make(map[string]any)
 
 	nodeMap := make(map[string]NodeData)
@@ -8148,12 +8305,10 @@ func (e *Engine) ExecuteWithOptions(
 			triggerNodes = append(triggerNodes, n.ID)
 		}
 	}
-
 	for _, c := range connections {
 		inDegree[c.ToNodeID]++
 	}
 
-	// === Determinar nodes iniciais conforme o modo ===
 	var startNodes []string
 	switch options.Mode {
 	case "single":
@@ -8190,536 +8345,35 @@ func (e *Engine) ExecuteWithOptions(
 			startNodes = triggerNodes
 		}
 	}
-	// ======================================================
 
-	var wg sync.WaitGroup
-	queue := make(chan ExecTask, 10000)
+	state := &executionCtx{
+		e:              e,
+		ctx:            ctx,
+		execID:         execID,
+		workflowID:     workflowID,
+		userID:         userID,
+		workspaceID:    workspaceID,
+		options:        options,
+		currentExec:    currentExec,
+		tracer:         tracer,
+		sseHub:         sseHub,
+		idempotencyMgr: e.idempotencyMgr,
+		nodes:          nodes,
+		connections:    connections,
+		incomingConns:  incomingConns,
+		nodeMap:        nodeMap,
+		wfContext:      wfContext,
+		nodeOutputs:    make(map[string]map[string]any),
+		nodeRuns:       make(map[string]int),
+		mergeArrivals:  make(map[string]int),
+	}
 
 	for _, t := range startNodes {
-		wg.Add(1)
-		queue <- ExecTask{NodeID: t, StepOrder: 1}
+		state.wg.Add(1)
+		e.taskQueue <- ExecTask{State: state, NodeID: t, StepOrder: 1}
 	}
 
-	var engineErr error
-	var hasFailedNode bool
-	var hasPausedNode bool
-	var errMu sync.Mutex
-	var contextMu sync.Mutex
-
-	nodeOutputs := make(map[string]map[string]any)
-	nodeRuns := make(map[string]int)
-	idempotencyMgr := NewIdempotencyManager(e.db)
-	mergeArrivals := make(map[string]int)
-
-	workerCount := e.internalWorkerCount
-	if len(nodes) < workerCount {
-		workerCount = len(nodes)
-	}
-
-	for i := 0; i < workerCount; i++ {
-		go func() {
-			defer func() {
-				if r := recover(); r != nil {
-					errMu.Lock()
-					if engineErr == nil {
-						engineErr = fmt.Errorf("pânico interno no node: %v", r)
-					}
-					errMu.Unlock()
-					log.Printf("Engine Worker Recovery: %v", r)
-					wg.Done()
-				}
-			}()
-
-			for task := range queue {
-				select {
-				case <-ctx.Done():
-					errMu.Lock()
-					if engineErr == nil {
-						engineErr = ctx.Err()
-					}
-					errMu.Unlock()
-					wg.Done()
-					continue
-				default:
-				}
-
-				node := nodeMap[task.NodeID]
-
-				contextMu.Lock()
-				runIndex := nodeRuns[task.NodeID]
-				nodeRuns[task.NodeID]++
-				inputItems := collectInputItems(task.NodeID, incomingConns, nodeOutputs)
-
-				if node.Type == "MERGE" {
-					totalInputs := 0
-					for _, conn := range connections {
-						if conn.ToNodeID == task.NodeID {
-							totalInputs++
-						}
-					}
-
-					if totalInputs > 1 {
-						mergeArrivals[task.NodeID]++
-						arrived := mergeArrivals[task.NodeID]
-						if arrived < totalInputs {
-							contextMu.Unlock()
-							wg.Done()
-							continue
-						}
-						delete(mergeArrivals, task.NodeID)
-						inputItems = collectInputItems(task.NodeID, incomingConns, nodeOutputs)
-					}
-				}
-
-				if mockData, ok := options.PinnedData[task.NodeID]; ok && len(inputItems) == 0 {
-					inputItems = []map[string]any{mockData}
-				}
-
-				execContext := make(WorkflowContext)
-				for k, v := range wfContext {
-					execContext[k] = v
-				}
-				execContext["self"] = node.Data
-				execContext["$runIndex"] = runIndex
-				execContext["$executionID"] = execID
-
-				if currentExec.ResumeApproved {
-					execContext["$resumeApproved"] = true
-				}
-				if currentExec.ChildExecutionID != nil && *currentExec.ChildExecutionID != "" {
-					execContext["$childExecutionID"] = *currentExec.ChildExecutionID
-				}
-
-				contextMu.Unlock()
-
-				startedAt := time.Now()
-
-				executorFn, ok := e.executors[node.Type]
-				if !ok {
-					wg.Done()
-					continue
-				}
-
-				// Só emitir eventos WebSocket em execuções de teste (disparadas do editor).
-				// Execuções de produção (scheduler, webhooks, etc.) não actualizam o editor em tempo real.
-				if sseHub != nil && options.IsTest {
-					sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "loading"})
-					if len(inputItems) > 0 {
-						sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-input", ExecutionID: execID, NodeID: node.ID, Data: inputItems})
-					}
-				}
-
-				logEntry := e.newLogEntry(execID, node, task.StepOrder, runIndex, "running", "info", fmt.Sprintf("A executar node %s (Run %d)", node.Type, runIndex), startedAt)
-
-				var newContext map[string]any
-				var execErr error
-				duration := int64(0)
-				fromCache := false
-
-				// 1. Verificar Pinned Data
-				if pinned, isPinned := options.PinnedData[node.ID]; isPinned {
-					newContext = pinned
-					duration = time.Since(startedAt).Milliseconds()
-					fromCache = true
-					if logEntry != nil {
-						e.finalizeLog(logEntry, "success", "info", "Node executado com Pinned Data (mock)", duration, newContext, "")
-					}
-				} else if execID != "" && options.Mode != "single" {
-					// 2. Verificar Cache de Idempotência
-					cached, cacheErr := idempotencyMgr.GetStepResult(ctx, execID, node.ID, runIndex, inputItems)
-					if cacheErr == nil && cached != nil && cached.Status == "success" {
-						var cachedOutput map[string]any
-						if jsonErr := json.Unmarshal(cached.Output, &cachedOutput); jsonErr == nil {
-							newContext = cachedOutput
-							duration = time.Since(startedAt).Milliseconds()
-							fromCache = true
-						}
-					}
-				}
-
-				// 3. Executar o Node se não veio do cache/pinned
-				if !fromCache {
-					nodeTraceCtx, nodeSpan := tracer.Start(ctx, fmt.Sprintf("Node: %s", node.Type), trace.WithAttributes(
-						attribute.String("node_id", node.ID),
-						attribute.String("node_type", node.Type),
-						attribute.Int("run_index", runIndex),
-					))
-
-					params := ExecutorParams{
-						NodeID:         node.ID,
-						NodeType:       node.Type,
-						Data:           node.Data,
-						InputItems:     inputItems,
-						UserID:         userID,
-						WorkspaceID:    workspaceID,
-						Context:        execContext,
-						WorkflowID:     workflowID,
-						SSEHub:         sseHub,
-						DB:             e.db,
-						CircuitBreaker: e.cb,
-					}
-
-					timeoutMs := int64(getFloat(node.Data, "timeout", 0))
-					if node.Type == "WAIT" {
-						mode := getStr(node.Data, "mode", "duration")
-						if mode == "untilDate" {
-							rawTarget := getStr(node.Data, "targetDate", "")
-							if renderedTarget, err := template.Render(rawTarget, execContext); err == nil {
-								if targetTime, err := time.Parse(time.RFC3339, renderedTarget); err == nil {
-									waitSecs := time.Until(targetTime).Seconds()
-									if waitSecs > 0 {
-										timeoutMs = int64((waitSecs + 30) * 1000)
-									}
-								}
-							}
-						} else {
-							amount := getFloat(node.Data, "amount", 5)
-							unit := getStr(node.Data, "unit", "seconds")
-							var mult float64 = 1
-							switch unit {
-							case "minutes":
-								mult = 60
-							case "hours":
-								mult = 3600
-							case "days":
-								mult = 86400
-							}
-							waitSecs := amount * mult
-							timeoutMs = int64((waitSecs + 30) * 1000)
-						}
-					}
-					if timeoutMs <= 0 {
-						timeoutMs = 30000
-					}
-					nodeCtx, cancel := context.WithTimeout(nodeTraceCtx, time.Duration(timeoutMs)*time.Millisecond)
-
-					shouldRetry := true
-					if node.Type == "HTTP_REQUEST" {
-						method := strings.ToUpper(getStr(node.Data, "method", "GET"))
-						if method != "GET" && method != "HEAD" && method != "OPTIONS" {
-							shouldRetry = getBool(node.Data, "retryOnFail")
-						}
-					} else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" || node.Type == "WAIT" {
-						shouldRetry = false
-					}
-
-					if shouldRetry {
-						maxTries := int(getFloat(node.Data, "maxTries", 3))
-						if maxTries < 1 {
-							maxTries = 1
-						}
-						retryIntervalMs := int64(getFloat(node.Data, "retryIntervalMs", 1000))
-						if retryIntervalMs <= 0 {
-							retryIntervalMs = 1000
-						}
-
-						retryCfg := RetryConfig{
-							MaxRetries:  maxTries - 1,
-							InitialWait: time.Duration(retryIntervalMs) * time.Millisecond,
-							MaxWait:     30 * time.Second,
-							Backoff:     2.0,
-						}
-						retryable := &RetryableExecutor{Executor: executorFn, Config: retryCfg}
-						newContext, execErr = retryable.Execute(nodeCtx, params)
-					} else {
-						newContext, execErr = executorFn(nodeCtx, params)
-					}
-					cancel()
-
-					if execErr != nil {
-						nodeSpan.RecordError(execErr)
-					}
-					nodeSpan.End()
-
-					duration = time.Since(startedAt).Milliseconds()
-
-					// Tratamento de Pausa (Wait Suspension)
-					if newContext != nil && newContext["__waitSuspended"] == true {
-						delete(newContext, "__waitSuspended")
-						if logEntry != nil {
-							e.finalizeLog(logEntry, "paused", "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
-						}
-						errMu.Lock()
-						hasPausedNode = true
-						errMu.Unlock()
-						wg.Done()
-						continue
-					}
-
-					// Limpeza do Contexto
-					if newContext != nil {
-						delete(newContext, "self")
-						delete(newContext, "$runIndex")
-						delete(newContext, "$executionID")
-						delete(newContext, "$resumeApproved")
-						delete(newContext, "$childExecutionID")
-						delete(newContext, "__callStack")
-						delete(newContext, "__byNode")
-					}
-
-					// Tratamento de Erro
-					if execErr != nil {
-						if logEntry != nil {
-							e.finalizeLog(logEntry, "error", "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, nil, execErr.Error())
-						}
-						if sseHub != nil && options.IsTest {
-							sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "error"})
-						}
-
-						errOutput := WorkflowContext{
-							"error":        true,
-							"errorMessage": execErr.Error(),
-						}
-
-						var wfErr *WorkflowError
-						if errors.As(execErr, &wfErr) && wfErr.Output != nil {
-							for k, v := range wfErr.Output {
-								errOutput[k] = v
-							}
-						}
-
-						contextMu.Lock()
-						nodeOutputs[node.ID] = errOutput
-						for k, v := range errOutput {
-							if k != "__activePorts" && k != "__parallel" {
-								wfContext[k] = v
-							}
-						}
-
-						if byNode, ok := wfContext["__byNode"].(map[string]any); ok {
-							byNode[node.ID] = errOutput
-							if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
-								byNode[varName] = errOutput
-							}
-						}
-
-						var hasErrorBranch bool
-						for _, conn := range connections {
-							if conn.FromNodeID == node.ID && conn.FromPort == "error" {
-								hasErrorBranch = true
-								wg.Add(1)
-								queue <- ExecTask{NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID}
-							}
-						}
-
-						if !hasErrorBranch && getBool(node.Data, "continueOnFail") {
-							for _, conn := range connections {
-								if conn.FromNodeID == node.ID && (conn.FromPort == "main" || conn.FromPort == "") {
-									hasErrorBranch = true
-									wg.Add(1)
-									queue <- ExecTask{NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID}
-								}
-							}
-						}
-						contextMu.Unlock()
-
-						if !hasErrorBranch {
-							errMu.Lock()
-							hasFailedNode = true
-							errMu.Unlock()
-
-							// Salvar StepResult de Erro não tratado
-							if execID != "" && options.Mode != "single" {
-								res := &StepResult{
-									ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
-									ExecutionID:  execID,
-									NodeID:       node.ID,
-									RunIndex:     runIndex,
-									StepHash:     computeHash(inputItems),
-									Output:       nil,
-									Status:       "error",
-									ErrorMessage: execErr.Error(),
-									CreatedAt:    time.Now(),
-								}
-								idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
-								e.asyncLogger.EnqueueStepResult(res)
-							}
-
-							wg.Done() // ADICIONADO: Faltava isto aqui!
-							continue
-						} else {
-							// Salvar StepResult de Erro tratado (desviou para porta error)
-							if execID != "" && options.Mode != "single" {
-								outBytes, _ := json.Marshal(errOutput)
-								res := &StepResult{
-									ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
-									ExecutionID:  execID,
-									NodeID:       node.ID,
-									RunIndex:     runIndex,
-									StepHash:     computeHash(inputItems),
-									Output:       outBytes,
-									Status:       "error_handled",
-									ErrorMessage: execErr.Error(),
-									CreatedAt:    time.Now(),
-								}
-								idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
-								e.asyncLogger.EnqueueStepResult(res)
-							}
-
-							wg.Done()
-							continue
-						}
-					} // FIM DO BLOCO DE ERRO
-
-					// Tratamento de Pausa (Approval / Call Workflow) - RETORNADO AO NÍVEL CORRETO
-					if newContext != nil && newContext["__pause"] == true {
-						if logEntry != nil {
-							e.finalizeLog(logEntry, "paused", "info", "Aguardando aprovação/manual resume ou sub-workflow", duration, nil, "")
-						}
-						if sseHub != nil && options.IsTest {
-							sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "paused"})
-						}
-
-						// Salvar StepResult de Pausa
-						if execID != "" && options.Mode != "single" {
-							outBytes, _ := json.Marshal(newContext)
-							res := &StepResult{
-								ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
-								ExecutionID:  execID,
-								NodeID:       node.ID,
-								RunIndex:     runIndex,
-								StepHash:     computeHash(inputItems),
-								Output:       outBytes,
-								Status:       "paused",
-								ErrorMessage: "",
-								CreatedAt:    time.Now(),
-							}
-
-							idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
-							e.asyncLogger.EnqueueStepResult(res)
-
-							e.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
-								"status":          string(StatusPaused),
-								"paused_node_id":  node.ID,
-								"resume_approved": false,
-							})
-						}
-						errMu.Lock()
-						hasPausedNode = true
-						errMu.Unlock()
-						wg.Done()
-						continue
-					}
-
-					redis.IncrMetric(ctx, "nodes:executed")
-
-					activePorts := []string{"main"}
-					if apRaw, ok := newContext["__activePorts"]; ok {
-						if ap, ok := apRaw.([]string); ok {
-							activePorts = ap
-						}
-					} else if newContext["__parallel"] == true {
-						activePorts = nil
-					}
-
-					contextMu.Lock()
-					for k, v := range newContext {
-						if k != "__activePorts" && k != "__parallel" && k != "__pause" {
-							wfContext[k] = v
-						}
-					}
-					delete(wfContext, "__activePorts")
-					delete(wfContext, "__parallel")
-					delete(wfContext, "__pause")
-
-					nodeOutputs[node.ID] = newContext
-
-					varName, _ := node.Data["variableName"].(string)
-					if varName != "" {
-						if _, exists := newContext[varName]; !exists {
-							cleanCtx := make(map[string]any)
-							for k, v := range newContext {
-								if k != "__activePorts" && k != "__parallel" && k != "__pause" {
-									cleanCtx[k] = v
-								}
-							}
-							wfContext[varName] = cleanCtx
-						}
-					}
-					if byNode, ok := wfContext["__byNode"].(map[string]any); ok {
-						safeCtx := make(map[string]any)
-						for k, v := range newContext {
-							if k != "__byNode" {
-								safeCtx[k] = v
-							}
-						}
-						byNode[node.ID] = safeCtx
-						if varName != "" {
-							byNode[varName] = safeCtx
-						}
-					}
-
-					shouldStopHere := (options.Mode == "upto" || options.Mode == "single") && task.NodeID == options.TargetNodeID
-
-					if !shouldStopHere {
-						for _, conn := range connections {
-							if conn.FromNodeID == node.ID {
-								isActive := false
-								if activePorts == nil {
-									isActive = true
-								} else {
-									for _, port := range activePorts {
-										if conn.FromPort == port || (conn.FromPort == "" && port == "main") {
-											isActive = true
-											break
-										}
-									}
-								}
-
-								if isActive {
-									wg.Add(1)
-									queue <- ExecTask{NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID}
-								}
-							}
-						}
-					}
-					contextMu.Unlock()
-
-					e.persistNodeIO(execID, node.ID, runIndex, inputItems, newContext)
-
-					if logEntry != nil {
-						if fromCache {
-							e.finalizeLog(logEntry, "success", "info",
-								fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
-								duration, newContext, "")
-						} else if shouldStopHere {
-							e.finalizeLog(logEntry, "success", "info", "Execução parada aqui (modo "+options.Mode+")", duration, newContext, "")
-						} else {
-							e.finalizeLog(logEntry, "success", "success", "Node executado", duration, newContext, "")
-						}
-					}
-
-					// Salvar StepResult de Sucesso (APENAS APÓS EXECUTAR COM SUCESSO)
-					if execID != "" && options.Mode != "single" {
-						outBytes, _ := json.Marshal(newContext)
-						res := &StepResult{
-							ID:           fmt.Sprintf("%s-%s-%d", execID, node.ID, runIndex),
-							ExecutionID:  execID,
-							NodeID:       node.ID,
-							RunIndex:     runIndex,
-							StepHash:     computeHash(inputItems),
-							Output:       outBytes,
-							Status:       "success",
-							ErrorMessage: "",
-							CreatedAt:    time.Now(),
-						}
-						idempotencyMgr.WarmCache(ctx, execID, node.ID, runIndex, inputItems, res)
-						e.asyncLogger.EnqueueStepResult(res)
-					}
-
-					if sseHub != nil && options.IsTest {
-						sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-status", ExecutionID: execID, NodeID: node.ID, Status: "success"})
-						sseHub.BroadcastToUser(userID, realtime.Event{Type: "node-output", ExecutionID: execID, NodeID: node.ID, Data: newContext})
-					}
-				}
-
-				wg.Done()
-			}
-		}()
-	}
-
-	wg.Wait()
-	close(queue)
+	state.wg.Wait()
 
 	resumeParent := func() {
 		if execID != "" && currentExec.ParentExecutionID != nil && *currentExec.ParentExecutionID != "" {
@@ -8741,28 +8395,28 @@ func (e *Engine) ExecuteWithOptions(
 		}
 	}
 
-	if engineErr != nil {
-		sm.ToFailed(engineErr.Error())
-		e.updateExecutionState(execID, sm.Status, &sm.LastError, nil)
-		if execID != "" && options.Mode != "single" {
+	if state.engineErr != nil {
+		sm.ToFailed(state.engineErr.Error())
+		go e.updateExecutionState(execID, sm.Status, &sm.LastError, nil, time.Since(workflowStartTime).Milliseconds())
+		if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 			go func(execID string) {
-				_ = idempotencyMgr.CleanupStepResults(context.Background(), execID)
+				_ = state.idempotencyMgr.CleanupStepResults(context.Background(), execID)
 			}(execID)
 		}
 		resumeParent()
-		return nil, engineErr
+		return nil, state.engineErr
 	}
 
-	if hasPausedNode {
-		return wfContext, nil
+	if state.hasPausedNode {
+		return state.wfContext, nil
 	}
-	if hasFailedNode {
+	if state.hasFailedNode {
 		errMsg := "Workflow concluído com falhas em um ou mais nodes"
 		sm.ToFailed(errMsg)
-		e.updateExecutionState(execID, sm.Status, &errMsg, nil)
-		if execID != "" && options.Mode != "single" {
+		go e.updateExecutionState(execID, sm.Status, &errMsg, nil, time.Since(workflowStartTime).Milliseconds())
+		if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 			go func(execID string) {
-				_ = idempotencyMgr.CleanupStepResults(context.Background(), execID)
+				_ = state.idempotencyMgr.CleanupStepResults(context.Background(), execID)
 			}(execID)
 		}
 		resumeParent()
@@ -8772,25 +8426,559 @@ func (e *Engine) ExecuteWithOptions(
 	sm.ToSuccess()
 
 	outputCtx := make(WorkflowContext)
-	for k, v := range wfContext {
+	for k, v := range state.wfContext {
 		if !strings.HasPrefix(k, "__") {
 			outputCtx[k] = v
 		}
 	}
 	outputBytes, _ := json.Marshal(outputCtx)
 
-	e.updateExecutionState(execID, sm.Status, nil, outputBytes)
+	go e.updateExecutionState(execID, sm.Status, nil, outputBytes, time.Since(workflowStartTime).Milliseconds())
 
-	if execID != "" && options.Mode != "single" {
+	if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 		go func(execID string) {
-			_ = idempotencyMgr.CleanupStepResults(context.Background(), execID)
+			_ = state.idempotencyMgr.CleanupStepResults(context.Background(), execID)
 		}(execID)
 	}
-	redis.IncrMetric(ctx, "workflows:executed")
 
+	go redis.IncrMetric(context.Background(), "workflows:executed")
 	resumeParent()
 
-	return wfContext, nil
+	return state.wfContext, nil
+}
+
+func (e *Engine) workerLoop() {
+	defer e.taskWg.Done()
+	for task := range e.taskQueue {
+		e.executeNode(task)
+	}
+}
+
+func (e *Engine) executeNode(task ExecTask) {
+	state := task.State
+
+	defer func() {
+		if r := recover(); r != nil {
+			state.errMu.Lock()
+			if state.engineErr == nil {
+				state.engineErr = fmt.Errorf("pânico interno no node: %v", r)
+			}
+			state.errMu.Unlock()
+			log.Printf("Engine Worker Recovery: %v", r)
+			state.wg.Done()
+		}
+	}()
+
+	select {
+	case <-state.ctx.Done():
+		state.errMu.Lock()
+		if state.engineErr == nil {
+			state.engineErr = state.ctx.Err()
+		}
+		state.errMu.Unlock()
+		state.wg.Done()
+		return
+	default:
+	}
+
+	node := state.nodeMap[task.NodeID]
+
+	state.contextMu.Lock()
+	runIndex := state.nodeRuns[task.NodeID]
+	state.nodeRuns[task.NodeID]++
+	inputItems := collectInputItems(task.NodeID, state.incomingConns, state.nodeOutputs)
+
+	if node.Type == "MERGE" {
+		totalInputs := 0
+		for _, conn := range state.connections {
+			if conn.ToNodeID == task.NodeID {
+				totalInputs++
+			}
+		}
+
+		if totalInputs > 1 {
+			state.mergeArrivals[task.NodeID]++
+			arrived := state.mergeArrivals[task.NodeID]
+			if arrived < totalInputs {
+				state.contextMu.Unlock()
+				state.wg.Done()
+				return
+			}
+			delete(state.mergeArrivals, task.NodeID)
+			inputItems = collectInputItems(task.NodeID, state.incomingConns, state.nodeOutputs)
+		}
+	}
+
+	if mockData, ok := state.options.PinnedData[task.NodeID]; ok && len(inputItems) == 0 {
+		inputItems = []map[string]any{mockData}
+	}
+
+	execContext := make(WorkflowContext)
+	for k, v := range state.wfContext {
+		execContext[k] = v
+	}
+	execContext["self"] = node.Data
+	execContext["$runIndex"] = runIndex
+	execContext["$executionID"] = state.execID
+
+	if state.currentExec.ResumeApproved {
+		execContext["$resumeApproved"] = true
+	}
+	if state.currentExec.ChildExecutionID != nil && *state.currentExec.ChildExecutionID != "" {
+		execContext["$childExecutionID"] = *state.currentExec.ChildExecutionID
+	}
+
+	state.contextMu.Unlock()
+
+	startedAt := time.Now()
+
+	executorFn, ok := e.executors[node.Type]
+	if !ok {
+		state.wg.Done()
+		return
+	}
+
+	if state.sseHub != nil && state.options.IsTest {
+		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: "loading"})
+		if len(inputItems) > 0 {
+			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-input", ExecutionID: state.execID, NodeID: node.ID, Data: inputItems})
+		}
+	}
+
+	logEntry := e.newLogEntry(state.execID, node, task.StepOrder, runIndex, "running", "info", fmt.Sprintf("A executar node %s (Run %d)", node.Type, runIndex), startedAt)
+
+	var newContext map[string]any
+	var execErr error
+	duration := int64(0)
+	fromCache := false
+
+	if pinned, isPinned := state.options.PinnedData[node.ID]; isPinned {
+		newContext = pinned
+		duration = time.Since(startedAt).Milliseconds()
+		fromCache = true
+		if logEntry != nil {
+			e.finalizeLog(logEntry, "success", "info", "Node executado com Pinned Data (mock)", duration, newContext, "")
+		}
+	} else if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != "in_memory" {
+		isResume := state.currentExec.ResumeApproved
+		if isResume {
+			checkPostgres := state.options.PersistenceMode == "postgres"
+			cached, cacheErr := state.idempotencyMgr.GetStepResult(state.ctx, state.execID, node.ID, runIndex, inputItems, checkPostgres)
+			if cacheErr == nil && cached != nil && cached.Status == "success" {
+				var cachedOutput map[string]any
+				if jsonErr := json.Unmarshal(cached.Output, &cachedOutput); jsonErr == nil {
+					newContext = cachedOutput
+					duration = time.Since(startedAt).Milliseconds()
+					fromCache = true
+				}
+			}
+		}
+	}
+
+	if !fromCache {
+		nodeTraceCtx, nodeSpan := state.tracer.Start(state.ctx, fmt.Sprintf("Node: %s", node.Type), trace.WithAttributes(
+			attribute.String("node_id", node.ID),
+			attribute.String("node_type", node.Type),
+			attribute.Int("run_index", runIndex),
+		))
+
+		params := ExecutorParams{
+			NodeID:         node.ID,
+			NodeType:       node.Type,
+			Data:           node.Data,
+			InputItems:     inputItems,
+			UserID:         state.userID,
+			WorkspaceID:    state.workspaceID,
+			Context:        execContext,
+			WorkflowID:     state.workflowID,
+			SSEHub:         state.sseHub,
+			DB:             e.db,
+			CircuitBreaker: e.cb,
+		}
+
+		timeoutMs := int64(getFloat(node.Data, "timeout", 0))
+		if node.Type == "WAIT" {
+			mode := getStr(node.Data, "mode", "duration")
+			if mode == "untilDate" {
+				rawTarget := getStr(node.Data, "targetDate", "")
+				if renderedTarget, err := template.Render(rawTarget, execContext); err == nil {
+					if targetTime, err := time.Parse(time.RFC3339, renderedTarget); err == nil {
+						waitSecs := time.Until(targetTime).Seconds()
+						if waitSecs > 0 {
+							timeoutMs = int64((waitSecs + 30) * 1000)
+						}
+					}
+				}
+			} else {
+				amount := getFloat(node.Data, "amount", 5)
+				unit := getStr(node.Data, "unit", "seconds")
+				var mult float64 = 1
+				switch unit {
+				case "minutes":
+					mult = 60
+				case "hours":
+					mult = 3600
+				case "days":
+					mult = 86400
+				}
+				waitSecs := amount * mult
+				timeoutMs = int64((waitSecs + 30) * 1000)
+			}
+		}
+		if timeoutMs <= 0 {
+			timeoutMs = 30000
+		}
+		nodeCtx, cancel := context.WithTimeout(nodeTraceCtx, time.Duration(timeoutMs)*time.Millisecond)
+
+		shouldRetry := true
+		if node.Type == "HTTP_REQUEST" {
+			method := strings.ToUpper(getStr(node.Data, "method", "GET"))
+			if method != "GET" && method != "HEAD" && method != "OPTIONS" {
+				shouldRetry = getBool(node.Data, "retryOnFail")
+			}
+		} else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" || node.Type == "WAIT" {
+			shouldRetry = false
+		}
+
+		if shouldRetry {
+			maxTries := int(getFloat(node.Data, "maxTries", 3))
+			if maxTries < 1 {
+				maxTries = 1
+			}
+			retryIntervalMs := int64(getFloat(node.Data, "retryIntervalMs", 1000))
+			if retryIntervalMs <= 0 {
+				retryIntervalMs = 1000
+			}
+
+			retryCfg := RetryConfig{
+				MaxRetries:  maxTries - 1,
+				InitialWait: time.Duration(retryIntervalMs) * time.Millisecond,
+				MaxWait:     30 * time.Second,
+				Backoff:     2.0,
+			}
+			retryable := &RetryableExecutor{Executor: executorFn, Config: retryCfg}
+			newContext, execErr = retryable.Execute(nodeCtx, params)
+		} else {
+			newContext, execErr = executorFn(nodeCtx, params)
+		}
+		cancel()
+
+		if execErr != nil {
+			nodeSpan.RecordError(execErr)
+		}
+		nodeSpan.End()
+
+		duration = time.Since(startedAt).Milliseconds()
+
+		if newContext != nil && newContext["__waitSuspended"] == true {
+			delete(newContext, "__waitSuspended")
+			if logEntry != nil {
+				e.finalizeLog(logEntry, "paused", "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
+			}
+			state.errMu.Lock()
+			state.hasPausedNode = true
+			state.errMu.Unlock()
+			state.wg.Done()
+			return
+		}
+
+		if newContext != nil {
+			delete(newContext, "self")
+			delete(newContext, "$runIndex")
+			delete(newContext, "$executionID")
+			delete(newContext, "$resumeApproved")
+			delete(newContext, "$childExecutionID")
+			delete(newContext, "__callStack")
+			delete(newContext, "__byNode")
+		}
+
+		if execErr != nil {
+			if logEntry != nil {
+				e.finalizeLog(logEntry, "error", "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, nil, execErr.Error())
+			}
+			if state.sseHub != nil && state.options.IsTest {
+				state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: "error"})
+			}
+
+			errOutput := WorkflowContext{
+				"error":        true,
+				"errorMessage": execErr.Error(),
+			}
+
+			var wfErr *WorkflowError
+			if errors.As(execErr, &wfErr) && wfErr.Output != nil {
+				for k, v := range wfErr.Output {
+					errOutput[k] = v
+				}
+			}
+
+			state.contextMu.Lock()
+			state.nodeOutputs[node.ID] = errOutput
+			for k, v := range errOutput {
+				if k != "__activePorts" && k != "__parallel" {
+					state.wfContext[k] = v
+				}
+			}
+
+			if byNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
+				byNode[node.ID] = errOutput
+				if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
+					byNode[varName] = errOutput
+				}
+			}
+
+			var hasErrorBranch bool
+			var errNextTasks []ExecTask
+			for _, conn := range state.connections {
+				if conn.FromNodeID == node.ID && conn.FromPort == "error" {
+					hasErrorBranch = true
+					state.wg.Add(1)
+					errNextTasks = append(errNextTasks, ExecTask{State: state, NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID})
+				}
+			}
+
+			if !hasErrorBranch && getBool(node.Data, "continueOnFail") {
+				for _, conn := range state.connections {
+					if conn.FromNodeID == node.ID && (conn.FromPort == "main" || conn.FromPort == "") {
+						hasErrorBranch = true
+						state.wg.Add(1)
+						errNextTasks = append(errNextTasks, ExecTask{State: state, NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID})
+					}
+				}
+			}
+			state.contextMu.Unlock()
+
+			for _, t := range errNextTasks {
+				e.taskQueue <- t
+			}
+
+			if !hasErrorBranch {
+				state.errMu.Lock()
+				state.hasFailedNode = true
+				state.errMu.Unlock()
+
+				if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != "in_memory" {
+					res := &StepResult{
+						ID:           fmt.Sprintf("%s-%s-%d", state.execID, node.ID, runIndex),
+						ExecutionID:  state.execID,
+						NodeID:       node.ID,
+						RunIndex:     runIndex,
+						StepHash:     computeHash(inputItems),
+						Output:       nil,
+						Status:       "error",
+						ErrorMessage: execErr.Error(),
+						CreatedAt:    time.Now(),
+					}
+					if state.options.PersistenceMode != "in_memory" {
+						go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
+							state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
+						}(res, inputItems, node.ID, runIndex)
+					}
+					if state.options.PersistenceMode == "postgres" {
+						e.asyncLogger.EnqueueStepResult(res)
+					}
+				}
+
+				state.wg.Done()
+				return
+			} else {
+				if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != "in_memory" {
+					outBytes, _ := json.Marshal(errOutput)
+					res := &StepResult{
+						ID:           fmt.Sprintf("%s-%s-%d", state.execID, node.ID, runIndex),
+						ExecutionID:  state.execID,
+						NodeID:       node.ID,
+						RunIndex:     runIndex,
+						StepHash:     computeHash(inputItems),
+						Output:       outBytes,
+						Status:       "error_handled",
+						ErrorMessage: execErr.Error(),
+						CreatedAt:    time.Now(),
+					}
+					if state.options.PersistenceMode != "in_memory" {
+						go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
+							state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
+						}(res, inputItems, node.ID, runIndex)
+					}
+					if state.options.PersistenceMode == "postgres" {
+						e.asyncLogger.EnqueueStepResult(res)
+					}
+				}
+
+				state.wg.Done()
+				return
+			}
+		}
+
+		if newContext != nil && newContext["__pause"] == true {
+			if logEntry != nil {
+				e.finalizeLog(logEntry, "paused", "info", "Aguardando aprovação/manual resume ou sub-workflow", duration, nil, "")
+			}
+			if state.sseHub != nil && state.options.IsTest {
+				state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: "paused"})
+			}
+
+			if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != "in_memory" {
+				outBytes, _ := json.Marshal(newContext)
+				res := &StepResult{
+					ID:           fmt.Sprintf("%s-%s-%d", state.execID, node.ID, runIndex),
+					ExecutionID:  state.execID,
+					NodeID:       node.ID,
+					RunIndex:     runIndex,
+					StepHash:     computeHash(inputItems),
+					Output:       outBytes,
+					Status:       "paused",
+					ErrorMessage: "",
+					CreatedAt:    time.Now(),
+				}
+				if state.options.PersistenceMode != "in_memory" {
+					go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
+						state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
+					}(res, inputItems, node.ID, runIndex)
+				}
+				if state.options.PersistenceMode == "postgres" {
+					e.asyncLogger.EnqueueStepResult(res)
+				}
+
+				e.db.Model(&model.Execution{}).Where("id = ?", state.execID).Updates(map[string]any{
+					"status":          string(StatusPaused),
+					"paused_node_id":  node.ID,
+					"resume_approved": false,
+				})
+			}
+			state.errMu.Lock()
+			state.hasPausedNode = true
+			state.errMu.Unlock()
+			state.wg.Done()
+			return
+		}
+
+		activePorts := []string{"main"}
+		if apRaw, ok := newContext["__activePorts"]; ok {
+			if ap, ok := apRaw.([]string); ok {
+				activePorts = ap
+			}
+		} else if newContext["__parallel"] == true {
+			activePorts = nil
+		}
+
+		state.contextMu.Lock()
+		for k, v := range newContext {
+			if k != "__activePorts" && k != "__parallel" && k != "__pause" {
+				state.wfContext[k] = v
+			}
+		}
+		delete(state.wfContext, "__activePorts")
+		delete(state.wfContext, "__parallel")
+		delete(state.wfContext, "__pause")
+
+		state.nodeOutputs[node.ID] = newContext
+
+		varName, _ := node.Data["variableName"].(string)
+		if varName != "" {
+			if _, exists := newContext[varName]; !exists {
+				cleanCtx := make(map[string]any)
+				for k, v := range newContext {
+					if k != "__activePorts" && k != "__parallel" && k != "__pause" {
+						cleanCtx[k] = v
+					}
+				}
+				state.wfContext[varName] = cleanCtx
+			}
+		}
+		if byNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
+			safeCtx := make(map[string]any)
+			for k, v := range newContext {
+				if k != "__byNode" {
+					safeCtx[k] = v
+				}
+			}
+			byNode[node.ID] = safeCtx
+			if varName != "" {
+				byNode[varName] = safeCtx
+			}
+		}
+
+		shouldStopHere := (state.options.Mode == "upto" || state.options.Mode == "single") && task.NodeID == state.options.TargetNodeID
+
+		var nextTasks []ExecTask
+		if !shouldStopHere {
+			for _, conn := range state.connections {
+				if conn.FromNodeID == node.ID {
+					isActive := false
+					if activePorts == nil {
+						isActive = true
+					} else {
+						for _, port := range activePorts {
+							if conn.FromPort == port || (conn.FromPort == "" && port == "main") {
+								isActive = true
+								break
+							}
+						}
+					}
+
+					if isActive {
+						state.wg.Add(1)
+						nextTasks = append(nextTasks, ExecTask{State: state, NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID})
+					}
+				}
+			}
+		}
+		state.contextMu.Unlock()
+
+		for _, t := range nextTasks {
+			e.taskQueue <- t
+		}
+
+		if state.options.PersistenceMode == "postgres" {
+			e.persistNodeIO(state.execID, node.ID, runIndex, inputItems, newContext)
+		}
+
+		if logEntry != nil {
+			if fromCache {
+				e.finalizeLog(logEntry, "success", "info",
+					fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
+					duration, newContext, "")
+			} else if shouldStopHere {
+				e.finalizeLog(logEntry, "success", "info", "Execução parada aqui (modo "+state.options.Mode+")", duration, newContext, "")
+			} else {
+				e.finalizeLog(logEntry, "success", "success", "Node executado", duration, newContext, "")
+			}
+		}
+
+		if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != "in_memory" {
+			outBytes, _ := json.Marshal(newContext)
+			res := &StepResult{
+				ID:           fmt.Sprintf("%s-%s-%d", state.execID, node.ID, runIndex),
+				ExecutionID:  state.execID,
+				NodeID:       node.ID,
+				RunIndex:     runIndex,
+				StepHash:     computeHash(inputItems),
+				Output:       outBytes,
+				Status:       "success",
+				ErrorMessage: "",
+				CreatedAt:    time.Now(),
+			}
+			if state.options.PersistenceMode != "in_memory" {
+				go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
+					state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
+					redis.IncrMetric(context.Background(), "nodes:executed")
+				}(res, inputItems, node.ID, runIndex)
+			}
+			if state.options.PersistenceMode == "postgres" {
+				e.asyncLogger.EnqueueStepResult(res)
+			}
+		} else {
+			go redis.IncrMetric(context.Background(), "nodes:executed")
+		}
+
+		if state.sseHub != nil && state.options.IsTest {
+			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: "success"})
+			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-output", ExecutionID: state.execID, NodeID: node.ID, Data: newContext})
+		}
+	}
+
+	state.wg.Done()
 }
 
 func getStr(m map[string]any, key, fallback string) string {
@@ -9930,6 +10118,15 @@ import (
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
 
+// OTIMIZAÇÃO: Cliente HTTP global reutilizando conexões (Keep-Alive)
+var geminiHTTPClient = &http.Client{
+	Timeout: 60 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 20,
+	},
+}
+
 // GeminiTextMessage executa um prompt de texto no Gemini.
 func GeminiTextMessage(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
@@ -9969,8 +10166,7 @@ func GeminiTextMessage(ctx context.Context, params orchestrator.ExecutorParams) 
 	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := geminiHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("gemini API request failed: %w", err)
 	}
@@ -11931,17 +12127,19 @@ type IdempotencyManager struct {
 	db *gorm.DB
 }
 
+// NewIdempotencyManager inicializa o gerenciador de idempotência.
+// CORREÇÃO: Removido o db.AutoMigrate daqui. A migração da tabela StepResult
+// é responsabilidade do cmd/api/main.go e cmd/worker/main.go no arranque do sistema.
+// Isso evita que o Postgres sofra locks de catálogo em cada execução de workflow.
 func NewIdempotencyManager(db *gorm.DB) *IdempotencyManager {
-	if db != nil {
-		_ = db.AutoMigrate(&StepResult{})
-	}
 	return &IdempotencyManager{db: db}
 }
 
-// GetStepResult tenta buscar o resultado primeiro no Redis (Cache-Aside).
-// Se não estiver no Redis, busca no Postgres (Fonte de Verdade) e reaquece o cache.
-func (m *IdempotencyManager) GetStepResult(ctx context.Context, executionID, nodeID string, runIndex int, input any) (*StepResult, error) {
-	if m.db == nil {
+// GetStepResult tenta buscar o resultado primeiro no Redis.
+// Se não estiver no Redis e checkPostgres for true, busca no Postgres (Fonte de Verdade) e reaquece o cache.
+// Para execuções novas (checkPostgres=false), poupamos uma viagem ao banco de dados.
+func (m *IdempotencyManager) GetStepResult(ctx context.Context, executionID, nodeID string, runIndex int, input any, checkPostgres bool) (*StepResult, error) {
+	if redis.Client == nil {
 		return nil, nil
 	}
 
@@ -11949,37 +12147,35 @@ func (m *IdempotencyManager) GetStepResult(ctx context.Context, executionID, nod
 	redisKey := fmt.Sprintf("idem:%s:%s:%d:%s", executionID, nodeID, runIndex, hash)
 
 	// 1. Tenta buscar do Redis (Super Rápido)
-	if redis.Client != nil {
-		val, err := redis.Client.Get(ctx, redisKey).Bytes()
-		if err == nil && len(val) > 0 {
-			var cachedResult StepResult
-			if json.Unmarshal(val, &cachedResult) == nil {
-				return &cachedResult, nil // Cache Hit!
-			}
+	val, err := redis.Client.Get(ctx, redisKey).Bytes()
+	if err == nil && len(val) > 0 {
+		var cachedResult StepResult
+		if json.Unmarshal(val, &cachedResult) == nil {
+			return &cachedResult, nil // Cache Hit!
 		}
 	}
 
-	// 2. Cache Miss: Busca no Postgres (Durável)
-	var result StepResult
-	err := m.db.Where("execution_id = ? AND node_id = ? AND run_index = ? AND step_hash = ?",
-		executionID, nodeID, runIndex, hash).First(&result).Error
+	// 2. Se não estiver no Redis e for um resume/retry, busca no Postgres (Durável)
+	if checkPostgres && m.db != nil {
+		var result StepResult
+		err := m.db.Where("execution_id = ? AND node_id = ? AND run_index = ? AND step_hash = ?",
+			executionID, nodeID, runIndex, hash).First(&result).Error
 
-	if err == gorm.ErrRecordNotFound {
-		return nil, nil // Realmente nunca foi executado
-	}
-	if err != nil {
-		return nil, err
-	}
+		if err == gorm.ErrRecordNotFound {
+			return nil, nil // Realmente nunca foi executado
+		}
+		if err != nil {
+			return nil, err
+		}
 
-	// 3. Reaquece o cache do Redis para as próximas vezes (TTL de 7 dias)
-	// Usamos 7 dias para cobrir workflows pausados (WAIT_APPROVAL) sem estourar a memória do Redis
-	if redis.Client != nil {
+		// 3. Reaquece o cache do Redis para as próximas vezes (TTL de 7 dias)
 		if cacheData, err := json.Marshal(result); err == nil {
 			redis.Client.Set(ctx, redisKey, cacheData, 7*24*time.Hour)
 		}
+		return &result, nil
 	}
 
-	return &result, nil
+	return nil, nil // Cache miss em execução nova = nunca executou
 }
 
 // SaveStepResult persiste o resultado no Postgres usando UPSERT (DoNothing se já existir).
@@ -12144,7 +12340,10 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -12153,6 +12352,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	goredis "github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -12167,7 +12367,8 @@ type Job struct {
 	WorkspaceID    string
 	Version        int
 	InitialContext map[string]any
-	ExecOptions    ExecutionOptions // NOVO
+	ExecOptions    ExecutionOptions
+	IsFreshJob     bool
 }
 
 type WorkerPool struct {
@@ -12192,8 +12393,6 @@ func NewWorkerPool(workers int, db *gorm.DB, engine *Engine, wsHub *realtime.Hub
 func (p *WorkerPool) Start() {
 	ctx := context.Background()
 
-	// Reaper temporal: Garante que jobs de réplicas que morreram há mais de 5 min
-	// sejam reenfileirados, sem roubar jobs de réplicas vivas durante um rolling deploy.
 	go func() {
 		ticker := time.NewTicker(1 * time.Minute)
 		defer ticker.Stop()
@@ -12206,7 +12405,6 @@ func (p *WorkerPool) Start() {
 			}
 		}
 	}()
-	// ...
 
 	for i := 0; i < p.workers; i++ {
 		p.wg.Add(1)
@@ -12232,11 +12430,9 @@ func (p *WorkerPool) Submit(job Job) bool {
 		WorkspaceID:    job.WorkspaceID,
 		Version:        job.Version,
 		InitialContext: job.InitialContext,
+		IsFreshJob:     job.IsFreshJob,
 	}
 
-	// Serializar ExecOptions para RawMessage
-	// IMPORTANTE: serializar sempre que houver qualquer campo relevante (IsTest OU Mode).
-	// Antes só serializava quando Mode != "" o que silenciosamente descartava IsTest=true.
 	if job.ExecOptions.Mode != "" || job.ExecOptions.IsTest {
 		optsBytes, _ := json.Marshal(job.ExecOptions)
 		redisJob.ExecOptions = optsBytes
@@ -12255,7 +12451,7 @@ func (p *WorkerPool) Stats() map[string]int {
 	size := int(redis.QueueSize(ctx))
 	return map[string]int{
 		"workers":    p.workers,
-		"queue_size": -1, // -1 indica que a lista Redis é ilimitada (cresce com a memória)
+		"queue_size": -1,
 		"queue_used": size,
 	}
 }
@@ -12283,22 +12479,25 @@ func (p *WorkerPool) worker(id int) {
 		if err != nil || job == nil {
 			continue
 		}
-		trackCtx, trackCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		redis.MarkJobProcessing(trackCtx, job.ExecutionID)
-		trackCancel()
 
-		log.Printf("Worker %d processando execution %s", id, job.ExecutionID)
-		p.processJob(job)
+		p.processJob(job, rawJob)
 
 		ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		redis.AcknowledgeJob(ackCtx, job.ExecutionID, rawJob) // Passa o executionID agora
+		redis.AcknowledgeJob(ackCtx, job.ExecutionID, rawJob)
 		ackCancel()
-
-		log.Printf("Worker %d concluiu execution %s", id, job.ExecutionID)
 	}
 }
 
-func (p *WorkerPool) processJob(job *redis.Job) {
+func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
+	// CORREÇÃO CRÍTICA: Recover para garantir que um pânico no Engine não mate o worker
+	// e deixe a execução presa em RUNNING para sempre.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("WorkerPool: Pânico ao processar job %s: %v", job.ExecutionID, r)
+			p.markExecutionFailed(job.ExecutionID, job.UserID, fmt.Sprintf("Erro interno do sistema (panic): %v", r))
+		}
+	}()
+
 	if p.db == nil || p.engine == nil {
 		log.Printf("Worker: DB ou Engine indisponível para processar job %s", job.ExecutionID)
 		return
@@ -12317,58 +12516,67 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 	))
 	defer span.End()
 
+	// CORREÇÃO CRÍTICA: Sempre verificar se a execução já terminou.
+	// Isso previne que jobs re-enfileirados pelo Redis (após crash ou falha de ACK)
+	// sejam executados novamente e sobrescrevam o status final no banco de dados.
 	var exec model.Execution
 	if err := p.db.WithContext(ctx).First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
 		if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
-			log.Printf("Worker: execução %s já está num estado terminal (%s). A ignorar e fazer Ack.", job.ExecutionID, exec.Status)
+			log.Printf("Worker: Job %s já está no estado terminal %s. Ignorando processamento.", job.ExecutionID, exec.Status)
 			return
 		}
-	}
-
-	var workflow model.Workflow
-	if err := p.db.First(&workflow, "id = ?", job.WorkflowID).Error; err != nil {
-		log.Printf("Worker: workflow %s não encontrado - %v", job.WorkflowID, err)
-		if p.wsHub != nil {
-			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-				Type:        "execution-completed",
-				ExecutionID: job.ExecutionID,
-				Status:      "failed",
-				Message:     "Workflow não encontrado",
-			})
-		}
-		return
-	}
-
-	// Pega o WorkspaceID do Job, ou do Workflow como fallback
-	wsID := job.WorkspaceID
-	if wsID == "" {
-		wsID = workflow.WorkspaceID
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		log.Printf("Worker: Erro ao verificar status da execução %s: %v", job.ExecutionID, err)
 	}
 
 	version := job.Version
 	if version == 0 {
+		var workflow model.Workflow
+		if err := p.db.First(&workflow, "id = ?", job.WorkflowID).Error; err != nil {
+			errMsg := "Workflow não encontrado"
+			p.markExecutionFailed(job.ExecutionID, job.UserID, errMsg)
+			return
+		}
 		version = workflow.ActiveVersion
 		if version == 0 {
 			version = workflow.DraftVersion
 		}
 	}
 
-	var wv model.WorkflowVersion
-	if err := p.db.Where("workflow_id = ? AND version = ?", workflow.ID, version).Order("created_at DESC").First(&wv).Error; err != nil {
-		log.Printf("Worker: versão %d do workflow %s não encontrada - %v", version, workflow.ID, err)
-		if p.wsHub != nil {
-			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-				Type:        "execution-completed",
-				ExecutionID: job.ExecutionID,
-				Status:      "failed",
-				Message:     "Versão do workflow não encontrada",
-			})
+	var snapshotBytes []byte
+	var snapshot model.WorkflowSnapshot
+
+	redisKey := fmt.Sprintf("wf:snapshot:%s:%d", job.WorkflowID, version)
+	if redis.Client != nil {
+		pipe := redis.Client.Pipeline()
+		pipe.ZAdd(ctx, "workflow:processing:times", goredis.Z{
+			Score:  float64(time.Now().Unix()),
+			Member: job.ExecutionID,
+		})
+		getCmd := pipe.Get(ctx, redisKey)
+
+		_, _ = pipe.Exec(ctx)
+
+		if getCmd.Err() == nil && len(getCmd.Val()) > 0 {
+			snapshotBytes = []byte(getCmd.Val())
+			json.Unmarshal(snapshotBytes, &snapshot)
 		}
-		return
 	}
 
-	var snapshot model.WorkflowSnapshot
-	json.Unmarshal(wv.Snapshot, &snapshot)
+	if len(snapshot.Nodes) == 0 {
+		var wv model.WorkflowVersion
+		if err := p.db.Where("workflow_id = ? AND version = ?", job.WorkflowID, version).Order("created_at DESC").First(&wv).Error; err != nil {
+			errMsg := "Versão do workflow não encontrada"
+			p.markExecutionFailed(job.ExecutionID, job.UserID, errMsg)
+			return
+		}
+		snapshotBytes = wv.Snapshot
+		json.Unmarshal(snapshotBytes, &snapshot)
+
+		if redis.Client != nil {
+			redis.Client.Set(ctx, redisKey, snapshotBytes, 1*time.Hour)
+		}
+	}
 
 	var nodes []NodeData
 	for _, n := range snapshot.Nodes {
@@ -12388,52 +12596,77 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 		conns = append(conns, ConnectionData{FromNodeID: c.FromNodeID, FromPort: fp, ToNodeID: c.ToNodeID, ToPort: tp})
 	}
 
-	// === NOVO: Deserializar ExecOptions ===
 	var execOptions ExecutionOptions
 	if len(job.ExecOptions) > 0 {
 		_ = json.Unmarshal(job.ExecOptions, &execOptions)
 	}
-	// ======================================
+	execOptions.IsFreshJob = job.IsFreshJob
+	execOptions.Version = version
+
+	wsID := job.WorkspaceID
+	if wsID == "" {
+		var wf model.Workflow
+		p.db.Select("workspace_id").First(&wf, "id = ?", job.WorkflowID)
+		wsID = wf.WorkspaceID
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 
 	_, err := p.engine.ExecuteWithOptions(
-		ctx, workflow.ID, job.ExecutionID, nodes, conns,
+		ctx, job.WorkflowID, job.ExecutionID, nodes, conns,
 		job.UserID, wsID, p.wsHub, job.InitialContext,
-		execOptions, // NOVO
+		execOptions,
 	)
 
-
-	// Só envia eventos WebSocket se a execução foi iniciada pelo editor (IsTest=true).
-	// Execuções de produção (scheduler, webhooks automáticos) não poluem o canvas do editor.
-	if p.wsHub != nil && execOptions.IsTest {
-		if err != nil {
-			log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)
-			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-				Type:        "execution-completed",
-				ExecutionID: job.ExecutionID,
-				Status:      "failed",
-				Message:     err.Error(),
-			})
+	// CORREÇÃO CRÍTICA: Se o Engine retornar um erro logo de cara (ex: Ciclo detectado,
+	// Target node não encontrado, ou "já está a ser processada" por causa de Lock),
+	// nós garantimos que a execução é marcada como FAILED no banco de dados.
+	if err != nil {
+		errMsg := err.Error()
+		if !strings.Contains(errMsg, "já está a ser processada") {
+			p.markExecutionFailed(job.ExecutionID, job.UserID, errMsg)
 		} else {
+			// Se já está sendo processada por outro worker, apenas logamos e não fazemos nada.
+			log.Printf("Worker: Execução %s já está a ser processada por outro worker. Ignorando.", job.ExecutionID)
+		}
+	} else {
+		// Se não houve erro, verificamos se é um teste para notificar o frontend via WebSocket
+		if p.wsHub != nil && execOptions.IsTest {
 			var currentExec model.Execution
 			if p.db.First(&currentExec, "id = ?", job.ExecutionID).Error == nil {
 				if currentExec.Status == "WAITING" || currentExec.Status == "PAUSED" {
-					log.Printf("Worker: execução %s suspensa (%s). Não dispara execution-completed: success.", job.ExecutionID, currentExec.Status)
 					return
 				}
 			}
-
-			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-				Type:        "execution-completed",
-				ExecutionID: job.ExecutionID,
-				Status:      "success",
-			})
+			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{Type: "execution-completed", ExecutionID: job.ExecutionID, Status: "success"})
 		}
 	}
 }
 
+// markExecutionFailed é um helper para garantir que o banco de dados seja atualizado
+// e o usuário seja notificado caso o job falhe antes mesmo do Engine começar a processar os nodes.
+func (p *WorkerPool) markExecutionFailed(execID string, userID uint, errMsg string) {
+	if p.db == nil || execID == "" {
+		return
+	}
+	now := time.Now()
+	p.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
+		"status":       "FAILED",
+		"error":        errMsg,
+		"completed_at": &now,
+		"updated_at":   now,
+	})
+
+	if p.wsHub != nil {
+		p.wsHub.BroadcastToUser(userID, realtime.Event{
+			Type:        "execution-completed",
+			ExecutionID: execID,
+			Status:      "failed",
+			Message:     errMsg,
+		})
+	}
+}
 ```
 
 ---
@@ -14033,233 +14266,229 @@ func generateID() string {
 package redis
 
 import (
-	"context"
-	"fmt"
-	"log"
-	"time"
+    "context"
+    "fmt"
+    "log"
+    "time"
 
-	json "github.com/goccy/go-json"
+    json "github.com/goccy/go-json"
 
-	"github.com/google/uuid"
-	goredis "github.com/redis/go-redis/v9"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
+    "github.com/google/uuid"
+    goredis "github.com/redis/go-redis/v9"
+    "go.opentelemetry.io/otel"
+    "go.opentelemetry.io/otel/propagation"
 )
 
 var Client *goredis.Client
 
 func Init(addr string, poolSize int) error {
-	if poolSize <= 0 {
-		poolSize = 20
-	}
-	Client = goredis.NewClient(&goredis.Options{
-		Addr:     addr,
-		PoolSize: poolSize,
-	})
+    if poolSize <= 0 {
+        poolSize = 20
+    }
+    Client = goredis.NewClient(&goredis.Options{
+        Addr:     addr,
+        PoolSize: poolSize,
+    })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
+    ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+    defer cancel()
 
-	if err := Client.Ping(ctx).Err(); err != nil {
-		log.Printf("Aviso: Conexão com Redis (%s) falhou: %v. Operações de cache/lock Redis ficarão indisponíveis.", addr, err)
-		return err
-	}
-	log.Printf("Conectado ao Redis com sucesso (%s)", addr)
-	return nil
+    if err := Client.Ping(ctx).Err(); err != nil {
+        log.Printf("Aviso: Conexão com Redis (%s) falhou: %v. Operações de cache/lock Redis ficarão indisponíveis.", addr, err)
+        return err
+    }
+    log.Printf("Conectado ao Redis com sucesso (%s)", addr)
+    return nil
 }
 
 type Job struct {
-	ExecutionID    string            `json:"execution_id"`
-	WorkflowID     string            `json:"workflow_id"`
-	UserID         uint              `json:"user_id"`
-	WorkspaceID    string            `json:"workspace_id"` // NOVO
-	Version        int               `json:"version,omitempty"`
-	InitialContext map[string]any    `json:"initial_context,omitempty"`
-	TraceContext   map[string]string `json:"trace_context,omitempty"`
-	ExecOptions    json.RawMessage   `json:"exec_options,omitempty"` // NOVO - evita import cycle
+    ExecutionID    string            `json:"execution_id"`
+    WorkflowID     string            `json:"workflow_id"`
+    UserID         uint              `json:"user_id"`
+    WorkspaceID    string            `json:"workspace_id"`
+    Version        int               `json:"version,omitempty"`
+    InitialContext map[string]any    `json:"initial_context,omitempty"`
+    TraceContext   map[string]string `json:"trace_context,omitempty"`
+    ExecOptions    json.RawMessage   `json:"exec_options,omitempty"`
+    IsFreshJob     bool              `json:"is_fresh_job,omitempty"` // NOVO
 }
 
 func EnqueueJob(ctx context.Context, job Job) error {
-	if Client == nil {
-		return fmt.Errorf("redis não inicializado")
-	}
+    if Client == nil {
+        return fmt.Errorf("redis não inicializado")
+    }
 
-	carrier := propagation.MapCarrier{}
-	otel.GetTextMapPropagator().Inject(ctx, carrier)
-	job.TraceContext = carrier
+    carrier := propagation.MapCarrier{}
+    otel.GetTextMapPropagator().Inject(ctx, carrier)
+    job.TraceContext = carrier
 
-	data, _ := json.Marshal(job)
-	return Client.RPush(ctx, "workflow:jobs", data).Err()
+    data, _ := json.Marshal(job)
+    return Client.RPush(ctx, "workflow:jobs", data).Err()
 }
 
 func DequeueJob(ctx context.Context) (*Job, string, error) {
-	if Client == nil {
-		return nil, "", fmt.Errorf("redis não inicializado")
-	}
+    if Client == nil {
+        return nil, "", fmt.Errorf("redis não inicializado")
+    }
 
-	result, err := Client.BRPopLPush(ctx, "workflow:jobs", "workflow:processing", 2*time.Second).Result()
-	if err == goredis.Nil {
-		return nil, "", nil
-	}
-	if err != nil {
-		return nil, "", err
-	}
+    result, err := Client.BRPopLPush(ctx, "workflow:jobs", "workflow:processing", 2*time.Second).Result()
+    if err == goredis.Nil {
+        return nil, "", nil
+    }
+    if err != nil {
+        return nil, "", err
+    }
 
-	var job Job
-	if err := json.Unmarshal([]byte(result), &job); err != nil {
-		return nil, "", err
-	}
-	return &job, result, nil
+    var job Job
+    if err := json.Unmarshal([]byte(result), &job); err != nil {
+        return nil, "", err
+    }
+    return &job, result, nil
 }
 
 func AcknowledgeJob(ctx context.Context, executionID, rawJob string) error {
-	if Client == nil {
-		return fmt.Errorf("redis não inicializado")
-	}
-	pipe := Client.TxPipeline()
-	pipe.LRem(ctx, "workflow:processing", 1, rawJob)
-	pipe.ZRem(ctx, "workflow:processing:times", executionID) // Remove do rastreador de tempo
-	_, err := pipe.Exec(ctx)
-	return err
+    if Client == nil {
+        return fmt.Errorf("redis não inicializado")
+    }
+    pipe := Client.TxPipeline()
+    pipe.LRem(ctx, "workflow:processing", 1, rawJob)
+    pipe.ZRem(ctx, "workflow:processing:times", executionID)
+    _, err := pipe.Exec(ctx)
+    return err
 }
 
-// MarkJobProcessing registra o tempo em que o job começou a ser processado
 func MarkJobProcessing(ctx context.Context, executionID string) error {
-	if Client == nil {
-		return fmt.Errorf("redis não inicializado")
-	}
-	return Client.ZAdd(ctx, "workflow:processing:times", goredis.Z{
-		Score:  float64(time.Now().Unix()),
-		Member: executionID,
-	}).Err()
+    if Client == nil {
+        return fmt.Errorf("redis não inicializado")
+    }
+    return Client.ZAdd(ctx, "workflow:processing:times", goredis.Z{
+        Score:  float64(time.Now().Unix()),
+        Member: executionID,
+    }).Err()
 }
 
-// RequeueStaleProcessingJobs move jobs que estão presos no processing há muito tempo
 func RequeueStaleProcessingJobs(ctx context.Context, maxAge time.Duration) {
-	if Client == nil {
-		return
-	}
+    if Client == nil {
+        return
+    }
 
-	cutoff := time.Now().Add(-maxAge).Unix()
+    cutoff := time.Now().Add(-maxAge).Unix()
 
-	// Pega todos os jobs que começaram antes do tempo de corte
-	staleJobs, err := Client.ZRangeByScore(ctx, "workflow:processing:times", &goredis.ZRangeBy{
-		Min: "-inf",
-		Max: fmt.Sprintf("%d", cutoff),
-	}).Result()
-	if err != nil || len(staleJobs) == 0 {
-		return
-	}
+    staleJobs, err := Client.ZRangeByScore(ctx, "workflow:processing:times", &goredis.ZRangeBy{
+        Min: "-inf",
+        Max: fmt.Sprintf("%d", cutoff),
+    }).Result()
+    if err != nil || len(staleJobs) == 0 {
+        return
+    }
 
-	for _, execID := range staleJobs {
-		// Como não temos o rawJob original salvo de forma barata, removemos apenas o rastro.
-		// O RecoveryAgent do banco de dados vai marcar a execução como FAILED.
-		// Em uma versão futura com Redis Streams, isso seria um XCLAIM perfeito.
-		Client.ZRem(ctx, "workflow:processing:times", execID)
-		log.Printf("Redis: Job %s estava preso no processamento há mais de %v. Marcado para limpeza.", execID, maxAge)
-	}
+    for _, execID := range staleJobs {
+        Client.ZRem(ctx, "workflow:processing:times", execID)
+        log.Printf("Redis: Job %s estava preso no processamento há mais de %v. Marcado para limpeza.", execID, maxAge)
+    }
 }
 
 func RequeueStaleJobs(ctx context.Context) {
-	if Client == nil {
-		return
-	}
-	for {
-		val, err := Client.LPop(ctx, "workflow:processing").Result()
-		if err == goredis.Nil {
-			break
-		}
-		if err != nil {
-			log.Printf("Erro ao limpar workflow:processing: %v", err)
-			break
-		}
-		Client.RPush(ctx, "workflow:jobs", val)
-		log.Printf("Recuperado job preso na lista de processamento: %s", val)
-	}
+    if Client == nil {
+        return
+    }
+    for {
+        val, err := Client.LPop(ctx, "workflow:processing").Result()
+        if err == goredis.Nil {
+            break
+        }
+        if err != nil {
+            log.Printf("Erro ao limpar workflow:processing: %v", err)
+            break
+        }
+        Client.RPush(ctx, "workflow:jobs", val)
+        log.Printf("Recuperado job preso na lista de processamento: %s", val)
+    }
 }
 
 func QueueSize(ctx context.Context) int64 {
-	if Client == nil {
-		return 0
-	}
-	size, _ := Client.LLen(ctx, "workflow:jobs").Result()
-	return size
+    if Client == nil {
+        return 0
+    }
+    size, _ := Client.LLen(ctx, "workflow:jobs").Result()
+    return size
 }
 
 func AcquireLock(ctx context.Context, key string, ttl time.Duration) (string, error) {
-	if Client == nil {
-		return "", nil
-	}
-	token := uuid.New().String()
-	ok, err := Client.SetNX(ctx, "lock:"+key, token, ttl).Result()
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", fmt.Errorf("lock já detido")
-	}
-	return token, nil
+    if Client == nil {
+        return "", nil
+    }
+    token := uuid.New().String()
+    ok, err := Client.SetNX(ctx, "lock:"+key, token, ttl).Result()
+    if err != nil {
+        return "", err
+    }
+    if !ok {
+        return "", fmt.Errorf("lock já detido")
+    }
+    return token, nil
 }
 
 func ExtendLock(ctx context.Context, key, token string, ttl time.Duration) bool {
-	if Client == nil || token == "" {
-		return false
-	}
-	script := `
+    if Client == nil || token == "" {
+        return false
+    }
+    script := `
     if redis.call("get", KEYS[1]) == ARGV[1] then
         return redis.call("pexpire", KEYS[1], ARGV[2])
     else
         return 0
     end
     `
-	res, err := Client.Eval(ctx, script, []string{"lock:" + key}, token, int(ttl.Milliseconds())).Result()
-	if err != nil || res == nil {
-		return false
-	}
-	return res.(int64) == 1
+    res, err := Client.Eval(ctx, script, []string{"lock:" + key}, token, int(ttl.Milliseconds())).Result()
+    if err != nil || res == nil {
+        return false
+    }
+    return res.(int64) == 1
 }
 
 func ReleaseLock(ctx context.Context, key, token string) {
-	if Client == nil || token == "" {
-		return
-	}
-	script := `
+    if Client == nil || token == "" {
+        return
+    }
+    script := `
     if redis.call("get", KEYS[1]) == ARGV[1] then
         return redis.call("del", KEYS[1])
     else
         return 0
     end
     `
-	Client.Eval(ctx, script, []string{"lock:" + key}, token)
+    Client.Eval(ctx, script, []string{"lock:" + key}, token)
 }
 
 func IncrMetric(ctx context.Context, name string) {
-	if Client == nil {
-		return
-	}
-	today := time.Now().Format("2006-01-02")
-	key := fmt.Sprintf("metrics:%s:%s", name, today)
-	Client.Incr(ctx, key)
-	Client.Expire(ctx, key, 30*24*time.Hour)
+    if Client == nil {
+        return
+    }
+    today := time.Now().Format("2006-01-02")
+    key := fmt.Sprintf("metrics:%s:%s", name, today)
+
+    pipe := Client.Pipeline()
+    pipe.Incr(ctx, key)
+    pipe.Expire(ctx, key, 30*24*time.Hour)
+    _, _ = pipe.Exec(ctx)
 }
 
 func GetMetric(ctx context.Context, name string) int64 {
-	if Client == nil {
-		return 0
-	}
-	today := time.Now().Format("2006-01-02")
-	key := fmt.Sprintf("metrics:%s:%s", name, today)
-	val, _ := Client.Get(ctx, key).Int64()
-	return val
-
+    if Client == nil {
+        return 0
+    }
+    today := time.Now().Format("2006-01-02")
+    key := fmt.Sprintf("metrics:%s:%s", name, today)
+    val, _ := Client.Get(ctx, key).Int64()
+    return val
 }
 
-// PublishEvent publica um evento num canal do Redis para ser consumido por outro processo
 func PublishEvent(ctx context.Context, channel string, data []byte) error {
-	if Client == nil {
-		return fmt.Errorf("redis não inicializado")
-	}
-	return Client.Publish(ctx, channel, data).Err()
+    if Client == nil {
+        return fmt.Errorf("redis não inicializado")
+    }
+    return Client.Publish(ctx, channel, data).Err()
 }
 ```
 

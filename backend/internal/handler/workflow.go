@@ -1,14 +1,17 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -23,6 +26,53 @@ type WorkflowHandler struct {
 
 func NewWorkflowHandler(db *gorm.DB, sched *scheduler.Scheduler) *WorkflowHandler {
 	return &WorkflowHandler{db: db, scheduler: sched}
+}
+
+// cacheWorkflowSnapshot salva o snapshot no Redis para leitura ultra-rápida pelos workers
+func (h *WorkflowHandler) cacheWorkflowSnapshot(workflowID string, version int, snapshotBytes []byte) {
+	if redis.Client == nil {
+		return
+	}
+	key := fmt.Sprintf("wf:snapshot:%s:%d", workflowID, version)
+	redis.Client.Set(context.Background(), key, snapshotBytes, 1*time.Hour)
+}
+
+// NOVO: Extrai as flags do webhook e cachefica para o handler do webhook não ir ao Postgres
+func extractWebhookFlags(nodes []model.Node) (bool, bool) {
+	requireSig := true
+	hasRespondNode := false
+	for _, n := range nodes {
+		if n.Type == "WEBHOOK_TRIGGER" {
+			if val, ok := n.Data["requireSignature"].(bool); ok {
+				requireSig = val
+			}
+		}
+		if n.Type == "RESPOND_TO_WEBHOOK" {
+			hasRespondNode = true
+		}
+	}
+	return requireSig, hasRespondNode
+}
+
+func (h *WorkflowHandler) cacheWebhookConfig(workflowID string, wf model.Workflow, snapshotBytes []byte) {
+	if redis.Client == nil {
+		return
+	}
+	var snapshot model.WorkflowSnapshot
+	json.Unmarshal(snapshotBytes, &snapshot)
+
+	requireSig, hasRespondNode := extractWebhookFlags(snapshot.Nodes)
+
+	cfg := map[string]any{
+		"active_version":     wf.ActiveVersion,
+		"webhook_secret":     wf.WebhookSecret,
+		"require_signature":  requireSig,
+		"has_respond_node":   hasRespondNode,
+		"created_by_user_id": wf.CreatedByUserID,
+		"workspace_id":       wf.WorkspaceID,
+	}
+	b, _ := json.Marshal(cfg)
+	redis.Client.Set(context.Background(), "wf:webhookcfg:"+workflowID, b, 0) // Sem TTL, invalidado no próximo publish
 }
 
 func (h *WorkflowHandler) Create(c *gin.Context) {
@@ -56,7 +106,6 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 		return
 	}
 
-	// Criar a versão 1 (rascunho vazia)
 	snapshot := model.WorkflowSnapshot{
 		Nodes:       []model.Node{},
 		Connections: []model.Connection{},
@@ -77,6 +126,9 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 	}
 
 	tx.Commit()
+
+	h.cacheWorkflowSnapshot(workflow.ID, 1, snapshotBytes)
+
 	c.JSON(http.StatusCreated, workflow)
 }
 
@@ -104,7 +156,6 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 		query = query.Where("LOWER(name) LIKE ?", searchTerm)
 
 		if folderID != "" && folderID != "all" && folderID != "*" && !all {
-			// Obter todas as pastas para construir a hierarquia e encontrar descendentes
 			var allFolders []model.Folder
 			h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
 
@@ -130,7 +181,6 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 
 			query = query.Where("folder_id IN ?", descendantIDs)
 		}
-		// Se folderID for "" ou "all", pesquisa em todo o workspace (não filtra por folder_id)
 	} else {
 		if all {
 			// Do not filter by folder_id, return workflows across all folders
@@ -151,7 +201,6 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 	var workflows []model.Workflow
 	query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&workflows)
 
-	// Construir caminhos das pastas para a resposta
 	folderPaths := make(map[string]string)
 	if search != "" || all {
 		var allFolders []model.Folder
@@ -166,7 +215,6 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 			if wf.FolderID != nil && folderPaths[*wf.FolderID] == "" {
 				path := ""
 				currID := *wf.FolderID
-				// Limitar profundidade
 				for depth := 0; depth < 20 && currID != ""; depth++ {
 					if f, ok := folderMap[currID]; ok {
 						if path == "" {
@@ -228,7 +276,6 @@ func (h *WorkflowHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, workflow)
 }
 
-// Substitua o início da função Update por este bloco:
 func (h *WorkflowHandler) Update(c *gin.Context) {
 	userID := c.GetUint("userID")
 	workspaceID := c.GetString("workspaceID")
@@ -252,9 +299,6 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// ──────────────────────────────────────────────────────────────────────────
-	// FASE 0: Validação de chaves reservadas em variableName
-	// ──────────────────────────────────────────────────────────────────────────
 	for _, node := range req.Nodes {
 		if varName, ok := node.Data["variableName"].(string); ok && strings.HasPrefix(varName, "__") {
 			c.JSON(http.StatusBadRequest, gin.H{
@@ -276,12 +320,10 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		workflow.FolderID = req.FolderID
 	}
 
-	// Se o rascunho for igual à versão publicada, criamos uma nova versão de rascunho
 	if workflow.ActiveVersion > 0 && workflow.ActiveVersion == workflow.DraftVersion {
 		workflow.DraftVersion = workflow.DraftVersion + 1
 	}
 
-	// Criar a nova versão do rascunho
 	snapshot := model.WorkflowSnapshot{
 		Nodes:       req.Nodes,
 		Connections: req.Connections,
@@ -312,7 +354,6 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		}
 	}
 
-	// Limpeza: Manter apenas as últimas 50 versões
 	var versionsToDelete []string
 	tx.Model(&model.WorkflowVersion{}).
 		Where("workflow_id = ?", workflow.ID).
@@ -331,17 +372,12 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 
 	tx.Commit()
 
-	// ──────────────────────────────────────────────────────────────────────────
-	// FASE 3: Validação estática de conflitos (Avisos não bloqueantes)
-	// ──────────────────────────────────────────────────────────────────────────
-	warnings := detectNamingConflicts(req.Nodes, req.Connections)
+	h.cacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, snapshotBytes)
 
-	// Retornar o workflow com os dados recebidos para o frontend não precisar de fazer refresh
+	warnings := detectNamingConflicts(req.Nodes, req.Connections)
 	workflow.Nodes = req.Nodes
 	workflow.Connections = req.Connections
 
-	// Se houver warnings, retornamos HTTP 200 com a chave "warnings".
-	// O frontend deve exibi-los como um toast amarelo de alerta.
 	c.JSON(http.StatusOK, gin.H{
 		"workflow": workflow,
 		"warnings": warnings,
@@ -363,6 +399,7 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
 		return
 	}
 
+	var publishedSnapshotBytes []byte
 	if req.Version > 0 {
 		var wv model.WorkflowVersion
 		if err := h.db.Where("workflow_id = ? AND version = ?", id, req.Version).Order("created_at DESC").First(&wv).Error; err != nil {
@@ -370,8 +407,13 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
 			return
 		}
 		workflow.ActiveVersion = req.Version
+		publishedSnapshotBytes = wv.Snapshot
 	} else {
 		workflow.ActiveVersion = workflow.DraftVersion
+		var draftWv model.WorkflowVersion
+		if err := h.db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.DraftVersion).First(&draftWv).Error; err == nil {
+			publishedSnapshotBytes = draftWv.Snapshot
+		}
 	}
 
 	tx := h.db.Begin()
@@ -381,18 +423,22 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
 		return
 	}
 
-	// Atualizar a mensagem da versão publicada
 	tx.Model(&model.WorkflowVersion{}).
 		Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).
 		Update("message", "Versão publicada")
 	tx.Commit()
+
+	// OTIMIZAÇÃO: Cachear snapshot e config do webhook no Redis
+	if len(publishedSnapshotBytes) > 0 {
+		h.cacheWorkflowSnapshot(workflow.ID, workflow.ActiveVersion, publishedSnapshotBytes)
+		h.cacheWebhookConfig(workflow.ID, workflow, publishedSnapshotBytes)
+	}
 
 	h.syncWorkflowSchedules(&workflow)
 
 	c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
 }
 
-// ListVersions - Retorna o histórico de versões de um workflow
 func (h *WorkflowHandler) ListVersions(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 	id := c.Param("id")
@@ -409,7 +455,6 @@ func (h *WorkflowHandler) ListVersions(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"versions": versions})
 }
 
-// RestoreVersion - Restaura uma versão antiga, criando um novo rascunho a partir dela
 func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
 	userID := c.GetUint("userID")
 	workspaceID := c.GetString("workspaceID")
@@ -435,7 +480,7 @@ func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
 		Version:    workflow.DraftVersion,
 		AuthorID:   userID,
 		Message:    fmt.Sprintf("Restaurado da versão %d", oldVersion.Version),
-		Snapshot:   oldVersion.Snapshot, // Copiar o JSON diretamente
+		Snapshot:   oldVersion.Snapshot,
 	}
 
 	tx := h.db.Begin()
@@ -450,6 +495,8 @@ func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
 		return
 	}
 	tx.Commit()
+
+	h.cacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, oldVersion.Snapshot)
 
 	c.JSON(http.StatusOK, gin.H{"message": "versão restaurada com sucesso", "new_draft_version": workflow.DraftVersion})
 }
@@ -532,13 +579,12 @@ func (h *WorkflowHandler) Delete(c *gin.Context) {
 	h.db.Where("execution_id IN (SELECT id FROM executions WHERE workflow_id = ?)", id).Delete(&model.ExecutionLog{})
 	h.db.Where("workflow_id = ?", id).Delete(&model.Execution{})
 	h.db.Where("workflow_id = ?", id).Delete(&model.ScheduledWorkflow{})
-	h.db.Where("workflow_id = ?", id).Delete(&model.WorkflowVersion{}) // Apagar versões
+	h.db.Where("workflow_id = ?", id).Delete(&model.WorkflowVersion{})
 	h.db.Delete(&workflow)
 
 	c.JSON(http.StatusOK, gin.H{"message": "workflow eliminado"})
 }
 
-// hasPath verifica se existe um caminho de A para B no grafo do workflow
 func hasPath(nodes []model.Node, conns []model.Connection, from, to string) bool {
 	adj := make(map[string][]string)
 	for _, c := range conns {
@@ -565,7 +611,6 @@ func hasPath(nodes []model.Node, conns []model.Connection, from, to string) bool
 	return false
 }
 
-// detectNamingConflicts analisa o grafo e retorna avisos de colisão de variableName
 func detectNamingConflicts(nodes []model.Node, conns []model.Connection) []string {
 	var conflicts []string
 	byName := make(map[string][]model.Node)
@@ -581,20 +626,17 @@ func detectNamingConflicts(nodes []model.Node, conns []model.Connection) []strin
 			continue
 		}
 
-		// Verifica todas as combinações no mesmo nome
 		for i := 0; i < len(group); i++ {
 			for j := i + 1; j < len(group); j++ {
 				nodeA := group[i]
 				nodeB := group[j]
 
-				// Se não há caminho entre A -> B nem B -> A, eles são concorrentes/paralelos
 				if !hasPath(nodes, conns, nodeA.ID, nodeB.ID) && !hasPath(nodes, conns, nodeB.ID, nodeA.ID) {
 					conflicts = append(conflicts, fmt.Sprintf(
 						"Os nodes '%s' e '%s' rodam em paralelo e usam o mesmo VariableName '%s'. Isso pode causar sobrescrita não-determinística. Considere renomear ou usar {{node.UUID.campo}}.",
 						nodeA.Name, nodeB.Name, name,
 					))
 				} else {
-					// Aviso mais leve para nomes duplicados em sequência (sobrescrita garantida, mas determinística)
 					conflicts = append(conflicts, fmt.Sprintf(
 						"Os nodes '%s' e '%s' compartilham o VariableName '%s'. O segundo irá sobrescrever os dados do primeiro.",
 						nodeA.Name, nodeB.Name, name,

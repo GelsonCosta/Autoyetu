@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -39,18 +38,64 @@ func NewWebhookHandler(db *gorm.DB, engine *orchestrator.Engine, pool *orchestra
 	}
 }
 
+type WebhookConfig struct {
+	ActiveVersion    int    `json:"active_version"`
+	WebhookSecret    string `json:"webhook_secret"`
+	RequireSignature bool   `json:"require_signature"`
+	HasRespondNode   bool   `json:"has_respond_node"`
+	UserID           uint   `json:"created_by_user_id"`
+	WorkspaceID      string `json:"workspace_id"`
+}
+
 func (h *WebhookHandler) Trigger(c *gin.Context) {
 	workflowID := c.Param("workflowId")
 
-	var workflow model.Workflow
-	if err := h.db.Where("id = ?", workflowID).First(&workflow).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-		return
+	// OTIMIZAÇÃO: Tentar ler a config do webhook direto do Redis (0 idas ao Postgres)
+	var wfCfg WebhookConfig
+	redisKey := fmt.Sprintf("wf:webhookcfg:%s", workflowID)
+
+	if redis.Client != nil {
+		raw, err := redis.Client.Get(c.Request.Context(), redisKey).Bytes()
+		if err == nil && len(raw) > 0 {
+			json.Unmarshal(raw, &wfCfg)
+		}
 	}
 
-	if workflow.ActiveVersion == 0 {
-		c.JSON(http.StatusForbidden, gin.H{"error": "workflow não está publicado"})
-		return
+	// Fallback: Se não estiver no Redis, lê do Postgres e aquece o cache
+	if wfCfg.ActiveVersion == 0 {
+		var workflow model.Workflow
+		if err := h.db.Where("id = ?", workflowID).First(&workflow).Error; err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+			return
+		}
+		if workflow.ActiveVersion == 0 {
+			c.JSON(http.StatusForbidden, gin.H{"error": "workflow não está publicado"})
+			return
+		}
+
+		var wv model.WorkflowVersion
+		if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
+			return
+		}
+
+		var snapshot model.WorkflowSnapshot
+		json.Unmarshal(wv.Snapshot, &snapshot)
+
+		requireSig, hasRespondNode := extractWebhookFlags(snapshot.Nodes)
+		wfCfg = WebhookConfig{
+			ActiveVersion:    workflow.ActiveVersion,
+			WebhookSecret:    workflow.WebhookSecret,
+			RequireSignature: requireSig,
+			HasRespondNode:   hasRespondNode,
+			UserID:           workflow.CreatedByUserID,
+			WorkspaceID:      workflow.WorkspaceID,
+		}
+
+		if redis.Client != nil {
+			b, _ := json.Marshal(wfCfg)
+			redis.Client.Set(c.Request.Context(), redisKey, b, 0)
+		}
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
@@ -61,45 +106,15 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	}
 	defer c.Request.Body.Close()
 
-	// Carrega o snapshot para ler as configurações do node de Trigger
-	var wv model.WorkflowVersion
-	if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
-		return
-	}
-
-	var snapshot model.WorkflowSnapshot
-	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
-		log.Printf("[WEBHOOK] ERRO ao desserializar snapshot: %v", err)
-	}
-
-	// Verifica se o trigger exige assinatura (default: true se não especificado)
-	// E se o workflow tem um node RESPOND_TO_WEBHOOK para modo síncrono
-	requireSig := true
-	hasRespondNode := false
-	log.Printf("[WEBHOOK] Snapshot tem %d nodes", len(snapshot.Nodes))
-	for _, n := range snapshot.Nodes {
-		log.Printf("[WEBHOOK]   node id=%s type=%q", n.ID, n.Type)
-		if n.Type == "WEBHOOK_TRIGGER" {
-			if val, ok := n.Data["requireSignature"].(bool); ok {
-				requireSig = val
-			}
-		}
-		if n.Type == "RESPOND_TO_WEBHOOK" {
-			hasRespondNode = true
-		}
-	}
-	log.Printf("[WEBHOOK] hasRespondNode=%v redis.Client=%v requireSig=%v", hasRespondNode, redis.Client != nil, requireSig)
-
-	// Só valida a assinatura se o toggle estiver ativo E houver um segredo definido
-	if requireSig && workflow.WebhookSecret != "" {
+	// Validação de Assinatura
+	if wfCfg.RequireSignature && wfCfg.WebhookSecret != "" {
 		sig := c.GetHeader("X-Autoyetu-Signature")
 		if sig == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "header X-Autoyetu-Signature em falta"})
 			return
 		}
 
-		mac := hmac.New(sha256.New, []byte(workflow.WebhookSecret))
+		mac := hmac.New(sha256.New, []byte(wfCfg.WebhookSecret))
 		mac.Write(body)
 		expectedSig := hex.EncodeToString(mac.Sum(nil))
 
@@ -112,11 +127,15 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	execution := model.Execution{
 		ID:         uuid.New().String(),
 		WorkflowID: workflowID,
-		UserID:     workflow.CreatedByUserID,
-		Version:    workflow.ActiveVersion,
+		UserID:     wfCfg.UserID,
+		Version:    wfCfg.ActiveVersion,
 		Status:     "QUEUED",
 		StartedAt:  time.Now(),
 	}
+
+	// === CORREÇÃO CRÍTICA (Bug 1) ===
+	// INSERT síncrono ANTES do Submit para evitar a race condition onde o worker
+	// processa o job antes da linha existir na tabela executions.
 	if err := h.db.Create(&execution).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao registrar execução"})
 		return
@@ -131,39 +150,36 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		},
 	}
 
+	job := orchestrator.Job{
+		ExecutionID:    execution.ID,
+		WorkflowID:     workflowID,
+		UserID:         wfCfg.UserID,
+		WorkspaceID:    wfCfg.WorkspaceID,
+		Version:        wfCfg.ActiveVersion,
+		InitialContext: webhookData,
+		IsFreshJob:     true,
+	}
+
 	// === MODO SÍNCRONO (Respond to Webhook) ===
-	log.Printf("[WEBHOOK] Entrando modo: hasRespondNode=%v redis=%v", hasRespondNode, redis.Client != nil)
-	if hasRespondNode && redis.Client != nil {
+	if wfCfg.HasRespondNode && redis.Client != nil {
 		syncCtx, syncCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer syncCancel()
 
 		channel := fmt.Sprintf("webhook:response:%s", execution.ID)
-
-		// 1. Criar a subscrição
 		pubsub := redis.Client.Subscribe(syncCtx, channel)
 		defer pubsub.Close()
 
-		// 2. Aguardar confirmação da subscrição pelo Redis (evita race condition)
-		//    Receive() bloqueia até receber o "subscribe" acknowledgement do servidor Redis
 		if _, err := pubsub.Receive(syncCtx); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar subscrição Redis"})
 			return
 		}
 
-		// 3. Só AGORA submeter o job (a subscrição está garantidamente activa)
-		if !h.pool.Submit(orchestrator.Job{
-			ExecutionID:    execution.ID,
-			WorkflowID:     workflowID,
-			UserID:         workflow.CreatedByUserID,
-			WorkspaceID:    workflow.WorkspaceID,
-			Version:        workflow.ActiveVersion,
-			InitialContext: webhookData,
-		}) {
+		submitted := h.pool.Submit(job)
+		if !submitted {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 			return
 		}
 
-		// 4. Ficar à espera da resposta do Node RESPOND_TO_WEBHOOK
 		select {
 		case msg := <-pubsub.Channel():
 			var respData map[string]any
@@ -174,16 +190,12 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 
 			statusCode, _ := respData["statusCode"].(float64)
 			status := int(statusCode)
-			// Rejeitar 1xx (informational) e out-of-range: não têm body em HTTP
 			if status < 200 || status > 599 {
 				status = 200
 			}
 			bodyStr, _ := respData["body"].(string)
 
-			// Determinar Content-Type: começa com application/json por omissão
 			contentType := "application/json; charset=utf-8"
-
-			// Aplicar Headers customizados
 			if hdrs, ok := respData["headers"].([]any); ok {
 				for _, hVal := range hdrs {
 					if hm, ok := hVal.(map[string]any); ok {
@@ -199,7 +211,6 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 				}
 			}
 
-			// Usar c.Data() em vez de c.String() para não ser sobrescrito pelo Gin
 			c.Data(status, contentType, []byte(bodyStr))
 			return
 
@@ -208,15 +219,10 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 			return
 		}
 	}
+
 	// === MODO ASSÍNCRONO (Padrão) ===
-	if !h.pool.Submit(orchestrator.Job{
-		ExecutionID:    execution.ID,
-		WorkflowID:     workflowID,
-		UserID:         workflow.CreatedByUserID,
-		WorkspaceID:    workflow.WorkspaceID,
-		Version:        workflow.ActiveVersion,
-		InitialContext: webhookData,
-	}) {
+	submitted := h.pool.Submit(job)
+	if !submitted {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 		return
 	}
@@ -277,7 +283,6 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 			"path":    c.Request.URL.Path,
 		},
 	}
-
 	if h.pool != nil {
 		submitted := h.pool.Submit(orchestrator.Job{
 			ExecutionID:    execution.ID,
@@ -286,6 +291,7 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 			WorkspaceID:    workspaceID,
 			Version:        version,
 			InitialContext: webhookData,
+			IsFreshJob:     true,
 		})
 		if !submitted {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
@@ -295,7 +301,6 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 		var nodes []orchestrator.NodeData
 		var connections []orchestrator.ConnectionData
 		go func() {
-			// CORRIGIDO: Usar ExecuteWithOptions com ExecutionOptions vazia
 			_, err := h.engine.ExecuteWithOptions(context.Background(), workflowID, execution.ID, nodes, connections, userID, workspaceID, h.wsHub, webhookData, orchestrator.ExecutionOptions{})
 			if err != nil {
 				h.wsHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})

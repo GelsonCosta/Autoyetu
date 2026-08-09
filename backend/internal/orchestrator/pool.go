@@ -2,7 +2,10 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	goredis "github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -25,7 +29,8 @@ type Job struct {
 	WorkspaceID    string
 	Version        int
 	InitialContext map[string]any
-	ExecOptions    ExecutionOptions // NOVO
+	ExecOptions    ExecutionOptions
+	IsFreshJob     bool
 }
 
 type WorkerPool struct {
@@ -50,8 +55,6 @@ func NewWorkerPool(workers int, db *gorm.DB, engine *Engine, wsHub *realtime.Hub
 func (p *WorkerPool) Start() {
 	ctx := context.Background()
 
-	// Reaper temporal: Garante que jobs de réplicas que morreram há mais de 5 min
-	// sejam reenfileirados, sem roubar jobs de réplicas vivas durante um rolling deploy.
 	go func() {
 		ticker := time.NewTicker(1 * time.Minute)
 		defer ticker.Stop()
@@ -64,7 +67,6 @@ func (p *WorkerPool) Start() {
 			}
 		}
 	}()
-	// ...
 
 	for i := 0; i < p.workers; i++ {
 		p.wg.Add(1)
@@ -90,11 +92,9 @@ func (p *WorkerPool) Submit(job Job) bool {
 		WorkspaceID:    job.WorkspaceID,
 		Version:        job.Version,
 		InitialContext: job.InitialContext,
+		IsFreshJob:     job.IsFreshJob,
 	}
 
-	// Serializar ExecOptions para RawMessage
-	// IMPORTANTE: serializar sempre que houver qualquer campo relevante (IsTest OU Mode).
-	// Antes só serializava quando Mode != "" o que silenciosamente descartava IsTest=true.
 	if job.ExecOptions.Mode != "" || job.ExecOptions.IsTest {
 		optsBytes, _ := json.Marshal(job.ExecOptions)
 		redisJob.ExecOptions = optsBytes
@@ -113,7 +113,7 @@ func (p *WorkerPool) Stats() map[string]int {
 	size := int(redis.QueueSize(ctx))
 	return map[string]int{
 		"workers":    p.workers,
-		"queue_size": -1, // -1 indica que a lista Redis é ilimitada (cresce com a memória)
+		"queue_size": -1,
 		"queue_used": size,
 	}
 }
@@ -141,22 +141,25 @@ func (p *WorkerPool) worker(id int) {
 		if err != nil || job == nil {
 			continue
 		}
-		trackCtx, trackCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		redis.MarkJobProcessing(trackCtx, job.ExecutionID)
-		trackCancel()
 
-		log.Printf("Worker %d processando execution %s", id, job.ExecutionID)
-		p.processJob(job)
+		p.processJob(job, rawJob)
 
 		ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		redis.AcknowledgeJob(ackCtx, job.ExecutionID, rawJob) // Passa o executionID agora
+		redis.AcknowledgeJob(ackCtx, job.ExecutionID, rawJob)
 		ackCancel()
-
-		log.Printf("Worker %d concluiu execution %s", id, job.ExecutionID)
 	}
 }
 
-func (p *WorkerPool) processJob(job *redis.Job) {
+func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
+	// CORREÇÃO CRÍTICA: Recover para garantir que um pânico no Engine não mate o worker
+	// e deixe a execução presa em RUNNING para sempre.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("WorkerPool: Pânico ao processar job %s: %v", job.ExecutionID, r)
+			p.markExecutionFailed(job.ExecutionID, job.UserID, fmt.Sprintf("Erro interno do sistema (panic): %v", r))
+		}
+	}()
+
 	if p.db == nil || p.engine == nil {
 		log.Printf("Worker: DB ou Engine indisponível para processar job %s", job.ExecutionID)
 		return
@@ -175,58 +178,67 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 	))
 	defer span.End()
 
+	// CORREÇÃO CRÍTICA: Sempre verificar se a execução já terminou.
+	// Isso previne que jobs re-enfileirados pelo Redis (após crash ou falha de ACK)
+	// sejam executados novamente e sobrescrevam o status final no banco de dados.
 	var exec model.Execution
 	if err := p.db.WithContext(ctx).First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
 		if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
-			log.Printf("Worker: execução %s já está num estado terminal (%s). A ignorar e fazer Ack.", job.ExecutionID, exec.Status)
+			log.Printf("Worker: Job %s já está no estado terminal %s. Ignorando processamento.", job.ExecutionID, exec.Status)
 			return
 		}
-	}
-
-	var workflow model.Workflow
-	if err := p.db.First(&workflow, "id = ?", job.WorkflowID).Error; err != nil {
-		log.Printf("Worker: workflow %s não encontrado - %v", job.WorkflowID, err)
-		if p.wsHub != nil {
-			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-				Type:        "execution-completed",
-				ExecutionID: job.ExecutionID,
-				Status:      "failed",
-				Message:     "Workflow não encontrado",
-			})
-		}
-		return
-	}
-
-	// Pega o WorkspaceID do Job, ou do Workflow como fallback
-	wsID := job.WorkspaceID
-	if wsID == "" {
-		wsID = workflow.WorkspaceID
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		log.Printf("Worker: Erro ao verificar status da execução %s: %v", job.ExecutionID, err)
 	}
 
 	version := job.Version
 	if version == 0 {
+		var workflow model.Workflow
+		if err := p.db.First(&workflow, "id = ?", job.WorkflowID).Error; err != nil {
+			errMsg := "Workflow não encontrado"
+			p.markExecutionFailed(job.ExecutionID, job.UserID, errMsg)
+			return
+		}
 		version = workflow.ActiveVersion
 		if version == 0 {
 			version = workflow.DraftVersion
 		}
 	}
 
-	var wv model.WorkflowVersion
-	if err := p.db.Where("workflow_id = ? AND version = ?", workflow.ID, version).Order("created_at DESC").First(&wv).Error; err != nil {
-		log.Printf("Worker: versão %d do workflow %s não encontrada - %v", version, workflow.ID, err)
-		if p.wsHub != nil {
-			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-				Type:        "execution-completed",
-				ExecutionID: job.ExecutionID,
-				Status:      "failed",
-				Message:     "Versão do workflow não encontrada",
-			})
+	var snapshotBytes []byte
+	var snapshot model.WorkflowSnapshot
+
+	redisKey := fmt.Sprintf("wf:snapshot:%s:%d", job.WorkflowID, version)
+	if redis.Client != nil {
+		pipe := redis.Client.Pipeline()
+		pipe.ZAdd(ctx, "workflow:processing:times", goredis.Z{
+			Score:  float64(time.Now().Unix()),
+			Member: job.ExecutionID,
+		})
+		getCmd := pipe.Get(ctx, redisKey)
+
+		_, _ = pipe.Exec(ctx)
+
+		if getCmd.Err() == nil && len(getCmd.Val()) > 0 {
+			snapshotBytes = []byte(getCmd.Val())
+			json.Unmarshal(snapshotBytes, &snapshot)
 		}
-		return
 	}
 
-	var snapshot model.WorkflowSnapshot
-	json.Unmarshal(wv.Snapshot, &snapshot)
+	if len(snapshot.Nodes) == 0 {
+		var wv model.WorkflowVersion
+		if err := p.db.Where("workflow_id = ? AND version = ?", job.WorkflowID, version).Order("created_at DESC").First(&wv).Error; err != nil {
+			errMsg := "Versão do workflow não encontrada"
+			p.markExecutionFailed(job.ExecutionID, job.UserID, errMsg)
+			return
+		}
+		snapshotBytes = wv.Snapshot
+		json.Unmarshal(snapshotBytes, &snapshot)
+
+		if redis.Client != nil {
+			redis.Client.Set(ctx, redisKey, snapshotBytes, 1*time.Hour)
+		}
+	}
 
 	var nodes []NodeData
 	for _, n := range snapshot.Nodes {
@@ -246,49 +258,74 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 		conns = append(conns, ConnectionData{FromNodeID: c.FromNodeID, FromPort: fp, ToNodeID: c.ToNodeID, ToPort: tp})
 	}
 
-	// === NOVO: Deserializar ExecOptions ===
 	var execOptions ExecutionOptions
 	if len(job.ExecOptions) > 0 {
 		_ = json.Unmarshal(job.ExecOptions, &execOptions)
 	}
-	// ======================================
+	execOptions.IsFreshJob = job.IsFreshJob
+	execOptions.Version = version
+
+	wsID := job.WorkspaceID
+	if wsID == "" {
+		var wf model.Workflow
+		p.db.Select("workspace_id").First(&wf, "id = ?", job.WorkflowID)
+		wsID = wf.WorkspaceID
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 
 	_, err := p.engine.ExecuteWithOptions(
-		ctx, workflow.ID, job.ExecutionID, nodes, conns,
+		ctx, job.WorkflowID, job.ExecutionID, nodes, conns,
 		job.UserID, wsID, p.wsHub, job.InitialContext,
-		execOptions, // NOVO
+		execOptions,
 	)
 
-
-	// Só envia eventos WebSocket se a execução foi iniciada pelo editor (IsTest=true).
-	// Execuções de produção (scheduler, webhooks automáticos) não poluem o canvas do editor.
-	if p.wsHub != nil && execOptions.IsTest {
-		if err != nil {
-			log.Printf("Worker: falha ao executar workflow %s (exec %s): %v", workflow.ID, job.ExecutionID, err)
-			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-				Type:        "execution-completed",
-				ExecutionID: job.ExecutionID,
-				Status:      "failed",
-				Message:     err.Error(),
-			})
+	// CORREÇÃO CRÍTICA: Se o Engine retornar um erro logo de cara (ex: Ciclo detectado,
+	// Target node não encontrado, ou "já está a ser processada" por causa de Lock),
+	// nós garantimos que a execução é marcada como FAILED no banco de dados.
+	if err != nil {
+		errMsg := err.Error()
+		if !strings.Contains(errMsg, "já está a ser processada") {
+			p.markExecutionFailed(job.ExecutionID, job.UserID, errMsg)
 		} else {
+			// Se já está sendo processada por outro worker, apenas logamos e não fazemos nada.
+			log.Printf("Worker: Execução %s já está a ser processada por outro worker. Ignorando.", job.ExecutionID)
+		}
+	} else {
+		// Se não houve erro, verificamos se é um teste para notificar o frontend via WebSocket
+		if p.wsHub != nil && execOptions.IsTest {
 			var currentExec model.Execution
 			if p.db.First(&currentExec, "id = ?", job.ExecutionID).Error == nil {
 				if currentExec.Status == "WAITING" || currentExec.Status == "PAUSED" {
-					log.Printf("Worker: execução %s suspensa (%s). Não dispara execution-completed: success.", job.ExecutionID, currentExec.Status)
 					return
 				}
 			}
-
-			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{
-				Type:        "execution-completed",
-				ExecutionID: job.ExecutionID,
-				Status:      "success",
-			})
+			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{Type: "execution-completed", ExecutionID: job.ExecutionID, Status: "success"})
 		}
 	}
 }
 
+// markExecutionFailed é um helper para garantir que o banco de dados seja atualizado
+// e o usuário seja notificado caso o job falhe antes mesmo do Engine começar a processar os nodes.
+func (p *WorkerPool) markExecutionFailed(execID string, userID uint, errMsg string) {
+	if p.db == nil || execID == "" {
+		return
+	}
+	now := time.Now()
+	p.db.Model(&model.Execution{}).Where("id = ?", execID).Updates(map[string]any{
+		"status":       "FAILED",
+		"error":        errMsg,
+		"completed_at": &now,
+		"updated_at":   now,
+	})
+
+	if p.wsHub != nil {
+		p.wsHub.BroadcastToUser(userID, realtime.Event{
+			Type:        "execution-completed",
+			ExecutionID: execID,
+			Status:      "failed",
+			Message:     errMsg,
+		})
+	}
+}

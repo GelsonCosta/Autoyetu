@@ -53,6 +53,9 @@ func main() {
 	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)
 	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour)
 
+	// NOVO: Garante que a tabela de StepResult existe no Worker (caso seja iniciado isolado)
+	_ = db.AutoMigrate(&orchestrator.StepResult{})
+
 	if err := encryption.Init(cfg.EncryptionKey); err != nil {
 		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
 	}

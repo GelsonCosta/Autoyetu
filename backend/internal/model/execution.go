@@ -17,6 +17,7 @@ type Execution struct {
 	Output      datatypes.JSON `json:"output,omitempty" gorm:"type:jsonb"`
 	StartedAt   time.Time      `json:"started_at"`
 	CompletedAt *time.Time     `json:"completed_at,omitempty"`
+	DurationMs  int64          `json:"duration_ms" gorm:"default:0"`
 
 	// Human-in-the-loop & Stateful Wait
 	PausedNodeID   string     `json:"paused_node_id,omitempty" gorm:"size:255"`
