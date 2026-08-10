@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"text/template"
@@ -108,7 +109,6 @@ func normalizeToken(token string) string {
 	if token == "" {
 		return ""
 	}
-	// Literal strings, numbers, booleans, or grouped expressions
 	if isNumber(token) ||
 		strings.HasPrefix(token, `"`) || strings.HasPrefix(token, `'`) ||
 		token == "true" || token == "false" || token == "nil" ||
@@ -164,183 +164,182 @@ func normalizeTemplate(tmpl string) string {
 	})
 }
 
+// toFloat movida para função de pacote para evitar mutação concorrente em globalFuncMap
+func toFloat(v any) float64 {
+	if v == nil {
+		return 0
+	}
+	switch val := v.(type) {
+	case float64:
+		return val
+	case float32:
+		return float64(val)
+	case int:
+		return float64(val)
+	case int64:
+		return float64(val)
+	case int32:
+		return float64(val)
+	case string:
+		if f, err := strconv.ParseFloat(val, 64); err == nil {
+			return f
+		}
+		return 0
+	case bool:
+		if val {
+			return 1
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+// toNumOp movida para função de pacote para evitar mutação concorrente em globalFuncMap
+func toNumOp(a, b any, op string) any {
+	fa, fb := toFloat(a), toFloat(b)
+	var res float64
+	switch op {
+	case "+":
+		res = fa + fb
+	case "-":
+		res = fa - fb
+	case "*":
+		res = fa * fb
+	case "/":
+		if fb == 0 {
+			return 0
+		}
+		res = fa / fb
+	}
+	if res == float64(int64(res)) {
+		return int64(res)
+	}
+	return res
+}
+
+// globalFuncMap é o mapa de funções disponíveis para os templates.
+// Declarado globalmente para evitar realocação a cada chamada de Render().
+var globalFuncMap = template.FuncMap{
+	"json": func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	},
+	"toJSON": func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	},
+	"fromJSON": func(s string) any {
+		var result any
+		_ = json.Unmarshal([]byte(s), &result)
+		return result
+	},
+	"upper":   strings.ToUpper,
+	"lower":   strings.ToLower,
+	"title":   strings.Title,
+	"trim":    strings.TrimSpace,
+	"split":   strings.Split,
+	"replace": strings.ReplaceAll,
+	"join": func(sep string, arr any) string {
+		switch v := arr.(type) {
+		case []string:
+			return strings.Join(v, sep)
+		case []any:
+			parts := make([]string, len(v))
+			for i, item := range v {
+				parts[i] = fmt.Sprintf("%v", item)
+			}
+			return strings.Join(parts, sep)
+		default:
+			return fmt.Sprintf("%v", arr)
+		}
+	},
+	"contains":  strings.Contains,
+	"hasPrefix": strings.HasPrefix,
+	"hasSuffix": strings.HasSuffix,
+	"ternary": func(cond bool, a, b any) any {
+		if cond {
+			return a
+		}
+		return b
+	},
+	"date": func(format string) string {
+		return time.Now().Format(format)
+	},
+	"uuid": func() string {
+		return uuid.New().String()
+	},
+	"base64Encode": func(s string) string {
+		return base64.StdEncoding.EncodeToString([]byte(s))
+	},
+	"base64Decode": func(s string) string {
+		b, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			return s
+		}
+		return string(b)
+	},
+	"urlEncode": url.QueryEscape,
+	"default": func(defaultValue, value any) any {
+		if value == nil || value == "" {
+			return defaultValue
+		}
+		return value
+	},
+	"get": func(m any, path string) any {
+		tokens := parsePathTokens(path)
+		var current any = m
+		for _, tok := range tokens {
+			if current == nil {
+				return ""
+			}
+			if tok.isIndex {
+				if arr, ok := current.([]any); ok && tok.numVal >= 0 && tok.numVal < len(arr) {
+					current = arr[tok.numVal]
+				} else {
+					return ""
+				}
+			} else {
+				if valMap, ok := current.(map[string]any); ok {
+					current = valMap[tok.strVal]
+				} else if valMapAny, ok := current.(map[any]any); ok {
+					current = valMapAny[tok.strVal]
+				} else {
+					return ""
+				}
+			}
+		}
+		if current == nil {
+			return ""
+		}
+		return current
+	},
+	"add": func(a, b any) any { return toNumOp(a, b, "+") },
+	"sub": func(a, b any) any { return toNumOp(a, b, "-") },
+	"mul": func(a, b any) any { return toNumOp(a, b, "*") },
+	"div": func(a, b any) any { return toNumOp(a, b, "/") },
+}
+
 // Render processa um template com os dados do context
 func Render(templateStr string, context map[string]any) (string, error) {
 	if templateStr == "" {
 		return "", nil
 	}
 
-	// FASE 2: Normaliza referências explícitas por UUID primeiro
-	templateStr = normalizeNodeRefs(templateStr)
-
-	// Normaliza JSONPath e notação de ponto flat
-	normalizedStr := normalizeTemplate(templateStr)
-
-	toFloat := func(v any) float64 {
-		if v == nil {
-			return 0
-		}
-		switch val := v.(type) {
-		case float64:
-			return val
-		case float32:
-			return float64(val)
-		case int:
-			return float64(val)
-		case int64:
-			return float64(val)
-		case int32:
-			return float64(val)
-		case string:
-			var f float64
-			fmt.Sscanf(val, "%f", &f)
-			return f
-		case bool:
-			if val {
-				return 1
-			}
-			return 0
-		default:
-			// Evita fmt.Sprintf em maps/slices para não causar stack overflow
-			// se cair aqui, não é um número, retorna 0
-			return 0
-		}
-	}
-
-	toNumOp := func(a, b any, op string) any {
-		fa, fb := toFloat(a), toFloat(b)
-		var res float64
-		switch op {
-		case "+":
-			res = fa + fb
-		case "-":
-			res = fa - fb
-		case "*":
-			res = fa * fb
-		case "/":
-			if fb == 0 {
-				return 0
-			}
-			res = fa / fb
-		}
-		if res == float64(int64(res)) {
-			return int64(res)
-		}
-		return res
-	}
-
-	funcMap := template.FuncMap{
-		"json": func(v any) string {
-			b, _ := json.Marshal(v)
-			return string(b)
-		},
-		"toJSON": func(v any) string {
-			b, _ := json.Marshal(v)
-			return string(b)
-		},
-		"fromJSON": func(s string) any {
-			var result any
-			_ = json.Unmarshal([]byte(s), &result)
-			return result
-		},
-		"upper":   strings.ToUpper,
-		"lower":   strings.ToLower,
-		"title":   strings.Title,
-		"trim":    strings.TrimSpace,
-		"split":   strings.Split,
-		"replace": strings.ReplaceAll,
-		"join": func(sep string, arr any) string {
-			switch v := arr.(type) {
-			case []string:
-				return strings.Join(v, sep)
-			case []any:
-				parts := make([]string, len(v))
-				for i, item := range v {
-					parts[i] = fmt.Sprintf("%v", item)
-				}
-				return strings.Join(parts, sep)
-			default:
-				return fmt.Sprintf("%v", arr)
-			}
-		},
-		"contains":  strings.Contains,
-		"hasPrefix": strings.HasPrefix,
-		"hasSuffix": strings.HasSuffix,
-		"add":       func(a, b any) any { return toNumOp(a, b, "+") },
-		"sub":       func(a, b any) any { return toNumOp(a, b, "-") },
-		"mul":       func(a, b any) any { return toNumOp(a, b, "*") },
-		"div":       func(a, b any) any { return toNumOp(a, b, "/") },
-		"ternary": func(cond bool, a, b any) any {
-			if cond {
-				return a
-			}
-			return b
-		},
-		"date": func(format string) string {
-			return time.Now().Format(format)
-		},
-		"uuid": func() string {
-			return uuid.New().String()
-		},
-		"base64Encode": func(s string) string {
-			return base64.StdEncoding.EncodeToString([]byte(s))
-		},
-		"base64Decode": func(s string) string {
-			b, err := base64.StdEncoding.DecodeString(s)
-			if err != nil {
-				return s
-			}
-			return string(b)
-		},
-		"urlEncode": url.QueryEscape,
-		"default": func(defaultValue, value any) any {
-			if value == nil || value == "" {
-				return defaultValue
-			}
-			return value
-		},
-		"get": func(m any, path string) any {
-			tokens := parsePathTokens(path)
-			var current any = m
-			for _, tok := range tokens {
-				if current == nil {
-					return ""
-				}
-				if tok.isIndex {
-					if arr, ok := current.([]any); ok && tok.numVal >= 0 && tok.numVal < len(arr) {
-						current = arr[tok.numVal]
-					} else {
-						return ""
-					}
-				} else {
-					if valMap, ok := current.(map[string]any); ok {
-						current = valMap[tok.strVal]
-					} else if valMapAny, ok := current.(map[any]any); ok {
-						current = valMapAny[tok.strVal]
-					} else {
-						return ""
-					}
-				}
-			}
-			if current == nil {
-				return ""
-			}
-			return current
-		},
-	}
-
-	// Tenta buscar do cache
+	// Otimização de Cache: Busca pela string original para pular o custo de Regex (normalizeNodeRefs + normalizeTemplate) em cache hits
 	var tmpl *template.Template
-	if cached, ok := templateCache.Load(normalizedStr); ok {
+	if cached, ok := templateCache.Load(templateStr); ok {
 		tmpl = cached.(*template.Template)
 	} else {
-		// Se não estiver no cache, faz o parse pesado e guarda
+		normalizedStr := normalizeNodeRefs(templateStr)
+		normalizedStr = normalizeTemplate(normalizedStr)
+
 		var err error
-		tmpl, err = template.New("expr").Funcs(funcMap).Option("missingkey=zero").Parse(normalizedStr)
+		tmpl, err = template.New("expr").Funcs(globalFuncMap).Option("missingkey=zero").Parse(normalizedStr)
 		if err != nil {
 			return "", fmt.Errorf("template inválido: %w", err)
 		}
-		templateCache.Store(normalizedStr, tmpl)
+		templateCache.Store(templateStr, tmpl)
 	}
 
 	var buf bytes.Buffer

@@ -275,7 +275,7 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 	}
 
 	webhookData := map[string]any{
-		"$isTest": true,
+		"__isTest": true,
 		"webhook": map[string]any{
 			"method":  c.Request.Method,
 			"headers": c.Request.Header,

@@ -37,7 +37,7 @@ func ExprTransformExecutor(ctx context.Context, params orchestrator.ExecutorPara
 		env["$inputItems"] = params.InputItems
 	}
 
-	program, err := expr.Compile(scriptStr, expr.Env(env))
+	program, err := CompileCached(scriptStr, env)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile expression: %w", err)
 	}

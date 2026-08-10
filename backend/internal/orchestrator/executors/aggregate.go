@@ -3,8 +3,6 @@ package executors
 import (
 	"context"
 
-	json "github.com/goccy/go-json"
-
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
@@ -40,10 +38,10 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 		var minVal, maxVal float64
 		numericCount := 0
 
-		for _, itemRes := range arr {
+		for _, item := range arr {
 			var val any
 			if fieldToAggregate != "" {
-				val = itemRes.Get(fieldToAggregate).Value()
+				val = getValueByPath(item, fieldToAggregate)
 			}
 
 			if num, ok := toFloat64(val); ok {
@@ -80,14 +78,12 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 
 	default: // aggregateAllItemData
 		var aggregatedList []any
-		for _, itemRes := range arr {
+		for _, item := range arr {
 			if fieldToAggregate != "" {
-				val := itemRes.Get(fieldToAggregate).Value()
+				val := getValueByPath(item, fieldToAggregate)
 				aggregatedList = append(aggregatedList, val)
 			} else {
-				var rawVal any
-				json.Unmarshal([]byte(itemRes.Raw), &rawVal)
-				aggregatedList = append(aggregatedList, rawVal)
+				aggregatedList = append(aggregatedList, item)
 			}
 		}
 		return setPathInContext(params.Context, varName, map[string]any{

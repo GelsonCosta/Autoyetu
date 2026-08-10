@@ -4,8 +4,6 @@ import (
 	"context"
 	"sort"
 
-	json "github.com/goccy/go-json"
-
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
@@ -28,22 +26,18 @@ func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		itemB := arr[j]
 
 		if sortField != "" {
-			itemA = itemA.Get(sortField)
-			itemB = itemB.Get(sortField)
+			itemA = getValueByPath(itemA, sortField)
+			itemB = getValueByPath(itemB, sortField)
 		}
 
-		// Extrai o valor primitivo para comparar
-		valA := itemA.Value()
-		valB := itemB.Value()
-
 		less := false
-		fA, okA := toFloat64(valA)
-		fB, okB := toFloat64(valB)
+		fA, okA := toFloat64(itemA)
+		fB, okB := toFloat64(itemB)
 
 		if okA && okB {
 			less = fA < fB
-		} else if strA, ok := valA.(string); ok {
-			if strB, ok2 := valB.(string); ok2 {
+		} else if strA, ok := itemA.(string); ok {
+			if strB, ok2 := itemB.(string); ok2 {
 				less = strA < strB
 			}
 		}
@@ -54,13 +48,6 @@ func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		return !less
 	})
 
-	var result []any
-	for _, item := range arr {
-		var rawVal any
-		json.Unmarshal([]byte(item.Raw), &rawVal)
-		result = append(result, rawVal)
-	}
-
-	newCtx := setPathInContext(params.Context, arrayPath, result)
+	newCtx := setPathInContext(params.Context, arrayPath, arr)
 	return newCtx, nil
 }

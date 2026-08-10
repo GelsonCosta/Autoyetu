@@ -53,7 +53,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 				if err == nil {
 					decryptedCred = token
 					// Injeta informações básicas no contexto (sem expor o token diretamente)
-					params.Context["$credential"] = map[string]any{
+					params.Context["__credential"] = map[string]any{
 						"type":     "oauth2",
 						"provider": cred.Provider,
 					}
@@ -66,15 +66,15 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 					decryptedCred = dec
 					var credMap map[string]any
 					if err := json.Unmarshal([]byte(dec), &credMap); err == nil {
-						params.Context["$credential"] = credMap
+						params.Context["__credential"] = credMap
 					} else {
-						params.Context["$credential"] = map[string]any{"value": dec}
+						params.Context["__credential"] = map[string]any{"value": dec}
 					}
 				}
 			}
 		}
 	}
-	defer delete(params.Context, "$credential")
+	defer delete(params.Context, "__credential")
 
 	// ── Pagination Setup ─────────────────────────────────────
 	paginationOpts := getMap(data, "pagination")
@@ -411,12 +411,12 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			}
 
 			tokenStr := tokenRes.String()
-			params.Context["$paginationToken"] = tokenStr
+			params.Context["__paginationToken"] = tokenStr
 
 			// Se o token for uma URL completa, substitui a URL do node
 			if strings.HasPrefix(tokenStr, "http") {
 				data["url"] = tokenStr
-			} else if !strings.Contains(rawURL, "$paginationToken") {
+			} else if !strings.Contains(rawURL, "__paginationToken") {
 				// Se o usuário não usou {{ $paginationToken }} na URL, injeta automaticamente como Query Param
 				parsedURL, err := url.Parse(renderedURL)
 				if err == nil {

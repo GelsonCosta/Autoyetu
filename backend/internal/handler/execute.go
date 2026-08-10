@@ -156,7 +156,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 	}
 
 	isTest := c.Query("test") == "true"
-	initialCtx := map[string]any{"$isTest": isTest}
+	initialCtx := map[string]any{"__isTest": isTest}
 	if body.InputData != nil {
 		for k, v := range body.InputData {
 			initialCtx[k] = v

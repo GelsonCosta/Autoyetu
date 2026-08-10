@@ -8,31 +8,32 @@ import (
 	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 	"github.com/tidwall/gjson"
 )
 
-// SwitchExecutor evaluates a single value against multiple cases.
-// Returns "__activePorts": ["case_0"] or ["default"].
 func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
 
 	switchValueStr, _ := data["switchValue"].(string)
-	gjsonPath := cleanPath(switchValueStr)
 
-	// Converte items[0].status para items.0.status (formato do gjson)
-	gjsonPath = strings.ReplaceAll(gjsonPath, "[", ".")
-	gjsonPath = strings.ReplaceAll(gjsonPath, "]", "")
+	// Otimização: Renderiza o valor via template. Só recorre ao gjson (json.Marshal) se a renderização falhar.
+	finalValue, _ := template.Render(switchValueStr, params.Context)
+	finalValue = strings.TrimSpace(finalValue)
 
-	// Lê o valor do contexto usando gjson
-	ctxBytes, _ := json.Marshal(params.Context)
-	res := gjson.GetBytes(ctxBytes, gjsonPath)
+	if finalValue == "" && switchValueStr != "" {
+		ctxBytes, _ := json.Marshal(params.Context)
+		gjsonPath := cleanPath(switchValueStr)
+		gjsonPath = strings.ReplaceAll(gjsonPath, "[", ".")
+		gjsonPath = strings.ReplaceAll(gjsonPath, "]", "")
+		gjsonPath = strings.TrimPrefix(gjsonPath, ".")
 
-	var finalValue string
-	if res.Exists() {
-		finalValue = res.String()
-	} else {
-		// Se o path não existir, assume que o usuário escreveu um valor literal (ex: "pending")
-		finalValue = switchValueStr
+		res := gjson.GetBytes(ctxBytes, gjsonPath)
+		if res.Exists() {
+			finalValue = res.String()
+		} else {
+			finalValue = switchValueStr
+		}
 	}
 
 	casesRaw, ok := data["cases"]
@@ -65,9 +66,9 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 
 		var caseVal string
 		if caseStr, isStr := caseValRaw.(string); isStr {
-			// Se for um path (ex: {{ items.0.status }}), limpa e extrai com gjson
 			casePath := cleanPath(caseStr)
 			if strings.Contains(caseStr, "{{") || strings.Contains(caseStr, ".") {
+				ctxBytes, _ := json.Marshal(params.Context)
 				caseRes := gjson.GetBytes(ctxBytes, casePath)
 				if caseRes.Exists() {
 					caseVal = caseRes.String()
@@ -75,13 +76,12 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 					caseVal = caseStr
 				}
 			} else {
-				caseVal = caseStr // String literal
+				caseVal = caseStr
 			}
 		} else {
 			caseVal = fmt.Sprintf("%v", caseValRaw)
 		}
 
-		// Compara o valor extraído com o case
 		if finalValue == caseVal {
 			portName := fmt.Sprintf("case_%d", i)
 			return orchestrator.WorkflowContext{
@@ -92,7 +92,6 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 		}
 	}
 
-	// No matches, go to default
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"default"},
 		"switchValue":   finalValue,

@@ -44,7 +44,7 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			}
 		}
 
-		program, err := expr.Compile(condExpr, expr.Env(env), expr.AsBool())
+		program, err := CompileCached(condExpr, env, expr.AsBool())
 		if err != nil {
 			return nil, fmt.Errorf("IF node: invalid expression '%s': %v", rendered, err)
 		}

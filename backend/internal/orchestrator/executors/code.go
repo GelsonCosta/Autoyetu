@@ -72,14 +72,20 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		memLimit = 128 * 1024 * 1024
 	}
 
-	execID, _ := params.Context["$executionID"].(string)
+	execID := params.Meta.ExecutionID
 
 	safeContext := make(map[string]any)
 	for k, v := range params.Context {
-		if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+		// Otimização: Não duplicar 'items' no safeContext.
+		// Eles já são passados separadamente para o sandbox via opts.Input.
+		// Ter o array 'items' no contexto global causa json.Marshal duplicado e pesado.
+		if !strings.HasPrefix(k, "__") && k != "items" {
 			safeContext[k] = v
 		}
 	}
+	// Mantém as variáveis especiais do sandbox acessíveis via $context no JS
+	safeContext["$runIndex"] = params.Meta.RunIndex
+	safeContext["$executionID"] = params.Meta.ExecutionID
 
 	// ─── Constrói a função callback HTTP nativa ───
 	nativeHTTPFunc := func(ctx context.Context, config map[string]any, context map[string]any) (map[string]any, error) {

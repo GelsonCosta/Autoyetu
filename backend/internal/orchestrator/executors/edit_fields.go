@@ -19,7 +19,14 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		return params.Context, nil
 	}
 
-	// Função para tentar converter strings "true", "false", "123" para tipos nativos
+	// Prepara o contexto base seguro UMA ÚNICA VEZ fora do loop de itens
+	baseCtx := make(map[string]any)
+	for k, v := range params.Context {
+		if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+			baseCtx[k] = v
+		}
+	}
+
 	smartCast := func(val string) any {
 		val = strings.TrimSpace(val)
 		if val == "true" {
@@ -31,26 +38,24 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		if val == "null" {
 			return nil
 		}
-		// Tenta número inteiro
 		if i, err := strconv.Atoi(val); err == nil {
 			return i
 		}
-		// Tenta número decimal
 		if f, err := strconv.ParseFloat(val, 64); err == nil {
 			return f
 		}
-		// Tenta JSON (objetos ou arrays)
 		if strings.HasPrefix(val, "{") || strings.HasPrefix(val, "[") {
 			var j any
 			if json.Unmarshal([]byte(val), &j) == nil {
 				return j
 			}
 		}
-		// Se não for nenhum, mantém como string
 		return val
 	}
 
-	processField := func(fMap map[string]any, itemCtx map[string]any) {
+	// Recebe o contexto mesclado (item + globais) para ler, e o item para escrever.
+	// Escreve em ambos para permitir que campos subsequentes no mesmo node leiam o valor calculado anteriormente.
+	processField := func(fMap map[string]any, itemCtx map[string]any, targetItem map[string]any) {
 		nameStr, _ := fMap["name"].(string)
 		keyStr, _ := fMap["key"].(string)
 
@@ -67,34 +72,35 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		val := fMap["value"]
 		if strVal, isStr := val.(string); isStr {
 			if rendered, err := template.Render(strVal, itemCtx); err == nil {
-				// Aplica o Smart Cast ao valor renderizado
-				itemCtx[fieldName] = smartCast(rendered)
+				castedVal := smartCast(rendered)
+				targetItem[fieldName] = castedVal
+				itemCtx[fieldName] = castedVal // Permite encadeamento campo→campo
 			} else {
+				targetItem[fieldName] = val
 				itemCtx[fieldName] = val
 			}
 		} else {
-			// Se o frontend enviar um tipo nativo (ex: booleano de um toggle), mantém
+			targetItem[fieldName] = val
 			itemCtx[fieldName] = val
 		}
 	}
 
 	var result []any
 
-	for _, itemRes := range arr {
-		var item map[string]any
-		if err := json.Unmarshal([]byte(itemRes.Raw), &item); err != nil {
-			result = append(result, itemRes.Value())
+	for _, itemAny := range arr {
+		item, ok := itemAny.(map[string]any)
+		if !ok {
+			result = append(result, itemAny)
 			continue
 		}
 
-		renderCtx := make(map[string]any)
-		for k, v := range params.Context {
-			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
-				renderCtx[k] = v
-			}
+		// Copia o contexto base e mescla com o item atual
+		itemCtx := make(map[string]any, len(baseCtx)+len(item))
+		for k, v := range baseCtx {
+			itemCtx[k] = v
 		}
 		for k, v := range item {
-			renderCtx[k] = v
+			itemCtx[k] = v
 		}
 
 		if rawFields, ok := params.Data["fields"]; ok {
@@ -102,18 +108,18 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 			case []any:
 				for _, fItem := range fields {
 					if fMap, ok := fItem.(map[string]any); ok {
-						processField(fMap, item)
+						processField(fMap, itemCtx, item)
 					}
 				}
 			case map[string]any:
 				_, hasName := fields["name"]
 				_, hasKey := fields["key"]
 				if hasName || hasKey {
-					processField(fields, item)
+					processField(fields, itemCtx, item)
 				} else {
 					for _, v := range fields {
 						if fMap, ok := v.(map[string]any); ok {
-							processField(fMap, item)
+							processField(fMap, itemCtx, item)
 						}
 					}
 				}

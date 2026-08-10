@@ -22,18 +22,16 @@ func RemoveDuplicatesExecutor(ctx context.Context, params orchestrator.ExecutorP
 	seen := make(map[string]bool)
 	var uniqueItems []any
 
-	for _, itemRes := range arr {
-		var val any = itemRes.Value()
+	for _, item := range arr {
+		var val any = item
 		if compareField != "" {
-			val = itemRes.Get(compareField).Value()
+			val = getValueByPath(item, compareField)
 		}
 
 		key := safeKey(val)
 		if !seen[key] {
 			seen[key] = true
-			var rawVal any
-			json.Unmarshal([]byte(itemRes.Raw), &rawVal)
-			uniqueItems = append(uniqueItems, rawVal)
+			uniqueItems = append(uniqueItems, item)
 		}
 	}
 
@@ -41,7 +39,6 @@ func RemoveDuplicatesExecutor(ctx context.Context, params orchestrator.ExecutorP
 	return newCtx, nil
 }
 
-// safeKey serializes values safely avoiding infinite loops on circular references
 func safeKey(val any) string {
 	if val == nil {
 		return "null"

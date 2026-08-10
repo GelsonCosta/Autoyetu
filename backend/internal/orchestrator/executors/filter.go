@@ -38,7 +38,7 @@ func FilterExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 		"$context": params.Context,
 		"item":     map[string]any{}, // Placeholder para o expr-lang
 	}
-	program, err := expr.Compile(condExpr, expr.Env(env), expr.AsBool())
+	program, err := CompileCached(condExpr, env, expr.AsBool())
 	if err != nil {
 		return nil, fmt.Errorf("FILTER node: invalid expression '%s': %v", condExpr, err)
 	}

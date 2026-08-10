@@ -19,6 +19,31 @@ import (
 	"gorm.io/gorm"
 )
 
+// reservedVariableNames previne que usuários nomeiem variáveis com chaves que o motor usa internamente,
+// o que causaria conflitos silenciosos e sobrescrita de dados críticos de execução.
+var reservedVariableNames = map[string]bool{
+	// Contexto base / Outputs de Executores
+	"self": true, "items": true, "webhook": true, "index": true, "item": true,
+	"merged": true, "ifResult": true, "switchValue": true, "matchedCase": true,
+	"approved": true, "logs": true, "count": true, "response": true, "model": true,
+	"prompt": true, "rawResponse": true, "timestamp": true, "execution_type": true,
+	"httpResponse": true, "polling_empty": true, "aggregatedList": true, "value": true,
+	"sum": true, "min": true, "max": true, "average": true, "formattedDate": true,
+	"iso": true, "unix": true, "passed": true, "error": true, "errorMessage": true,
+
+	// Metadados internos migrados para o prefixo __
+	"__isTest": true, "__credential": true, "__paginationToken": true,
+	"__callStack": true, "__loopState": true, "__byNode": true, "__activePorts": true,
+	"__parallel": true, "__pause": true, "__waitSuspended": true,
+
+	// Variáveis de execução isoladas na struct Meta (bloqueadas por segurança)
+	"runIndex": true, "executionID": true, "resumeApproved": true, "childExecutionID": true,
+
+	// Variáveis de Sandbox/Template (mantidas no JS, mas bloqueadas no contexto Go)
+	"$prev": true, "$inputItems": true, "$json": true, "$node": true, "$context": true,
+	"$input": true, "$workflow": true, "$execution": true, "$http": true, "$now": true, "$uuid": true,
+}
+
 type WorkflowHandler struct {
 	db        *gorm.DB
 	scheduler *scheduler.Scheduler
@@ -300,11 +325,19 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 	}
 
 	for _, node := range req.Nodes {
-		if varName, ok := node.Data["variableName"].(string); ok && strings.HasPrefix(varName, "__") {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error": fmt.Sprintf("O nome da variável '%s' no node '%s' não pode começar com '__' (prefixo reservado do sistema).", varName, node.Name),
-			})
-			return
+		if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
+			if strings.HasPrefix(varName, "__") {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error": fmt.Sprintf("O nome da variável '%s' no node '%s' não pode começar com '__' (prefixo reservado do sistema).", varName, node.Name),
+				})
+				return
+			}
+			if reservedVariableNames[varName] {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error": fmt.Sprintf("O nome da variável '%s' no node '%s' é uma palavra reservada do motor de execução. Por favor, escolha outro nome.", varName, node.Name),
+				})
+				return
+			}
 		}
 	}
 

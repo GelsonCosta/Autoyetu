@@ -3,8 +3,6 @@ package executors
 import (
 	"context"
 
-	json "github.com/goccy/go-json"
-
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
@@ -33,23 +31,11 @@ func LimitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orc
 
 	var result []any
 	if len(arr) <= maxItems {
-		for _, item := range arr {
-			var rawVal any
-			json.Unmarshal([]byte(item.Raw), &rawVal)
-			result = append(result, rawVal)
-		}
+		result = arr
 	} else if keep == "last" {
-		for _, item := range arr[len(arr)-maxItems:] {
-			var rawVal any
-			json.Unmarshal([]byte(item.Raw), &rawVal)
-			result = append(result, rawVal)
-		}
+		result = arr[len(arr)-maxItems:]
 	} else {
-		for _, item := range arr[:maxItems] {
-			var rawVal any
-			json.Unmarshal([]byte(item.Raw), &rawVal)
-			result = append(result, rawVal)
-		}
+		result = arr[:maxItems]
 	}
 
 	newCtx := setPathInContext(params.Context, arrayPath, result)

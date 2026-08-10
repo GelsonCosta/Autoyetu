@@ -42,6 +42,10 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
             var __logs = [];
             var __error = null;
 
+            // Compatibilidade retroativa: expõe os itens de entrada como 'items' no escopo global,
+            // sem precisar injetar o array pesado no contexto do template engine.
+            var items = __input;
+
             // ─── 2. Captura de console.log ───
             var console = {
                 log:   function() { __logs.push(__formatArgs(arguments)); },

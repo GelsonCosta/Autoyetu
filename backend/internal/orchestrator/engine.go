@@ -27,6 +27,17 @@ type WorkflowContext = map[string]any
 
 type Executor func(ctx context.Context, params ExecutorParams) (WorkflowContext, error)
 
+// ExecutionMeta isola os metadados de execução do mapa de dados do usuário,
+// prevenindo colisões e garantindo type safety.
+type ExecutionMeta struct {
+	Self             map[string]any
+	RunIndex         int
+	ExecutionID      string
+	ResumeApproved   bool
+	ChildExecutionID string
+	CallStack        []string
+}
+
 type ExecutorParams struct {
 	NodeID         string
 	NodeType       string
@@ -39,6 +50,7 @@ type ExecutorParams struct {
 	SSEHub         *realtime.Hub
 	DB             *gorm.DB
 	CircuitBreaker *CircuitBreakerManager
+	Meta           ExecutionMeta // Metadados isolados
 }
 
 type ExecutionOptions struct {
@@ -95,7 +107,7 @@ type executionCtx struct {
 
 	wg        sync.WaitGroup
 	errMu     sync.Mutex
-	contextMu sync.Mutex
+	contextMu sync.RWMutex // FASE 3: Alterado para RWMutex para permitir leituras paralelas
 
 	engineErr     error
 	hasFailedNode bool
@@ -190,7 +202,6 @@ func (e *Engine) finalizeLog(logEntry *model.ExecutionLog, status, level, messag
 }
 
 // CORREÇÃO CRÍTICA: Proteção contra Race Condition de ordenação no banco de dados.
-// Impede que um update assíncrono atrasado de "RUNNING" sobrescreva um estado terminal.
 func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, errMsg *string, output []byte, durationMs int64) {
 	if e.db == nil || execID == "" {
 		return
@@ -218,7 +229,6 @@ func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, err
 
 	q := e.db.Model(&model.Execution{}).Where("id = ?", execID)
 	if !status.IsTerminal() {
-		// nunca deixa um update "RUNNING" atrasado sobrescrever um status já terminal
 		q = q.Where("status NOT IN ?", []string{string(StatusSuccess), string(StatusFailed), string(StatusCancelled)})
 	}
 
@@ -231,13 +241,8 @@ func collectInputItems(nodeID string, incomingConns map[string][]ConnectionData,
 	var inputItems []map[string]any
 	for _, conn := range incomingConns[nodeID] {
 		if output, ok := nodeOutputs[conn.FromNodeID]; ok {
-			cleanOutput := make(map[string]any)
-			for k, v := range output {
-				if k != "__activePorts" && k != "__parallel" && k != "__pause" && !strings.HasPrefix(k, "__") {
-					cleanOutput[k] = v
-				}
-			}
-			inputItems = append(inputItems, cleanOutput)
+			// Otimização: Não copia o mapa. As chaves de sistema já foram removidas do output antes de ser guardado.
+			inputItems = append(inputItems, output)
 		}
 	}
 	return inputItems
@@ -435,7 +440,40 @@ func (e *Engine) ExecuteWithOptions(
 				startNodes = append(startNodes, nodes[0].ID)
 			}
 		} else {
-			startNodes = triggerNodes
+			// NOVO: Identificar a origem da execução para disparar apenas o trigger correto.
+			_, hasWebhookData := initialContext["webhook"]
+			_, hasScheduleData := initialContext["timestamp"]
+
+			for _, tID := range triggerNodes {
+				tNode := nodeMap[tID]
+
+				if hasWebhookData && tNode.Type == "WEBHOOK_TRIGGER" {
+					startNodes = append(startNodes, tID)
+				} else if hasScheduleData && (tNode.Type == "CRON_TRIGGER" || tNode.Type == "POLLING_TRIGGER") {
+					startNodes = append(startNodes, tID)
+				} else if !hasWebhookData && !hasScheduleData && tNode.Type == "MANUAL_TRIGGER" {
+					// Se for um teste do editor (sem dados de webhook/cron), dispara o Manual Trigger
+					startNodes = append(startNodes, tID)
+				}
+			}
+
+			// Fallback: Se não houver dados iniciais específicos e não houver Manual Trigger,
+			// mas houver um Webhook (ex: teste via UI do webhook), dispara o Webhook.
+			if len(startNodes) == 0 {
+				for _, tID := range triggerNodes {
+					tNode := nodeMap[tID]
+					if hasWebhookData && tNode.Type == "WEBHOOK_TRIGGER" {
+						startNodes = append(startNodes, tID)
+						break
+					}
+				}
+			}
+
+			// Fallback final: Se mesmo assim não encontrou (ex: workflow só tem Cron e usuário clicou em "Executar" na UI),
+			// cai no primeiro trigger disponível para não deixar o workflow travado.
+			if len(startNodes) == 0 {
+				startNodes = append(startNodes, triggerNodes[0])
+			}
 		}
 	}
 
@@ -493,7 +531,9 @@ func (e *Engine) ExecuteWithOptions(
 		go e.updateExecutionState(execID, sm.Status, &sm.LastError, nil, time.Since(workflowStartTime).Milliseconds())
 		if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 			go func(execID string) {
-				_ = state.idempotencyMgr.CleanupStepResults(context.Background(), execID)
+				cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = state.idempotencyMgr.CleanupStepResults(cacheCtx, execID)
 			}(execID)
 		}
 		resumeParent()
@@ -509,7 +549,9 @@ func (e *Engine) ExecuteWithOptions(
 		go e.updateExecutionState(execID, sm.Status, &errMsg, nil, time.Since(workflowStartTime).Milliseconds())
 		if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 			go func(execID string) {
-				_ = state.idempotencyMgr.CleanupStepResults(context.Background(), execID)
+				cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = state.idempotencyMgr.CleanupStepResults(cacheCtx, execID)
 			}(execID)
 		}
 		resumeParent()
@@ -530,7 +572,9 @@ func (e *Engine) ExecuteWithOptions(
 
 	if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 		go func(execID string) {
-			_ = state.idempotencyMgr.CleanupStepResults(context.Background(), execID)
+			cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = state.idempotencyMgr.CleanupStepResults(cacheCtx, execID)
 		}(execID)
 	}
 
@@ -576,6 +620,10 @@ func (e *Engine) executeNode(task ExecTask) {
 
 	node := state.nodeMap[task.NodeID]
 
+	// ==========================================
+	// FASE 3 & OTIMIZAÇÃO ANALISTA:
+	// 1. Mutations (Write Lock rápida)
+	// ==========================================
 	state.contextMu.Lock()
 	runIndex := state.nodeRuns[task.NodeID]
 	state.nodeRuns[task.NodeID]++
@@ -605,23 +653,46 @@ func (e *Engine) executeNode(task ExecTask) {
 	if mockData, ok := state.options.PinnedData[task.NodeID]; ok && len(inputItems) == 0 {
 		inputItems = []map[string]any{mockData}
 	}
+	state.contextMu.Unlock()
 
-	execContext := make(WorkflowContext)
+	// ==========================================
+	// 2. Read-only copy (Read Lock - permite paralelismo!)
+	// ==========================================
+	state.contextMu.RLock()
+	execContext := make(WorkflowContext, len(state.wfContext)+1)
 	for k, v := range state.wfContext {
 		execContext[k] = v
 	}
-	execContext["self"] = node.Data
-	execContext["$runIndex"] = runIndex
-	execContext["$executionID"] = state.execID
 
-	if state.currentExec.ResumeApproved {
-		execContext["$resumeApproved"] = true
+	if len(inputItems) > 0 {
+		if _, ok := execContext["items"]; !ok {
+			execContext["items"] = inputItems
+		}
+	}
+
+	var callStack []string
+	if cs, ok := state.wfContext["__callStack"].([]string); ok {
+		callStack = cs
+	} else if csAny, ok := state.wfContext["__callStack"].([]any); ok {
+		for _, c := range csAny {
+			if s, ok := c.(string); ok {
+				callStack = append(callStack, s)
+			}
+		}
+	}
+
+	meta := ExecutionMeta{
+		Self:             node.Data,
+		RunIndex:         runIndex,
+		ExecutionID:      state.execID,
+		ResumeApproved:   state.currentExec.ResumeApproved,
+		ChildExecutionID: "",
+		CallStack:        callStack,
 	}
 	if state.currentExec.ChildExecutionID != nil && *state.currentExec.ChildExecutionID != "" {
-		execContext["$childExecutionID"] = *state.currentExec.ChildExecutionID
+		meta.ChildExecutionID = *state.currentExec.ChildExecutionID
 	}
-
-	state.contextMu.Unlock()
+	state.contextMu.RUnlock()
 
 	startedAt := time.Now()
 
@@ -687,6 +758,7 @@ func (e *Engine) executeNode(task ExecTask) {
 			SSEHub:         state.sseHub,
 			DB:             e.db,
 			CircuitBreaker: e.cb,
+			Meta:           meta,
 		}
 
 		timeoutMs := int64(getFloat(node.Data, "timeout", 0))
@@ -781,7 +853,6 @@ func (e *Engine) executeNode(task ExecTask) {
 			delete(newContext, "$executionID")
 			delete(newContext, "$resumeApproved")
 			delete(newContext, "$childExecutionID")
-			delete(newContext, "__callStack")
 			delete(newContext, "__byNode")
 		}
 
@@ -807,17 +878,18 @@ func (e *Engine) executeNode(task ExecTask) {
 
 			state.contextMu.Lock()
 			state.nodeOutputs[node.ID] = errOutput
-			for k, v := range errOutput {
-				if k != "__activePorts" && k != "__parallel" {
-					state.wfContext[k] = v
-				}
-			}
 
-			if byNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
-				byNode[node.ID] = errOutput
-				if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
-					byNode[varName] = errOutput
+			// COPY-ON-WRITE no caminho de erro também
+			if oldByNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
+				newByNode := make(map[string]any, len(oldByNode)+2)
+				for k, v := range oldByNode {
+					newByNode[k] = v
 				}
+				newByNode[node.ID] = errOutput
+				if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
+					newByNode[varName] = errOutput
+				}
+				state.wfContext["__byNode"] = newByNode
 			}
 
 			var hasErrorBranch bool
@@ -864,7 +936,9 @@ func (e *Engine) executeNode(task ExecTask) {
 					}
 					if state.options.PersistenceMode != "in_memory" {
 						go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
-							state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
+							cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+							defer cancel()
+							state.idempotencyMgr.WarmCache(cacheCtx, state.execID, nID, rIdx, in, r)
 						}(res, inputItems, node.ID, runIndex)
 					}
 					if state.options.PersistenceMode == "postgres" {
@@ -890,7 +964,9 @@ func (e *Engine) executeNode(task ExecTask) {
 					}
 					if state.options.PersistenceMode != "in_memory" {
 						go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
-							state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
+							cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+							defer cancel()
+							state.idempotencyMgr.WarmCache(cacheCtx, state.execID, nID, rIdx, in, r)
 						}(res, inputItems, node.ID, runIndex)
 					}
 					if state.options.PersistenceMode == "postgres" {
@@ -926,7 +1002,9 @@ func (e *Engine) executeNode(task ExecTask) {
 				}
 				if state.options.PersistenceMode != "in_memory" {
 					go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
-						state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
+						cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						state.idempotencyMgr.WarmCache(cacheCtx, state.execID, nID, rIdx, in, r)
 					}(res, inputItems, node.ID, runIndex)
 				}
 				if state.options.PersistenceMode == "postgres" {
@@ -945,98 +1023,100 @@ func (e *Engine) executeNode(task ExecTask) {
 			state.wg.Done()
 			return
 		}
+	}
 
-		activePorts := []string{"main"}
-		if apRaw, ok := newContext["__activePorts"]; ok {
-			if ap, ok := apRaw.([]string); ok {
-				activePorts = ap
+	// ==========================================
+	// CORREÇÃO CRÍTICA (Análise de Escopo):
+	// O cálculo do activePorts e enfileiramento de nextTasks
+	// precisa rodar SEMPRE, venha o newContext de onde vier (Cache ou Execução real).
+	// ==========================================
+
+	activePorts := []string{"main"}
+	if apRaw, ok := newContext["__activePorts"]; ok {
+		switch ap := apRaw.(type) {
+		case []string:
+			activePorts = ap
+		case []any:
+			activePorts = make([]string, 0, len(ap))
+			for _, p := range ap {
+				if s, ok := p.(string); ok {
+					activePorts = append(activePorts, s)
+				}
 			}
-		} else if newContext["__parallel"] == true {
-			activePorts = nil
 		}
+	} else if newContext["__parallel"] == true {
+		activePorts = nil
+	}
 
-		state.contextMu.Lock()
-		for k, v := range newContext {
-			if k != "__activePorts" && k != "__parallel" && k != "__pause" {
-				state.wfContext[k] = v
-			}
+	// Otimização: Deleta as chaves de controle do próprio mapa original.
+	// Assim evitamos ter que fazer um deep copy (cleanCtx) para limpar o output.
+	delete(newContext, "__activePorts")
+	delete(newContext, "__parallel")
+	delete(newContext, "__pause")
+
+	state.contextMu.Lock()
+	state.nodeOutputs[node.ID] = newContext
+
+	varName, _ := node.Data["variableName"].(string)
+
+	if varName != "" {
+		state.wfContext[varName] = newContext
+	}
+
+	// CORREÇÃO CRÍTICA (Bug do LOOP): Estados internos de controle (como __loopState_)
+	for k, v := range newContext {
+		if strings.HasPrefix(k, "__loopState_") {
+			state.wfContext[k] = v
 		}
-		delete(state.wfContext, "__activePorts")
-		delete(state.wfContext, "__parallel")
-		delete(state.wfContext, "__pause")
+	}
 
-		state.nodeOutputs[node.ID] = newContext
-
-		varName, _ := node.Data["variableName"].(string)
+	// COPY-ON-WRITE PARA __byNode
+	if oldByNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
+		newByNode := make(map[string]any, len(oldByNode)+2)
+		for k, v := range oldByNode {
+			newByNode[k] = v
+		}
+		newByNode[node.ID] = newContext
 		if varName != "" {
-			if _, exists := newContext[varName]; !exists {
-				cleanCtx := make(map[string]any)
-				for k, v := range newContext {
-					if k != "__activePorts" && k != "__parallel" && k != "__pause" {
-						cleanCtx[k] = v
-					}
-				}
-				state.wfContext[varName] = cleanCtx
-			}
+			newByNode[varName] = newContext
 		}
-		if byNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
-			safeCtx := make(map[string]any)
-			for k, v := range newContext {
-				if k != "__byNode" {
-					safeCtx[k] = v
-				}
-			}
-			byNode[node.ID] = safeCtx
-			if varName != "" {
-				byNode[varName] = safeCtx
-			}
-		}
+		state.wfContext["__byNode"] = newByNode
+	}
 
-		shouldStopHere := (state.options.Mode == "upto" || state.options.Mode == "single") && task.NodeID == state.options.TargetNodeID
+	shouldStopHere := (state.options.Mode == "upto" || state.options.Mode == "single") && task.NodeID == state.options.TargetNodeID
 
-		var nextTasks []ExecTask
-		if !shouldStopHere {
-			for _, conn := range state.connections {
-				if conn.FromNodeID == node.ID {
-					isActive := false
-					if activePorts == nil {
-						isActive = true
-					} else {
-						for _, port := range activePorts {
-							if conn.FromPort == port || (conn.FromPort == "" && port == "main") {
-								isActive = true
-								break
-							}
+	var nextTasks []ExecTask
+	if !shouldStopHere {
+		for _, conn := range state.connections {
+			if conn.FromNodeID == node.ID {
+				isActive := false
+				if activePorts == nil {
+					isActive = true
+				} else {
+					for _, port := range activePorts {
+						if conn.FromPort == port || (conn.FromPort == "" && port == "main") {
+							isActive = true
+							break
 						}
 					}
+				}
 
-					if isActive {
-						state.wg.Add(1)
-						nextTasks = append(nextTasks, ExecTask{State: state, NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID})
-					}
+				if isActive {
+					state.wg.Add(1)
+					nextTasks = append(nextTasks, ExecTask{State: state, NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID})
 				}
 			}
 		}
-		state.contextMu.Unlock()
+	}
+	state.contextMu.Unlock()
 
-		for _, t := range nextTasks {
-			e.taskQueue <- t
-		}
+	for _, t := range nextTasks {
+		e.taskQueue <- t
+	}
 
+	if !fromCache {
 		if state.options.PersistenceMode == "postgres" {
 			e.persistNodeIO(state.execID, node.ID, runIndex, inputItems, newContext)
-		}
-
-		if logEntry != nil {
-			if fromCache {
-				e.finalizeLog(logEntry, "success", "info",
-					fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
-					duration, newContext, "")
-			} else if shouldStopHere {
-				e.finalizeLog(logEntry, "success", "info", "Execução parada aqui (modo "+state.options.Mode+")", duration, newContext, "")
-			} else {
-				e.finalizeLog(logEntry, "success", "success", "Node executado", duration, newContext, "")
-			}
 		}
 
 		if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != "in_memory" {
@@ -1054,8 +1134,10 @@ func (e *Engine) executeNode(task ExecTask) {
 			}
 			if state.options.PersistenceMode != "in_memory" {
 				go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
-					state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
-					redis.IncrMetric(context.Background(), "nodes:executed")
+					cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					state.idempotencyMgr.WarmCache(cacheCtx, state.execID, nID, rIdx, in, r)
+					redis.IncrMetric(cacheCtx, "nodes:executed")
 				}(res, inputItems, node.ID, runIndex)
 			}
 			if state.options.PersistenceMode == "postgres" {
@@ -1064,15 +1146,33 @@ func (e *Engine) executeNode(task ExecTask) {
 		} else {
 			go redis.IncrMetric(context.Background(), "nodes:executed")
 		}
+	}
 
-		if state.sseHub != nil && state.options.IsTest {
-			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: "success"})
-			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-output", ExecutionID: state.execID, NodeID: node.ID, Data: newContext})
+	// ==========================================
+	// CORREÇÃO DE LOG (Análise de Escopo):
+	// Cobre o caso "cache idempotente numa retomada" — Pinned Data já finalizou seu próprio log acima.
+	// ==========================================
+	if logEntry != nil && logEntry.Status == "running" {
+		if fromCache {
+			e.finalizeLog(logEntry, "success", "info",
+				fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
+				duration, newContext, "")
+		} else if shouldStopHere {
+			e.finalizeLog(logEntry, "success", "info", "Execução parada aqui (modo "+state.options.Mode+")", duration, newContext, "")
+		} else {
+			e.finalizeLog(logEntry, "success", "success", "Node executado", duration, newContext, "")
 		}
+	}
+
+	if state.sseHub != nil && state.options.IsTest {
+		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: "success"})
+		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-output", ExecutionID: state.execID, NodeID: node.ID, Data: newContext})
 	}
 
 	state.wg.Done()
 }
+
+// Helpers usados pelos executores (getStr, getBool, getFloat, getMap) mantidos abaixo.
 
 func getStr(m map[string]any, key, fallback string) string {
 	if m == nil {

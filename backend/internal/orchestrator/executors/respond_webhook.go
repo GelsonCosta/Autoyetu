@@ -13,11 +13,10 @@ import (
 )
 
 func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	execID, _ := params.Context["$executionID"].(string)
+	execID := params.Meta.ExecutionID
 	log.Printf("[RESPOND_TO_WEBHOOK] execID=%q redis=%v", execID, redis.Client != nil)
-
 	if execID == "" {
-		return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: execution ID not found")
+		return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: execution ID not found in Meta")
 	}
 
 	statusCode := int(getFloat(params.Data, "statusCode", 200))

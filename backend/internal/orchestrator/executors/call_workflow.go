@@ -20,16 +20,15 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
 		return nil, fmt.Errorf("DB indisponível para Call Workflow")
 	}
 
-	execID, ok := params.Context["$executionID"].(string)
-	if !ok || execID == "" {
-		return nil, fmt.Errorf("execution ID do pai não encontrado no contexto")
+	execID := params.Meta.ExecutionID
+	if execID == "" {
+		return nil, fmt.Errorf("execution ID do pai não encontrado no Meta")
 	}
 
-	// ── Verificar se estamos a retomar de uma pausa ──────────
-	if resumeApproved, ok := params.Context["$resumeApproved"].(bool); ok && resumeApproved {
-		childExecID, _ := params.Context["$childExecutionID"].(string)
+	if params.Meta.ResumeApproved {
+		childExecID := params.Meta.ChildExecutionID
 		if childExecID == "" {
-			return nil, fmt.Errorf("resume activo mas childExecutionID não encontrado no contexto")
+			return nil, fmt.Errorf("resume activo mas childExecutionID não encontrado no Meta")
 		}
 
 		var childExec model.Execution
@@ -61,7 +60,7 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
 	}
 
 	// Prevenção de ciclos infinitos (A chama B, B chama A)
-	callStack, _ := params.Context["__callStack"].([]string)
+	callStack := params.Meta.CallStack
 	for _, wfID := range callStack {
 		if wfID == targetWorkflowID {
 			return nil, fmt.Errorf("infinite loop detected: workflow %s já está em execução na call stack", targetWorkflowID)
@@ -103,10 +102,8 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
 		"__callStack": append(callStack, params.WorkflowID),
 	}
 
-	// Passar o contexto atual do pai como input para o filho
 	for k, v := range params.Context {
-		// FASE 1: Garantir que o __byNode do pai não vaze para o filho
-		if k != "self" && k != "$runIndex" && k != "$executionID" && k != "$resumeApproved" && k != "$childExecutionID" && k != "__callStack" && k != "__byNode" {
+		if k != "__callStack" && k != "__byNode" {
 			childInitialContext[k] = v
 		}
 	}

@@ -1,6 +1,6 @@
 # Merged Backend Files
 
-Total files: 102
+Total files: 103
 
 ---
 
@@ -1763,7 +1763,7 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 	}
 
 	isTest := c.Query("test") == "true"
-	initialCtx := map[string]any{"$isTest": isTest}
+	initialCtx := map[string]any{"__isTest": isTest}
 	if body.InputData != nil {
 		for k, v := range body.InputData {
 			initialCtx[k] = v
@@ -3253,7 +3253,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	json "github.com/goccy/go-json"
@@ -3378,6 +3377,14 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		StartedAt:  time.Now(),
 	}
 
+	// === CORREÇÃO CRÍTICA (Bug 1) ===
+	// INSERT síncrono ANTES do Submit para evitar a race condition onde o worker
+	// processa o job antes da linha existir na tabela executions.
+	if err := h.db.Create(&execution).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao registrar execução"})
+		return
+	}
+
 	webhookData := map[string]any{
 		"webhook": map[string]any{
 			"method":  c.Request.Method,
@@ -3387,14 +3394,15 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		},
 	}
 
-	// OTIMIZAÇÃO: Paralelizar o INSERT no Postgres com o RPush no Redis
-	var wg sync.WaitGroup
-	var insertErr error
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		insertErr = h.db.Create(&execution).Error
-	}()
+	job := orchestrator.Job{
+		ExecutionID:    execution.ID,
+		WorkflowID:     workflowID,
+		UserID:         wfCfg.UserID,
+		WorkspaceID:    wfCfg.WorkspaceID,
+		Version:        wfCfg.ActiveVersion,
+		InitialContext: webhookData,
+		IsFreshJob:     true,
+	}
 
 	// === MODO SÍNCRONO (Respond to Webhook) ===
 	if wfCfg.HasRespondNode && redis.Client != nil {
@@ -3410,17 +3418,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 			return
 		}
 
-		submitted := h.pool.Submit(orchestrator.Job{
-			ExecutionID:    execution.ID,
-			WorkflowID:     workflowID,
-			UserID:         wfCfg.UserID,
-			WorkspaceID:    wfCfg.WorkspaceID,
-			Version:        wfCfg.ActiveVersion,
-			InitialContext: webhookData,
-			IsFreshJob:     true, // NOVO
-		})
-		wg.Wait() // Espera o INSERT terminar para garantir consistência caso o worker seja muito rápido
-
+		submitted := h.pool.Submit(job)
 		if !submitted {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 			return
@@ -3467,21 +3465,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	}
 
 	// === MODO ASSÍNCRONO (Padrão) ===
-	submitted := h.pool.Submit(orchestrator.Job{
-		ExecutionID:    execution.ID,
-		WorkflowID:     workflowID,
-		UserID:         wfCfg.UserID,
-		WorkspaceID:    wfCfg.WorkspaceID,
-		Version:        wfCfg.ActiveVersion,
-		InitialContext: webhookData,
-		IsFreshJob:     true, // NOVO
-	})
-	wg.Wait()
-
-	if insertErr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao registrar execução"})
-		return
-	}
+	submitted := h.pool.Submit(job)
 	if !submitted {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 		return
@@ -3535,7 +3519,7 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 	}
 
 	webhookData := map[string]any{
-		"$isTest": true,
+		"__isTest": true,
 		"webhook": map[string]any{
 			"method":  c.Request.Method,
 			"headers": c.Request.Header,
@@ -3551,7 +3535,7 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 			WorkspaceID:    workspaceID,
 			Version:        version,
 			InitialContext: webhookData,
-			IsFreshJob:     true, // NOVO
+			IsFreshJob:     true,
 		})
 		if !submitted {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
@@ -3617,6 +3601,31 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
+
+// reservedVariableNames previne que usuários nomeiem variáveis com chaves que o motor usa internamente,
+// o que causaria conflitos silenciosos e sobrescrita de dados críticos de execução.
+var reservedVariableNames = map[string]bool{
+	// Contexto base / Outputs de Executores
+	"self": true, "items": true, "webhook": true, "index": true, "item": true,
+	"merged": true, "ifResult": true, "switchValue": true, "matchedCase": true,
+	"approved": true, "logs": true, "count": true, "response": true, "model": true,
+	"prompt": true, "rawResponse": true, "timestamp": true, "execution_type": true,
+	"httpResponse": true, "polling_empty": true, "aggregatedList": true, "value": true,
+	"sum": true, "min": true, "max": true, "average": true, "formattedDate": true,
+	"iso": true, "unix": true, "passed": true, "error": true, "errorMessage": true,
+
+	// Metadados internos migrados para o prefixo __
+	"__isTest": true, "__credential": true, "__paginationToken": true,
+	"__callStack": true, "__loopState": true, "__byNode": true, "__activePorts": true,
+	"__parallel": true, "__pause": true, "__waitSuspended": true,
+
+	// Variáveis de execução isoladas na struct Meta (bloqueadas por segurança)
+	"runIndex": true, "executionID": true, "resumeApproved": true, "childExecutionID": true,
+
+	// Variáveis de Sandbox/Template (mantidas no JS, mas bloqueadas no contexto Go)
+	"$prev": true, "$inputItems": true, "$json": true, "$node": true, "$context": true,
+	"$input": true, "$workflow": true, "$execution": true, "$http": true, "$now": true, "$uuid": true,
+}
 
 type WorkflowHandler struct {
 	db        *gorm.DB
@@ -3899,11 +3908,19 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 	}
 
 	for _, node := range req.Nodes {
-		if varName, ok := node.Data["variableName"].(string); ok && strings.HasPrefix(varName, "__") {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error": fmt.Sprintf("O nome da variável '%s' no node '%s' não pode começar com '__' (prefixo reservado do sistema).", varName, node.Name),
-			})
-			return
+		if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
+			if strings.HasPrefix(varName, "__") {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error": fmt.Sprintf("O nome da variável '%s' no node '%s' não pode começar com '__' (prefixo reservado do sistema).", varName, node.Name),
+				})
+				return
+			}
+			if reservedVariableNames[varName] {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error": fmt.Sprintf("O nome da variável '%s' no node '%s' é uma palavra reservada do motor de execução. Por favor, escolha outro nome.", varName, node.Name),
+				})
+				return
+			}
 		}
 	}
 
@@ -7934,6 +7951,17 @@ type WorkflowContext = map[string]any
 
 type Executor func(ctx context.Context, params ExecutorParams) (WorkflowContext, error)
 
+// ExecutionMeta isola os metadados de execução do mapa de dados do usuário,
+// prevenindo colisões e garantindo type safety.
+type ExecutionMeta struct {
+	Self             map[string]any
+	RunIndex         int
+	ExecutionID      string
+	ResumeApproved   bool
+	ChildExecutionID string
+	CallStack        []string
+}
+
 type ExecutorParams struct {
 	NodeID         string
 	NodeType       string
@@ -7946,6 +7974,7 @@ type ExecutorParams struct {
 	SSEHub         *realtime.Hub
 	DB             *gorm.DB
 	CircuitBreaker *CircuitBreakerManager
+	Meta           ExecutionMeta // Metadados isolados
 }
 
 type ExecutionOptions struct {
@@ -8002,7 +8031,7 @@ type executionCtx struct {
 
 	wg        sync.WaitGroup
 	errMu     sync.Mutex
-	contextMu sync.Mutex
+	contextMu sync.RWMutex // FASE 3: Alterado para RWMutex para permitir leituras paralelas
 
 	engineErr     error
 	hasFailedNode bool
@@ -8097,7 +8126,6 @@ func (e *Engine) finalizeLog(logEntry *model.ExecutionLog, status, level, messag
 }
 
 // CORREÇÃO CRÍTICA: Proteção contra Race Condition de ordenação no banco de dados.
-// Impede que um update assíncrono atrasado de "RUNNING" sobrescreva um estado terminal.
 func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, errMsg *string, output []byte, durationMs int64) {
 	if e.db == nil || execID == "" {
 		return
@@ -8125,7 +8153,6 @@ func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, err
 
 	q := e.db.Model(&model.Execution{}).Where("id = ?", execID)
 	if !status.IsTerminal() {
-		// nunca deixa um update "RUNNING" atrasado sobrescrever um status já terminal
 		q = q.Where("status NOT IN ?", []string{string(StatusSuccess), string(StatusFailed), string(StatusCancelled)})
 	}
 
@@ -8400,7 +8427,9 @@ func (e *Engine) ExecuteWithOptions(
 		go e.updateExecutionState(execID, sm.Status, &sm.LastError, nil, time.Since(workflowStartTime).Milliseconds())
 		if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 			go func(execID string) {
-				_ = state.idempotencyMgr.CleanupStepResults(context.Background(), execID)
+				cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = state.idempotencyMgr.CleanupStepResults(cacheCtx, execID)
 			}(execID)
 		}
 		resumeParent()
@@ -8416,7 +8445,9 @@ func (e *Engine) ExecuteWithOptions(
 		go e.updateExecutionState(execID, sm.Status, &errMsg, nil, time.Since(workflowStartTime).Milliseconds())
 		if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 			go func(execID string) {
-				_ = state.idempotencyMgr.CleanupStepResults(context.Background(), execID)
+				cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = state.idempotencyMgr.CleanupStepResults(cacheCtx, execID)
 			}(execID)
 		}
 		resumeParent()
@@ -8437,7 +8468,9 @@ func (e *Engine) ExecuteWithOptions(
 
 	if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 		go func(execID string) {
-			_ = state.idempotencyMgr.CleanupStepResults(context.Background(), execID)
+			cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = state.idempotencyMgr.CleanupStepResults(cacheCtx, execID)
 		}(execID)
 	}
 
@@ -8483,6 +8516,10 @@ func (e *Engine) executeNode(task ExecTask) {
 
 	node := state.nodeMap[task.NodeID]
 
+	// ==========================================
+	// FASE 3 & OTIMIZAÇÃO ANALISTA:
+	// 1. Mutations (Write Lock rápida)
+	// ==========================================
 	state.contextMu.Lock()
 	runIndex := state.nodeRuns[task.NodeID]
 	state.nodeRuns[task.NodeID]++
@@ -8512,23 +8549,46 @@ func (e *Engine) executeNode(task ExecTask) {
 	if mockData, ok := state.options.PinnedData[task.NodeID]; ok && len(inputItems) == 0 {
 		inputItems = []map[string]any{mockData}
 	}
+	state.contextMu.Unlock()
 
-	execContext := make(WorkflowContext)
+	// ==========================================
+	// 2. Read-only copy (Read Lock - permite paralelismo!)
+	// ==========================================
+	state.contextMu.RLock()
+	execContext := make(WorkflowContext, len(state.wfContext)+1)
 	for k, v := range state.wfContext {
 		execContext[k] = v
 	}
-	execContext["self"] = node.Data
-	execContext["$runIndex"] = runIndex
-	execContext["$executionID"] = state.execID
 
-	if state.currentExec.ResumeApproved {
-		execContext["$resumeApproved"] = true
+	if len(inputItems) > 0 {
+		if _, ok := execContext["items"]; !ok {
+			execContext["items"] = inputItems
+		}
+	}
+
+	var callStack []string
+	if cs, ok := state.wfContext["__callStack"].([]string); ok {
+		callStack = cs
+	} else if csAny, ok := state.wfContext["__callStack"].([]any); ok {
+		for _, c := range csAny {
+			if s, ok := c.(string); ok {
+				callStack = append(callStack, s)
+			}
+		}
+	}
+
+	meta := ExecutionMeta{
+		Self:             node.Data,
+		RunIndex:         runIndex,
+		ExecutionID:      state.execID,
+		ResumeApproved:   state.currentExec.ResumeApproved,
+		ChildExecutionID: "",
+		CallStack:        callStack,
 	}
 	if state.currentExec.ChildExecutionID != nil && *state.currentExec.ChildExecutionID != "" {
-		execContext["$childExecutionID"] = *state.currentExec.ChildExecutionID
+		meta.ChildExecutionID = *state.currentExec.ChildExecutionID
 	}
-
-	state.contextMu.Unlock()
+	state.contextMu.RUnlock()
 
 	startedAt := time.Now()
 
@@ -8594,6 +8654,7 @@ func (e *Engine) executeNode(task ExecTask) {
 			SSEHub:         state.sseHub,
 			DB:             e.db,
 			CircuitBreaker: e.cb,
+			Meta:           meta,
 		}
 
 		timeoutMs := int64(getFloat(node.Data, "timeout", 0))
@@ -8688,7 +8749,6 @@ func (e *Engine) executeNode(task ExecTask) {
 			delete(newContext, "$executionID")
 			delete(newContext, "$resumeApproved")
 			delete(newContext, "$childExecutionID")
-			delete(newContext, "__callStack")
 			delete(newContext, "__byNode")
 		}
 
@@ -8714,17 +8774,18 @@ func (e *Engine) executeNode(task ExecTask) {
 
 			state.contextMu.Lock()
 			state.nodeOutputs[node.ID] = errOutput
-			for k, v := range errOutput {
-				if k != "__activePorts" && k != "__parallel" {
-					state.wfContext[k] = v
-				}
-			}
 
-			if byNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
-				byNode[node.ID] = errOutput
-				if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
-					byNode[varName] = errOutput
+			// COPY-ON-WRITE no caminho de erro também
+			if oldByNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
+				newByNode := make(map[string]any, len(oldByNode)+2)
+				for k, v := range oldByNode {
+					newByNode[k] = v
 				}
+				newByNode[node.ID] = errOutput
+				if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
+					newByNode[varName] = errOutput
+				}
+				state.wfContext["__byNode"] = newByNode
 			}
 
 			var hasErrorBranch bool
@@ -8771,7 +8832,9 @@ func (e *Engine) executeNode(task ExecTask) {
 					}
 					if state.options.PersistenceMode != "in_memory" {
 						go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
-							state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
+							cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+							defer cancel()
+							state.idempotencyMgr.WarmCache(cacheCtx, state.execID, nID, rIdx, in, r)
 						}(res, inputItems, node.ID, runIndex)
 					}
 					if state.options.PersistenceMode == "postgres" {
@@ -8797,7 +8860,9 @@ func (e *Engine) executeNode(task ExecTask) {
 					}
 					if state.options.PersistenceMode != "in_memory" {
 						go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
-							state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
+							cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+							defer cancel()
+							state.idempotencyMgr.WarmCache(cacheCtx, state.execID, nID, rIdx, in, r)
 						}(res, inputItems, node.ID, runIndex)
 					}
 					if state.options.PersistenceMode == "postgres" {
@@ -8833,7 +8898,9 @@ func (e *Engine) executeNode(task ExecTask) {
 				}
 				if state.options.PersistenceMode != "in_memory" {
 					go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
-						state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
+						cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						state.idempotencyMgr.WarmCache(cacheCtx, state.execID, nID, rIdx, in, r)
 					}(res, inputItems, node.ID, runIndex)
 				}
 				if state.options.PersistenceMode == "postgres" {
@@ -8852,98 +8919,106 @@ func (e *Engine) executeNode(task ExecTask) {
 			state.wg.Done()
 			return
 		}
+	}
 
-		activePorts := []string{"main"}
-		if apRaw, ok := newContext["__activePorts"]; ok {
-			if ap, ok := apRaw.([]string); ok {
-				activePorts = ap
+	// ==========================================
+	// CORREÇÃO CRÍTICA (Análise de Escopo):
+	// O cálculo do activePorts e enfileiramento de nextTasks
+	// precisa rodar SEMPRE, venha o newContext de onde vier (Cache ou Execução real).
+	// ==========================================
+
+	activePorts := []string{"main"}
+	if apRaw, ok := newContext["__activePorts"]; ok {
+		switch ap := apRaw.(type) {
+		case []string:
+			activePorts = ap
+		case []any:
+			activePorts = make([]string, 0, len(ap))
+			for _, p := range ap {
+				if s, ok := p.(string); ok {
+					activePorts = append(activePorts, s)
+				}
 			}
-		} else if newContext["__parallel"] == true {
-			activePorts = nil
 		}
+	} else if newContext["__parallel"] == true {
+		activePorts = nil
+	}
 
-		state.contextMu.Lock()
-		for k, v := range newContext {
-			if k != "__activePorts" && k != "__parallel" && k != "__pause" {
-				state.wfContext[k] = v
-			}
+	state.contextMu.Lock()
+	state.nodeOutputs[node.ID] = newContext
+
+	varName, _ := node.Data["variableName"].(string)
+
+	// Otimização: Criamos o mapa limpo UMA ÚNICA VEZ e reutilizamos para ambas as atribuições.
+	cleanCtx := make(map[string]any, len(newContext))
+	for k, v := range newContext {
+		if k != "__byNode" && k != "__activePorts" && k != "__parallel" && k != "__pause" {
+			cleanCtx[k] = v
 		}
-		delete(state.wfContext, "__activePorts")
-		delete(state.wfContext, "__parallel")
-		delete(state.wfContext, "__pause")
+	}
 
-		state.nodeOutputs[node.ID] = newContext
+	if varName != "" {
+		state.wfContext[varName] = cleanCtx
+	}
 
-		varName, _ := node.Data["variableName"].(string)
+	// CORREÇÃO CRÍTICA (Bug do LOOP): Estados internos de controle (como __loopState_)
+	// precisam sempre subir para a raiz do wfContext, senão loops infinitos reiniciam o índice.
+	for k, v := range newContext {
+		if strings.HasPrefix(k, "__loopState_") {
+			state.wfContext[k] = v
+		}
+	}
+
+	// COPY-ON-WRITE PARA __byNode (Elimina a Race Condition Fatal)
+	// Em vez de mutar o mapa existente (que é compartilhado por cópias rasas em branches paralelas),
+	// criamos um novo mapa, copiamos os dados antigos, adicionamos o novo, e trocamos a referência.
+	// Quem já tinha o ponteiro antigo fica com um snapshot imutável e seguro para ler.
+	if oldByNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
+		newByNode := make(map[string]any, len(oldByNode)+2)
+		for k, v := range oldByNode {
+			newByNode[k] = v
+		}
+		newByNode[node.ID] = cleanCtx
 		if varName != "" {
-			if _, exists := newContext[varName]; !exists {
-				cleanCtx := make(map[string]any)
-				for k, v := range newContext {
-					if k != "__activePorts" && k != "__parallel" && k != "__pause" {
-						cleanCtx[k] = v
-					}
-				}
-				state.wfContext[varName] = cleanCtx
-			}
+			newByNode[varName] = cleanCtx
 		}
-		if byNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
-			safeCtx := make(map[string]any)
-			for k, v := range newContext {
-				if k != "__byNode" {
-					safeCtx[k] = v
-				}
-			}
-			byNode[node.ID] = safeCtx
-			if varName != "" {
-				byNode[varName] = safeCtx
-			}
-		}
+		state.wfContext["__byNode"] = newByNode // Troca a referência sob Write Lock
+	}
 
-		shouldStopHere := (state.options.Mode == "upto" || state.options.Mode == "single") && task.NodeID == state.options.TargetNodeID
+	shouldStopHere := (state.options.Mode == "upto" || state.options.Mode == "single") && task.NodeID == state.options.TargetNodeID
 
-		var nextTasks []ExecTask
-		if !shouldStopHere {
-			for _, conn := range state.connections {
-				if conn.FromNodeID == node.ID {
-					isActive := false
-					if activePorts == nil {
-						isActive = true
-					} else {
-						for _, port := range activePorts {
-							if conn.FromPort == port || (conn.FromPort == "" && port == "main") {
-								isActive = true
-								break
-							}
+	var nextTasks []ExecTask
+	if !shouldStopHere {
+		for _, conn := range state.connections {
+			if conn.FromNodeID == node.ID {
+				isActive := false
+				if activePorts == nil {
+					isActive = true
+				} else {
+					for _, port := range activePorts {
+						if conn.FromPort == port || (conn.FromPort == "" && port == "main") {
+							isActive = true
+							break
 						}
 					}
+				}
 
-					if isActive {
-						state.wg.Add(1)
-						nextTasks = append(nextTasks, ExecTask{State: state, NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID})
-					}
+				if isActive {
+					state.wg.Add(1)
+					nextTasks = append(nextTasks, ExecTask{State: state, NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID})
 				}
 			}
 		}
-		state.contextMu.Unlock()
+	}
+	state.contextMu.Unlock()
 
-		for _, t := range nextTasks {
-			e.taskQueue <- t
-		}
+	for _, t := range nextTasks {
+		e.taskQueue <- t
+	}
 
+	if !fromCache {
 		if state.options.PersistenceMode == "postgres" {
 			e.persistNodeIO(state.execID, node.ID, runIndex, inputItems, newContext)
-		}
-
-		if logEntry != nil {
-			if fromCache {
-				e.finalizeLog(logEntry, "success", "info",
-					fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
-					duration, newContext, "")
-			} else if shouldStopHere {
-				e.finalizeLog(logEntry, "success", "info", "Execução parada aqui (modo "+state.options.Mode+")", duration, newContext, "")
-			} else {
-				e.finalizeLog(logEntry, "success", "success", "Node executado", duration, newContext, "")
-			}
 		}
 
 		if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != "in_memory" {
@@ -8961,8 +9036,10 @@ func (e *Engine) executeNode(task ExecTask) {
 			}
 			if state.options.PersistenceMode != "in_memory" {
 				go func(r *StepResult, in []map[string]any, nID string, rIdx int) {
-					state.idempotencyMgr.WarmCache(context.Background(), state.execID, nID, rIdx, in, r)
-					redis.IncrMetric(context.Background(), "nodes:executed")
+					cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					state.idempotencyMgr.WarmCache(cacheCtx, state.execID, nID, rIdx, in, r)
+					redis.IncrMetric(cacheCtx, "nodes:executed")
 				}(res, inputItems, node.ID, runIndex)
 			}
 			if state.options.PersistenceMode == "postgres" {
@@ -8971,15 +9048,33 @@ func (e *Engine) executeNode(task ExecTask) {
 		} else {
 			go redis.IncrMetric(context.Background(), "nodes:executed")
 		}
+	}
 
-		if state.sseHub != nil && state.options.IsTest {
-			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: "success"})
-			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-output", ExecutionID: state.execID, NodeID: node.ID, Data: newContext})
+	// ==========================================
+	// CORREÇÃO DE LOG (Análise de Escopo):
+	// Cobre o caso "cache idempotente numa retomada" — Pinned Data já finalizou seu próprio log acima.
+	// ==========================================
+	if logEntry != nil && logEntry.Status == "running" {
+		if fromCache {
+			e.finalizeLog(logEntry, "success", "info",
+				fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
+				duration, newContext, "")
+		} else if shouldStopHere {
+			e.finalizeLog(logEntry, "success", "info", "Execução parada aqui (modo "+state.options.Mode+")", duration, newContext, "")
+		} else {
+			e.finalizeLog(logEntry, "success", "success", "Node executado", duration, newContext, "")
 		}
+	}
+
+	if state.sseHub != nil && state.options.IsTest {
+		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: "success"})
+		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-output", ExecutionID: state.execID, NodeID: node.ID, Data: newContext})
 	}
 
 	state.wg.Done()
 }
+
+// Helpers usados pelos executores (getStr, getBool, getFloat, getMap) mantidos abaixo.
 
 func getStr(m map[string]any, key, fallback string) string {
 	if m == nil {
@@ -9080,8 +9175,6 @@ package executors
 import (
 	"context"
 
-	json "github.com/goccy/go-json"
-
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
@@ -9117,10 +9210,10 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 		var minVal, maxVal float64
 		numericCount := 0
 
-		for _, itemRes := range arr {
+		for _, item := range arr {
 			var val any
 			if fieldToAggregate != "" {
-				val = itemRes.Get(fieldToAggregate).Value()
+				val = getValueByPath(item, fieldToAggregate)
 			}
 
 			if num, ok := toFloat64(val); ok {
@@ -9157,14 +9250,12 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 
 	default: // aggregateAllItemData
 		var aggregatedList []any
-		for _, itemRes := range arr {
+		for _, item := range arr {
 			if fieldToAggregate != "" {
-				val := itemRes.Get(fieldToAggregate).Value()
+				val := getValueByPath(item, fieldToAggregate)
 				aggregatedList = append(aggregatedList, val)
 			} else {
-				var rawVal any
-				json.Unmarshal([]byte(itemRes.Raw), &rawVal)
-				aggregatedList = append(aggregatedList, rawVal)
+				aggregatedList = append(aggregatedList, item)
 			}
 		}
 		return setPathInContext(params.Context, varName, map[string]any{
@@ -9202,16 +9293,15 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
 		return nil, fmt.Errorf("DB indisponível para Call Workflow")
 	}
 
-	execID, ok := params.Context["$executionID"].(string)
-	if !ok || execID == "" {
-		return nil, fmt.Errorf("execution ID do pai não encontrado no contexto")
+	execID := params.Meta.ExecutionID
+	if execID == "" {
+		return nil, fmt.Errorf("execution ID do pai não encontrado no Meta")
 	}
 
-	// ── Verificar se estamos a retomar de uma pausa ──────────
-	if resumeApproved, ok := params.Context["$resumeApproved"].(bool); ok && resumeApproved {
-		childExecID, _ := params.Context["$childExecutionID"].(string)
+	if params.Meta.ResumeApproved {
+		childExecID := params.Meta.ChildExecutionID
 		if childExecID == "" {
-			return nil, fmt.Errorf("resume activo mas childExecutionID não encontrado no contexto")
+			return nil, fmt.Errorf("resume activo mas childExecutionID não encontrado no Meta")
 		}
 
 		var childExec model.Execution
@@ -9243,7 +9333,7 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
 	}
 
 	// Prevenção de ciclos infinitos (A chama B, B chama A)
-	callStack, _ := params.Context["__callStack"].([]string)
+	callStack := params.Meta.CallStack
 	for _, wfID := range callStack {
 		if wfID == targetWorkflowID {
 			return nil, fmt.Errorf("infinite loop detected: workflow %s já está em execução na call stack", targetWorkflowID)
@@ -9285,10 +9375,8 @@ func CallWorkflowExecutor(ctx context.Context, params orchestrator.ExecutorParam
 		"__callStack": append(callStack, params.WorkflowID),
 	}
 
-	// Passar o contexto atual do pai como input para o filho
 	for k, v := range params.Context {
-		// FASE 1: Garantir que o __byNode do pai não vaze para o filho
-		if k != "self" && k != "$runIndex" && k != "$executionID" && k != "$resumeApproved" && k != "$childExecutionID" && k != "__callStack" && k != "__byNode" {
+		if k != "__callStack" && k != "__byNode" {
 			childInitialContext[k] = v
 		}
 	}
@@ -9389,14 +9477,17 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		memLimit = 128 * 1024 * 1024
 	}
 
-	execID, _ := params.Context["$executionID"].(string)
+	execID := params.Meta.ExecutionID
 
 	safeContext := make(map[string]any)
 	for k, v := range params.Context {
-		if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+		if !strings.HasPrefix(k, "__") {
 			safeContext[k] = v
 		}
 	}
+	// Mantém as variáveis especiais do sandbox acessíveis via $context no JS
+	safeContext["$runIndex"] = params.Meta.RunIndex
+	safeContext["$executionID"] = params.Meta.ExecutionID
 
 	// ─── Constrói a função callback HTTP nativa ───
 	nativeHTTPFunc := func(ctx context.Context, config map[string]any, context map[string]any) (map[string]any, error) {
@@ -9511,43 +9602,132 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 package executors
 
 import (
+	"strconv"
 	"strings"
 
 	json "github.com/goccy/go-json"
 
-	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
-// getArrayFromContext busca um array num path do contexto usando gjson
-func getArrayFromContext(ctx map[string]any, path string) ([]gjson.Result, error) {
+// getArrayFromContext busca um array num path do contexto sem usar json.Marshal (Otimização de Performance)
+func getArrayFromContext(ctx map[string]any, path string) ([]any, error) {
 	if path == "" {
 		path = "items"
 	}
+	path = cleanPath(path)
+	parts := strings.Split(path, ".")
 
-	ctxBytes, _ := json.Marshal(ctx)
-	res := gjson.GetBytes(ctxBytes, path)
-	if !res.Exists() {
-		return nil, nil
+	var current any = ctx
+	for _, part := range parts {
+		if part == "" || current == nil {
+			return nil, nil
+		}
+		if idx, err := strconv.Atoi(part); err == nil {
+			if arr, ok := current.([]any); ok && idx >= 0 && idx < len(arr) {
+				current = arr[idx]
+			} else {
+				return nil, nil
+			}
+		} else {
+			if m, ok := current.(map[string]any); ok {
+				current = m[part]
+			} else {
+				return nil, nil
+			}
+		}
 	}
-	if !res.IsArray() {
-		return nil, nil
+
+	if arr, ok := current.([]any); ok {
+		return arr, nil
 	}
-	return res.Array(), nil
+	// Fallback para arrays que foram desserializados como []map[string]any
+	if arr, ok := current.([]map[string]any); ok {
+		res := make([]any, len(arr))
+		for i, v := range arr {
+			res[i] = v
+		}
+		return res, nil
+	}
+	return nil, nil
 }
 
-// setPathInContext insere um valor num path do contexto usando sjson
+// getValueByPath busca um valor primitivo/objeto num path sem usar json.Marshal
+func getValueByPath(current any, path string) any {
+	if path == "" {
+		return current
+	}
+	path = cleanPath(path)
+	parts := strings.Split(path, ".")
+
+	for _, part := range parts {
+		if part == "" || current == nil {
+			return nil
+		}
+		if idx, err := strconv.Atoi(part); err == nil {
+			if arr, ok := current.([]any); ok && idx >= 0 && idx < len(arr) {
+				current = arr[idx]
+			} else {
+				return nil
+			}
+		} else {
+			if m, ok := current.(map[string]any); ok {
+				current = m[part]
+			} else {
+				return nil
+			}
+		}
+	}
+	return current
+}
+
+// setPathInContext insere um valor num path do contexto usando sjson (mais rápido que marshal/unmarshal de maps nativos)
 func setPathInContext(ctx map[string]any, path string, value any) map[string]any {
 	if path == "" {
 		path = "items"
 	}
+	path = cleanPath(path)
 
+	// Otimização: Tenta atravessar o mapa nativamente para evitar json.Marshal
+	parts := strings.Split(path, ".")
+	if len(parts) > 0 {
+		current := ctx
+		for i := 0; i < len(parts)-1; i++ {
+			part := parts[i]
+			if part == "" {
+				continue
+			}
+			if _, err := strconv.Atoi(part); err == nil {
+				// Se for índice de array, o sjson lida melhor
+				return sjsonSet(ctx, path, value)
+			}
+			next, ok := current[part].(map[string]any)
+			if !ok {
+				newMap := make(map[string]any)
+				current[part] = newMap
+				current = newMap
+			} else {
+				current = next
+			}
+		}
+
+		lastPart := parts[len(parts)-1]
+		if _, err := strconv.Atoi(lastPart); err == nil {
+			return sjsonSet(ctx, path, value)
+		}
+		current[lastPart] = value
+		return ctx
+	}
+
+	return sjsonSet(ctx, path, value)
+}
+
+func sjsonSet(ctx map[string]any, path string, value any) map[string]any {
 	ctxBytes, _ := json.Marshal(ctx)
 	ctxBytes, err := sjson.SetBytes(ctxBytes, path, value)
 	if err != nil {
 		return ctx
 	}
-
 	var newCtx map[string]any
 	json.Unmarshal(ctxBytes, &newCtx)
 	return newCtx
@@ -9564,7 +9744,7 @@ func cleanExpr(expr string) string {
 	return expr
 }
 
-// cleanPath limpa {{ }} e converte colchetes [0] para pontos .0 (formato gjson)
+// cleanPath limpa {{ }} e converte colchetes [0] para pontos .0
 func cleanPath(path string) string {
 	path = strings.TrimSpace(path)
 	path = strings.ReplaceAll(path, "{{", "")
@@ -9783,7 +9963,14 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		return params.Context, nil
 	}
 
-	// Função para tentar converter strings "true", "false", "123" para tipos nativos
+	// Otimização: Prepara o contexto base seguro UMA ÚNICA VEZ fora do loop de itens
+	renderCtx := make(map[string]any)
+	for k, v := range params.Context {
+		if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+			renderCtx[k] = v
+		}
+	}
+
 	smartCast := func(val string) any {
 		val = strings.TrimSpace(val)
 		if val == "true" {
@@ -9795,26 +9982,22 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		if val == "null" {
 			return nil
 		}
-		// Tenta número inteiro
 		if i, err := strconv.Atoi(val); err == nil {
 			return i
 		}
-		// Tenta número decimal
 		if f, err := strconv.ParseFloat(val, 64); err == nil {
 			return f
 		}
-		// Tenta JSON (objetos ou arrays)
 		if strings.HasPrefix(val, "{") || strings.HasPrefix(val, "[") {
 			var j any
 			if json.Unmarshal([]byte(val), &j) == nil {
 				return j
 			}
 		}
-		// Se não for nenhum, mantém como string
 		return val
 	}
 
-	processField := func(fMap map[string]any, itemCtx map[string]any) {
+	processField := func(fMap map[string]any, renderCtx map[string]any, targetItem map[string]any) {
 		nameStr, _ := fMap["name"].(string)
 		keyStr, _ := fMap["key"].(string)
 
@@ -9830,35 +10013,32 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 
 		val := fMap["value"]
 		if strVal, isStr := val.(string); isStr {
-			if rendered, err := template.Render(strVal, itemCtx); err == nil {
-				// Aplica o Smart Cast ao valor renderizado
-				itemCtx[fieldName] = smartCast(rendered)
+			if rendered, err := template.Render(strVal, renderCtx); err == nil {
+				targetItem[fieldName] = smartCast(rendered)
 			} else {
-				itemCtx[fieldName] = val
+				targetItem[fieldName] = val
 			}
 		} else {
-			// Se o frontend enviar um tipo nativo (ex: booleano de um toggle), mantém
-			itemCtx[fieldName] = val
+			targetItem[fieldName] = val
 		}
 	}
 
 	var result []any
 
-	for _, itemRes := range arr {
-		var item map[string]any
-		if err := json.Unmarshal([]byte(itemRes.Raw), &item); err != nil {
-			result = append(result, itemRes.Value())
+	for _, itemAny := range arr {
+		item, ok := itemAny.(map[string]any)
+		if !ok {
+			result = append(result, itemAny)
 			continue
 		}
 
-		renderCtx := make(map[string]any)
-		for k, v := range params.Context {
-			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
-				renderCtx[k] = v
-			}
+		// Copia o contexto base e mescla com o item atual
+		itemRenderCtx := make(map[string]any, len(renderCtx)+len(item))
+		for k, v := range renderCtx {
+			itemRenderCtx[k] = v
 		}
 		for k, v := range item {
-			renderCtx[k] = v
+			itemRenderCtx[k] = v
 		}
 
 		if rawFields, ok := params.Data["fields"]; ok {
@@ -9866,18 +10046,18 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 			case []any:
 				for _, fItem := range fields {
 					if fMap, ok := fItem.(map[string]any); ok {
-						processField(fMap, item)
+						processField(fMap, itemRenderCtx, item)
 					}
 				}
 			case map[string]any:
 				_, hasName := fields["name"]
 				_, hasKey := fields["key"]
 				if hasName || hasKey {
-					processField(fields, item)
+					processField(fields, itemRenderCtx, item)
 				} else {
 					for _, v := range fields {
 						if fMap, ok := v.(map[string]any); ok {
-							processField(fMap, item)
+							processField(fMap, itemRenderCtx, item)
 						}
 					}
 				}
@@ -9892,6 +10072,42 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 	cleanOutput["__activePorts"] = []string{"main"}
 
 	return cleanOutput, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/executors/expr_cache.go`
+
+```go
+package executors
+
+import (
+	"sync"
+
+	"github.com/expr-lang/expr"
+	"github.com/expr-lang/expr/vm"
+)
+
+// exprCache evita a recompilação de scripts expr-lang a cada execução de nó.
+// A compilação faz parsing e type-checking completos, o que é muito custoso em loops (ex: IF/FILTER sobre arrays).
+var exprCache sync.Map
+
+// CompileCached compila a expressão uma única vez e reutiliza o *vm.Program compilado.
+// Nota: O cache é feito pela string do script. Assume-se que scripts idênticos operam sob o mesmo formato de environment.
+func CompileCached(script string, env any, opts ...expr.Option) (*vm.Program, error) {
+	if p, ok := exprCache.Load(script); ok {
+		return p.(*vm.Program), nil
+	}
+
+	allOpts := append([]expr.Option{expr.Env(env)}, opts...)
+	program, err := expr.Compile(script, allOpts...)
+	if err != nil {
+		return nil, err
+	}
+
+	exprCache.Store(script, program)
+	return program, nil
 }
 ```
 
@@ -9939,7 +10155,7 @@ func ExprTransformExecutor(ctx context.Context, params orchestrator.ExecutorPara
 		env["$inputItems"] = params.InputItems
 	}
 
-	program, err := expr.Compile(scriptStr, expr.Env(env))
+	program, err := CompileCached(scriptStr, env)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile expression: %w", err)
 	}
@@ -10029,7 +10245,7 @@ func FilterExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 		"$context": params.Context,
 		"item":     map[string]any{}, // Placeholder para o expr-lang
 	}
-	program, err := expr.Compile(condExpr, expr.Env(env), expr.AsBool())
+	program, err := CompileCached(condExpr, env, expr.AsBool())
 	if err != nil {
 		return nil, fmt.Errorf("FILTER node: invalid expression '%s': %v", condExpr, err)
 	}
@@ -10270,7 +10486,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 				if err == nil {
 					decryptedCred = token
 					// Injeta informações básicas no contexto (sem expor o token diretamente)
-					params.Context["$credential"] = map[string]any{
+					params.Context["__credential"] = map[string]any{
 						"type":     "oauth2",
 						"provider": cred.Provider,
 					}
@@ -10283,15 +10499,15 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 					decryptedCred = dec
 					var credMap map[string]any
 					if err := json.Unmarshal([]byte(dec), &credMap); err == nil {
-						params.Context["$credential"] = credMap
+						params.Context["__credential"] = credMap
 					} else {
-						params.Context["$credential"] = map[string]any{"value": dec}
+						params.Context["__credential"] = map[string]any{"value": dec}
 					}
 				}
 			}
 		}
 	}
-	defer delete(params.Context, "$credential")
+	defer delete(params.Context, "__credential")
 
 	// ── Pagination Setup ─────────────────────────────────────
 	paginationOpts := getMap(data, "pagination")
@@ -10628,12 +10844,12 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			}
 
 			tokenStr := tokenRes.String()
-			params.Context["$paginationToken"] = tokenStr
+			params.Context["__paginationToken"] = tokenStr
 
 			// Se o token for uma URL completa, substitui a URL do node
 			if strings.HasPrefix(tokenStr, "http") {
 				data["url"] = tokenStr
-			} else if !strings.Contains(rawURL, "$paginationToken") {
+			} else if !strings.Contains(rawURL, "__paginationToken") {
 				// Se o usuário não usou {{ $paginationToken }} na URL, injeta automaticamente como Query Param
 				parsedURL, err := url.Parse(renderedURL)
 				if err == nil {
@@ -10883,7 +11099,7 @@ func IfExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orches
 			}
 		}
 
-		program, err := expr.Compile(condExpr, expr.Env(env), expr.AsBool())
+		program, err := CompileCached(condExpr, env, expr.AsBool())
 		if err != nil {
 			return nil, fmt.Errorf("IF node: invalid expression '%s': %v", rendered, err)
 		}
@@ -11017,8 +11233,6 @@ package executors
 import (
 	"context"
 
-	json "github.com/goccy/go-json"
-
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
@@ -11047,23 +11261,11 @@ func LimitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orc
 
 	var result []any
 	if len(arr) <= maxItems {
-		for _, item := range arr {
-			var rawVal any
-			json.Unmarshal([]byte(item.Raw), &rawVal)
-			result = append(result, rawVal)
-		}
+		result = arr
 	} else if keep == "last" {
-		for _, item := range arr[len(arr)-maxItems:] {
-			var rawVal any
-			json.Unmarshal([]byte(item.Raw), &rawVal)
-			result = append(result, rawVal)
-		}
+		result = arr[len(arr)-maxItems:]
 	} else {
-		for _, item := range arr[:maxItems] {
-			var rawVal any
-			json.Unmarshal([]byte(item.Raw), &rawVal)
-			result = append(result, rawVal)
-		}
+		result = arr[:maxItems]
 	}
 
 	newCtx := setPathInContext(params.Context, arrayPath, result)
@@ -11082,8 +11284,6 @@ import (
 	"context"
 	"fmt"
 
-	json "github.com/goccy/go-json"
-
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
@@ -11100,10 +11300,8 @@ func LoopExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 			return nil, fmt.Errorf("LOOP node: inputPath is empty")
 		}
 
-		// Usa o nosso utilitário seguro para obter o array
 		arr, err := getArrayFromContext(params.Context, inputPath)
 		if err != nil || len(arr) == 0 {
-			// Se não houver array ou for vazio, vai direto para o "done"
 			return orchestrator.WorkflowContext{
 				"__activePorts": []string{"done"},
 				"items":         []any{},
@@ -11118,15 +11316,8 @@ func LoopExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 			return nil, fmt.Errorf("LOOP node: array has %d items, but max iterations is %d", len(arr), maxIterations)
 		}
 
-		var parsedItems []any
-		for _, itemRes := range arr {
-			var rawVal any
-			json.Unmarshal([]byte(itemRes.Raw), &rawVal)
-			parsedItems = append(parsedItems, rawVal)
-		}
-
 		state = map[string]any{
-			"items": parsedItems,
+			"items": arr,
 			"index": 0,
 		}
 	}
@@ -11144,23 +11335,21 @@ func LoopExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		index, _ = state["index"].(int)
 	}
 
-	// Se ainda há itens para processar, ativa a porta "loop"
 	if index < len(itemsRaw) {
 		item := itemsRaw[index]
 		state["index"] = index + 1
 
 		return orchestrator.WorkflowContext{
 			"__activePorts": []string{"loop"},
-			"item":          item, // O item atual fica disponível em {{ item.campo }}
+			"item":          item,
 			"index":         index,
 			stateKey:        state,
 		}, nil
 	}
 
-	// Se terminou de iterar, ativa a porta "done"
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"done"},
-		"items":         itemsRaw, // Devolve o array original intacto
+		"items":         itemsRaw,
 	}, nil
 }
 ```
@@ -11258,20 +11447,18 @@ import (
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/tidwall/gjson"
 )
 
-// PollingTrigger executa uma requisição HTTP periódica e filtra apenas itens novos via Redis.
 func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
 
-	// 1. Reutilizar o executor HTTPRequest para fazer a requisição HTTP com auth e headers
 	httpResult, err := HTTPRequest(ctx, params)
 	if err != nil {
 		return nil, fmt.Errorf("polling http request failed: %w", err)
 	}
 
-	// 2. Extrair configurações de Polling
 	itemsPath := cleanPath(getStr(data, "itemsPath", "@this"))
 	idPath := cleanPath(getStr(data, "idPath", "id"))
 	varName := getStr(data, "variableName", "polling")
@@ -11283,20 +11470,17 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 
 	respData := httpResp["data"]
 	if respData == nil {
-		log.Printf("Polling Trigger: Resposta HTTP vazia.")
 		return orchestrator.WorkflowContext{
 			"__activePorts": []string{},
 			"polling_empty": true,
 		}, nil
 	}
 
-	// Converte para JSON para extração com gjson
 	jsonBytes, err := json.Marshal(respData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal http response for jsonpath: %w", err)
 	}
 
-	// 3. Extrair o array de itens usando gjson
 	var itemsResult gjson.Result
 	if itemsPath == "@this" || itemsPath == "" {
 		itemsResult = gjson.ParseBytes(jsonBytes)
@@ -11310,16 +11494,14 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 
 	items := itemsResult.Array()
 	if len(items) == 0 {
-		log.Printf("Polling Trigger: Nenhum item retornado pela API.")
 		return orchestrator.WorkflowContext{
 			"__activePorts": []string{},
 			"polling_empty": true,
 		}, nil
 	}
 
-	isTest, _ := params.Context["$isTest"].(bool)
+	isTest, _ := params.Context["__isTest"].(bool)
 	if isTest {
-		log.Printf("Polling Trigger (%s): Modo de teste ativo (isTest=true). Retornando todos os %d itens sem filtrar via Redis.", params.NodeID, len(items))
 		var testItems []map[string]any
 		for _, item := range items {
 			var itemMap map[string]any
@@ -11336,56 +11518,80 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 		}, nil
 	}
 
-	// 4. Verificar Redis para filtrar quais IDs já foram processados
 	redisKey := fmt.Sprintf("polling:%s:%s", params.WorkflowID, params.NodeID)
 
 	var newItems []map[string]any
 	var newIDs []string
 
-	for _, item := range items {
-		// Extrai o ID do item
-		idRes := item.Get(idPath)
-		if !idRes.Exists() {
-			// Se o idPath não existir no objeto, processa-o por garantia
+	if redis.Client != nil {
+		idsToCheck := make([]string, 0, len(items))
+		itemsWithIDs := make([]gjson.Result, 0, len(items))
+		itemsWithoutIDs := make([]gjson.Result, 0)
+
+		for _, item := range items {
+			idRes := item.Get(idPath)
+			if !idRes.Exists() {
+				itemsWithoutIDs = append(itemsWithoutIDs, item)
+				continue
+			}
+			idsToCheck = append(idsToCheck, idRes.String())
+			itemsWithIDs = append(itemsWithIDs, item)
+		}
+
+		// Processa itens sem ID diretamente (não dá para deduplicar)
+		for _, item := range itemsWithoutIDs {
 			var itemMap map[string]any
 			if err := json.Unmarshal([]byte(item.Raw), &itemMap); err == nil {
 				newItems = append(newItems, itemMap)
 			}
-			continue
 		}
 
-		itemID := idRes.String()
-
-		// Checa no Redis se o ID já existe
-		exists := false
-		if redis.Client != nil {
-			var redisErr error
-			exists, redisErr = redis.Client.SIsMember(ctx, redisKey, itemID).Result()
-			if redisErr != nil {
-				log.Printf("Polling Trigger: Erro ao acessar Redis: %v. Processando item.", redisErr)
-				exists = false
+		// Otimização: Checa todos os IDs no Redis de uma vez usando Pipeline
+		if len(idsToCheck) > 0 {
+			pipe := redis.Client.Pipeline()
+			cmds := make([]*goredis.BoolCmd, len(idsToCheck))
+			for i, id := range idsToCheck {
+				cmds[i] = pipe.SIsMember(ctx, redisKey, id)
+			}
+			_, err := pipe.Exec(ctx)
+			if err != nil && err != goredis.Nil {
+				log.Printf("Polling Trigger: Erro ao acessar Redis em lote: %v. Processando todos.", err)
+				for _, item := range itemsWithIDs {
+					var itemMap map[string]any
+					if err := json.Unmarshal([]byte(item.Raw), &itemMap); err == nil {
+						newItems = append(newItems, itemMap)
+						newIDs = append(newIDs, item.Get(idPath).String())
+					}
+				}
+			} else {
+				for i, cmd := range cmds {
+					if !cmd.Val() {
+						var itemMap map[string]any
+						if err := json.Unmarshal([]byte(itemsWithIDs[i].Raw), &itemMap); err == nil {
+							newItems = append(newItems, itemMap)
+							newIDs = append(newIDs, idsToCheck[i])
+						}
+					}
+				}
 			}
 		}
-
-		if !exists {
+	} else {
+		// Redis indisponível, processa tudo
+		for _, item := range items {
 			var itemMap map[string]any
 			if err := json.Unmarshal([]byte(item.Raw), &itemMap); err == nil {
 				newItems = append(newItems, itemMap)
-				newIDs = append(newIDs, itemID)
 			}
 		}
 	}
 
-	// 5. Se não houver itens novos, encerra a execução da ramificação
 	if len(newItems) == 0 {
-		log.Printf("Polling Trigger: Nenhum item novo encontrado para o node %s.", params.NodeID)
 		return orchestrator.WorkflowContext{
-			"__activePorts": []string{}, // Pausa o fluxo sem disparar erros
+			"__activePorts": []string{},
 			"polling_empty": true,
 		}, nil
 	}
 
-	// 6. Registra os novos IDs no Redis com expiração de 30 dias
 	if len(newIDs) > 0 && redis.Client != nil {
 		pipe := redis.Client.Pipeline()
 		for _, id := range newIDs {
@@ -11397,7 +11603,6 @@ func PollingTrigger(ctx context.Context, params orchestrator.ExecutorParams) (or
 		}
 	}
 
-	// 7. Retorna os itens novos no contexto ativando a porta "main"
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"main"},
 		varName: map[string]any{
@@ -11479,18 +11684,16 @@ func RemoveDuplicatesExecutor(ctx context.Context, params orchestrator.ExecutorP
 	seen := make(map[string]bool)
 	var uniqueItems []any
 
-	for _, itemRes := range arr {
-		var val any = itemRes.Value()
+	for _, item := range arr {
+		var val any = item
 		if compareField != "" {
-			val = itemRes.Get(compareField).Value()
+			val = getValueByPath(item, compareField)
 		}
 
 		key := safeKey(val)
 		if !seen[key] {
 			seen[key] = true
-			var rawVal any
-			json.Unmarshal([]byte(itemRes.Raw), &rawVal)
-			uniqueItems = append(uniqueItems, rawVal)
+			uniqueItems = append(uniqueItems, item)
 		}
 	}
 
@@ -11498,7 +11701,6 @@ func RemoveDuplicatesExecutor(ctx context.Context, params orchestrator.ExecutorP
 	return newCtx, nil
 }
 
-// safeKey serializes values safely avoiding infinite loops on circular references
 func safeKey(val any) string {
 	if val == nil {
 		return "null"
@@ -11531,11 +11733,10 @@ import (
 )
 
 func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	execID, _ := params.Context["$executionID"].(string)
+	execID := params.Meta.ExecutionID
 	log.Printf("[RESPOND_TO_WEBHOOK] execID=%q redis=%v", execID, redis.Client != nil)
-
 	if execID == "" {
-		return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: execution ID not found")
+		return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: execution ID not found in Meta")
 	}
 
 	statusCode := int(getFloat(params.Data, "statusCode", 200))
@@ -11603,8 +11804,6 @@ import (
 	"context"
 	"sort"
 
-	json "github.com/goccy/go-json"
-
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
 
@@ -11627,22 +11826,18 @@ func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		itemB := arr[j]
 
 		if sortField != "" {
-			itemA = itemA.Get(sortField)
-			itemB = itemB.Get(sortField)
+			itemA = getValueByPath(itemA, sortField)
+			itemB = getValueByPath(itemB, sortField)
 		}
 
-		// Extrai o valor primitivo para comparar
-		valA := itemA.Value()
-		valB := itemB.Value()
-
 		less := false
-		fA, okA := toFloat64(valA)
-		fB, okB := toFloat64(valB)
+		fA, okA := toFloat64(itemA)
+		fB, okB := toFloat64(itemB)
 
 		if okA && okB {
 			less = fA < fB
-		} else if strA, ok := valA.(string); ok {
-			if strB, ok2 := valB.(string); ok2 {
+		} else if strA, ok := itemA.(string); ok {
+			if strB, ok2 := itemB.(string); ok2 {
 				less = strA < strB
 			}
 		}
@@ -11653,14 +11848,7 @@ func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		return !less
 	})
 
-	var result []any
-	for _, item := range arr {
-		var rawVal any
-		json.Unmarshal([]byte(item.Raw), &rawVal)
-		result = append(result, rawVal)
-	}
-
-	newCtx := setPathInContext(params.Context, arrayPath, result)
+	newCtx := setPathInContext(params.Context, arrayPath, arr)
 	return newCtx, nil
 }
 ```
@@ -11704,31 +11892,32 @@ import (
 	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 	"github.com/tidwall/gjson"
 )
 
-// SwitchExecutor evaluates a single value against multiple cases.
-// Returns "__activePorts": ["case_0"] or ["default"].
 func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	data := params.Data
 
 	switchValueStr, _ := data["switchValue"].(string)
-	gjsonPath := cleanPath(switchValueStr)
 
-	// Converte items[0].status para items.0.status (formato do gjson)
-	gjsonPath = strings.ReplaceAll(gjsonPath, "[", ".")
-	gjsonPath = strings.ReplaceAll(gjsonPath, "]", "")
+	// Otimização: Renderiza o valor via template. Só recorre ao gjson (json.Marshal) se a renderização falhar.
+	finalValue, _ := template.Render(switchValueStr, params.Context)
+	finalValue = strings.TrimSpace(finalValue)
 
-	// Lê o valor do contexto usando gjson
-	ctxBytes, _ := json.Marshal(params.Context)
-	res := gjson.GetBytes(ctxBytes, gjsonPath)
+	if finalValue == "" && switchValueStr != "" {
+		ctxBytes, _ := json.Marshal(params.Context)
+		gjsonPath := cleanPath(switchValueStr)
+		gjsonPath = strings.ReplaceAll(gjsonPath, "[", ".")
+		gjsonPath = strings.ReplaceAll(gjsonPath, "]", "")
+		gjsonPath = strings.TrimPrefix(gjsonPath, ".")
 
-	var finalValue string
-	if res.Exists() {
-		finalValue = res.String()
-	} else {
-		// Se o path não existir, assume que o usuário escreveu um valor literal (ex: "pending")
-		finalValue = switchValueStr
+		res := gjson.GetBytes(ctxBytes, gjsonPath)
+		if res.Exists() {
+			finalValue = res.String()
+		} else {
+			finalValue = switchValueStr
+		}
 	}
 
 	casesRaw, ok := data["cases"]
@@ -11761,9 +11950,9 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 
 		var caseVal string
 		if caseStr, isStr := caseValRaw.(string); isStr {
-			// Se for um path (ex: {{ items.0.status }}), limpa e extrai com gjson
 			casePath := cleanPath(caseStr)
 			if strings.Contains(caseStr, "{{") || strings.Contains(caseStr, ".") {
+				ctxBytes, _ := json.Marshal(params.Context)
 				caseRes := gjson.GetBytes(ctxBytes, casePath)
 				if caseRes.Exists() {
 					caseVal = caseRes.String()
@@ -11771,13 +11960,12 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 					caseVal = caseStr
 				}
 			} else {
-				caseVal = caseStr // String literal
+				caseVal = caseStr
 			}
 		} else {
 			caseVal = fmt.Sprintf("%v", caseValRaw)
 		}
 
-		// Compara o valor extraído com o case
 		if finalValue == caseVal {
 			portName := fmt.Sprintf("case_%d", i)
 			return orchestrator.WorkflowContext{
@@ -11788,7 +11976,6 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 		}
 	}
 
-	// No matches, go to default
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"default"},
 		"switchValue":   finalValue,
@@ -12039,33 +12226,33 @@ import (
 
 // WaitApprovalExecutor pausa a execução até que seja manualmente aprovada.
 func WaitApprovalExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-    if params.DB == nil {
-        return nil, fmt.Errorf("DB indisponível para verificação de aprovação")
-    }
+	if params.DB == nil {
+		return nil, fmt.Errorf("DB indisponível para verificação de aprovação")
+	}
 
-    execID, ok := params.Context["$executionID"].(string)
-    if !ok || execID == "" {
-        return nil, fmt.Errorf("execution ID não encontrado no contexto")
-    }
+	execID := params.Meta.ExecutionID
+	if execID == "" {
+		return nil, fmt.Errorf("execution ID não encontrado no Meta")
+	}
 
-    var exec model.Execution
-    if err := params.DB.First(&exec, "id = ?", execID).Error; err != nil {
-        return nil, fmt.Errorf("execução não encontrada para wait approval: %w", err)
-    }
+	var exec model.Execution
+	if err := params.DB.First(&exec, "id = ?", execID).Error; err != nil {
+		return nil, fmt.Errorf("execução não encontrada para wait approval: %w", err)
+	}
 
-    if exec.ResumeApproved {
-        // Já foi aprovado, resetamos a flag e prosseguimos
-        params.DB.Model(&exec).Update("resume_approved", false)
-        return orchestrator.WorkflowContext{
-            "__activePorts": []string{"main"},
-            "approved":      true,
-        }, nil
-    }
+	if exec.ResumeApproved {
+		// Já foi aprovado, resetamos a flag e prosseguimos
+		params.DB.Model(&exec).Update("resume_approved", false)
+		return orchestrator.WorkflowContext{
+			"__activePorts": []string{"main"},
+			"approved":      true,
+		}, nil
+	}
 
-    // Não foi aprovado, sinalizamos o engine para pausar
-    return orchestrator.WorkflowContext{
-        "__pause": true,
-    }, nil
+	// Não foi aprovado, sinalizamos o engine para pausar
+	return orchestrator.WorkflowContext{
+		"__pause": true,
+	}, nil
 }
 ```
 
@@ -12732,7 +12919,8 @@ func (r *RecoveryAgent) RecoverStuckExecutions() {
 	threshold := time.Now().Add(-5 * time.Minute)
 
 	var stuckExecutions []model.Execution
-	r.db.Where("status = ? AND started_at < ?", "RUNNING", threshold).
+	// CORREÇÃO: Procurar também execuções presas em QUEUED (Bug 1)
+	r.db.Where("(status = ? OR status = ?) AND started_at < ?", "RUNNING", "QUEUED", threshold).
 		Find(&stuckExecutions)
 
 	if len(stuckExecutions) == 0 {
@@ -12748,10 +12936,9 @@ func (r *RecoveryAgent) RecoverStuckExecutions() {
 
 func (r *RecoveryAgent) recoverExecution(exec model.Execution) {
 	ctx := context.Background()
-	log.Printf("Recovery: a verificar execução presa %s", exec.ID)
+	log.Printf("Recovery: a verificar execução presa %s (status=%s)", exec.ID, exec.Status)
 
-	// NOVO: Se existir um lock no Redis para esta execução, significa que o Worker está ativamente a processá-la.
-	// O RecoveryAgent não deve mexer nestes casos (ex: Wait Nodes longos, CALL_WORKFLOW, ou grande volume na fila).
+	// Se existir um lock no Redis para esta execução, significa que o Worker está ativamente a processá-la.
 	if redis.Client != nil {
 		exists, err := redis.Client.Exists(ctx, "lock:"+exec.ID).Result()
 		if err == nil && exists > 0 {
@@ -12773,9 +12960,14 @@ func (r *RecoveryAgent) recoverExecution(exec model.Execution) {
 		return
 	}
 
-	// Em vez de carregar o workflow aqui e passar para o callback,
-	// simplesmente re-enfileiramos o job. O WorkerPool (agora via Redis)
-	// é quem se encarregará de carregar o workflow e chamar o engine.Execute.
+	// === CORREÇÃO CRÍTICA (Bug 2) ===
+	// 1. Ativar ResumeApproved para que o engine consulte o cache idempotente
+	// e pule nodes já concluídos com sucesso, em vez de reexecutar tudo do zero.
+	r.db.Model(&model.Execution{}).Where("id = ?", exec.ID).Update("resume_approved", true)
+
+	// 2. Limpar ExecutionLogs da tentativa anterior para evitar timeline duplicada
+	r.db.Where("execution_id = ?", exec.ID).Delete(&model.ExecutionLog{})
+
 	submitted := r.pool.Submit(Job{
 		ExecutionID: exec.ID,
 		WorkflowID:  exec.WorkflowID,
@@ -12783,7 +12975,7 @@ func (r *RecoveryAgent) recoverExecution(exec model.Execution) {
 	})
 
 	if submitted {
-		log.Printf("Recovery: execução %s re-submetida para a fila Redis", exec.ID)
+		log.Printf("Recovery: execução %s re-submetida (resume_approved=true, logs antigos limpos)", exec.ID)
 	} else {
 		r.markAsFailed(exec.ID, "Fila Redis cheia ou indisponível durante recuperação")
 	}
@@ -14978,6 +15170,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"text/template"
@@ -15080,7 +15273,6 @@ func normalizeToken(token string) string {
 	if token == "" {
 		return ""
 	}
-	// Literal strings, numbers, booleans, or grouped expressions
 	if isNumber(token) ||
 		strings.HasPrefix(token, `"`) || strings.HasPrefix(token, `'`) ||
 		token == "true" || token == "false" || token == "nil" ||
@@ -15136,183 +15328,182 @@ func normalizeTemplate(tmpl string) string {
 	})
 }
 
+// toFloat movida para função de pacote para evitar mutação concorrente em globalFuncMap
+func toFloat(v any) float64 {
+	if v == nil {
+		return 0
+	}
+	switch val := v.(type) {
+	case float64:
+		return val
+	case float32:
+		return float64(val)
+	case int:
+		return float64(val)
+	case int64:
+		return float64(val)
+	case int32:
+		return float64(val)
+	case string:
+		if f, err := strconv.ParseFloat(val, 64); err == nil {
+			return f
+		}
+		return 0
+	case bool:
+		if val {
+			return 1
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+// toNumOp movida para função de pacote para evitar mutação concorrente em globalFuncMap
+func toNumOp(a, b any, op string) any {
+	fa, fb := toFloat(a), toFloat(b)
+	var res float64
+	switch op {
+	case "+":
+		res = fa + fb
+	case "-":
+		res = fa - fb
+	case "*":
+		res = fa * fb
+	case "/":
+		if fb == 0 {
+			return 0
+		}
+		res = fa / fb
+	}
+	if res == float64(int64(res)) {
+		return int64(res)
+	}
+	return res
+}
+
+// globalFuncMap é o mapa de funções disponíveis para os templates.
+// Declarado globalmente para evitar realocação a cada chamada de Render().
+var globalFuncMap = template.FuncMap{
+	"json": func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	},
+	"toJSON": func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	},
+	"fromJSON": func(s string) any {
+		var result any
+		_ = json.Unmarshal([]byte(s), &result)
+		return result
+	},
+	"upper":   strings.ToUpper,
+	"lower":   strings.ToLower,
+	"title":   strings.Title,
+	"trim":    strings.TrimSpace,
+	"split":   strings.Split,
+	"replace": strings.ReplaceAll,
+	"join": func(sep string, arr any) string {
+		switch v := arr.(type) {
+		case []string:
+			return strings.Join(v, sep)
+		case []any:
+			parts := make([]string, len(v))
+			for i, item := range v {
+				parts[i] = fmt.Sprintf("%v", item)
+			}
+			return strings.Join(parts, sep)
+		default:
+			return fmt.Sprintf("%v", arr)
+		}
+	},
+	"contains":  strings.Contains,
+	"hasPrefix": strings.HasPrefix,
+	"hasSuffix": strings.HasSuffix,
+	"ternary": func(cond bool, a, b any) any {
+		if cond {
+			return a
+		}
+		return b
+	},
+	"date": func(format string) string {
+		return time.Now().Format(format)
+	},
+	"uuid": func() string {
+		return uuid.New().String()
+	},
+	"base64Encode": func(s string) string {
+		return base64.StdEncoding.EncodeToString([]byte(s))
+	},
+	"base64Decode": func(s string) string {
+		b, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			return s
+		}
+		return string(b)
+	},
+	"urlEncode": url.QueryEscape,
+	"default": func(defaultValue, value any) any {
+		if value == nil || value == "" {
+			return defaultValue
+		}
+		return value
+	},
+	"get": func(m any, path string) any {
+		tokens := parsePathTokens(path)
+		var current any = m
+		for _, tok := range tokens {
+			if current == nil {
+				return ""
+			}
+			if tok.isIndex {
+				if arr, ok := current.([]any); ok && tok.numVal >= 0 && tok.numVal < len(arr) {
+					current = arr[tok.numVal]
+				} else {
+					return ""
+				}
+			} else {
+				if valMap, ok := current.(map[string]any); ok {
+					current = valMap[tok.strVal]
+				} else if valMapAny, ok := current.(map[any]any); ok {
+					current = valMapAny[tok.strVal]
+				} else {
+					return ""
+				}
+			}
+		}
+		if current == nil {
+			return ""
+		}
+		return current
+	},
+	"add": func(a, b any) any { return toNumOp(a, b, "+") },
+	"sub": func(a, b any) any { return toNumOp(a, b, "-") },
+	"mul": func(a, b any) any { return toNumOp(a, b, "*") },
+	"div": func(a, b any) any { return toNumOp(a, b, "/") },
+}
+
 // Render processa um template com os dados do context
 func Render(templateStr string, context map[string]any) (string, error) {
 	if templateStr == "" {
 		return "", nil
 	}
 
-	// FASE 2: Normaliza referências explícitas por UUID primeiro
-	templateStr = normalizeNodeRefs(templateStr)
-
-	// Normaliza JSONPath e notação de ponto flat
-	normalizedStr := normalizeTemplate(templateStr)
-
-	toFloat := func(v any) float64 {
-		if v == nil {
-			return 0
-		}
-		switch val := v.(type) {
-		case float64:
-			return val
-		case float32:
-			return float64(val)
-		case int:
-			return float64(val)
-		case int64:
-			return float64(val)
-		case int32:
-			return float64(val)
-		case string:
-			var f float64
-			fmt.Sscanf(val, "%f", &f)
-			return f
-		case bool:
-			if val {
-				return 1
-			}
-			return 0
-		default:
-			// Evita fmt.Sprintf em maps/slices para não causar stack overflow
-			// se cair aqui, não é um número, retorna 0
-			return 0
-		}
-	}
-
-	toNumOp := func(a, b any, op string) any {
-		fa, fb := toFloat(a), toFloat(b)
-		var res float64
-		switch op {
-		case "+":
-			res = fa + fb
-		case "-":
-			res = fa - fb
-		case "*":
-			res = fa * fb
-		case "/":
-			if fb == 0 {
-				return 0
-			}
-			res = fa / fb
-		}
-		if res == float64(int64(res)) {
-			return int64(res)
-		}
-		return res
-	}
-
-	funcMap := template.FuncMap{
-		"json": func(v any) string {
-			b, _ := json.Marshal(v)
-			return string(b)
-		},
-		"toJSON": func(v any) string {
-			b, _ := json.Marshal(v)
-			return string(b)
-		},
-		"fromJSON": func(s string) any {
-			var result any
-			_ = json.Unmarshal([]byte(s), &result)
-			return result
-		},
-		"upper":   strings.ToUpper,
-		"lower":   strings.ToLower,
-		"title":   strings.Title,
-		"trim":    strings.TrimSpace,
-		"split":   strings.Split,
-		"replace": strings.ReplaceAll,
-		"join": func(sep string, arr any) string {
-			switch v := arr.(type) {
-			case []string:
-				return strings.Join(v, sep)
-			case []any:
-				parts := make([]string, len(v))
-				for i, item := range v {
-					parts[i] = fmt.Sprintf("%v", item)
-				}
-				return strings.Join(parts, sep)
-			default:
-				return fmt.Sprintf("%v", arr)
-			}
-		},
-		"contains":  strings.Contains,
-		"hasPrefix": strings.HasPrefix,
-		"hasSuffix": strings.HasSuffix,
-		"add":       func(a, b any) any { return toNumOp(a, b, "+") },
-		"sub":       func(a, b any) any { return toNumOp(a, b, "-") },
-		"mul":       func(a, b any) any { return toNumOp(a, b, "*") },
-		"div":       func(a, b any) any { return toNumOp(a, b, "/") },
-		"ternary": func(cond bool, a, b any) any {
-			if cond {
-				return a
-			}
-			return b
-		},
-		"date": func(format string) string {
-			return time.Now().Format(format)
-		},
-		"uuid": func() string {
-			return uuid.New().String()
-		},
-		"base64Encode": func(s string) string {
-			return base64.StdEncoding.EncodeToString([]byte(s))
-		},
-		"base64Decode": func(s string) string {
-			b, err := base64.StdEncoding.DecodeString(s)
-			if err != nil {
-				return s
-			}
-			return string(b)
-		},
-		"urlEncode": url.QueryEscape,
-		"default": func(defaultValue, value any) any {
-			if value == nil || value == "" {
-				return defaultValue
-			}
-			return value
-		},
-		"get": func(m any, path string) any {
-			tokens := parsePathTokens(path)
-			var current any = m
-			for _, tok := range tokens {
-				if current == nil {
-					return ""
-				}
-				if tok.isIndex {
-					if arr, ok := current.([]any); ok && tok.numVal >= 0 && tok.numVal < len(arr) {
-						current = arr[tok.numVal]
-					} else {
-						return ""
-					}
-				} else {
-					if valMap, ok := current.(map[string]any); ok {
-						current = valMap[tok.strVal]
-					} else if valMapAny, ok := current.(map[any]any); ok {
-						current = valMapAny[tok.strVal]
-					} else {
-						return ""
-					}
-				}
-			}
-			if current == nil {
-				return ""
-			}
-			return current
-		},
-	}
-
-	// Tenta buscar do cache
+	// Otimização de Cache: Busca pela string original para pular o custo de Regex (normalizeNodeRefs + normalizeTemplate) em cache hits
 	var tmpl *template.Template
-	if cached, ok := templateCache.Load(normalizedStr); ok {
+	if cached, ok := templateCache.Load(templateStr); ok {
 		tmpl = cached.(*template.Template)
 	} else {
-		// Se não estiver no cache, faz o parse pesado e guarda
+		normalizedStr := normalizeNodeRefs(templateStr)
+		normalizedStr = normalizeTemplate(normalizedStr)
+
 		var err error
-		tmpl, err = template.New("expr").Funcs(funcMap).Option("missingkey=zero").Parse(normalizedStr)
+		tmpl, err = template.New("expr").Funcs(globalFuncMap).Option("missingkey=zero").Parse(normalizedStr)
 		if err != nil {
 			return "", fmt.Errorf("template inválido: %w", err)
 		}
-		templateCache.Store(normalizedStr, tmpl)
+		templateCache.Store(templateStr, tmpl)
 	}
 
 	var buf bytes.Buffer
@@ -15590,21 +15781,15 @@ func main() {
 ```go
 package tests
 
-/*
 import (
 	"bytes"
-	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
-	json "github.com/goccy/go-json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"strings"
 	"testing"
 	"time"
+
+	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
 	"github.com/gelsoncosta/autoyetu/internal/handler"
@@ -15614,1157 +15799,215 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
-	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
 	"github.com/gelsoncosta/autoyetu/pkg/jwt"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gorilla/websocket"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-func getTestDBURL() string {
-    if val := os.Getenv("TEST_DATABASE_URL"); val != "" {
-        return val
-    }
-    return "postgres://user:password@127.0.0.1:5434/autoyetu_test?sslmode=disable"
-}
+// TestPauseAndResumeWithIfBranch valida o bug crítico do __activePorts após retomada.
+func TestPauseAndResumeWithIfBranch(t *testing.T) {
+	db := setupTestDBPhase1(t)
+	if db == nil {
+		return
+	}
+	r, cfg, _, pool, _ := setupTestServerPhase1(db)
+	defer pool.Stop()
 
-func getTestRedisURL() string {
-    if val := os.Getenv("TEST_REDIS_URL"); val != "" {
-        return val
-    }
-    return "127.0.0.1:6380"
-}
+	// Servidor de mock para o HTTP Request
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"branch_correct"}`))
+	}))
+	defer ts.Close()
 
-func setupTestDB(t *testing.T) *gorm.DB {
-    gin.SetMode(gin.TestMode)
-    dbURL := getTestDBURL()
+	_, token := createTestUserWithRolePhase1(db, cfg, "Pause User", "pause@if.com", "password", "user")
 
-    db, err := gorm.Open(postgres.Open(dbURL), &gorm.Config{})
-    if err != nil {
-        t.Skipf("Ignorando teste e2e: instância PostgreSQL de teste (%s) não acessível. Certifique-se que os contêineres de teste estão a rodar. Erro: %v", dbURL, err)
-        return nil
-    }
+	// 1. Criar Workflow
+	wCreate := httptest.NewRecorder()
+	reqCreate, _ := http.NewRequest("POST", "/api/workflows", bytes.NewBufferString(`{"name":"Pause WF with IF"}`))
+	reqCreate.Header.Set("Content-Type", "application/json")
+	reqCreate.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(wCreate, reqCreate)
 
-    _ = db.Migrator().DropTable(
-        &model.NodeIOData{},
-        &model.ExecutionLog{},
-        &orchestrator.StepResult{},
-        &model.ScheduledWorkflow{},
-        &model.Execution{},
-        &model.Node{},
-        &model.Connection{},
-        &model.Workflow{},
-        &model.Credential{},
-        &model.User{},
-    )
+	if wCreate.Code != http.StatusCreated {
+		t.Fatalf("Falha ao criar workflow: %d - %s", wCreate.Code, wCreate.Body.String())
+	}
 
-    err = db.AutoMigrate(
-        &model.User{},
-        &model.Workflow{},
-        &model.Node{},
-        &model.Connection{},
-        &model.Credential{},
-        &model.Execution{},
-        &model.ExecutionLog{},
-        &model.ScheduledWorkflow{},
-        &model.NodeIOData{},
-        &orchestrator.StepResult{},
-    )
-    if err != nil {
-        t.Fatalf("AutoMigrate falhou em setupTestDB: %v", err)
-    }
+	var wfRes map[string]any
+	json.Unmarshal(wCreate.Body.Bytes(), &wfRes)
+	wfID := wfRes["id"].(string)
 
-    return db
-}
-
-func setupTestServer(db *gorm.DB) (*gin.Engine, *config.Config, *realtime.Hub, *orchestrator.WorkerPool, *orchestrator.Engine) {
-    cfg := config.Load()
-    cfg.DatabaseURL = getTestDBURL()
-    cfg.RedisURL = getTestRedisURL()
-
-    _ = encryption.Init(cfg.EncryptionKey)
-    _ = redis.Init(cfg.RedisURL)
-
-    wsHub := realtime.NewHub()
-    go wsHub.Run()
-
-    // CORREÇÃO: Usar o registo oficial de nodes para garantir que o WAIT_APPROVAL e outros existem nos testes
-    nodeRegistry := node_definition.NewNodeRegistry()
-    node_definition.RegisterBuiltinNodes(nodeRegistry)
-
-    engine := orchestrator.NewEngine(db)
-    for nodeType, execFn := range nodeRegistry.AllExecutors() {
-        engine.Register(nodeType, execFn)
-    }
-
-    pool := orchestrator.NewWorkerPool(5, db, engine, wsHub)
-    pool.Start()
-
-    r := gin.New()
-
-    authHandler := handler.NewAuthHandler(db, cfg)
-    userHandler := handler.NewUserHandler(db)
-    workflowHandler := handler.NewWorkflowHandler(db)
-    credentialHandler := handler.NewCredentialHandler(db)
-    executionHandler := handler.NewExecutionHandler(db, pool)
-    executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
-    sched := scheduler.NewScheduler(db, nil)
-    scheduleHandler := handler.NewScheduleHandler(sched)
-    logHandler := handler.NewLogHandler(db)
-    metricsHandler := handler.NewMetricsHandler(db, pool)
-
-    r.POST("/api/auth/register", authHandler.Register)
-    r.POST("/api/auth/login", authHandler.Login)
-    r.GET("/api/ws", func(c *gin.Context) {
-        wsHub.HandleWebSocket(c, cfg.JWTSecret)
-    })
-
-    webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
-    r.POST("/api/webhooks/:workflowId", webhookHandler.Trigger)
-
-    auth := r.Group("/api")
-    auth.Use(middleware.AuthRequired(cfg.JWTSecret))
-    {
-        adminUsers := auth.Group("/admin/users")
-        adminUsers.Use(middleware.AdminRequired())
-        {
-            adminUsers.POST("", userHandler.Create)
-            adminUsers.GET("", userHandler.List)
-            adminUsers.GET("/:id", userHandler.Get)
-            adminUsers.PUT("/:id", userHandler.Update)
-            adminUsers.DELETE("/:id", userHandler.Delete)
-        }
-
-        auth.POST("/workflows", workflowHandler.Create)
-        auth.GET("/workflows", workflowHandler.List)
-        auth.GET("/workflows/:id", workflowHandler.Get)
-        auth.PUT("/workflows/:id", workflowHandler.Update)
-        auth.DELETE("/workflows/:id", workflowHandler.Delete)
-        auth.POST("/workflows/:id/publish", workflowHandler.Publish)
-
-        auth.POST("/workflows/:id/execute", executeHandler.Execute)
-        auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
-
-        auth.POST("/credentials", credentialHandler.Create)
-        auth.GET("/credentials", credentialHandler.List)
-        auth.GET("/credentials/:id", credentialHandler.Get)
-        auth.PUT("/credentials/:id", credentialHandler.Update)
-        auth.DELETE("/credentials/:id", credentialHandler.Delete)
-
-        auth.GET("/executions", executionHandler.List)
-        auth.GET("/executions/:id", executionHandler.Get)
-        auth.POST("/executions/:id/resume", executionHandler.Resume)
-        auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
-
-        auth.GET("/schedules", scheduleHandler.ListSchedules)
-        auth.DELETE("/schedules/:id", scheduleHandler.DeleteSchedule)
-
-        auth.GET("/metrics", metricsHandler.GetMetrics)
-    }
-
-    return r, cfg, wsHub, pool, engine
-}
-
-func createTestUserWithRole(db *gorm.DB, cfg *config.Config, name, email, password, role string) (uint, string) {
-    u := model.User{
-        Name:         name,
-        Email:        email,
-        PasswordHash: "$2a$14$abcdefghijklmnopqrstuu",
-        Role:         role,
-    }
-    db.Create(&u)
-    token, _ := jwt.GenerateToken(u.ID, u.Role, cfg.JWTSecret)
-    return u.ID, token
-}
-
-// 1. Auth E2E Test
-func TestAuthFlow(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    r, _, _, pool, _ := setupTestServer(db)
-    defer pool.Stop()
-
-    email := fmt.Sprintf("test_%d@autoyetu.com", time.Now().UnixNano())
-
-    regBody := fmt.Sprintf(`{"name":"User Test","email":"%s","password":"password123"}`, email)
-    w := httptest.NewRecorder()
-    req, _ := http.NewRequest("POST", "/api/auth/register", bytes.NewBufferString(regBody))
-    req.Header.Set("Content-Type", "application/json")
-    r.ServeHTTP(w, req)
-
-    if w.Code != http.StatusCreated {
-        t.Fatalf("Esperado 201 Created em Register, obteve %d: %s", w.Code, w.Body.String())
-    }
-
-    var regRes map[string]any
-    json.Unmarshal(w.Body.Bytes(), &regRes)
-    token, ok := regRes["token"].(string)
-    if !ok || token == "" {
-        t.Fatalf("Token não retornado no registro")
-    }
-
-    loginBody := fmt.Sprintf(`{"email":"%s","password":"password123"}`, email)
-    w2 := httptest.NewRecorder()
-    req2, _ := http.NewRequest("POST", "/api/auth/login", bytes.NewBufferString(loginBody))
-    req2.Header.Set("Content-Type", "application/json")
-    r.ServeHTTP(w2, req2)
-
-    if w2.Code != http.StatusOK {
-        t.Fatalf("Esperado 200 OK em Login, obteve %d: %s", w2.Code, w2.Body.String())
-    }
-}
-
-// 2. Credentials AES Encryption E2E Test
-func TestCredentialFlow(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    r, _, _, pool, _ := setupTestServer(db)
-    defer pool.Stop()
-
-    email := fmt.Sprintf("cred_test_%d@autoyetu.com", time.Now().UnixNano())
-    regBody := fmt.Sprintf(`{"name":"Cred User","email":"%s","password":"password123"}`, email)
-    w := httptest.NewRecorder()
-    req, _ := http.NewRequest("POST", "/api/auth/register", bytes.NewBufferString(regBody))
-    req.Header.Set("Content-Type", "application/json")
-    r.ServeHTTP(w, req)
-
-    if w.Code != http.StatusCreated {
-        t.Fatalf("Registro falhou em TestCredentialFlow (%d): %s", w.Code, w.Body.String())
-    }
-
-    var regRes map[string]any
-    json.Unmarshal(w.Body.Bytes(), &regRes)
-    token := regRes["token"].(string)
-
-    credReq := `{"name":"OpenAI Key","value":"sk-123456789secret","type":"OPENAI"}`
-    w2 := httptest.NewRecorder()
-    req2, _ := http.NewRequest("POST", "/api/credentials", bytes.NewBufferString(credReq))
-    req2.Header.Set("Content-Type", "application/json")
-    req2.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(w2, req2)
-
-    if w2.Code != http.StatusCreated {
-        t.Fatalf("Esperado 201 Created em Credential Create, obteve %d: %s", w2.Code, w2.Body.String())
-    }
-
-    var credRes map[string]any
-    json.Unmarshal(w2.Body.Bytes(), &credRes)
-    credID := credRes["id"].(string)
-    if credRes["value"] != "***" {
-        t.Fatalf("Esperado valor mascarado '***', obteve %v", credRes["value"])
-    }
-
-    w3 := httptest.NewRecorder()
-    req3, _ := http.NewRequest("GET", "/api/credentials", nil)
-    req3.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(w3, req3)
-
-    if w3.Code != http.StatusOK {
-        t.Fatalf("Esperado 200 OK em List Credentials, obteve %d", w3.Code)
-    }
-
-    w4 := httptest.NewRecorder()
-    req4, _ := http.NewRequest("GET", "/api/credentials/"+credID, nil)
-    req4.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(w4, req4)
-
-    if w4.Code != http.StatusOK {
-        t.Fatalf("Esperado 200 OK em Get Credential, obteve %d", w4.Code)
-    }
-
-    var getCredRes map[string]any
-    json.Unmarshal(w4.Body.Bytes(), &getCredRes)
-    if getCredRes["value"] != "sk-123456789secret" {
-        t.Fatalf("Esperado valor desencriptado 'sk-123456789secret', obteve %v", getCredRes["value"])
-    }
-}
-
-// 3. Topological Sort Unit & Integration Test
-func TestTopologicalSort(t *testing.T) {
-    nodes := []orchestrator.NodeData{
-        {ID: "node-1", Type: "MANUAL_TRIGGER"},
-        {ID: "node-2", Type: "HTTP_REQUEST"},
-        {ID: "node-3", Type: "HTTP_REQUEST"},
-    }
-    connections := []orchestrator.ConnectionData{
-        {FromNodeID: "node-1", ToNodeID: "node-2"},
-        {FromNodeID: "node-2", ToNodeID: "node-3"},
-    }
-
-    sorted, err := orchestrator.TopologicalSort(nodes, connections)
-    if err != nil {
-        t.Fatalf("Ordenação topológica falhou em DAG válido: %v", err)
-    }
-    if len(sorted) != 3 || sorted[0].ID != "node-1" || sorted[1].ID != "node-2" || sorted[2].ID != "node-3" {
-        t.Fatalf("Ordem topológica incorreta: %v", sorted)
-    }
-
-    cyclicConnections := []orchestrator.ConnectionData{
-        {FromNodeID: "node-1", ToNodeID: "node-2"},
-        {FromNodeID: "node-2", ToNodeID: "node-3"},
-        {FromNodeID: "node-3", ToNodeID: "node-1"},
-    }
-    _, errCycle := orchestrator.TopologicalSort(nodes, cyclicConnections)
-    if errCycle != orchestrator.ErrCycleDetected {
-        t.Fatalf("Esperado ErrCycleDetected, obteve: %v", errCycle)
-    }
-
-    loopNodes := []orchestrator.NodeData{
-        {ID: "trigger-1", Type: "MANUAL_TRIGGER"},
-        {ID: "loop-1", Type: "LOOP"},
-        {ID: "http-1", Type: "HTTP_REQUEST"},
-    }
-    loopConnections := []orchestrator.ConnectionData{
-        {FromNodeID: "trigger-1", ToNodeID: "loop-1"},
-        {FromNodeID: "loop-1", ToNodeID: "http-1"},
-        {FromNodeID: "http-1", ToNodeID: "loop-1"},
-    }
-    _, errLoop := orchestrator.TopologicalSort(loopNodes, loopConnections)
-    if errLoop != nil {
-        t.Fatalf("Ciclo intencional com LOOP não deveria falhar: %v", errLoop)
-    }
-
-    accidentalLoopNodes := []orchestrator.NodeData{
-        {ID: "trigger-1", Type: "MANUAL_TRIGGER"},
-        {ID: "loop-1", Type: "LOOP"},
-        {ID: "http-1", Type: "HTTP_REQUEST"},
-        {ID: "http-2", Type: "HTTP_REQUEST"},
-    }
-    accidentalLoopConnections := []orchestrator.ConnectionData{
-        {FromNodeID: "trigger-1", ToNodeID: "loop-1"},
-        {FromNodeID: "loop-1", ToNodeID: "http-1"},
-        {FromNodeID: "http-1", ToNodeID: "http-2"},
-        {FromNodeID: "http-2", ToNodeID: "http-1"},
-    }
-    _, errAccidental := orchestrator.TopologicalSort(accidentalLoopNodes, accidentalLoopConnections)
-    if errAccidental != orchestrator.ErrCycleDetected {
-        t.Fatalf("Esperado ErrCycleDetected para ciclo acidental, obteve: %v", errAccidental)
-    }
-}
-
-// 4. Workflow Execution & Templating E2E Test
-func TestWorkflowExecution(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    r, _, _, pool, _ := setupTestServer(db)
-    defer pool.Stop()
-
-    ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-        w.Header().Set("Content-Type", "application/json")
-        w.WriteHeader(http.StatusOK)
-        _, _ = w.Write([]byte(`{"status":"success","message":"API externa respondeu"}`))
-    }))
-    defer ts.Close()
-
-    email := fmt.Sprintf("exec_test_%d@autoyetu.com", time.Now().UnixNano())
-    regBody := fmt.Sprintf(`{"name":"Exec User","email":"%s","password":"password123"}`, email)
-    w := httptest.NewRecorder()
-    req, _ := http.NewRequest("POST", "/api/auth/register", bytes.NewBufferString(regBody))
-    req.Header.Set("Content-Type", "application/json")
-    r.ServeHTTP(w, req)
-
-    if w.Code != http.StatusCreated {
-        t.Fatalf("Registro falhou em TestWorkflowExecution (%d): %s", w.Code, w.Body.String())
-    }
-
-    var regRes map[string]any
-    json.Unmarshal(w.Body.Bytes(), &regRes)
-    token := regRes["token"].(string)
-
-    w2 := httptest.NewRecorder()
-    req2, _ := http.NewRequest("POST", "/api/workflows", bytes.NewBufferString(`{"name":"Pipeline de Integração"}`))
-    req2.Header.Set("Content-Type", "application/json")
-    req2.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(w2, req2)
-
-    var wfRes map[string]any
-    json.Unmarshal(w2.Body.Bytes(), &wfRes)
-    wfID := wfRes["id"].(string)
-
-    updatePayload := fmt.Sprintf(`{
-        "name": "Pipeline de Integração Atualizado",
+	// 2. Configurar Nodes: Trigger -> IF (sempre true) -> WAIT_APPROVAL -> HTTP
+	updatePayload := fmt.Sprintf(`{
         "nodes": [
-            {
-                "id": "11111111-1111-1111-1111-111111111111",
-                "name": "Manual Trigger",
-                "type": "MANUAL_TRIGGER",
-                "position_x": 100,
-                "position_y": 100,
-                "data": {}
-            },
-            {
-                "id": "22222222-2222-2222-2222-222222222222",
-                "name": "HTTP Request Node",
-                "type": "HTTP_REQUEST",
-                "position_x": 300,
-                "position_y": 100,
-                "data": {
-                    "endpoint": "%s",
-                    "method": "GET",
-                    "variableName": "apiResult"
-                }
-            }
+            {"id":"n1","name":"Trigger","type":"MANUAL_TRIGGER","data":{}},
+            {"id":"n2","name":"IF","type":"IF","data":{"mode":"expression","condition":"1 == 1"}},
+            {"id":"n3","name":"Wait","type":"WAIT_APPROVAL","data":{}},
+            {"id":"n4","name":"HTTP","type":"HTTP_REQUEST","data":{"method":"GET","url":"%s"}}
         ],
         "connections": [
-            {
-                "from_node_id": "11111111-1111-1111-1111-111111111111",
-                "to_node_id": "22222222-2222-2222-2222-222222222222"
-            }
+            {"from_node_id":"n1","to_node_id":"n2"},
+            {"from_node_id":"n2","to_node_id":"n3","from_output":"true"},
+            {"from_node_id":"n3","to_node_id":"n4"}
         ]
     }`, ts.URL)
 
-    w3 := httptest.NewRecorder()
-    req3, _ := http.NewRequest("PUT", "/api/workflows/"+wfID, bytes.NewBufferString(updatePayload))
-    req3.Header.Set("Content-Type", "application/json")
-    req3.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(w3, req3)
+	wUpdate := httptest.NewRecorder()
+	reqUpdate, _ := http.NewRequest("PUT", "/api/workflows/"+wfID, bytes.NewBufferString(updatePayload))
+	reqUpdate.Header.Set("Content-Type", "application/json")
+	reqUpdate.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(wUpdate, reqUpdate)
 
-    if w3.Code != http.StatusOK {
-        t.Fatalf("Esperado 200 OK ao atualizar workflow, obteve %d: %s", w3.Code, w3.Body.String())
-    }
+	// 3. Executar
+	wExec := httptest.NewRecorder()
+	reqExec, _ := http.NewRequest("POST", "/api/workflows/"+wfID+"/execute", nil)
+	reqExec.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(wExec, reqExec)
 
-    w4 := httptest.NewRecorder()
-    req4, _ := http.NewRequest("POST", "/api/workflows/"+wfID+"/execute", nil)
-    req4.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(w4, req4)
+	var execRes map[string]any
+	json.Unmarshal(wExec.Body.Bytes(), &execRes)
+	execID := execRes["execution_id"].(string)
 
-    if w4.Code != http.StatusAccepted {
-        t.Fatalf("Esperado 202 Accepted ao executar workflow, obteve %d: %s", w4.Code, w4.Body.String())
-    }
+	// 4. Aguardar PAUSE
+	var exec model.Execution
+	for i := 0; i < 25; i++ {
+		time.Sleep(200 * time.Millisecond)
+		err := db.First(&exec, "id = ?", execID).Error
+		if err == nil && exec.Status == "PAUSED" {
+			break
+		}
+	}
+	if exec.Status != "PAUSED" {
+		t.Fatalf("Esperado PAUSED, obteve %s", exec.Status)
+	}
 
-    var execRes map[string]any
-    json.Unmarshal(w4.Body.Bytes(), &execRes)
-    execID := execRes["execution_id"].(string)
+	// 5. Retomar via API
+	wResume := httptest.NewRecorder()
+	reqResume, _ := http.NewRequest("POST", "/api/executions/"+execID+"/resume", nil)
+	reqResume.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(wResume, reqResume)
 
-    var finalExec model.Execution
-    for i := 0; i < 25; i++ {
-        time.Sleep(200 * time.Millisecond)
-        err := db.First(&finalExec, "id = ?", execID).Error
-        if err == nil && (finalExec.Status == "SUCCESS" || finalExec.Status == "FAILED") {
-            break
-        }
-    }
+	// 6. Aguardar conclusão
+	var finalExec model.Execution
+	for i := 0; i < 25; i++ {
+		time.Sleep(200 * time.Millisecond)
+		err := db.First(&finalExec, "id = ?", execID).Error
+		if err == nil && (finalExec.Status == "SUCCESS" || finalExec.Status == "FAILED") {
+			break
+		}
+	}
 
-    if finalExec.Status != "SUCCESS" {
-        t.Fatalf("Execução do workflow deveria ser SUCCESS, obteve %s (erro: %v)", finalExec.Status, finalExec.Error)
-    }
+	if finalExec.Status != "SUCCESS" {
+		t.Fatalf("Esperado SUCCESS após resume, obteve %s (erro: %v)", finalExec.Status, finalExec.Error)
+	}
+
+	// 7. Validar se o HTTP Request rodou na branch correta e bateu no mock
+	var outputMap map[string]any
+	json.Unmarshal(finalExec.Output, &outputMap)
+
+	httpReq, ok := outputMap["httpRequest"].(map[string]any)
+	if !ok {
+		t.Fatalf("Output não contém httpRequest. Output: %v", outputMap)
+	}
+
+	httpResp, ok := httpReq["httpResponse"].(map[string]any)
+	if !ok {
+		t.Fatalf("Output não contém httpResponse. Output: %v", httpReq)
+	}
+
+	data, ok := httpResp["data"].(map[string]any)
+	if !ok || data["status"] != "branch_correct" {
+		t.Fatalf("Esperado status 'branch_correct' do mock, obteve: %v", httpResp["data"])
+	}
 }
 
-// 5. Realtime WebSocket E2E Test
-func TestWebSocketRealtime(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    r, _, _, pool, _ := setupTestServer(db)
-    defer pool.Stop()
-
-    testServer := httptest.NewServer(r)
-    defer testServer.Close()
-
-    email := fmt.Sprintf("ws_test_%d@autoyetu.com", time.Now().UnixNano())
-    regBody := fmt.Sprintf(`{"name":"WS User","email":"%s","password":"password123"}`, email)
-    w := httptest.NewRecorder()
-    req, _ := http.NewRequest("POST", "/api/auth/register", bytes.NewBufferString(regBody))
-    req.Header.Set("Content-Type", "application/json")
-    r.ServeHTTP(w, req)
-
-    if w.Code != http.StatusCreated {
-        t.Fatalf("Registro falhou em TestWebSocketRealtime (%d): %s", w.Code, w.Body.String())
-    }
-
-    var regRes map[string]any
-    json.Unmarshal(w.Body.Bytes(), &regRes)
-    token := regRes["token"].(string)
-
-wsURL := "ws" + strings.TrimPrefix(testServer.URL, "http") + "/api/ws"
-ws, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-if err != nil {
-    t.Fatalf("Falha ao conectar no WebSocket: %v", err)
+// Helpers para o teste
+func getTestDBURLPhase1() string {
+	return "postgres://user:password@127.0.0.1:5434/autoyetu_test?sslmode=disable"
 }
-defer ws.Close()
-
-// Envia o token JWT na primeira mensagem para autenticar (conforme nova lógica do backend)
-err = ws.WriteMessage(websocket.TextMessage, []byte(token))
-if err != nil {
-    t.Fatalf("Falha ao enviar token de auth pelo WebSocket: %v", err)
+func getTestRedisURLPhase1() string {
+	return "127.0.0.1:6380"
 }
-
-_ = ws.SetReadDeadline(time.Now().Add(1 * time.Second))
+func setupTestDBPhase1(t *testing.T) *gorm.DB {
+	gin.SetMode(gin.TestMode)
+	dbURL := getTestDBURLPhase1()
+	db, err := gorm.Open(postgres.Open(dbURL), &gorm.Config{})
+	if err != nil {
+		t.Skipf("Ignorando teste e2e: instância PostgreSQL de teste (%s) não acessível. Erro: %v", dbURL, err)
+		return nil
+	}
+	_ = db.Migrator().DropTable(
+		&model.NodeIOData{}, &model.ExecutionLog{}, &orchestrator.StepResult{},
+		&model.ScheduledWorkflow{}, &model.Execution{}, &model.Node{}, &model.Connection{},
+		&model.Workflow{}, &model.Credential{}, &model.WorkspaceMember{}, &model.Workspace{}, &model.User{},
+	)
+	err = db.AutoMigrate(
+		&model.User{}, &model.Workspace{}, &model.WorkspaceMember{}, &model.Workflow{}, &model.Node{}, &model.Connection{}, &model.Credential{},
+		&model.Execution{}, &model.ExecutionLog{}, &model.ScheduledWorkflow{}, &model.NodeIOData{},
+		&orchestrator.StepResult{},
+	)
+	if err != nil {
+		t.Fatalf("AutoMigrate falhou: %v", err)
+	}
+	return db
 }
+func setupTestServerPhase1(db *gorm.DB) (*gin.Engine, *config.Config, *realtime.Hub, *orchestrator.WorkerPool, *orchestrator.Engine) {
+	cfg := config.Load()
+	cfg.DatabaseURL = getTestDBURLPhase1()
+	cfg.RedisURL = getTestRedisURLPhase1()
+	_ = encryption.Init(cfg.EncryptionKey)
+	_ = redis.Init(cfg.RedisURL, cfg.RedisPoolSize)
+	wsHub := realtime.NewHub()
+	go wsHub.Run()
+	nodeRegistry := node_definition.NewNodeRegistry()
+	node_definition.RegisterBuiltinNodes(nodeRegistry)
+	engine := orchestrator.NewEngine(db, 10, 500)
+	for nodeType, execFn := range nodeRegistry.AllExecutors() {
+		engine.Register(nodeType, execFn)
+	}
+	pool := orchestrator.NewWorkerPool(5, db, engine, wsHub)
+	pool.Start()
+	r := gin.New()
+	authHandler := handler.NewAuthHandler(db, cfg)
+	workflowHandler := handler.NewWorkflowHandler(db, nil)
+	executionHandler := handler.NewExecutionHandler(db, pool)
+	executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
+	r.POST("/api/auth/register", authHandler.Register)
+	r.POST("/api/auth/login", authHandler.Login)
+	auth := r.Group("/api")
+	auth.Use(middleware.AuthRequired(cfg.JWTSecret))
 
-// 6. Cron Scheduler Integration Test
-func TestSchedulerFlow(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    sched := scheduler.NewScheduler(db, nil)
-    sched.Start()
-    defer sched.Stop()
+	// Middleware simulando o WorkspaceResolver para o teste
+	auth.Use(func(c *gin.Context) {
+		userID := c.GetUint("userID")
+		var ws model.Workspace
+		if err := db.Where("owner_id = ? AND type = ?", userID, "personal").First(&ws).Error; err == nil {
+			c.Set("workspaceID", ws.ID)
+			c.Set("workspaceRole", "admin")
+		}
+		c.Next()
+	})
 
-    wfID := "00000000-0000-0000-0000-000000000001"
-    item, err := sched.AddSchedule(wfID, "/5 * * * *")
-    if err != nil {
-        t.Fatalf("Falha ao adicionar agendamento cron: %v", err)
-    }
-
-    schedules := sched.ListSchedules()
-    if len(schedules) == 0 {
-        t.Fatalf("Esperado pelo menos 1 agendamento, obteve 0")
-    }
-
-    err = sched.RemoveSchedule(item.ID)
-    if err != nil {
-        t.Fatalf("Falha ao remover agendamento cron: %v", err)
-    }
+	{
+		auth.POST("/workflows", workflowHandler.Create)
+		auth.GET("/workflows/:id", workflowHandler.Get)
+		auth.PUT("/workflows/:id", workflowHandler.Update)
+		auth.POST("/workflows/:id/execute", executeHandler.Execute)
+		auth.GET("/executions/:id", executionHandler.Get)
+		auth.POST("/executions/:id/resume", executionHandler.Resume)
+	}
+	return r, cfg, wsHub, pool, engine
 }
-
-// 7. Step Idempotency Test
-func TestStepIdempotency(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    ctx := context.Background()
-    mgr := orchestrator.NewIdempotencyManager(db)
-
-    execID := "exec-idempotency-100"
-    nodeID := "node-idempotency-200"
-    runIndex := 0
-    input := map[string]any{"method": "GET", "url": "https://api.test.com"}
-    output := map[string]any{"data": "resultado cacheado previamente"}
-
-    err := mgr.SaveStepResult(ctx, execID, nodeID, runIndex, input, output, "success", "")
-    if err != nil {
-        t.Fatalf("Falha ao salvar resultado de idempotência: %v", err)
-    }
-
-    cached, err := mgr.GetStepResult(ctx, execID, nodeID, runIndex, input)
-    if err != nil {
-        t.Fatalf("Falha ao buscar resultado de idempotência: %v", err)
-    }
-    if cached == nil {
-        t.Fatalf("Esperado resultado cacheado para o step, obteve nil")
-    }
-    if cached.Status != "success" {
-        t.Fatalf("Esperado status 'success' no resultado cacheado, obteve %s", cached.Status)
-    }
-
-    runIndex1 := 1
-    output1 := map[string]any{"data": "segunda iteração do loop"}
-    err = mgr.SaveStepResult(ctx, execID, nodeID, runIndex1, input, output1, "success", "")
-    if err != nil {
-        t.Fatalf("Falha ao salvar segunda iteração: %v", err)
-    }
-
-    cached0, _ := mgr.GetStepResult(ctx, execID, nodeID, runIndex, input)
-    cached1, _ := mgr.GetStepResult(ctx, execID, nodeID, runIndex1, input)
-    if cached0 == nil || cached1 == nil {
-        t.Fatalf("Esperado dois registos distintos para runIndex 0 e 1")
-    }
-
-    var out0, out1 map[string]any
-    json.Unmarshal(cached0.Output, &out0)
-    json.Unmarshal(cached1.Output, &out1)
-    if out0["data"] == out1["data"] {
-        t.Fatalf("Outputs de runIndex diferentes não devem ser iguais: %v vs %v", out0["data"], out1["data"])
-    }
-
-    differentInput := map[string]any{"method": "POST", "url": "https://api.test.com"}
-    cachedDiff, _ := mgr.GetStepResult(ctx, execID, nodeID, runIndex, differentInput)
-    if cachedDiff != nil {
-        t.Fatalf("Esperado nil para input com hash diferente do que foi salvo")
-    }
-
-    err = mgr.CleanupStepResults(ctx, execID)
-    if err != nil {
-        t.Fatalf("Falha ao limpar step results: %v", err)
-    }
-    cachedAfterCleanup, _ := mgr.GetStepResult(ctx, execID, nodeID, runIndex, input)
-    if cachedAfterCleanup != nil {
-        t.Fatalf("Esperado nil após cleanup, obteve resultado")
-    }
+func createTestUserWithRolePhase1(db *gorm.DB, cfg *config.Config, name, email, password, role string) (uint, string) {
+	u := model.User{Name: name, Email: email, PasswordHash: "$2a$14$abcdefghijklmnopqrstuu", Role: role}
+	db.Create(&u)
+	token, _ := jwt.GenerateToken(u.ID, u.Role, cfg.JWTSecret)
+	return u.ID, token
 }
-
-// 8. Automatic Recovery & Integrity Checker Test
-func TestAutomaticRecoveryAndIntegrity(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    ctx := context.Background()
-
-    testUser := model.User{
-        Name:         "Recovery Test User",
-        Email:        "recovery_user@autoyetu.com",
-        PasswordHash: "hash123",
-    }
-    db.Create(&testUser)
-
-    wfID := "88888888-8888-8888-8888-888888888888"
-    testWf := model.Workflow{
-        ID:     wfID,
-        Name:   "Orphaned Workflow Test",
-        UserID: testUser.ID,
-    }
-    db.Create(&testWf)
-
-    stuckExecID := "99999999-9999-9999-9999-999999999999"
-    fifteenMinsAgo := time.Now().Add(-15 * time.Minute)
-
-    stuckExec := model.Execution{
-        ID:         stuckExecID,
-        WorkflowID: wfID,
-        UserID:     testUser.ID,
-        Status:     "RUNNING",
-        StartedAt:  fifteenMinsAgo,
-    }
-    if err := db.Create(&stuckExec).Error; err != nil {
-        t.Fatalf("Falha ao criar execução em RUNNING para teste de recovery: %v", err)
-    }
-
-    integrity := orchestrator.NewIntegrityChecker(db)
-    integrity.RepairOrphanedExecutions(ctx)
-
-    var updatedExec model.Execution
-    if err := db.First(&updatedExec, "id = ?", stuckExecID).Error; err != nil {
-        t.Fatalf("Execução interrompida não foi encontrada após reparo: %v", err)
-    }
-
-    if updatedExec.Status != "FAILED" {
-        t.Fatalf("Esperado status FAILED para execução órfã, obteve %s", updatedExec.Status)
-    }
-    if updatedExec.Error == nil || !strings.Contains(*updatedExec.Error, "interrompida") {
-        t.Fatalf("Esperado mensagem de erro de execução interrompida, obteve %v", updatedExec.Error)
-    }
-}
-
-// 9. Admin User CRUD & Search E2E Test
-func TestAdminUserManagementCRUDAndSearch(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    r, cfg, _, pool, _ := setupTestServer(db)
-    defer pool.Stop()
-
-    _, adminToken := createTestUserWithRole(db, cfg, "Admin Master", "admin@autoyetu.com", "password", "admin")
-    _, userToken := createTestUserWithRole(db, cfg, "Normal User", "user@autoyetu.com", "password", "user")
-
-    wNormal := httptest.NewRecorder()
-    reqNormal, _ := http.NewRequest("GET", "/api/admin/users", nil)
-    reqNormal.Header.Set("Authorization", "Bearer "+userToken)
-    r.ServeHTTP(wNormal, reqNormal)
-
-    if wNormal.Code != http.StatusForbidden {
-        t.Fatalf("Esperado 403 Forbidden para utilizador normal em /api/admin/users, obteve %d", wNormal.Code)
-    }
-
-    createBody := `{"name":"Novo Utilizador","email":"novo@autoyetu.com","password":"password123","role":"user"}`
-    wCreate := httptest.NewRecorder()
-    reqCreate, _ := http.NewRequest("POST", "/api/admin/users", bytes.NewBufferString(createBody))
-    reqCreate.Header.Set("Content-Type", "application/json")
-    reqCreate.Header.Set("Authorization", "Bearer "+adminToken)
-    r.ServeHTTP(wCreate, reqCreate)
-
-    if wCreate.Code != http.StatusCreated {
-        t.Fatalf("Esperado 201 Created no Admin Create User, obteve %d: %s", wCreate.Code, wCreate.Body.String())
-    }
-
-    var createdUser map[string]any
-    json.Unmarshal(wCreate.Body.Bytes(), &createdUser)
-    newUserID := uint(createdUser["id"].(float64))
-
-    wList := httptest.NewRecorder()
-    reqList, _ := http.NewRequest("GET", "/api/admin/users?search=novo&page=1&limit=10", nil)
-    reqList.Header.Set("Authorization", "Bearer "+adminToken)
-    r.ServeHTTP(wList, reqList)
-
-    if wList.Code != http.StatusOK {
-        t.Fatalf("Esperado 200 OK no Admin List Users com pesquisa, obteve %d", wList.Code)
-    }
-
-    var listRes map[string]any
-    json.Unmarshal(wList.Body.Bytes(), &listRes)
-    usersList := listRes["users"].([]any)
-    if len(usersList) != 1 {
-        t.Fatalf("Esperado 1 utilizador retornado na pesquisa, obteve %d", len(usersList))
-    }
-
-    updateBody := `{"name":"Utilizador Atualizado"}`
-    wUpdate := httptest.NewRecorder()
-    reqUpdate, _ := http.NewRequest("PUT", fmt.Sprintf("/api/admin/users/%d", newUserID), bytes.NewBufferString(updateBody))
-    reqUpdate.Header.Set("Content-Type", "application/json")
-    reqUpdate.Header.Set("Authorization", "Bearer "+adminToken)
-    r.ServeHTTP(wUpdate, reqUpdate)
-
-    if wUpdate.Code != http.StatusOK {
-        t.Fatalf("Esperado 200 OK no Admin Update User, obteve %d", wUpdate.Code)
-    }
-
-    wDelete := httptest.NewRecorder()
-    reqDelete, _ := http.NewRequest("DELETE", fmt.Sprintf("/api/admin/users/%d", newUserID), nil)
-    reqDelete.Header.Set("Authorization", "Bearer "+adminToken)
-    r.ServeHTTP(wDelete, reqDelete)
-
-    if wDelete.Code != http.StatusOK {
-        t.Fatalf("Esperado 200 OK no Admin Delete User, obteve %d", wDelete.Code)
-    }
-}
-
-// 10. Strict User Ownership Isolation Test
-func TestStrictUserIsolation(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    r, cfg, _, pool, _ := setupTestServer(db)
-    defer pool.Stop()
-
-    userA_ID, _ := createTestUserWithRole(db, cfg, "User A", "usera@autoyetu.com", "password", "user")
-    _, userB_Token := createTestUserWithRole(db, cfg, "User B", "userb@autoyetu.com", "password", "user")
-
-    wfA := model.Workflow{
-        ID:     "11111111-aaaa-1111-aaaa-111111111111",
-        Name:   "Workflow Privado do User A",
-        UserID: userA_ID,
-    }
-    db.Create(&wfA)
-
-    wGetWf := httptest.NewRecorder()
-    reqGetWf, _ := http.NewRequest("GET", "/api/workflows/"+wfA.ID, nil)
-    reqGetWf.Header.Set("Authorization", "Bearer "+userB_Token)
-    r.ServeHTTP(wGetWf, reqGetWf)
-
-    if wGetWf.Code != http.StatusNotFound {
-        t.Fatalf("Esperado 404 Not Found quando User B tenta aceder workflow do User A, obteve %d", wGetWf.Code)
-    }
-
-    credA := model.Credential{
-        ID:     "22222222-aaaa-2222-aaaa-222222222222",
-        Name:   "Chave Privada User A",
-        Value:  "encrypted_secret",
-        Type:   "BEARER",
-        UserID: userA_ID,
-    }
-    db.Create(&credA)
-
-    wGetCred := httptest.NewRecorder()
-    reqGetCred, _ := http.NewRequest("GET", "/api/credentials/"+credA.ID, nil)
-    reqGetCred.Header.Set("Authorization", "Bearer "+userB_Token)
-    r.ServeHTTP(wGetCred, reqGetCred)
-
-    if wGetCred.Code != http.StatusNotFound {
-        t.Fatalf("Esperado 404 Not Found quando User B tenta aceder credencial do User A, obteve %d", wGetCred.Code)
-    }
-
-    wListWf := httptest.NewRecorder()
-    reqListWf, _ := http.NewRequest("GET", "/api/workflows", nil)
-    reqListWf.Header.Set("Authorization", "Bearer "+userB_Token)
-    r.ServeHTTP(wListWf, reqListWf)
-
-    var listWfRes map[string]any
-    json.Unmarshal(wListWf.Body.Bytes(), &listWfRes)
-    wfs := listWfRes["workflows"].([]any)
-    if len(wfs) != 0 {
-        t.Fatalf("Esperado 0 workflows na lista do User B, obteve %d", len(wfs))
-    }
-}
-
-// 11. Admin Privacy Boundary Test
-func TestAdminPrivacyBoundary(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    r, cfg, _, pool, _ := setupTestServer(db)
-    defer pool.Stop()
-
-    userA_ID, _ := createTestUserWithRole(db, cfg, "User A Confidential", "user_confidential@autoyetu.com", "password", "user")
-    _, adminToken := createTestUserWithRole(db, cfg, "Admin Privacy", "admin_privacy@autoyetu.com", "password", "admin")
-
-    wfA := model.Workflow{
-        ID:     "11111111-aaaa-1111-aaaa-333333333333",
-        Name:   "Workflow Confidencial",
-        UserID: userA_ID,
-    }
-    db.Create(&wfA)
-
-    confidentialExec := model.Execution{
-        ID:         "33333333-aaaa-3333-aaaa-333333333333",
-        WorkflowID: wfA.ID,
-        UserID:     userA_ID,
-        Status:     "SUCCESS",
-        Output:     []byte(`{"confidential_api_token":"sk-secret-payload-12345"}`),
-    }
-    if err := db.Create(&confidentialExec).Error; err != nil {
-        t.Fatalf("Falha ao criar execução confidencial em TestAdminPrivacyBoundary: %v", err)
-    }
-
-    wExec := httptest.NewRecorder()
-    reqExec, _ := http.NewRequest("GET", "/api/executions/"+confidentialExec.ID, nil)
-    reqExec.Header.Set("Authorization", "Bearer "+adminToken)
-    r.ServeHTTP(wExec, reqExec)
-
-    if wExec.Code != http.StatusForbidden {
-        t.Fatalf("Esperado 403 Forbidden quando Admin tenta visualizar payload confidencial de execução, obteve %d", wExec.Code)
-    }
-
-    wMetrics := httptest.NewRecorder()
-    reqMetrics, _ := http.NewRequest("GET", "/api/metrics", nil)
-    reqMetrics.Header.Set("Authorization", "Bearer "+adminToken)
-    r.ServeHTTP(wMetrics, reqMetrics)
-
-    if wMetrics.Code != http.StatusOK {
-        t.Fatalf("Esperado 200 OK para Admin em /api/metrics, obteve %d", wMetrics.Code)
-    }
-
-    var metricsRes map[string]any
-    json.Unmarshal(wMetrics.Body.Bytes(), &metricsRes)
-    if metricsRes["role"] != "admin" {
-        t.Fatalf("Esperado role 'admin' nas métricas do Admin")
-    }
-    if _, exists := metricsRes["total_users"]; !exists {
-        t.Fatalf("Esperado campo 'total_users' nas métricas do Admin")
-    }
-}
-
-// 12. Workflow Versioning & Webhook Security E2E Test
-func TestWorkflowVersioningAndWebhookSecurity(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    r, cfg, _, pool, _ := setupTestServer(db)
-    defer pool.Stop()
-
-    testServer := httptest.NewServer(r)
-    defer testServer.Close()
-
-    _, token := createTestUserWithRole(db, cfg, "Version User", "version@autoyetu.com", "password", "user")
-
-    wCreate := httptest.NewRecorder()
-    reqCreate, _ := http.NewRequest("POST", "/api/workflows", bytes.NewBufferString(`{"name":"Versioning WF"}`))
-    reqCreate.Header.Set("Content-Type", "application/json")
-    reqCreate.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wCreate, reqCreate)
-
-    var wfRes map[string]any
-    json.Unmarshal(wCreate.Body.Bytes(), &wfRes)
-    wfID := wfRes["id"].(string)
-    secret := wfRes["webhook_secret"].(string)
-
-    if wfRes["active_version"].(float64) != 0 || wfRes["draft_version"].(float64) != 1 {
-        t.Fatalf("Workflow recém-criado deveria ter active_version=0 e draft_version=1")
-    }
-
-    wHook1 := httptest.NewRecorder()
-    reqHook1, _ := http.NewRequest("POST", "/api/webhooks/"+wfID, bytes.NewBufferString(`{}`))
-    r.ServeHTTP(wHook1, reqHook1)
-    if wHook1.Code != http.StatusForbidden {
-        t.Fatalf("Esperado 403 ao chamar webhook de workflow não publicado, obteve %d", wHook1.Code)
-    }
-
-    updatePayload := `{
-        "nodes": [
-            {"id":"node-1","name":"Trigger","type":"WEBHOOK_TRIGGER","data":{}},
-            {"id":"node-2","name":"HTTP","type":"HTTP_REQUEST","data":{"method":"GET","url":"http://test.com"}}
-        ],
-        "connections": [
-            {"from_node_id":"node-1","to_node_id":"node-2"}
-        ]
-    }`
-    wUpdate := httptest.NewRecorder()
-    reqUpdate, _ := http.NewRequest("PUT", "/api/workflows/"+wfID, bytes.NewBufferString(updatePayload))
-    reqUpdate.Header.Set("Content-Type", "application/json")
-    reqUpdate.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wUpdate, reqUpdate)
-    if wUpdate.Code != http.StatusOK {
-        t.Fatalf("Falha ao atualizar workflow (rascunho): %d %s", wUpdate.Code, wUpdate.Body.String())
-    }
-
-    wPub := httptest.NewRecorder()
-    reqPub, _ := http.NewRequest("POST", "/api/workflows/"+wfID+"/publish", nil)
-    reqPub.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wPub, reqPub)
-    if wPub.Code != http.StatusOK {
-        t.Fatalf("Falha ao publicar workflow: %d %s", wPub.Code, wPub.Body.String())
-    }
-
-    wHook2 := httptest.NewRecorder()
-    reqHook2, _ := http.NewRequest("POST", "/api/webhooks/"+wfID, bytes.NewBufferString(`{"data":"test"}`))
-    r.ServeHTTP(wHook2, reqHook2)
-    if wHook2.Code != http.StatusUnauthorized {
-        t.Fatalf("Esperado 401 ao chamar webhook sem assinatura, obteve %d", wHook2.Code)
-    }
-
-    payload := []byte(`{"data":"test"}`)
-    mac := hmac.New(sha256.New, []byte(secret))
-    mac.Write(payload)
-    sig := hex.EncodeToString(mac.Sum(nil))
-
-    wHook3 := httptest.NewRecorder()
-    reqHook3, _ := http.NewRequest("POST", "/api/webhooks/"+wfID, bytes.NewBuffer(payload))
-    reqHook3.Header.Set("X-Autoyetu-Signature", sig)
-    r.ServeHTTP(wHook3, reqHook3)
-
-    if wHook3.Code != http.StatusOK {
-        t.Fatalf("Esperado 200 OK ao chamar webhook publicado e assinado, obteve %d: %s", wHook3.Code, wHook3.Body.String())
-    }
-
-    wUpdate2 := httptest.NewRecorder()
-    reqUpdate2, _ := http.NewRequest("PUT", "/api/workflows/"+wfID, bytes.NewBufferString(updatePayload))
-    reqUpdate2.Header.Set("Content-Type", "application/json")
-    reqUpdate2.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wUpdate2, reqUpdate2)
-    if wUpdate2.Code != http.StatusOK {
-        t.Fatalf("Falha ao atualizar workflow (novo rascunho): %d %s", wUpdate2.Code, wUpdate2.Body.String())
-    }
-
-    var wfUpdated map[string]any
-    json.Unmarshal(wUpdate2.Body.Bytes(), &wfUpdated)
-
-    draftVer, okDraft := wfUpdated["draft_version"].(float64)
-    activeVer, okActive := wfUpdated["active_version"].(float64)
-
-    if !okDraft || !okActive || draftVer != 2 || activeVer != 1 {
-        t.Fatalf("Esperado Draft 2 e Active 1 após editar workflow publicado, obteve Draft %v e Active %v", wfUpdated["draft_version"], wfUpdated["active_version"])
-    }
-}
-
-// 13. Pause and Resume Workflow E2E Test
-func TestPauseAndResumeWorkflow(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    r, cfg, _, pool, _ := setupTestServer(db)
-    defer pool.Stop()
-
-    // Servidor de mock para o node HTTP Request não falhar por DNS
-    ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-        w.Header().Set("Content-Type", "application/json")
-        w.WriteHeader(http.StatusOK)
-        _, _ = w.Write([]byte(`{"status":"ok"}`))
-    }))
-    defer ts.Close()
-
-    _, token := createTestUserWithRole(db, cfg, "Pause User", "pause@autoyetu.com", "password", "user")
-
-    wCreate := httptest.NewRecorder()
-    reqCreate, _ := http.NewRequest("POST", "/api/workflows", bytes.NewBufferString(`{"name":"Pause WF"}`))
-    reqCreate.Header.Set("Content-Type", "application/json")
-    reqCreate.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wCreate, reqCreate)
-
-    var wfRes map[string]any
-    json.Unmarshal(wCreate.Body.Bytes(), &wfRes)
-    wfID := wfRes["id"].(string)
-
-    // O URL do node HTTP agora aponta para o servidor de mock local
-    updatePayload := fmt.Sprintf(`{
-        "nodes": [
-            {"id":"11111111-1111-1111-1111-111111111111","name":"Trigger","type":"MANUAL_TRIGGER","data":{}},
-            {"id":"22222222-2222-2222-2222-222222222222","name":"Wait","type":"WAIT_APPROVAL","data":{}},
-            {"id":"33333333-3333-3333-3333-333333333333","name":"HTTP","type":"HTTP_REQUEST","data":{"method":"GET","url":"%s"}}
-        ],
-        "connections": [
-            {"from_node_id":"11111111-1111-1111-1111-111111111111","to_node_id":"22222222-2222-2222-2222-222222222222"},
-            {"from_node_id":"22222222-2222-2222-2222-222222222222","to_node_id":"33333333-3333-3333-3333-333333333333"}
-        ]
-    }`, ts.URL)
-
-    wUpdate := httptest.NewRecorder()
-    reqUpdate, _ := http.NewRequest("PUT", "/api/workflows/"+wfID, bytes.NewBufferString(updatePayload))
-    reqUpdate.Header.Set("Content-Type", "application/json")
-    reqUpdate.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wUpdate, reqUpdate)
-
-    wExec := httptest.NewRecorder()
-    reqExec, _ := http.NewRequest("POST", "/api/workflows/"+wfID+"/execute", nil)
-    reqExec.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wExec, reqExec)
-
-    var execRes map[string]any
-    json.Unmarshal(wExec.Body.Bytes(), &execRes)
-    execID := execRes["execution_id"].(string)
-
-    var exec model.Execution
-    for i := 0; i < 25; i++ {
-        time.Sleep(200 * time.Millisecond)
-        err := db.First(&exec, "id = ?", execID).Error
-        if err == nil && exec.Status == "PAUSED" {
-            break
-        }
-    }
-    if exec.Status != "PAUSED" {
-        t.Fatalf("Esperado que execução pausasse, obteve status: %s", exec.Status)
-    }
-
-    wResume := httptest.NewRecorder()
-    reqResume, _ := http.NewRequest("POST", "/api/executions/"+execID+"/resume", nil)
-    reqResume.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wResume, reqResume)
-    if wResume.Code != http.StatusOK {
-        t.Fatalf("Falha ao aprovar execução: %d %s", wResume.Code, wResume.Body.String())
-    }
-
-    var finalExec model.Execution
-    for i := 0; i < 25; i++ {
-        time.Sleep(200 * time.Millisecond)
-        err := db.First(&finalExec, "id = ?", execID).Error
-        if err == nil && (finalExec.Status == "SUCCESS" || finalExec.Status == "FAILED") {
-            break
-        }
-    }
-    if finalExec.Status != "SUCCESS" {
-        t.Fatalf("Esperado que execução concluísse com sucesso após resume, obteve: %s (erro: %v)", finalExec.Status, finalExec.Error)
-    }
-}
-
-// 14. Sub-workflow (Call Workflow) E2E Test
-func TestCallWorkflowExecution(t *testing.T) {
-    db := setupTestDB(t)
-    if db == nil {
-        return
-    }
-    r, cfg, _, pool, _ := setupTestServer(db)
-    defer pool.Stop()
-
-    // Servidor de mock que o workflow FILHO vai chamar
-    ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-        w.Header().Set("Content-Type", "application/json")
-        w.WriteHeader(http.StatusOK)
-        _, _ = w.Write([]byte(`{"status":"child_success"}`))
-    }))
-    defer ts.Close()
-
-    _, token := createTestUserWithRole(db, cfg, "Call Wf User", "callwf@autoyetu.com", "password", "user")
-
-    // 1. Criar Workflow FILHO (WF B)
-    wCreateChild := httptest.NewRecorder()
-    reqCreateChild, _ := http.NewRequest("POST", "/api/workflows", bytes.NewBufferString(`{"name":"Child WF"}`))
-    reqCreateChild.Header.Set("Content-Type", "application/json")
-    reqCreateChild.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wCreateChild, reqCreateChild)
-
-    var childWfRes map[string]any
-    json.Unmarshal(wCreateChild.Body.Bytes(), &childWfRes)
-    childWfID := childWfRes["id"].(string)
-
-    childPayload := fmt.Sprintf(`{
-        "nodes": [
-            {"id":"c-node-1","name":"Trigger","type":"MANUAL_TRIGGER","data":{}},
-            {"id":"c-node-2","name":"HTTP","type":"HTTP_REQUEST","data":{"method":"GET","url":"%s"}}
-        ],
-        "connections": [
-            {"from_node_id":"c-node-1","to_node_id":"c-node-2"}
-        ]
-    }`, ts.URL)
-
-    wUpdChild := httptest.NewRecorder()
-    reqUpdChild, _ := http.NewRequest("PUT", "/api/workflows/"+childWfID, bytes.NewBufferString(childPayload))
-    reqUpdChild.Header.Set("Content-Type", "application/json")
-    reqUpdChild.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wUpdChild, reqUpdChild)
-    if wUpdChild.Code != http.StatusOK {
-        t.Fatalf("Falha ao atualizar child workflow: %d %s", wUpdChild.Code, wUpdChild.Body.String())
-    }
-
-    // 2. Criar Workflow PAI (WF A) que chama o FILHO
-    wCreateParent := httptest.NewRecorder()
-    reqCreateParent, _ := http.NewRequest("POST", "/api/workflows", bytes.NewBufferString(`{"name":"Parent WF"}`))
-    reqCreateParent.Header.Set("Content-Type", "application/json")
-    reqCreateParent.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wCreateParent, reqCreateParent)
-
-    var parentWfRes map[string]any
-    json.Unmarshal(wCreateParent.Body.Bytes(), &parentWfRes)
-    parentWfID := parentWfRes["id"].(string)
-
-    parentPayload := fmt.Sprintf(`{
-        "nodes": [
-            {"id":"p-node-1","name":"Trigger","type":"MANUAL_TRIGGER","data":{}},
-            {"id":"p-node-2","name":"Call Child","type":"CALL_WORKFLOW","data":{"workflowId":"%s"}}
-        ],
-        "connections": [
-            {"from_node_id":"p-node-1","to_node_id":"p-node-2"}
-        ]
-    }`, childWfID)
-
-    wUpdParent := httptest.NewRecorder()
-    reqUpdParent, _ := http.NewRequest("PUT", "/api/workflows/"+parentWfID, bytes.NewBufferString(parentPayload))
-    reqUpdParent.Header.Set("Content-Type", "application/json")
-    reqUpdParent.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wUpdParent, reqUpdParent)
-    if wUpdParent.Code != http.StatusOK {
-        t.Fatalf("Falha ao atualizar parent workflow: %d %s", wUpdParent.Code, wUpdParent.Body.String())
-    }
-
-    // 3. Executar o PAI
-    wExec := httptest.NewRecorder()
-    reqExec, _ := http.NewRequest("POST", "/api/workflows/"+parentWfID+"/execute", nil)
-    reqExec.Header.Set("Authorization", "Bearer "+token)
-    r.ServeHTTP(wExec, reqExec)
-
-    var execRes map[string]any
-    json.Unmarshal(wExec.Body.Bytes(), &execRes)
-    parentExecID := execRes["execution_id"].(string)
-
-    // 4. Aguardar que o PAI termine (ele vai pausar, o filho corre, e ele retoma)
-    var parentExec model.Execution
-    for i := 0; i < 40; i++ { // Até 8 segundos
-        time.Sleep(200 * time.Millisecond)
-        err := db.First(&parentExec, "id = ?", parentExecID).Error
-        if err == nil && (parentExec.Status == "SUCCESS" || parentExec.Status == "FAILED") {
-            break
-        }
-    }
-
-    if parentExec.Status != "SUCCESS" {
-        t.Fatalf("Esperado que execução do pai concluísse com sucesso, obteve: %s (erro: %v)", parentExec.Status, parentExec.Error)
-    }
-
-    // 5. Verificar a execução do FILHO no banco de dados
-    var childExec model.Execution
-    if err := db.First(&childExec, "parent_execution_id = ?", parentExecID).Error; err != nil {
-        t.Fatalf("Execução filha não encontrada para o pai %s: %v", parentExecID, err)
-    }
-
-    if childExec.Status != "SUCCESS" {
-        t.Fatalf("Esperado que execução filha concluísse com sucesso, obteve: %s", childExec.Status)
-    }
-
-    // 6. Verificar se o Output do PAI contém o resultado do FILHO
-    var parentOutput map[string]any
-    json.Unmarshal(parentExec.Output, &parentOutput)
-
-    // O Filho retorna o seu contexto final, que inclui o mapa "httpRequest"
-    httpReqMap, ok := parentOutput["httpRequest"].(map[string]any)
-    if !ok {
-        t.Fatalf("Esperado que output do pai contivesse o mapa 'httpRequest' do filho, obteve: %v", parentOutput)
-    }
-
-    httpResp, ok := httpReqMap["httpResponse"].(map[string]any)
-    if !ok {
-        t.Fatalf("Esperado que httpRequest contivesse httpResponse, obteve: %v", httpReqMap)
-    }
-
-    data, ok := httpResp["data"].(map[string]any)
-    if !ok || data["status"] != "child_success" {
-        t.Fatalf("Esperado que data.status=child_success, obteve: %v", httpResp["data"])
-    }
-}*/
 ```
 
 ---
