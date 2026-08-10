@@ -80,7 +80,7 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 	RootCategoryID: "triggers",
 	IntegrationID:  "webhook_trigger",
 	GroupID:        "webhook_trigger",
-	Version:        2, // Incrementado
+	Version:        3, // Incrementado
 	Inputs:         []PortDef{},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
@@ -91,6 +91,14 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 			Default:     "Webhook Trigger",
 			Placeholder: "e.g. Receive Order",
 			Description: "Custom name for this webhook node",
+		},
+		{
+			DisplayName: "Webhook Path (Optional)",
+			Name:        "webhookPath",
+			Type:        "string",
+			Placeholder: "e.g. my-custom-endpoint",
+			Description: "Custom path for this webhook URL (e.g., /api/webhooks/{id}/my-custom-endpoint). If empty, the system uses the default URL. Allows multiple webhook triggers in the same workflow.",
+			Group:       "setting",
 		},
 		{
 			DisplayName: "Require Signature (HMAC)",

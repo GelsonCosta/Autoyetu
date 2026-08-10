@@ -174,6 +174,60 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 		IsFreshJob:     true,
 	}
 
+	// NOVO: Se for um teste do editor, corre em memória para latência zero e bypass do Redis.
+	if execOptions.IsTest && h.engine != nil {
+		go func() {
+			// Prepara os nodes e connections no formato do motor
+			var engineNodes []orchestrator.NodeData
+			for _, n := range nodes {
+				engineNodes = append(engineNodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
+			}
+			var engineConns []orchestrator.ConnectionData
+			for _, conn := range connections {
+				fromPort := conn.FromOutput
+				if fromPort == "" {
+					fromPort = "main"
+				}
+				toPort := conn.ToInput
+				if toPort == "" {
+					toPort = "main"
+				}
+				engineConns = append(engineConns, orchestrator.ConnectionData{
+					FromNodeID: conn.FromNodeID, FromPort: fromPort,
+					ToNodeID: conn.ToNodeID, ToPort: toPort,
+				})
+			}
+
+			_, err := h.engine.ExecuteWithOptions(
+				context.Background(),
+				workflowID,
+				execution.ID,
+				engineNodes,
+				engineConns,
+				userID,
+				workspaceID,
+				h.sseHub, // Passa o Hub local para atualização WebSocket direta e instantânea
+				initialCtx,
+				execOptions,
+			)
+
+			if err != nil && h.sseHub != nil {
+				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
+			} else if h.sseHub != nil {
+				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "success"})
+			}
+		}()
+
+		c.JSON(http.StatusAccepted, gin.H{
+			"execution_id": execution.ID,
+			"status":       "RUNNING",
+			"mode":         execOptions.Mode,
+			"target_node":  execOptions.TargetNodeID,
+		})
+		return
+	}
+
+	// MODO PRODUÇÃO (Vai para a fila do Redis)
 	if h.pool != nil {
 		submitted := h.pool.Submit(job)
 		if !submitted {
@@ -187,35 +241,6 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": errMsg})
 			return
 		}
-	} else {
-		var engineNodes []orchestrator.NodeData
-		for _, n := range nodes {
-			engineNodes = append(engineNodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
-		}
-		var engineConns []orchestrator.ConnectionData
-		for _, conn := range connections {
-			fromPort := conn.FromOutput
-			if fromPort == "" {
-				fromPort = "main"
-			}
-			toPort := conn.ToInput
-			if toPort == "" {
-				toPort = "main"
-			}
-			engineConns = append(engineConns, orchestrator.ConnectionData{
-				FromNodeID: conn.FromNodeID, FromPort: fromPort,
-				ToNodeID: conn.ToNodeID, ToPort: toPort,
-			})
-		}
-
-		go func() {
-			_, err := h.engine.ExecuteWithOptions(context.Background(), workflowID, execution.ID, engineNodes, engineConns, userID, workspaceID, h.sseHub, initialCtx, execOptions)
-			if err != nil && h.sseHub != nil {
-				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
-			} else if h.sseHub != nil {
-				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "success"})
-			}
-		}()
 	}
 
 	c.JSON(http.StatusAccepted, gin.H{

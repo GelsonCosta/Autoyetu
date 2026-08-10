@@ -1,6 +1,6 @@
 # Merged Backend Files
 
-Total files: 103
+Total files: 104
 
 ---
 
@@ -239,6 +239,7 @@ func main() {
 
 	webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
 	r.POST("/api/webhooks/:workflowId", webhookHandler.Trigger)
+	r.POST("/api/webhooks/:workflowId/:webhookPath", webhookHandler.Trigger)
 
 	r.GET("/api/ws", func(c *gin.Context) {
 		wsHub.HandleWebSocket(c, cfg.JWTSecret)
@@ -1781,6 +1782,60 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 		IsFreshJob:     true,
 	}
 
+	// NOVO: Se for um teste do editor, corre em memória para latência zero e bypass do Redis.
+	if execOptions.IsTest && h.engine != nil {
+		go func() {
+			// Prepara os nodes e connections no formato do motor
+			var engineNodes []orchestrator.NodeData
+			for _, n := range nodes {
+				engineNodes = append(engineNodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
+			}
+			var engineConns []orchestrator.ConnectionData
+			for _, conn := range connections {
+				fromPort := conn.FromOutput
+				if fromPort == "" {
+					fromPort = "main"
+				}
+				toPort := conn.ToInput
+				if toPort == "" {
+					toPort = "main"
+				}
+				engineConns = append(engineConns, orchestrator.ConnectionData{
+					FromNodeID: conn.FromNodeID, FromPort: fromPort,
+					ToNodeID: conn.ToNodeID, ToPort: toPort,
+				})
+			}
+
+			_, err := h.engine.ExecuteWithOptions(
+				context.Background(),
+				workflowID,
+				execution.ID,
+				engineNodes,
+				engineConns,
+				userID,
+				workspaceID,
+				h.sseHub, // Passa o Hub local para atualização WebSocket direta e instantânea
+				initialCtx,
+				execOptions,
+			)
+
+			if err != nil && h.sseHub != nil {
+				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
+			} else if h.sseHub != nil {
+				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "success"})
+			}
+		}()
+
+		c.JSON(http.StatusAccepted, gin.H{
+			"execution_id": execution.ID,
+			"status":       "RUNNING",
+			"mode":         execOptions.Mode,
+			"target_node":  execOptions.TargetNodeID,
+		})
+		return
+	}
+
+	// MODO PRODUÇÃO (Vai para a fila do Redis)
 	if h.pool != nil {
 		submitted := h.pool.Submit(job)
 		if !submitted {
@@ -1794,35 +1849,6 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": errMsg})
 			return
 		}
-	} else {
-		var engineNodes []orchestrator.NodeData
-		for _, n := range nodes {
-			engineNodes = append(engineNodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
-		}
-		var engineConns []orchestrator.ConnectionData
-		for _, conn := range connections {
-			fromPort := conn.FromOutput
-			if fromPort == "" {
-				fromPort = "main"
-			}
-			toPort := conn.ToInput
-			if toPort == "" {
-				toPort = "main"
-			}
-			engineConns = append(engineConns, orchestrator.ConnectionData{
-				FromNodeID: conn.FromNodeID, FromPort: fromPort,
-				ToNodeID: conn.ToNodeID, ToPort: toPort,
-			})
-		}
-
-		go func() {
-			_, err := h.engine.ExecuteWithOptions(context.Background(), workflowID, execution.ID, engineNodes, engineConns, userID, workspaceID, h.sseHub, initialCtx, execOptions)
-			if err != nil && h.sseHub != nil {
-				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
-			} else if h.sseHub != nil {
-				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "success"})
-			}
-		}()
 	}
 
 	c.JSON(http.StatusAccepted, gin.H{
@@ -3283,16 +3309,18 @@ func NewWebhookHandler(db *gorm.DB, engine *orchestrator.Engine, pool *orchestra
 }
 
 type WebhookConfig struct {
-	ActiveVersion    int    `json:"active_version"`
-	WebhookSecret    string `json:"webhook_secret"`
-	RequireSignature bool   `json:"require_signature"`
-	HasRespondNode   bool   `json:"has_respond_node"`
-	UserID           uint   `json:"created_by_user_id"`
-	WorkspaceID      string `json:"workspace_id"`
+	ActiveVersion    int               `json:"active_version"`
+	WebhookSecret    string            `json:"webhook_secret"`
+	RequireSignature bool              `json:"require_signature"`
+	HasRespondNode   bool              `json:"has_respond_node"`
+	UserID           uint              `json:"created_by_user_id"`
+	WorkspaceID      string            `json:"workspace_id"`
+	WebhookPaths     map[string]string `json:"webhook_paths,omitempty"` // Mapeia webhookPath -> NodeID
 }
 
 func (h *WebhookHandler) Trigger(c *gin.Context) {
 	workflowID := c.Param("workflowId")
+	webhookPath := c.Param("webhookPath") // Vazio se for a rota sem path
 
 	// OTIMIZAÇÃO: Tentar ler a config do webhook direto do Redis (0 idas ao Postgres)
 	var wfCfg WebhookConfig
@@ -3334,12 +3362,36 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 			HasRespondNode:   hasRespondNode,
 			UserID:           workflow.CreatedByUserID,
 			WorkspaceID:      workflow.WorkspaceID,
+			WebhookPaths:     extractWebhookPaths(snapshot.Nodes), // NOVO
 		}
 
 		if redis.Client != nil {
 			b, _ := json.Marshal(wfCfg)
 			redis.Client.Set(c.Request.Context(), redisKey, b, 0)
 		}
+	}
+
+	// NOVO: Determinar o StartNodeID se webhookPath estiver definido
+	startNodeID := ""
+	if webhookPath != "" {
+		if len(wfCfg.WebhookPaths) == 0 {
+			// Se os paths não foram carregados (ex: cache antigo sem WebhookPaths), recarrega do DB
+			var wv model.WorkflowVersion
+			if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, wfCfg.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
+				return
+			}
+			var snapshot model.WorkflowSnapshot
+			json.Unmarshal(wv.Snapshot, &snapshot)
+			wfCfg.WebhookPaths = extractWebhookPaths(snapshot.Nodes)
+		}
+
+		nodeID, found := wfCfg.WebhookPaths[webhookPath]
+		if !found {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste workflow."})
+			return
+		}
+		startNodeID = nodeID
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
@@ -3394,6 +3446,12 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		},
 	}
 
+	execOpts := orchestrator.ExecutionOptions{
+		PersistenceMode: "redis_only",
+		IsFreshJob:      true,
+		StartNodeID:     startNodeID, // Vazio se não veio path, ou o NodeID exato se veio
+	}
+
 	job := orchestrator.Job{
 		ExecutionID:    execution.ID,
 		WorkflowID:     workflowID,
@@ -3401,6 +3459,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		WorkspaceID:    wfCfg.WorkspaceID,
 		Version:        wfCfg.ActiveVersion,
 		InitialContext: webhookData,
+		ExecOptions:    execOpts,
 		IsFreshJob:     true,
 	}
 
@@ -3558,6 +3617,19 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 		"message":      "webhook de teste recebido, execução do rascunho iniciada",
 		"execution_id": execution.ID,
 	})
+}
+
+// extractWebhookPaths lê o snapshot e mapeia custom paths para Node IDs
+func extractWebhookPaths(nodes []model.Node) map[string]string {
+	paths := make(map[string]string)
+	for _, n := range nodes {
+		if n.Type == "WEBHOOK_TRIGGER" {
+			if pathStr, ok := n.Data["webhookPath"].(string); ok && pathStr != "" {
+				paths[pathStr] = n.ID
+			}
+		}
+	}
+	return paths
 }
 
 func parseBody(body []byte, contentType string) any {
@@ -5421,7 +5493,7 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 	RootCategoryID: "triggers",
 	IntegrationID:  "webhook_trigger",
 	GroupID:        "webhook_trigger",
-	Version:        2, // Incrementado
+	Version:        3, // Incrementado
 	Inputs:         []PortDef{},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
@@ -5432,6 +5504,14 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 			Default:     "Webhook Trigger",
 			Placeholder: "e.g. Receive Order",
 			Description: "Custom name for this webhook node",
+		},
+		{
+			DisplayName: "Webhook Path (Optional)",
+			Name:        "webhookPath",
+			Type:        "string",
+			Placeholder: "e.g. my-custom-endpoint",
+			Description: "Custom path for this webhook URL (e.g., /api/webhooks/{id}/my-custom-endpoint). If empty, the system uses the default URL. Allows multiple webhook triggers in the same workflow.",
+			Group:       "setting",
 		},
 		{
 			DisplayName: "Require Signature (HMAC)",
@@ -7986,6 +8066,7 @@ type ExecutionOptions struct {
 	PersistenceMode  string                     `json:"persistence_mode,omitempty"`
 	Version          int                        `json:"version,omitempty"`
 	IsFreshJob       bool                       `json:"is_fresh_job,omitempty"`
+	StartNodeID      string                     `json:"start_node_id,omitempty"`
 }
 
 type Engine struct {
@@ -8165,13 +8246,8 @@ func collectInputItems(nodeID string, incomingConns map[string][]ConnectionData,
 	var inputItems []map[string]any
 	for _, conn := range incomingConns[nodeID] {
 		if output, ok := nodeOutputs[conn.FromNodeID]; ok {
-			cleanOutput := make(map[string]any)
-			for k, v := range output {
-				if k != "__activePorts" && k != "__parallel" && k != "__pause" && !strings.HasPrefix(k, "__") {
-					cleanOutput[k] = v
-				}
-			}
-			inputItems = append(inputItems, cleanOutput)
+			// Otimização: Não copia o mapa. As chaves de sistema já foram removidas do output antes de ser guardado.
+			inputItems = append(inputItems, output)
 		}
 	}
 	return inputItems
@@ -8359,7 +8435,14 @@ func (e *Engine) ExecuteWithOptions(
 			return nil, fmt.Errorf("target node %s não encontrado no workflow", options.TargetNodeID)
 		}
 	default:
-		if len(triggerNodes) == 0 {
+		// NOVO: Se um StartNodeID for explicitamente fornecido (ex: webhook específico), usa-o.
+		if options.StartNodeID != "" {
+			if _, exists := nodeMap[options.StartNodeID]; exists {
+				startNodes = []string{options.StartNodeID}
+			} else {
+				return nil, fmt.Errorf("start node %s não encontrado no workflow", options.StartNodeID)
+			}
+		} else if len(triggerNodes) == 0 {
 			for _, n := range nodes {
 				if inDegree[n.ID] == 0 {
 					startNodes = append(startNodes, n.ID)
@@ -8369,7 +8452,26 @@ func (e *Engine) ExecuteWithOptions(
 				startNodes = append(startNodes, nodes[0].ID)
 			}
 		} else {
-			startNodes = triggerNodes
+			// Fallback: Identificar a origem da execução para disparar apenas o trigger correto.
+			_, hasWebhookData := initialContext["webhook"]
+			_, hasScheduleData := initialContext["timestamp"]
+
+			for _, tID := range triggerNodes {
+				tNode := nodeMap[tID]
+				if hasWebhookData && tNode.Type == "WEBHOOK_TRIGGER" {
+					startNodes = append(startNodes, tID)
+				} else if hasScheduleData && (tNode.Type == "CRON_TRIGGER" || tNode.Type == "POLLING_TRIGGER") {
+					startNodes = append(startNodes, tID)
+				} else if !hasWebhookData && !hasScheduleData && tNode.Type == "MANUAL_TRIGGER" {
+					startNodes = append(startNodes, tID)
+				}
+			}
+
+			// Fallback final: Se mesmo assim não encontrou (ex: workflow só tem Cron e usuário clicou em "Executar" na UI),
+			// cai no primeiro trigger disponível para não deixar o workflow travado.
+			if len(startNodes) == 0 {
+				startNodes = append(startNodes, triggerNodes[0])
+			}
 		}
 	}
 
@@ -8944,45 +9046,39 @@ func (e *Engine) executeNode(task ExecTask) {
 		activePorts = nil
 	}
 
+	// Otimização: Deleta as chaves de controle do próprio mapa original.
+	// Assim evitamos ter que fazer um deep copy (cleanCtx) para limpar o output.
+	delete(newContext, "__activePorts")
+	delete(newContext, "__parallel")
+	delete(newContext, "__pause")
+
 	state.contextMu.Lock()
 	state.nodeOutputs[node.ID] = newContext
 
 	varName, _ := node.Data["variableName"].(string)
 
-	// Otimização: Criamos o mapa limpo UMA ÚNICA VEZ e reutilizamos para ambas as atribuições.
-	cleanCtx := make(map[string]any, len(newContext))
-	for k, v := range newContext {
-		if k != "__byNode" && k != "__activePorts" && k != "__parallel" && k != "__pause" {
-			cleanCtx[k] = v
-		}
-	}
-
 	if varName != "" {
-		state.wfContext[varName] = cleanCtx
+		state.wfContext[varName] = newContext
 	}
 
 	// CORREÇÃO CRÍTICA (Bug do LOOP): Estados internos de controle (como __loopState_)
-	// precisam sempre subir para a raiz do wfContext, senão loops infinitos reiniciam o índice.
 	for k, v := range newContext {
 		if strings.HasPrefix(k, "__loopState_") {
 			state.wfContext[k] = v
 		}
 	}
 
-	// COPY-ON-WRITE PARA __byNode (Elimina a Race Condition Fatal)
-	// Em vez de mutar o mapa existente (que é compartilhado por cópias rasas em branches paralelas),
-	// criamos um novo mapa, copiamos os dados antigos, adicionamos o novo, e trocamos a referência.
-	// Quem já tinha o ponteiro antigo fica com um snapshot imutável e seguro para ler.
+	// COPY-ON-WRITE PARA __byNode
 	if oldByNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
 		newByNode := make(map[string]any, len(oldByNode)+2)
 		for k, v := range oldByNode {
 			newByNode[k] = v
 		}
-		newByNode[node.ID] = cleanCtx
+		newByNode[node.ID] = newContext
 		if varName != "" {
-			newByNode[varName] = cleanCtx
+			newByNode[varName] = newContext
 		}
-		state.wfContext["__byNode"] = newByNode // Troca a referência sob Write Lock
+		state.wfContext["__byNode"] = newByNode
 	}
 
 	shouldStopHere := (state.options.Mode == "upto" || state.options.Mode == "single") && task.NodeID == state.options.TargetNodeID
@@ -9481,7 +9577,10 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 
 	safeContext := make(map[string]any)
 	for k, v := range params.Context {
-		if !strings.HasPrefix(k, "__") {
+		// Otimização: Não duplicar 'items' no safeContext.
+		// Eles já são passados separadamente para o sandbox via opts.Input.
+		// Ter o array 'items' no contexto global causa json.Marshal duplicado e pesado.
+		if !strings.HasPrefix(k, "__") && k != "items" {
 			safeContext[k] = v
 		}
 	}
@@ -9963,11 +10062,11 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		return params.Context, nil
 	}
 
-	// Otimização: Prepara o contexto base seguro UMA ÚNICA VEZ fora do loop de itens
-	renderCtx := make(map[string]any)
+	// Prepara o contexto base seguro UMA ÚNICA VEZ fora do loop de itens
+	baseCtx := make(map[string]any)
 	for k, v := range params.Context {
 		if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
-			renderCtx[k] = v
+			baseCtx[k] = v
 		}
 	}
 
@@ -9997,7 +10096,9 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		return val
 	}
 
-	processField := func(fMap map[string]any, renderCtx map[string]any, targetItem map[string]any) {
+	// Recebe o contexto mesclado (item + globais) para ler, e o item para escrever.
+	// Escreve em ambos para permitir que campos subsequentes no mesmo node leiam o valor calculado anteriormente.
+	processField := func(fMap map[string]any, itemCtx map[string]any, targetItem map[string]any) {
 		nameStr, _ := fMap["name"].(string)
 		keyStr, _ := fMap["key"].(string)
 
@@ -10013,13 +10114,17 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 
 		val := fMap["value"]
 		if strVal, isStr := val.(string); isStr {
-			if rendered, err := template.Render(strVal, renderCtx); err == nil {
-				targetItem[fieldName] = smartCast(rendered)
+			if rendered, err := template.Render(strVal, itemCtx); err == nil {
+				castedVal := smartCast(rendered)
+				targetItem[fieldName] = castedVal
+				itemCtx[fieldName] = castedVal // Permite encadeamento campo→campo
 			} else {
 				targetItem[fieldName] = val
+				itemCtx[fieldName] = val
 			}
 		} else {
 			targetItem[fieldName] = val
+			itemCtx[fieldName] = val
 		}
 	}
 
@@ -10033,12 +10138,12 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		}
 
 		// Copia o contexto base e mescla com o item atual
-		itemRenderCtx := make(map[string]any, len(renderCtx)+len(item))
-		for k, v := range renderCtx {
-			itemRenderCtx[k] = v
+		itemCtx := make(map[string]any, len(baseCtx)+len(item))
+		for k, v := range baseCtx {
+			itemCtx[k] = v
 		}
 		for k, v := range item {
-			itemRenderCtx[k] = v
+			itemCtx[k] = v
 		}
 
 		if rawFields, ok := params.Data["fields"]; ok {
@@ -10046,18 +10151,18 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 			case []any:
 				for _, fItem := range fields {
 					if fMap, ok := fItem.(map[string]any); ok {
-						processField(fMap, itemRenderCtx, item)
+						processField(fMap, itemCtx, item)
 					}
 				}
 			case map[string]any:
 				_, hasName := fields["name"]
 				_, hasKey := fields["key"]
 				if hasName || hasKey {
-					processField(fields, itemRenderCtx, item)
+					processField(fields, itemCtx, item)
 				} else {
 					for _, v := range fields {
 						if fMap, ok := v.(map[string]any); ok {
-							processField(fMap, itemRenderCtx, item)
+							processField(fMap, itemCtx, item)
 						}
 					}
 				}
@@ -10072,6 +10177,83 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 	cleanOutput["__activePorts"] = []string{"main"}
 
 	return cleanOutput, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/executors/edit_fields_test.go`
+
+```go
+package executors
+
+import (
+	"context"
+	"testing"
+
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+)
+
+func TestEditFieldsExecutor(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("ChainedFieldsAndGlobalContext", func(t *testing.T) {
+		// Contexto global do workflow
+		workflowCtx := orchestrator.WorkflowContext{
+			"items": []any{
+				map[string]any{"first_name": "Gelson", "id": 101},
+			},
+			"apiResponse": map[string]any{
+				"status": 200,
+			},
+		}
+
+		// Configuração do Node EDIT_FIELDS
+		params := orchestrator.ExecutorParams{
+			Context: workflowCtx,
+			Data: map[string]any{
+				"arrayPath": "items",
+				"fields": []any{
+					// Campo 1: Usa um valor do próprio item
+					map[string]any{"name": "fullName", "value": "{{first_name}} Costa"},
+					// Campo 2: Usa o Campo 1 que acabou de ser criado (encadeamento)
+					map[string]any{"name": "greeting", "value": "Hello {{fullName}}!"},
+					// Campo 3: Usa uma variável global do contexto
+					map[string]any{"name": "apiStatus", "value": "API returned {{apiResponse.status}}"},
+				},
+			},
+		}
+
+		result, err := EditFieldsExecutor(ctx, params)
+		if err != nil {
+			t.Fatalf("EditFieldsExecutor falhou: %v", err)
+		}
+
+		itemsRaw, ok := result["items"].([]any)
+		if !ok || len(itemsRaw) != 1 {
+			t.Fatalf("Esperado 1 item no resultado, obteve %v", result["items"])
+		}
+
+		item, ok := itemsRaw[0].(map[string]any)
+		if !ok {
+			t.Fatalf("Item não é um map: %v", itemsRaw[0])
+		}
+
+		// Valida campo 1 (original + string append)
+		if item["fullName"] != "Gelson Costa" {
+			t.Errorf("Esperado fullName 'Gelson Costa', obteve %v", item["fullName"])
+		}
+
+		// Valida campo 2 (encadeamento: leu o campo 1 criado no mesmo node)
+		if item["greeting"] != "Hello Gelson Costa!" {
+			t.Errorf("Esperado greeting 'Hello Gelson Costa!', obteve %v", item["greeting"])
+		}
+
+		// Valida campo 3 (leu contexto global)
+		if item["apiStatus"] != "API returned 200" {
+			t.Errorf("Esperado apiStatus 'API returned 200', obteve %v", item["apiStatus"])
+		}
+	})
 }
 ```
 
@@ -13711,6 +13893,10 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
             var __context = JSON.parse("` + escapedContextJSON + `");
             var __logs = [];
             var __error = null;
+
+            // Compatibilidade retroativa: expõe os itens de entrada como 'items' no escopo global,
+            // sem precisar injetar o array pesado no contexto do template engine.
+            var items = __input;
 
             // ─── 2. Captura de console.log ───
             var console = {

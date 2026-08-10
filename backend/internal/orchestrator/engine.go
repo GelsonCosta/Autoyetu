@@ -62,6 +62,7 @@ type ExecutionOptions struct {
 	PersistenceMode  string                     `json:"persistence_mode,omitempty"`
 	Version          int                        `json:"version,omitempty"`
 	IsFreshJob       bool                       `json:"is_fresh_job,omitempty"`
+	StartNodeID      string                     `json:"start_node_id,omitempty"`
 }
 
 type Engine struct {
@@ -430,7 +431,14 @@ func (e *Engine) ExecuteWithOptions(
 			return nil, fmt.Errorf("target node %s não encontrado no workflow", options.TargetNodeID)
 		}
 	default:
-		if len(triggerNodes) == 0 {
+		// NOVO: Se um StartNodeID for explicitamente fornecido (ex: webhook específico), usa-o.
+		if options.StartNodeID != "" {
+			if _, exists := nodeMap[options.StartNodeID]; exists {
+				startNodes = []string{options.StartNodeID}
+			} else {
+				return nil, fmt.Errorf("start node %s não encontrado no workflow", options.StartNodeID)
+			}
+		} else if len(triggerNodes) == 0 {
 			for _, n := range nodes {
 				if inDegree[n.ID] == 0 {
 					startNodes = append(startNodes, n.ID)
@@ -440,32 +448,18 @@ func (e *Engine) ExecuteWithOptions(
 				startNodes = append(startNodes, nodes[0].ID)
 			}
 		} else {
-			// NOVO: Identificar a origem da execução para disparar apenas o trigger correto.
+			// Fallback: Identificar a origem da execução para disparar apenas o trigger correto.
 			_, hasWebhookData := initialContext["webhook"]
 			_, hasScheduleData := initialContext["timestamp"]
 
 			for _, tID := range triggerNodes {
 				tNode := nodeMap[tID]
-
 				if hasWebhookData && tNode.Type == "WEBHOOK_TRIGGER" {
 					startNodes = append(startNodes, tID)
 				} else if hasScheduleData && (tNode.Type == "CRON_TRIGGER" || tNode.Type == "POLLING_TRIGGER") {
 					startNodes = append(startNodes, tID)
 				} else if !hasWebhookData && !hasScheduleData && tNode.Type == "MANUAL_TRIGGER" {
-					// Se for um teste do editor (sem dados de webhook/cron), dispara o Manual Trigger
 					startNodes = append(startNodes, tID)
-				}
-			}
-
-			// Fallback: Se não houver dados iniciais específicos e não houver Manual Trigger,
-			// mas houver um Webhook (ex: teste via UI do webhook), dispara o Webhook.
-			if len(startNodes) == 0 {
-				for _, tID := range triggerNodes {
-					tNode := nodeMap[tID]
-					if hasWebhookData && tNode.Type == "WEBHOOK_TRIGGER" {
-						startNodes = append(startNodes, tID)
-						break
-					}
 				}
 			}
 

@@ -230,6 +230,7 @@ func main() {
 
 	webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
 	r.POST("/api/webhooks/:workflowId", webhookHandler.Trigger)
+	r.POST("/api/webhooks/:workflowId/:webhookPath", webhookHandler.Trigger)
 
 	r.GET("/api/ws", func(c *gin.Context) {
 		wsHub.HandleWebSocket(c, cfg.JWTSecret)

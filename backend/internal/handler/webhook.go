@@ -39,16 +39,18 @@ func NewWebhookHandler(db *gorm.DB, engine *orchestrator.Engine, pool *orchestra
 }
 
 type WebhookConfig struct {
-	ActiveVersion    int    `json:"active_version"`
-	WebhookSecret    string `json:"webhook_secret"`
-	RequireSignature bool   `json:"require_signature"`
-	HasRespondNode   bool   `json:"has_respond_node"`
-	UserID           uint   `json:"created_by_user_id"`
-	WorkspaceID      string `json:"workspace_id"`
+	ActiveVersion    int               `json:"active_version"`
+	WebhookSecret    string            `json:"webhook_secret"`
+	RequireSignature bool              `json:"require_signature"`
+	HasRespondNode   bool              `json:"has_respond_node"`
+	UserID           uint              `json:"created_by_user_id"`
+	WorkspaceID      string            `json:"workspace_id"`
+	WebhookPaths     map[string]string `json:"webhook_paths,omitempty"` // Mapeia webhookPath -> NodeID
 }
 
 func (h *WebhookHandler) Trigger(c *gin.Context) {
 	workflowID := c.Param("workflowId")
+	webhookPath := c.Param("webhookPath") // Vazio se for a rota sem path
 
 	// OTIMIZAÇÃO: Tentar ler a config do webhook direto do Redis (0 idas ao Postgres)
 	var wfCfg WebhookConfig
@@ -90,12 +92,36 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 			HasRespondNode:   hasRespondNode,
 			UserID:           workflow.CreatedByUserID,
 			WorkspaceID:      workflow.WorkspaceID,
+			WebhookPaths:     extractWebhookPaths(snapshot.Nodes), // NOVO
 		}
 
 		if redis.Client != nil {
 			b, _ := json.Marshal(wfCfg)
 			redis.Client.Set(c.Request.Context(), redisKey, b, 0)
 		}
+	}
+
+	// NOVO: Determinar o StartNodeID se webhookPath estiver definido
+	startNodeID := ""
+	if webhookPath != "" {
+		if len(wfCfg.WebhookPaths) == 0 {
+			// Se os paths não foram carregados (ex: cache antigo sem WebhookPaths), recarrega do DB
+			var wv model.WorkflowVersion
+			if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, wfCfg.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
+				return
+			}
+			var snapshot model.WorkflowSnapshot
+			json.Unmarshal(wv.Snapshot, &snapshot)
+			wfCfg.WebhookPaths = extractWebhookPaths(snapshot.Nodes)
+		}
+
+		nodeID, found := wfCfg.WebhookPaths[webhookPath]
+		if !found {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste workflow."})
+			return
+		}
+		startNodeID = nodeID
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
@@ -150,6 +176,12 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		},
 	}
 
+	execOpts := orchestrator.ExecutionOptions{
+		PersistenceMode: "redis_only",
+		IsFreshJob:      true,
+		StartNodeID:     startNodeID, // Vazio se não veio path, ou o NodeID exato se veio
+	}
+
 	job := orchestrator.Job{
 		ExecutionID:    execution.ID,
 		WorkflowID:     workflowID,
@@ -157,6 +189,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		WorkspaceID:    wfCfg.WorkspaceID,
 		Version:        wfCfg.ActiveVersion,
 		InitialContext: webhookData,
+		ExecOptions:    execOpts,
 		IsFreshJob:     true,
 	}
 
@@ -314,6 +347,19 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 		"message":      "webhook de teste recebido, execução do rascunho iniciada",
 		"execution_id": execution.ID,
 	})
+}
+
+// extractWebhookPaths lê o snapshot e mapeia custom paths para Node IDs
+func extractWebhookPaths(nodes []model.Node) map[string]string {
+	paths := make(map[string]string)
+	for _, n := range nodes {
+		if n.Type == "WEBHOOK_TRIGGER" {
+			if pathStr, ok := n.Data["webhookPath"].(string); ok && pathStr != "" {
+				paths[pathStr] = n.ID
+			}
+		}
+	}
+	return paths
 }
 
 func parseBody(body []byte, contentType string) any {
