@@ -1,6 +1,6 @@
 # Merged Backend Files
 
-Total files: 104
+Total files: 106
 
 ---
 
@@ -5443,7 +5443,9 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	reg.Register(RemoveDuplicatesNodeDescriptor, executors.RemoveDuplicatesExecutor)
 	reg.Register(DateTimeNodeDescriptor, executors.DateTimeExecutor)
 	// ── Code Node (Sandbox) ────────────────────────────────────
-	RegisterCodeNode(reg) // <--- ADICIONE ESTA LINHA
+	RegisterCodeNode(reg)
+	// ── Data Aggregation ──────────────────────────────────────
+	RegisterCollectNode(reg)
 	// ── Human Review ──────────────────────────────────────────
 	reg.Register(WaitApprovalDescriptor, executors.WaitApprovalExecutor)
 
@@ -6887,6 +6889,57 @@ return items.map(item => ({
 // RegisterCodeNode deve ser chamado em RegisterBuiltinNodes
 func RegisterCodeNode(reg *NodeRegistry) {
 	reg.Register(CodeNodeDescriptor, executors.CodeExecutor)
+}
+```
+
+---
+
+## `backend/internal/node_definition/collect_node.go`
+
+```go
+package node_definition
+
+import "github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
+
+var CollectNodeDescriptor = NodeDescriptor{
+	Type:           "COLLECT",
+	DisplayName:    "Collect / Accumulate",
+	Description:    "Accumulates values from incoming items across multiple runs (e.g., inside a Loop). Outputs an array of all collected items.",
+	Icon:           "plus-circle",
+	Category:       "flow",
+	RootCategoryID: "data_transformation",
+	IntegrationID:  "data_transform_combine",
+	GroupID:        "combine_actions",
+	Version:        1,
+	Inputs:         []PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []PortDef{{Name: "main", Type: "main"}},
+	Properties: []NodeProperty{
+		{
+			DisplayName: "Node Name",
+			Name:        "name",
+			Type:        "string",
+			Placeholder: "e.g. Collect Order Items",
+			Description: "Custom name for this node",
+		},
+		{
+			DisplayName: "Variable Name (Output)",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "collected",
+			Description: "Name to store the final array in the context (e.g. use {{collected}} in next nodes).",
+		},
+		{
+			DisplayName: "Field to Collect (Optional)",
+			Name:        "fieldToCollect",
+			Type:        "string",
+			Placeholder: "e.g. id or httpResponse.data",
+			Description: "JSONPath to extract a specific field from the incoming item. If empty, collects the entire item.",
+		},
+	},
+}
+
+func RegisterCollectNode(reg *NodeRegistry) {
+	reg.Register(CollectNodeDescriptor, executors.CollectExecutor)
 }
 ```
 
@@ -8558,9 +8611,10 @@ func (e *Engine) ExecuteWithOptions(
 
 	sm.ToSuccess()
 
+	// Limpa o output final para não expor chaves internas de controlo de loop/collect
 	outputCtx := make(WorkflowContext)
 	for k, v := range state.wfContext {
-		if !strings.HasPrefix(k, "__") {
+		if !strings.HasPrefix(k, "__") && k != "item" && k != "index" {
 			outputCtx[k] = v
 		}
 	}
@@ -9047,7 +9101,6 @@ func (e *Engine) executeNode(task ExecTask) {
 	}
 
 	// Otimização: Deleta as chaves de controle do próprio mapa original.
-	// Assim evitamos ter que fazer um deep copy (cleanCtx) para limpar o output.
 	delete(newContext, "__activePorts")
 	delete(newContext, "__parallel")
 	delete(newContext, "__pause")
@@ -9057,13 +9110,21 @@ func (e *Engine) executeNode(task ExecTask) {
 
 	varName, _ := node.Data["variableName"].(string)
 
-	if varName != "" {
-		state.wfContext[varName] = newContext
+	// Limpamos o mapa que vai ser guardado na variável nomeada para NÃO conter chaves internas.
+	cleanVarCtx := make(map[string]any, len(newContext))
+	for k, v := range newContext {
+		if !strings.HasPrefix(k, "__") {
+			cleanVarCtx[k] = v
+		}
 	}
 
-	// CORREÇÃO CRÍTICA (Bug do LOOP): Estados internos de controle (como __loopState_)
+	if varName != "" {
+		state.wfContext[varName] = cleanVarCtx // Guarda o mapa limpo
+	}
+
+	// CORREÇÃO CRÍTICA: Promover chaves de controlo de iteração e estados internos.
 	for k, v := range newContext {
-		if strings.HasPrefix(k, "__loopState_") {
+		if k == "item" || k == "index" || strings.HasPrefix(k, "__") {
 			state.wfContext[k] = v
 		}
 	}
@@ -9080,6 +9141,20 @@ func (e *Engine) executeNode(task ExecTask) {
 		}
 		state.wfContext["__byNode"] = newByNode
 	}
+
+	// ==========================================================
+	// NOVO: PERMITIR QUE TRANSFORMAÇÕES ALTEREM O CONTEXTO GLOBAL
+	// ==========================================================
+	if varName == "" {
+		// Se não tem variableName, é um nó de transformação.
+		// Mesclamos as alterações dele de volta no contexto global!
+		for k, v := range newContext {
+			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+				state.wfContext[k] = v
+			}
+		}
+	}
+	// ==========================================================
 
 	shouldStopHere := (state.options.Mode == "upto" || state.options.Mode == "single") && task.NodeID == state.options.TargetNodeID
 
@@ -9695,6 +9770,60 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 
 ---
 
+## `backend/internal/orchestrator/executors/collect.go`
+
+```go
+package executors
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+)
+
+// CollectExecutor acumula valores entre re-execuções do mesmo node (ex: dentro de um LOOP).
+func CollectExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	stateKey := "__collectState_" + params.NodeID
+
+	var acc []any
+	// Tenta carregar o estado acumulado de iterações anteriores
+	if existing, ok := params.Context[stateKey].([]any); ok {
+		acc = existing
+	}
+
+	fieldPath := cleanPath(getStr(params.Data, "fieldToCollect", ""))
+
+	var toAppend any
+	if len(params.InputItems) > 0 {
+		if fieldPath != "" {
+			toAppend = getValueByPath(params.InputItems[0], fieldPath)
+		} else {
+			toAppend = params.InputItems[0]
+		}
+	}
+
+	if toAppend != nil {
+		acc = append(acc, toAppend)
+	}
+
+	varName, _ := params.Data["variableName"].(string)
+	if varName == "" {
+		varName = "collected"
+	}
+
+	// Retornamos apenas a variável nomeada e o estado interno.
+	// O estado interno é lido pelo motor (via params.Context) na próxima iteração,
+	// mas não precisa de aparecer como output "limpo" do node.
+	return orchestrator.WorkflowContext{
+		"__activePorts": []string{"main"},
+		stateKey:        acc, // Estado interno para a próxima iteração
+		varName:         acc, // Lista atualizada acessível para os próximos nodes
+	}, nil
+}
+```
+
+---
+
 ## `backend/internal/orchestrator/executors/context_utils.go`
 
 ```go
@@ -9851,6 +9980,12 @@ func cleanPath(path string) string {
 	path = strings.TrimSpace(path)
 	path = strings.ReplaceAll(path, "[", ".")
 	path = strings.ReplaceAll(path, "]", "")
+
+	// NOVO: Remove espaços em branco ao redor dos pontos para evitar chaves inválidas
+	path = strings.ReplaceAll(path, " . ", ".")
+	path = strings.ReplaceAll(path, " .", ".")
+	path = strings.ReplaceAll(path, ". ", ".")
+
 	return path
 }
 ```
@@ -10057,9 +10192,36 @@ import (
 func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	arrayPath := cleanPath(getStr(params.Data, "arrayPath", "items"))
 
-	arr, err := getArrayFromContext(params.Context, arrayPath)
-	if err != nil {
-		return params.Context, nil
+	// 1. Busca o valor bruto no caminho especificado
+	rawVal := getValueByPath(params.Context, arrayPath)
+
+	var itemsToProcess []map[string]any
+	var isSingleObject bool = false
+
+	// 2. Descobre se é Array, Objeto Único ou Nulo (A MÁGICA DA UX AQUI)
+	if arr, ok := rawVal.([]any); ok {
+		// É um Array: processa normalmente cada item
+		for _, itemAny := range arr {
+			if item, ok := itemAny.(map[string]any); ok {
+				itemsToProcess = append(itemsToProcess, item)
+			} else {
+				// Se for um primitivo dentro do array, envolve num objeto para não quebrar
+				itemsToProcess = append(itemsToProcess, map[string]any{"value": itemAny})
+			}
+		}
+	} else if obj, ok := rawVal.(map[string]any); ok {
+		// É um Objeto Único (O CASO DO SEU USUÁRIO)!
+		// Transformamos em um array de 1 posição apenas para reutilizar a lógica abaixo
+		isSingleObject = true
+		itemsToProcess = append(itemsToProcess, obj)
+	} else if rawVal == nil {
+		// O caminho não existe, vamos criar um objeto novo para receber os campos
+		isSingleObject = true
+		itemsToProcess = append(itemsToProcess, make(map[string]any))
+	} else {
+		// É um valor primitivo (string, número, booleano)
+		isSingleObject = true
+		itemsToProcess = append(itemsToProcess, map[string]any{"value": rawVal})
 	}
 
 	// Prepara o contexto base seguro UMA ÚNICA VEZ fora do loop de itens
@@ -10096,8 +10258,6 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		return val
 	}
 
-	// Recebe o contexto mesclado (item + globais) para ler, e o item para escrever.
-	// Escreve em ambos para permitir que campos subsequentes no mesmo node leiam o valor calculado anteriormente.
 	processField := func(fMap map[string]any, itemCtx map[string]any, targetItem map[string]any) {
 		nameStr, _ := fMap["name"].(string)
 		keyStr, _ := fMap["key"].(string)
@@ -10130,14 +10290,8 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 
 	var result []any
 
-	for _, itemAny := range arr {
-		item, ok := itemAny.(map[string]any)
-		if !ok {
-			result = append(result, itemAny)
-			continue
-		}
-
-		// Copia o contexto base e mescla com o item atual
+	// Processa todos os itens (seja 1 objeto ou um array de N objetos)
+	for _, item := range itemsToProcess {
 		itemCtx := make(map[string]any, len(baseCtx)+len(item))
 		for k, v := range baseCtx {
 			itemCtx[k] = v
@@ -10172,11 +10326,30 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		result = append(result, item)
 	}
 
-	cleanOutput := make(map[string]any)
-	cleanOutput = setPathInContext(cleanOutput, arrayPath, result)
-	cleanOutput["__activePorts"] = []string{"main"}
+	// 3. Monta o contexto final preservando o que já existia (Evita a catástrofe)
+	newCtx := make(map[string]any)
+	for k, v := range params.Context {
+		if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+			newCtx[k] = v
+		}
+	}
 
-	return cleanOutput, nil
+	// 4. Decide como devolver o resultado (Array ou Objeto Único)
+	var finalValue any
+	if isSingleObject {
+		if len(result) > 0 {
+			finalValue = result[0] // Desempacota de volta para Objeto Único
+		} else {
+			finalValue = nil
+		}
+	} else {
+		finalValue = result // Mantém como Array
+	}
+
+	newCtx = setPathInContext(newCtx, arrayPath, finalValue)
+	newCtx["__activePorts"] = []string{"main"}
+
+	return newCtx, nil
 }
 ```
 
@@ -11529,9 +11702,12 @@ func LoopExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		}, nil
 	}
 
+	// Se terminou de iterar, ativa a porta "done".
+	// Não devolvemos o array original para não poluir/sobrescrever o contexto global.
+	// O array original já está acessível na sua variável de origem (ex: {{$users}}).
+	// Quaisquer dados agregados durante o loop já foram guardados pelo node COLLECT.
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"done"},
-		"items":         itemsRaw,
 	}, nil
 }
 ```

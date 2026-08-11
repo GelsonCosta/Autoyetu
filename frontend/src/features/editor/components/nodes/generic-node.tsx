@@ -139,7 +139,7 @@ const GenericNodeInner = memo(
           <WebhookTriggerDialog
             open={webhookDialogOpen}
             onOpenChange={setWebhookDialogOpen}
-            workflowId={props.id}
+            nodeData={nodeData}
           />
         )}
         <BaseComponent

@@ -80,7 +80,8 @@ func getValueByPath(current any, path string) any {
 	return current
 }
 
-// setPathInContext insere um valor num path do contexto usando sjson (mais rápido que marshal/unmarshal de maps nativos)
+// setPathInContext insere um valor num path do contexto usando Copy-on-Write (COW) para os mapas aninhados.
+// Isso previne "fatal error: concurrent map writes" em execuções paralelas (ex: SPLIT, SWITCH).
 func setPathInContext(ctx map[string]any, path string, value any) map[string]any {
 	if path == "" {
 		path = "items"
@@ -90,23 +91,44 @@ func setPathInContext(ctx map[string]any, path string, value any) map[string]any
 	// Otimização: Tenta atravessar o mapa nativamente para evitar json.Marshal
 	parts := strings.Split(path, ".")
 	if len(parts) > 0 {
+		// current sempre aponta para o mapa que estamos modificando no momento
 		current := ctx
+
 		for i := 0; i < len(parts)-1; i++ {
 			part := parts[i]
 			if part == "" {
 				continue
 			}
+
+			// Se for índice de array, o sjson lida melhor
 			if _, err := strconv.Atoi(part); err == nil {
-				// Se for índice de array, o sjson lida melhor
 				return sjsonSet(ctx, path, value)
 			}
+
+			// Pega o próximo nível
 			next, ok := current[part].(map[string]any)
 			if !ok {
+				// Não existe, cria um novo mapa vazio
 				newMap := make(map[string]any)
 				current[part] = newMap
 				current = newMap
 			} else {
-				current = next
+				// ==========================================================
+				// COPY-ON-WRITE (COW) REAL:
+				// Existe! Mas em vez de usar o mesmo ponteiro (que é compartilhado
+				// com o estado global), CLONAMOS o mapa para isolar a escrita.
+				// Isso previne race conditions e crashes no Go (concurrent map writes).
+				// ==========================================================
+				copiedMap := make(map[string]any, len(next))
+				for k, v := range next {
+					copiedMap[k] = v
+				}
+
+				// O pai agora aponta para a CÓPIA, não mais para o original
+				current[part] = copiedMap
+
+				// Descemos para a cópia, isolando o caminho
+				current = copiedMap
 			}
 		}
 
@@ -114,6 +136,8 @@ func setPathInContext(ctx map[string]any, path string, value any) map[string]any
 		if _, err := strconv.Atoi(lastPart); err == nil {
 			return sjsonSet(ctx, path, value)
 		}
+
+		// Finalmente, seta o valor no mapa clonado e isolado
 		current[lastPart] = value
 		return ctx
 	}
@@ -151,5 +175,11 @@ func cleanPath(path string) string {
 	path = strings.TrimSpace(path)
 	path = strings.ReplaceAll(path, "[", ".")
 	path = strings.ReplaceAll(path, "]", "")
+
+	// Remove espaços em branco ao redor dos pontos para evitar chaves inválidas
+	path = strings.ReplaceAll(path, " . ", ".")
+	path = strings.ReplaceAll(path, " .", ".")
+	path = strings.ReplaceAll(path, ". ", ".")
+
 	return path
 }

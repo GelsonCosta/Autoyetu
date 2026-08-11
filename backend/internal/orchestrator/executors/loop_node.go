@@ -67,8 +67,11 @@ func LoopExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 		}, nil
 	}
 
+	// Se terminou de iterar, ativa a porta "done".
+	// Não devolvemos o array original para não poluir/sobrescrever o contexto global.
+	// O array original já está acessível na sua variável de origem (ex: {{$users}}).
+	// Quaisquer dados agregados durante o loop já foram guardados pelo node COLLECT.
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"done"},
-		"items":         itemsRaw,
 	}, nil
 }

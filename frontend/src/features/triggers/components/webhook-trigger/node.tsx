@@ -22,7 +22,7 @@ export const WebhookTriggerNode = memo((props: NodeProps) => {
 
   return (
     <>
-      <WebhookTriggerDialog open={dialogOpen} onOpenChange={setDialogOpen} workflowId={props.id} />
+      <WebhookTriggerDialog open={dialogOpen} onOpenChange={setDialogOpen} nodeData={nodeData} />
       <BaseTriggerNode
         {...props}
         icon={WebhookIcon}

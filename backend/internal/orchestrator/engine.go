@@ -554,9 +554,10 @@ func (e *Engine) ExecuteWithOptions(
 
 	sm.ToSuccess()
 
+	// Limpa o output final para não expor chaves internas de controlo de loop/collect
 	outputCtx := make(WorkflowContext)
 	for k, v := range state.wfContext {
-		if !strings.HasPrefix(k, "__") {
+		if !strings.HasPrefix(k, "__") && k != "item" && k != "index" {
 			outputCtx[k] = v
 		}
 	}
@@ -1043,7 +1044,6 @@ func (e *Engine) executeNode(task ExecTask) {
 	}
 
 	// Otimização: Deleta as chaves de controle do próprio mapa original.
-	// Assim evitamos ter que fazer um deep copy (cleanCtx) para limpar o output.
 	delete(newContext, "__activePorts")
 	delete(newContext, "__parallel")
 	delete(newContext, "__pause")
@@ -1053,13 +1053,21 @@ func (e *Engine) executeNode(task ExecTask) {
 
 	varName, _ := node.Data["variableName"].(string)
 
-	if varName != "" {
-		state.wfContext[varName] = newContext
+	// Limpamos o mapa que vai ser guardado na variável nomeada para NÃO conter chaves internas.
+	cleanVarCtx := make(map[string]any, len(newContext))
+	for k, v := range newContext {
+		if !strings.HasPrefix(k, "__") {
+			cleanVarCtx[k] = v
+		}
 	}
 
-	// CORREÇÃO CRÍTICA (Bug do LOOP): Estados internos de controle (como __loopState_)
+	if varName != "" {
+		state.wfContext[varName] = cleanVarCtx // Guarda o mapa limpo
+	}
+
+	// CORREÇÃO CRÍTICA: Promover chaves de controlo de iteração e estados internos.
 	for k, v := range newContext {
-		if strings.HasPrefix(k, "__loopState_") {
+		if k == "item" || k == "index" || strings.HasPrefix(k, "__") {
 			state.wfContext[k] = v
 		}
 	}
@@ -1076,6 +1084,20 @@ func (e *Engine) executeNode(task ExecTask) {
 		}
 		state.wfContext["__byNode"] = newByNode
 	}
+
+	// ==========================================================
+	// NOVO: PERMITIR QUE TRANSFORMAÇÕES ALTEREM O CONTEXTO GLOBAL
+	// ==========================================================
+	if varName == "" {
+		// Se não tem variableName, é um nó de transformação.
+		// Mesclamos as alterações dele de volta no contexto global!
+		for k, v := range newContext {
+			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+				state.wfContext[k] = v
+			}
+		}
+	}
+	// ==========================================================
 
 	shouldStopHere := (state.options.Mode == "upto" || state.options.Mode == "single") && task.NodeID == state.options.TargetNodeID
 

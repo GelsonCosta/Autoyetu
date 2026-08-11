@@ -30,7 +30,9 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	reg.Register(RemoveDuplicatesNodeDescriptor, executors.RemoveDuplicatesExecutor)
 	reg.Register(DateTimeNodeDescriptor, executors.DateTimeExecutor)
 	// ── Code Node (Sandbox) ────────────────────────────────────
-	RegisterCodeNode(reg) // <--- ADICIONE ESTA LINHA
+	RegisterCodeNode(reg)
+	// ── Data Aggregation ──────────────────────────────────────
+	RegisterCollectNode(reg)
 	// ── Human Review ──────────────────────────────────────────
 	reg.Register(WaitApprovalDescriptor, executors.WaitApprovalExecutor)
 

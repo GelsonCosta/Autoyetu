@@ -14,9 +14,36 @@ import (
 func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	arrayPath := cleanPath(getStr(params.Data, "arrayPath", "items"))
 
-	arr, err := getArrayFromContext(params.Context, arrayPath)
-	if err != nil {
-		return params.Context, nil
+	// 1. Busca o valor bruto no caminho especificado
+	rawVal := getValueByPath(params.Context, arrayPath)
+
+	var itemsToProcess []map[string]any
+	var isSingleObject bool = false
+
+	// 2. Descobre se é Array, Objeto Único ou Nulo (A MÁGICA DA UX AQUI)
+	if arr, ok := rawVal.([]any); ok {
+		// É um Array: processa normalmente cada item
+		for _, itemAny := range arr {
+			if item, ok := itemAny.(map[string]any); ok {
+				itemsToProcess = append(itemsToProcess, item)
+			} else {
+				// Se for um primitivo dentro do array, envolve num objeto para não quebrar
+				itemsToProcess = append(itemsToProcess, map[string]any{"value": itemAny})
+			}
+		}
+	} else if obj, ok := rawVal.(map[string]any); ok {
+		// É um Objeto Único (O CASO DO SEU USUÁRIO)!
+		// Transformamos em um array de 1 posição apenas para reutilizar a lógica abaixo
+		isSingleObject = true
+		itemsToProcess = append(itemsToProcess, obj)
+	} else if rawVal == nil {
+		// O caminho não existe, vamos criar um objeto novo para receber os campos
+		isSingleObject = true
+		itemsToProcess = append(itemsToProcess, make(map[string]any))
+	} else {
+		// É um valor primitivo (string, número, booleano)
+		isSingleObject = true
+		itemsToProcess = append(itemsToProcess, map[string]any{"value": rawVal})
 	}
 
 	// Prepara o contexto base seguro UMA ÚNICA VEZ fora do loop de itens
@@ -53,8 +80,6 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		return val
 	}
 
-	// Recebe o contexto mesclado (item + globais) para ler, e o item para escrever.
-	// Escreve em ambos para permitir que campos subsequentes no mesmo node leiam o valor calculado anteriormente.
 	processField := func(fMap map[string]any, itemCtx map[string]any, targetItem map[string]any) {
 		nameStr, _ := fMap["name"].(string)
 		keyStr, _ := fMap["key"].(string)
@@ -87,14 +112,8 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 
 	var result []any
 
-	for _, itemAny := range arr {
-		item, ok := itemAny.(map[string]any)
-		if !ok {
-			result = append(result, itemAny)
-			continue
-		}
-
-		// Copia o contexto base e mescla com o item atual
+	// Processa todos os itens (seja 1 objeto ou um array de N objetos)
+	for _, item := range itemsToProcess {
 		itemCtx := make(map[string]any, len(baseCtx)+len(item))
 		for k, v := range baseCtx {
 			itemCtx[k] = v
@@ -129,9 +148,28 @@ func EditFieldsExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		result = append(result, item)
 	}
 
-	cleanOutput := make(map[string]any)
-	cleanOutput = setPathInContext(cleanOutput, arrayPath, result)
-	cleanOutput["__activePorts"] = []string{"main"}
+	// 3. Monta o contexto final preservando o que já existia (Evita a catástrofe)
+	newCtx := make(map[string]any)
+	for k, v := range params.Context {
+		if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
+			newCtx[k] = v
+		}
+	}
 
-	return cleanOutput, nil
+	// 4. Decide como devolver o resultado (Array ou Objeto Único)
+	var finalValue any
+	if isSingleObject {
+		if len(result) > 0 {
+			finalValue = result[0] // Desempacota de volta para Objeto Único
+		} else {
+			finalValue = nil
+		}
+	} else {
+		finalValue = result // Mantém como Array
+	}
+
+	newCtx = setPathInContext(newCtx, arrayPath, finalValue)
+	newCtx["__activePorts"] = []string{"main"}
+
+	return newCtx, nil
 }
