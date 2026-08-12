@@ -46,7 +46,9 @@ export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }
           </Link>
           <SidebarTrigger className="hidden md:flex shrink-0" />
         </div>
-        <WorkspaceSwitcher workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} />
+        {userRole !== "admin" && (
+          <WorkspaceSwitcher workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} />
+        )}
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
@@ -72,9 +74,9 @@ export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link to="/custom-nodes" />} isActive={pathname?.startsWith("/custom-nodes")} tooltip="Custom Nodes">
+                <SidebarMenuButton render={<Link to="/custom-nodes" />} isActive={pathname?.startsWith("/custom-nodes")} tooltip={userRole === "admin" ? "Nós Nativos" : "Custom Nodes"}>
                   <Blocks />
-                  <span>Custom Nodes</span>
+                  <span>{userRole === "admin" ? "Nós Nativos" : "Custom Nodes"}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>

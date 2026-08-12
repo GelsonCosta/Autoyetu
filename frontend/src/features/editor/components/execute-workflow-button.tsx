@@ -27,6 +27,7 @@ export const ExecuteWorkflowButton = ({
   const edges = useAtomValue(edgesAtom);
   const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
   const setEditorMode = useSetAtom(editorModeAtom);
+  const editorMode = useAtomValue(editorModeAtom);
 
   const executeWorkflow = useExecuteWorkflow();
   const testWebhook = useTestWebhook();
@@ -99,7 +100,9 @@ export const ExecuteWorkflowButton = ({
     try {
       let res: any;
       if (buttonConfig.mode === "webhook") {
-        res = await testWebhook.mutateAsync({ id: workflowId });
+        setActiveExecutionId(null);
+        setEditorMode("WEBHOOK_LISTENING");
+        return; // Retorna imediatamente, não simula a execução. O frontend agora fica à escuta.
       } else {
         res = await executeWorkflow.mutateAsync({
           id: workflowId,
@@ -112,7 +115,7 @@ export const ExecuteWorkflowButton = ({
         setEditorMode("EXECUTION_MODE");
       }
     } catch (err) {
-      console.error("Falha ao iniciar teste:", err);
+      console.error("Falha ao iniciar execução:", err);
     }
   };
 
@@ -123,6 +126,7 @@ export const ExecuteWorkflowButton = ({
   return (
     <div className="relative">
       <Button
+        type="button"
         size="sm"
         variant="outline"
         onClick={handleExecute}
@@ -133,10 +137,14 @@ export const ExecuteWorkflowButton = ({
       >
         {isPending ? (
           <Loader2 className="size-4 animate-spin" />
+        ) : editorMode === "WEBHOOK_LISTENING" && buttonConfig.mode === "webhook" ? (
+          <Loader2 className="size-4 animate-spin text-amber-500" />
         ) : (
           <IconComponent className="size-4 fill-emerald-600/20 text-emerald-600 disabled:fill-muted-foreground" />
         )}
-        {buttonConfig.label}
+        {editorMode === "WEBHOOK_LISTENING" && buttonConfig.mode === "webhook"
+          ? "À Espera (Use Test URL)"
+          : buttonConfig.label}
       </Button>
       {disabled && showTooltip && disabledReason && (
         <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 px-3 py-2 bg-popover border border-border rounded-lg shadow-lg text-xs text-muted-foreground whitespace-nowrap z-50">

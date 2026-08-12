@@ -79,7 +79,7 @@ interface NodeIconProps {
 
 export function NodeIcon({
   icon,
-  className = "size-4",
+  className = "size-5",
   alt = "icon",
   fallbackIcon = Box,
 }: NodeIconProps) {
@@ -88,8 +88,25 @@ export function NodeIcon({
     return <Fallback className={className} />;
   }
 
-  // Render <img src={icon} /> if it starts with "/" or "http"
-  if (icon.startsWith("/") || icon.startsWith("http")) {
+  const isUrlOrPath =
+    icon.startsWith("/") ||
+    icon.startsWith("http://") ||
+    icon.startsWith("https://") ||
+    icon.startsWith("data:") ||
+    icon.includes(".svg") ||
+    icon.includes(".png") ||
+    icon.includes(".jpg") ||
+    icon.includes("<svg");
+
+  if (isUrlOrPath) {
+    if (icon.includes("<svg")) {
+      return (
+        <div
+          className={`${className} shrink-0 flex items-center justify-center`}
+          dangerouslySetInnerHTML={{ __html: icon }}
+        />
+      );
+    }
     return (
       <img
         src={icon}

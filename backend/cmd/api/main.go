@@ -128,7 +128,7 @@ func main() {
 			nodeRegistry.RegisterCustom(desc, exec)
 		}
 	}
-	engine := orchestrator.NewEngine(db, cfg.EngineWorkerPoolSize, cfg.MaxNodeRunsLogged)
+	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
 	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}
@@ -229,19 +229,16 @@ func main() {
 	r.POST("/api/auth/logout", authHandler.Logout)
 
 	webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
-	r.POST("/api/webhooks/:workflowId", webhookHandler.Trigger)
-	r.POST("/api/webhooks/:workflowId/:webhookPath", webhookHandler.Trigger)
+	r.Any("/api/webhooks/:workflowId", webhookHandler.Trigger)
+	r.Any("/api/webhooks/:workflowId/:webhookPath", webhookHandler.Trigger)
+	r.Any("/api/webhook-test/:workflowId", webhookHandler.TriggerTest)
+	r.Any("/api/webhook-test/:workflowId/:webhookPath", webhookHandler.TriggerTest)
 
 	r.GET("/api/ws", func(c *gin.Context) {
 		wsHub.HandleWebSocket(c, cfg.JWTSecret)
 	})
 
-	r.GET("/api/node-types", nodeTypesHandler.List)
 	r.GET("/api/template-suggestions", suggestionsHandler.GetSuggestions)
-	r.GET("/api/node-types/:type", nodeTypesHandler.Get)
-	r.GET("/api/node-types/integrations", nodeTypesHandler.ListIntegrations)
-	r.GET("/api/node-types/integrations/:integrationId/groups", nodeTypesHandler.ListGroups)
-
 	r.GET("/api/oauth/callback", oauthHandler.Callback)
 
 	// Grupo Autenticado COM Workspace Resolver
@@ -249,6 +246,11 @@ func main() {
 	auth.Use(middleware.AuthRequired(cfg.JWTSecret))
 	auth.Use(middleware.WorkspaceResolver(db))
 	{
+		auth.GET("/node-types", nodeTypesHandler.List)
+		auth.GET("/node-types/:type", nodeTypesHandler.Get)
+		auth.GET("/node-types/integrations", nodeTypesHandler.ListIntegrations)
+		auth.GET("/node-types/integrations/:integrationId/groups", nodeTypesHandler.ListGroups)
+
 		auth.GET("/auth/me", authHandler.Me)
 		auth.GET("/auth/ws-token", authHandler.WsToken)
 		adminUsers := auth.Group("/admin/users")
@@ -305,6 +307,8 @@ func main() {
 
 		auth.POST("/custom-nodes", customNodeHandler.Create)
 		auth.GET("/custom-nodes", customNodeHandler.List)
+		auth.GET("/custom-nodes/export", customNodeHandler.Export)
+		auth.POST("/custom-nodes/import", customNodeHandler.Import)
 		auth.GET("/custom-nodes/by-type/:type/published-versions", customNodeHandler.GetPublishedVersionDescriptors)
 		auth.GET("/custom-nodes/:id", customNodeHandler.Get)
 		auth.PUT("/custom-nodes/:id", customNodeHandler.Update)

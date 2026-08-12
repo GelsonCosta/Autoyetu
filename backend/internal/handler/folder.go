@@ -17,14 +17,28 @@ func NewFolderHandler(db *gorm.DB) *FolderHandler {
     return &FolderHandler{db: db}
 }
 
-// List - Retorna as pastas. Pode filtrar por parent_folder_id, raiz, ou todas (all=true)
+// List - Retorna as pastas. Pode filtrar por parent_folder_id, raiz, ou todas (all=true) e tipo (WORKFLOW | CUSTOM_NODE)
 func (h *FolderHandler) List(c *gin.Context) {
     workspaceID := c.GetString("workspaceID")
     parentID := c.Query("parent_id")
     all := c.Query("all") == "true"
+    folderType := c.Query("type")
+    if folderType == "" {
+        folderType = "WORKFLOW"
+    }
 
+    userRole, _ := c.Get("userRole")
     var folders []model.Folder
-    query := h.db.Where("workspace_id = ?", workspaceID)
+    var query *gorm.DB
+    if userRole == "admin" && folderType == "CUSTOM_NODE" {
+        query = h.db.Model(&model.Folder{})
+    } else {
+        query = h.db.Where("workspace_id = ?", workspaceID)
+    }
+
+    if folderType != "all" {
+        query = query.Where("type = ?", folderType)
+    }
 
     if !all {
         if parentID != "" {
@@ -77,10 +91,16 @@ func (h *FolderHandler) Create(c *gin.Context) {
     var req struct {
         Name           string  `json:"name" binding:"required,min=1,max=255"`
         ParentFolderID *string `json:"parent_folder_id"`
+        Type           string  `json:"type"`
     }
     if err := c.ShouldBindJSON(&req); err != nil {
         c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
         return
+    }
+
+    folderType := req.Type
+    if folderType == "" {
+        folderType = "WORKFLOW"
     }
 
     // Se veio parent_id, garantir que pertence ao mesmo workspace
@@ -92,12 +112,12 @@ func (h *FolderHandler) Create(c *gin.Context) {
         }
     }
 
-    // Verificar duplicação de nome no mesmo nível
+    // Verificar duplicação de nome no mesmo nível e tipo
     var count int64
     if req.ParentFolderID != nil {
-        h.db.Model(&model.Folder{}).Where("workspace_id = ? AND parent_folder_id = ? AND LOWER(name) = LOWER(?)", workspaceID, *req.ParentFolderID, req.Name).Count(&count)
+        h.db.Model(&model.Folder{}).Where("workspace_id = ? AND type = ? AND parent_folder_id = ? AND LOWER(name) = LOWER(?)", workspaceID, folderType, *req.ParentFolderID, req.Name).Count(&count)
     } else {
-        h.db.Model(&model.Folder{}).Where("workspace_id = ? AND parent_folder_id IS NULL AND LOWER(name) = LOWER(?)", workspaceID, req.Name).Count(&count)
+        h.db.Model(&model.Folder{}).Where("workspace_id = ? AND type = ? AND parent_folder_id IS NULL AND LOWER(name) = LOWER(?)", workspaceID, folderType, req.Name).Count(&count)
     }
     if count > 0 {
         c.JSON(http.StatusBadRequest, gin.H{"error": "Já existe uma pasta com esse nome neste diretório"})
@@ -109,6 +129,7 @@ func (h *FolderHandler) Create(c *gin.Context) {
         WorkspaceID:    workspaceID,
         ParentFolderID: req.ParentFolderID,
         Name:           req.Name,
+        Type:           folderType,
     }
 
     if err := h.db.Create(&folder).Error; err != nil {
@@ -167,13 +188,19 @@ func (h *FolderHandler) Update(c *gin.Context) {
     c.JSON(http.StatusOK, folder)
 }
 
-// Delete - Elimina a pasta (Workflows dentro voltam à raiz)
+// Delete - Elimina a pasta (Workflows e Custom Nodes dentro voltam à raiz)
 func (h *FolderHandler) Delete(c *gin.Context) {
     workspaceID := c.GetString("workspaceID")
     id := c.Param("id")
 
     // Desvincular workflows da pasta antes de apagar
     h.db.Model(&model.Workflow{}).Where("folder_id = ? AND workspace_id = ?", id, workspaceID).Update("folder_id", nil)
+
+    // Desvincular custom nodes da pasta antes de apagar
+    h.db.Model(&model.CustomNode{}).Where("folder_id = ? AND workspace_id = ?", id, workspaceID).Update("folder_id", nil)
+
+    // Desvincular subpastas da pasta antes de apagar
+    h.db.Model(&model.Folder{}).Where("parent_folder_id = ? AND workspace_id = ?", id, workspaceID).Update("parent_folder_id", nil)
 
     if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).Delete(&model.Folder{}).Error; err != nil {
         c.JSON(http.StatusInternalServerError, gin.H{"error": "Falha ao eliminar pasta"})

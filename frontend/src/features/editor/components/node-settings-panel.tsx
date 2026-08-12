@@ -28,7 +28,11 @@ import {
   Workflow,
   type LucideIcon,
   FileTextIcon,
+  CheckIcon,
+  PlayIcon,
+  Loader2Icon,
 } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -121,12 +125,31 @@ const ICON_MAP: Record<string, LucideIcon> = {
   workflow: Workflow,
 };
 
-function resolveIcon(iconName: string): React.ReactNode {
-  if (iconName.startsWith("/")) {
-    return <img src={iconName} alt="icon" className="w-5 h-5" />;
+function resolveIcon(iconName?: string): React.ReactNode {
+  if (!iconName) return <GlobeIcon className="w-6 h-6" />;
+  const isUrlOrPath =
+    iconName.startsWith("/") ||
+    iconName.startsWith("http://") ||
+    iconName.startsWith("https://") ||
+    iconName.startsWith("data:") ||
+    iconName.includes(".svg") ||
+    iconName.includes(".png") ||
+    iconName.includes(".jpg") ||
+    iconName.includes("<svg");
+
+  if (isUrlOrPath) {
+    if (iconName.includes("<svg")) {
+      return (
+        <div
+          className="w-6 h-6 shrink-0 flex items-center justify-center"
+          dangerouslySetInnerHTML={{ __html: iconName }}
+        />
+      );
+    }
+    return <img src={iconName} alt="icon" className="w-6 h-6 object-contain" />;
   }
-  const Icon = ICON_MAP[iconName] || GlobeIcon;
-  return <Icon className="w-5 h-5" />;
+  const Icon = ICON_MAP[iconName.toLowerCase()] || GlobeIcon;
+  return <Icon className="w-6 h-6" />;
 }
 
 interface NodeSettingsPanelProps {
@@ -142,7 +165,7 @@ export function NodeSettingsPanel({
   nodeId,
   descriptor,
 }: NodeSettingsPanelProps) {
-  const { id: workflowId } = useParams({ strict: false }) as { id?: string };
+  const { workflowId } = useParams({ strict: false }) as { workflowId?: string };
   const executeWorkflow = useExecuteWorkflow();
   const saveWorkflow = useUpdateWorkflow();
   const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
@@ -426,21 +449,45 @@ export function NodeSettingsPanel({
       }}
       onPinData={() => setIsPinDataModalOpen(true)}
       onDiscard={handleDiscard}
+      hideInput={
+        activeDescriptor.type === "WEBHOOK_TRIGGER" ||
+        activeDescriptor.type === "SCHEDULE_TRIGGER" ||
+        activeDescriptor.type === "INITIAL"
+      }
       settingsContent={
         <div className="space-y-4">
           {versionSelectorElement}
-          {hasSettings ? (
-            <DynamicNodeForm
-              descriptor={activeDescriptor}
-              values={draftValues}
-              onChange={handleValuesChange}
-              onSubmit={handleSubmit}
-              formId={`form-settings-${nodeId}`}
-              hideSubmitButton={true}
-              filterGroup="setting"
+          {activeDescriptor.type === "WEBHOOK_TRIGGER" && (
+            <WebhookNodeHeader 
+              workflowId={workflowId} 
+              path={draftValues["webhookPath"]} 
+              onListen={async () => {
+                if (!workflowId) return;
+                try {
+                  await saveWorkflow.mutateAsync({ id: workflowId, nodes, edges });
+                  toast.success("Workflow guardado. À escuta de eventos de teste...");
+                } catch (err: any) {
+                  toast.error(err.message || "Falha ao guardar antes de escutar.");
+                  throw err;
+                }
+              }}
             />
+          )}
+          {hasSettings ? (
+            <div className="bg-gradient-to-b from-card to-muted/20 border border-border/50 rounded-xl p-4 shadow-sm relative overflow-hidden">
+              <div className="absolute top-0 left-0 w-1 h-full bg-primary/30" />
+              <DynamicNodeForm
+                descriptor={activeDescriptor}
+                values={draftValues}
+                onChange={handleValuesChange}
+                onSubmit={handleSubmit}
+                formId={`form-settings-${nodeId}`}
+                hideSubmitButton={true}
+                filterGroup="setting"
+              />
+            </div>
           ) : !versionSelectorElement ? (
-            <div className="text-sm text-muted-foreground flex items-center justify-center h-20">
+            <div className="text-sm text-muted-foreground flex items-center justify-center h-20 bg-muted/20 rounded-xl border border-dashed border-border/50">
               No settings available for this node.
             </div>
           ) : null}
@@ -476,23 +523,203 @@ export function NodeSettingsPanel({
 
       {/* Parameters form — only shows properties with group="parameter" (or no group) */}
       <div className="space-y-4">
-        <DynamicNodeForm
-          descriptor={activeDescriptor}
-          values={draftValues}
-          onChange={handleValuesChange}
-          onSubmit={handleSubmit}
-          formId={`form-${nodeId}`}
-          hideSubmitButton={true}
-          filterGroup="parameter"
-          inputData={visualInputData}
-          outputData={visualOutputData}
-          nodeName={activeDescriptor.displayName}
-          nodeId={nodeId}
-          onExecuteStep={() => {
-            console.log("Execute Step");
-          }}
-        />
+        {activeDescriptor.type === "WEBHOOK_TRIGGER" && !hasSettings && (
+          <WebhookNodeHeader
+            workflowId={workflowId}
+            path={draftValues.webhookPath}
+          />
+        )}
+        <div className="bg-gradient-to-b from-card to-muted/20 border border-border/50 rounded-xl p-4 shadow-sm relative overflow-hidden">
+          <div className="absolute top-0 left-0 w-1 h-full bg-primary/30" />
+          <DynamicNodeForm
+            descriptor={activeDescriptor}
+            values={draftValues}
+            onChange={handleValuesChange}
+            onSubmit={handleSubmit}
+            formId={`form-${nodeId}`}
+            hideSubmitButton={true}
+            filterGroup="parameter"
+          />
+        </div>
       </div>
     </ExecutionNodeDialog>
+  );
+}
+
+function WebhookNodeHeader({ workflowId, path, onListen }: { workflowId?: string; path?: string; onListen?: () => Promise<void> }) {
+  const [copied, setCopied] = useState(false);
+  const [activeTab, setActiveTab] = useState<"test" | "prod">("test");
+  const [listening, setListening] = useState(false);
+  const [timeLeft, setTimeLeft] = useState(120);
+  
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (listening && timeLeft > 0) {
+      interval = setInterval(() => {
+        setTimeLeft((prev) => prev - 1);
+      }, 1000);
+    } else if (timeLeft === 0) {
+      setListening(false);
+    }
+    return () => clearInterval(interval);
+  }, [listening, timeLeft]);
+  
+  if (!workflowId) return null;
+  
+  const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+  const cleanPath = path ? String(path).replace(/^\//, "") : "";
+  
+  const testUrl = cleanPath 
+    ? `${API_BASE}/api/webhook-test/${workflowId}/${cleanPath}` 
+    : `${API_BASE}/api/webhook-test/${workflowId}`;
+    
+  const prodUrl = cleanPath 
+    ? `${API_BASE}/api/webhooks/${workflowId}/${cleanPath}` 
+    : `${API_BASE}/api/webhooks/${workflowId}`;
+
+  const currentUrl = activeTab === "test" ? testUrl : prodUrl;
+    
+  const handleCopy = () => {
+    navigator.clipboard.writeText(currentUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+    toast.success("Webhook URL copiada!");
+  };
+
+  const handleListen = async () => {
+    if (onListen) {
+      setListening(true);
+      setTimeLeft(120);
+      try {
+        await onListen();
+      } catch {
+        setListening(false);
+      }
+    }
+  };
+
+  return (
+    <div className="p-4 rounded-xl bg-gradient-to-br from-indigo-500/10 via-purple-500/5 to-transparent border border-indigo-500/20 relative overflow-hidden group mb-4">
+      <div className="absolute -right-4 -top-4 w-24 h-24 bg-indigo-500/10 rounded-full blur-2xl group-hover:bg-indigo-500/20 transition-all duration-500" />
+      <div className="relative z-10 space-y-4">
+        
+        {/* Header Tabs */}
+        <div className="flex items-center justify-between border-b border-indigo-500/10 pb-2">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab("test")}
+              className={`text-xs font-bold uppercase tracking-wider pb-2 -mb-[9px] transition-all border-b-2 ${
+                activeTab === "test" 
+                  ? "text-indigo-600 dark:text-indigo-400 border-indigo-500" 
+                  : "text-muted-foreground border-transparent hover:text-indigo-500"
+              }`}
+            >
+              Test URL
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("prod")}
+              className={`text-xs font-bold uppercase tracking-wider pb-2 -mb-[9px] transition-all border-b-2 ${
+                activeTab === "prod" 
+                  ? "text-indigo-600 dark:text-indigo-400 border-indigo-500" 
+                  : "text-muted-foreground border-transparent hover:text-indigo-500"
+              }`}
+            >
+              Production URL
+            </button>
+          </div>
+          <div className="p-1 bg-indigo-500/20 rounded-md">
+            <WebhookIcon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+          </div>
+        </div>
+
+        {/* URL Area */}
+        <div className="space-y-3">
+          <div className="flex gap-2">
+            <Input 
+              readOnly 
+              value={currentUrl} 
+              className="font-mono text-xs bg-background/60 border-indigo-500/20 focus-visible:ring-indigo-500/30 h-9" 
+            />
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="shrink-0 h-9 w-9 flex items-center justify-center rounded-md bg-background/60 border border-indigo-500/20 hover:bg-indigo-500 hover:text-white transition-all duration-300 text-muted-foreground"
+            >
+              {copied ? <CheckIcon className="w-4 h-4" /> : <CopyIcon className="w-4 h-4" />}
+            </button>
+          </div>
+          
+          {activeTab === "test" ? (
+            <div className="flex items-center justify-between bg-indigo-500/5 p-3 rounded-lg border border-indigo-500/10">
+              <div className="space-y-1">
+                <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  {listening ? `À escuta de eventos... (${timeLeft}s)` : "A aguardar teste..."}
+                </p>
+                <p className="text-[10px] text-muted-foreground">
+                  Envia um request HTTP para a URL acima para simular a execução.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleListen}
+                disabled={listening}
+                className="shrink-0 h-8 px-3 flex items-center gap-1.5 rounded-md bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 text-white text-xs font-semibold transition-all duration-300"
+              >
+                {listening ? (
+                  <>
+                    <Loader2Icon className="w-3.5 h-3.5 animate-spin" /> Escutando
+                  </>
+                ) : (
+                  <>
+                    <PlayIcon className="w-3.5 h-3.5" /> Escutar Teste
+                  </>
+                )}
+              </button>
+            </div>
+          ) : (
+            <div className="bg-amber-500/10 p-3 rounded-lg border border-amber-500/20">
+              <p className="text-[10px] text-amber-700 dark:text-amber-400 leading-relaxed">
+                Esta URL executará a <strong>versão publicada</strong> do workflow em background. Apenas funcionará se o workflow estiver <strong>Ativo</strong>.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Variáveis */}
+        <div className="pt-2 mt-2 border-t border-indigo-500/10">
+          <p className="text-[10px] font-semibold text-indigo-700/80 dark:text-indigo-300/80 uppercase tracking-wider mb-2">
+            Variáveis Injetadas no Contexto
+          </p>
+          <div className="grid grid-cols-2 gap-2 text-[10px]">
+            <div className="flex items-center gap-1.5">
+              <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                {"{{webhook.body}}"}
+              </code>
+              <span className="text-muted-foreground">Payload</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                {"{{webhook.headers}}"}
+              </code>
+              <span className="text-muted-foreground">Cabeçalhos</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                {"{{webhook.method}}"}
+              </code>
+              <span className="text-muted-foreground">Método</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                {"{{webhook.path}}"}
+              </code>
+              <span className="text-muted-foreground">Caminho</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -81,7 +81,7 @@ func getValueByPath(current any, path string) any {
 }
 
 // setPathInContext insere um valor num path do contexto usando Copy-on-Write (COW) para os mapas aninhados.
-// Isso previne "fatal error: concurrent map writes" em execuções paralelas (ex: SPLIT, SWITCH).
+// Isso previne "fatal error: concurrent map writes" em mapas de contexto (ex: SWITCH).
 func setPathInContext(ctx map[string]any, path string, value any) map[string]any {
 	if path == "" {
 		path = "items"

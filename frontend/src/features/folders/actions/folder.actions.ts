@@ -1,13 +1,17 @@
 import { fetchApi } from "@/lib/api";
 import { FolderListResponse } from "../types";
 
-export async function getFolders(parentId?: string | null, all: boolean = false): Promise<FolderListResponse | null> {
+export async function getFolders(
+  parentId?: string | null,
+  all: boolean = false,
+  type: string = "WORKFLOW",
+): Promise<FolderListResponse | null> {
   try {
-    let url = "/folders";
+    let url = `/folders?type=${encodeURIComponent(type)}`;
     if (all) {
-      url += "?all=true";
+      url += "&all=true";
     } else if (parentId) {
-      url += `?parent_id=${parentId}`;
+      url += `&parent_id=${encodeURIComponent(parentId)}`;
     }
     const res = await fetchApi(url);
     return res;
@@ -17,9 +21,15 @@ export async function getFolders(parentId?: string | null, all: boolean = false)
   }
 }
 
-export async function createFolderAction(name: string, parentId?: string | null) {
+export async function createFolderAction(
+  name: string,
+  parentId?: string | null,
+  type: string = "WORKFLOW",
+) {
   try {
-    const body = parentId ? { name, parent_folder_id: parentId } : { name };
+    const body = parentId
+      ? { name, parent_folder_id: parentId, type }
+      : { name, type };
     const res = await fetchApi("/folders", {
       method: "POST",
       body: JSON.stringify(body),

@@ -1,6 +1,6 @@
 # Merged Backend Files
 
-Total files: 106
+Total files: 105
 
 ---
 
@@ -137,7 +137,7 @@ func main() {
 			nodeRegistry.RegisterCustom(desc, exec)
 		}
 	}
-	engine := orchestrator.NewEngine(db, cfg.EngineWorkerPoolSize, cfg.MaxNodeRunsLogged)
+	engine := orchestrator.NewEngine(db, cfg.EngineWorkerPoolSize, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained, cfg.EngineExecutionMode)
 	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}
@@ -581,7 +581,7 @@ func main() {
 	}
 
 	// 5. Engine e AsyncLogger
-	engine := orchestrator.NewEngine(db, cfg.EngineWorkerPoolSize, cfg.MaxNodeRunsLogged)
+	engine := orchestrator.NewEngine(db, cfg.EngineWorkerPoolSize, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained, cfg.EngineExecutionMode)
 	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}
@@ -654,13 +654,17 @@ type Config struct {
 	DBMaxIdleConns       int
 	DBConnMaxLifetimeHrs int
 
-	// NOVO: Configurações de Concorrência
+	// Configurações de Concorrência
 	WorkerPoolSize       int // Workers externos consumindo a fila Redis
-	EngineWorkerPoolSize int // Goroutines internas processando ramos do DAG
+	EngineWorkerPoolSize int // DEPRECATED: Era usado para paralelismo intra-execução. Ignorado no modo "sequential".
 	SandboxPoolSize      int // VMs QuickJS para o Node CODE
 
-	// Loggs Limit
+	// NOVO: Modo de execução do motor
+	// "parallel" (legacy, com goroutines e locks) | "sequential" (novo, determinístico, sem locks)
+	EngineExecutionMode string
+
 	MaxNodeRunsLogged int
+	MaxNodeOutputsRetained int
 
 	RedisPoolSize int
 	DBPrepareStmt bool
@@ -669,6 +673,11 @@ type Config struct {
 func Load() *Config {
 	_ = godotenv.Load(".env")
 	_ = godotenv.Load("../.env")
+
+	execMode := getEnv("ENGINE_EXECUTION_MODE", "sequential")
+	if execMode != "sequential" && execMode != "parallel" {
+		execMode = "sequential"
+	}
 
 	return &Config{
 		Port:          getEnv("PORT", "8080"),
@@ -681,16 +690,17 @@ func Load() *Config {
 		DBMaxIdleConns:       getEnvInt("DB_MAX_IDLE_CONNS", 25),
 		DBConnMaxLifetimeHrs: getEnvInt("DB_CONN_MAX_LIFETIME_HRS", 1),
 
-		// Defaults seguros para concorrência
 		WorkerPoolSize:       getEnvInt("WORKER_POOL_SIZE", 10),
 		EngineWorkerPoolSize: getEnvInt("ENGINE_WORKER_POOL_SIZE", 10),
 		SandboxPoolSize:      getEnvInt("SANDBOX_POOL_SIZE", 8),
 
-		// Default: Se um node rodar mais de 500 vezes (ex: em um loop),
-		// paramos de gravar o Input/Output no banco para não estourar a tabela.
-		MaxNodeRunsLogged: getEnvInt("MAX_NODE_RUNS_LOGGED", 500),
-		RedisPoolSize:     getEnvInt("REDIS_POOL_SIZE", 20),
-		// Desativado por padrão para compatibilidade com o modo transaction do PgBouncer
+		// NOVO: modo de execução do motor
+		EngineExecutionMode: execMode,
+
+		MaxNodeRunsLogged:      getEnvInt("MAX_NODE_RUNS_LOGGED", 500),
+		MaxNodeOutputsRetained: getEnvInt("ENGINE_MAX_NODE_OUTPUTS_RETAINED", 50),
+
+		RedisPoolSize: getEnvInt("REDIS_POOL_SIZE", 25),
 		DBPrepareStmt: getEnvBool("DB_PREPARE_STMT", false),
 	}
 }
@@ -3277,6 +3287,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -3329,7 +3340,9 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	if redis.Client != nil {
 		raw, err := redis.Client.Get(c.Request.Context(), redisKey).Bytes()
 		if err == nil && len(raw) > 0 {
-			json.Unmarshal(raw, &wfCfg)
+			if err := json.Unmarshal(raw, &wfCfg); err != nil {
+				log.Printf("Erro ao fazer unmarshal das configurações do workflow: %v", err)
+			}
 		}
 	}
 
@@ -3352,7 +3365,10 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		}
 
 		var snapshot model.WorkflowSnapshot
-		json.Unmarshal(wv.Snapshot, &snapshot)
+		if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+			log.Printf("Erro ao fazer unmarshal de snapshot do Webhook: %v", err)
+			return
+		}
 
 		requireSig, hasRespondNode := extractWebhookFlags(snapshot.Nodes)
 		wfCfg = WebhookConfig{
@@ -3382,7 +3398,11 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 				return
 			}
 			var snapshot model.WorkflowSnapshot
-			json.Unmarshal(wv.Snapshot, &snapshot)
+			if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+				log.Printf("Erro ao fazer unmarshal de snapshot no check webhook: %v", err)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "snapshot inválido"})
+				return
+			}
 			wfCfg.WebhookPaths = extractWebhookPaths(snapshot.Nodes)
 		}
 
@@ -3563,7 +3583,11 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 	}
 
 	var snapshot model.WorkflowSnapshot
-	json.Unmarshal(wv.Snapshot, &snapshot)
+	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+		log.Printf("Erro ao decodificar snapshot no handleTestWebhook: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao carregar o workflow"})
+		return
+	}
 	execution := model.Execution{
 		ID:         uuid.New().String(),
 		WorkflowID: workflowID,
@@ -4716,6 +4740,7 @@ package middleware
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"time"
 
@@ -4742,6 +4767,7 @@ func RateLimit(redisClient *redis.Client, limit int, window time.Duration) gin.H
 
 		count, err := redisClient.Incr(ctx, key).Result()
 		if err != nil {
+			log.Printf("Rate limit fallback (Redis indisponível): %v", err)
 			// Se o Redis falhar, preferimos permitir a execução a negar (fail-open)
 			c.Next()
 			return
@@ -5433,7 +5459,6 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	reg.Register(IfNodeDescriptor, executors.IfExecutor)
 	reg.Register(SwitchNodeDescriptor, executors.SwitchExecutor)
 	reg.Register(LoopNodeDescriptor, executors.LoopExecutor)
-	reg.Register(SplitNodeDescriptor, executors.SplitExecutor)
 	reg.Register(MergeNodeDescriptor, executors.MergeExecutor)
 	reg.Register(EditFieldsNodeDescriptor, executors.EditFieldsExecutor)
 	reg.Register(FilterNodeDescriptor, executors.FilterExecutor)
@@ -6138,21 +6163,6 @@ var LoopNodeDescriptor = NodeDescriptor{
 	},
 }
 
-var SplitNodeDescriptor = NodeDescriptor{
-	Type:           "SPLIT",
-	DisplayName:    "Parallel Split",
-	Description:    "Executes all connected outgoing branches in parallel.",
-	Icon:           "git-merge",
-	Category:       "flow",
-	RootCategoryID: "data_transformation",
-	IntegrationID:  "data_transform_combine",
-	GroupID:        "combine_actions",
-	Version:        1,
-	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "branch_0", Type: "main"}, {Name: "branch_1", Type: "main"}, {Name: "branch_2", Type: "main"}},
-	Properties:     []NodeProperty{},
-}
-
 var MergeNodeDescriptor = NodeDescriptor{
 	Type:           "MERGE",
 	DisplayName:    "Merge",
@@ -6760,7 +6770,7 @@ var IntegrationsCatalog = map[string]Integration{
 
 	// Data Transformation
 	"data_transform_items":   {ID: "data_transform_items", RootCategoryID: "data_transformation", DisplayName: "Add or Remove Items", Icon: "filter", Color: "#8B5CF6", Order: 0},
-	"data_transform_combine": {ID: "data_transform_combine", RootCategoryID: "data_transformation", DisplayName: "Combine & Split Data", Icon: "git-merge", Color: "#8B5CF6", Order: 1},
+	"data_transform_combine": {ID: "data_transform_combine", RootCategoryID: "data_transformation", DisplayName: "Combine Data", Icon: "git-merge", Color: "#8B5CF6", Order: 1},
 	"data_transform_ops":     {ID: "data_transform_ops", RootCategoryID: "data_transformation", DisplayName: "Data Operations & Math", Icon: "calculator", Color: "#8B5CF6", Order: 2},
 
 	// Human Review
@@ -8128,12 +8138,10 @@ type Engine struct {
 	cb                  *CircuitBreakerManager
 	asyncLogger         *AsyncLogger
 	idempotencyMgr      *IdempotencyManager
-	internalWorkerCount int
-	maxNodeRunsLogged   int
-	topoCache           sync.Map
-
-	taskQueue chan ExecTask
-	taskWg    sync.WaitGroup
+	internalWorkerCount    int
+	maxNodeRunsLogged      int
+	maxNodeOutputsRetained int
+	topoCache              sync.Map
 }
 
 type topoCacheVal struct {
@@ -8158,48 +8166,42 @@ type executionCtx struct {
 	incomingConns map[string][]ConnectionData
 	nodeMap       map[string]NodeData
 
-	wfContext     WorkflowContext
-	nodeOutputs   map[string]map[string]any
-	nodeRuns      map[string]int
-	mergeArrivals map[string]int
-
-	wg        sync.WaitGroup
-	errMu     sync.Mutex
-	contextMu sync.RWMutex // FASE 3: Alterado para RWMutex para permitir leituras paralelas
+	wfContext          WorkflowContext
+	nodeOutputs        map[string]map[string]any
+	nodeRuns           map[string]int
+	mergeArrivals      map[string]int
+	nodeRetentionQueue []string
 
 	engineErr     error
 	hasFailedNode bool
 	hasPausedNode bool
 }
 
-func NewEngine(db *gorm.DB, internalWorkerCount, maxNodeRunsLogged int) *Engine {
-	if internalWorkerCount <= 0 {
-		internalWorkerCount = 10
-	}
+func NewEngine(db *gorm.DB, internalWorkerCount, maxNodeRunsLogged, maxNodeOutputsRetained int, executionMode string) *Engine {
 	if maxNodeRunsLogged <= 0 {
 		maxNodeRunsLogged = 500
 	}
-	e := &Engine{
-		db:                  db,
-		executors:           make(map[string]Executor),
-		cb:                  NewCircuitBreakerManager(),
-		asyncLogger:         NewAsyncLogger(db),
-		idempotencyMgr:      NewIdempotencyManager(db),
-		internalWorkerCount: internalWorkerCount,
-		maxNodeRunsLogged:   maxNodeRunsLogged,
-		taskQueue:           make(chan ExecTask, 50000),
+	if maxNodeOutputsRetained <= 0 {
+		maxNodeOutputsRetained = 50
 	}
-	e.Start()
+
+	e := &Engine{
+		db:                     db,
+		executors:              make(map[string]Executor),
+		cb:                     NewCircuitBreakerManager(),
+		asyncLogger:            NewAsyncLogger(db),
+		idempotencyMgr:         NewIdempotencyManager(db),
+		internalWorkerCount:    internalWorkerCount,
+		maxNodeRunsLogged:      maxNodeRunsLogged,
+		maxNodeOutputsRetained: maxNodeOutputsRetained,
+	}
+
+	log.Printf("Engine iniciado em modo SEQUENCIAL — execução nó-a-nó determinística")
+
 	return e
 }
 
-func (e *Engine) Start() {
-	for i := 0; i < e.internalWorkerCount; i++ {
-		e.taskWg.Add(1)
-		go e.workerLoop()
-	}
-	log.Printf("Engine iniciado com %d workers persistentes", e.internalWorkerCount)
-}
+
 
 func (e *Engine) GetAsyncLogger() *AsyncLogger {
 	return e.asyncLogger
@@ -8299,7 +8301,6 @@ func collectInputItems(nodeID string, incomingConns map[string][]ConnectionData,
 	var inputItems []map[string]any
 	for _, conn := range incomingConns[nodeID] {
 		if output, ok := nodeOutputs[conn.FromNodeID]; ok {
-			// Otimização: Não copia o mapa. As chaves de sistema já foram removidas do output antes de ser guardado.
 			inputItems = append(inputItems, output)
 		}
 	}
@@ -8488,7 +8489,6 @@ func (e *Engine) ExecuteWithOptions(
 			return nil, fmt.Errorf("target node %s não encontrado no workflow", options.TargetNodeID)
 		}
 	default:
-		// NOVO: Se um StartNodeID for explicitamente fornecido (ex: webhook específico), usa-o.
 		if options.StartNodeID != "" {
 			if _, exists := nodeMap[options.StartNodeID]; exists {
 				startNodes = []string{options.StartNodeID}
@@ -8505,7 +8505,6 @@ func (e *Engine) ExecuteWithOptions(
 				startNodes = append(startNodes, nodes[0].ID)
 			}
 		} else {
-			// Fallback: Identificar a origem da execução para disparar apenas o trigger correto.
 			_, hasWebhookData := initialContext["webhook"]
 			_, hasScheduleData := initialContext["timestamp"]
 
@@ -8520,8 +8519,6 @@ func (e *Engine) ExecuteWithOptions(
 				}
 			}
 
-			// Fallback final: Se mesmo assim não encontrou (ex: workflow só tem Cron e usuário clicou em "Executar" na UI),
-			// cai no primeiro trigger disponível para não deixar o workflow travado.
 			if len(startNodes) == 0 {
 				startNodes = append(startNodes, triggerNodes[0])
 			}
@@ -8550,12 +8547,10 @@ func (e *Engine) ExecuteWithOptions(
 		mergeArrivals:  make(map[string]int),
 	}
 
-	for _, t := range startNodes {
-		state.wg.Add(1)
-		e.taskQueue <- ExecTask{State: state, NodeID: t, StepOrder: 1}
-	}
-
-	state.wg.Wait()
+	// ═══════════════════════════════════════════════════════
+	// FASE 1+2: Despacho sequencial
+	// ═══════════════════════════════════════════════════════
+	e.runSequential(state, startNodes)
 
 	resumeParent := func() {
 		if execID != "" && currentExec.ParentExecutionID != nil && *currentExec.ParentExecutionID != "" {
@@ -8611,7 +8606,6 @@ func (e *Engine) ExecuteWithOptions(
 
 	sm.ToSuccess()
 
-	// Limpa o output final para não expor chaves internas de controlo de loop/collect
 	outputCtx := make(WorkflowContext)
 	for k, v := range state.wfContext {
 		if !strings.HasPrefix(k, "__") && k != "item" && k != "index" {
@@ -8636,47 +8630,59 @@ func (e *Engine) ExecuteWithOptions(
 	return state.wfContext, nil
 }
 
-func (e *Engine) workerLoop() {
-	defer e.taskWg.Done()
-	for task := range e.taskQueue {
-		e.executeNode(task)
+// ═══════════════════════════════════════════════════════════════
+// MODO SEQUENCIAL (Fase 1+2)
+// ═══════════════════════════════════════════════════════════════
+
+// runSequential processa todos os nós de uma execução em uma única goroutine,
+// usando uma pilha explícita (DFS LIFO). Sem locks, sem goroutines extras.
+func (e *Engine) runSequential(state *executionCtx, startNodes []string) {
+	stack := make([]ExecTask, 0, len(startNodes))
+	for _, id := range startNodes {
+		stack = append(stack, ExecTask{State: state, NodeID: id, StepOrder: 1})
+	}
+
+	for len(stack) > 0 {
+		task := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+
+		children := e.executeNodeSync(state, task)
+
+		for i := len(children) - 1; i >= 0; i-- {
+			stack = append(stack, children[i])
+		}
+
+		if state.engineErr != nil {
+			break
+		}
 	}
 }
 
-func (e *Engine) executeNode(task ExecTask) {
-	state := task.State
-
+// executeNodeSync é a versão single-threaded de executeNode.
+// Retorna a lista de tarefas filhas (próximos nós a executar).
+// NÃO usa locks, NÃO usa WaitGroup. Usa Cópia Rasa para isolar mutações.
+func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask {
 	defer func() {
 		if r := recover(); r != nil {
-			state.errMu.Lock()
 			if state.engineErr == nil {
 				state.engineErr = fmt.Errorf("pânico interno no node: %v", r)
 			}
-			state.errMu.Unlock()
-			log.Printf("Engine Worker Recovery: %v", r)
-			state.wg.Done()
+			log.Printf("Engine Sequential Recovery: %v", r)
 		}
 	}()
 
 	select {
 	case <-state.ctx.Done():
-		state.errMu.Lock()
 		if state.engineErr == nil {
 			state.engineErr = state.ctx.Err()
 		}
-		state.errMu.Unlock()
-		state.wg.Done()
-		return
+		return nil
 	default:
 	}
 
 	node := state.nodeMap[task.NodeID]
 
-	// ==========================================
-	// FASE 3 & OTIMIZAÇÃO ANALISTA:
-	// 1. Mutations (Write Lock rápida)
-	// ==========================================
-	state.contextMu.Lock()
+	// 1. Mutations (SEM LOCK)
 	runIndex := state.nodeRuns[task.NodeID]
 	state.nodeRuns[task.NodeID]++
 	inputItems := collectInputItems(task.NodeID, state.incomingConns, state.nodeOutputs)
@@ -8688,14 +8694,11 @@ func (e *Engine) executeNode(task ExecTask) {
 				totalInputs++
 			}
 		}
-
 		if totalInputs > 1 {
 			state.mergeArrivals[task.NodeID]++
 			arrived := state.mergeArrivals[task.NodeID]
 			if arrived < totalInputs {
-				state.contextMu.Unlock()
-				state.wg.Done()
-				return
+				return nil
 			}
 			delete(state.mergeArrivals, task.NodeID)
 			inputItems = collectInputItems(task.NodeID, state.incomingConns, state.nodeOutputs)
@@ -8705,16 +8708,9 @@ func (e *Engine) executeNode(task ExecTask) {
 	if mockData, ok := state.options.PinnedData[task.NodeID]; ok && len(inputItems) == 0 {
 		inputItems = []map[string]any{mockData}
 	}
-	state.contextMu.Unlock()
 
-	// ==========================================
-	// 2. Read-only copy (Read Lock - permite paralelismo!)
-	// ==========================================
-	state.contextMu.RLock()
-	execContext := make(WorkflowContext, len(state.wfContext)+1)
-	for k, v := range state.wfContext {
-		execContext[k] = v
-	}
+	// 2. Read-only context (Cópia Profunda para evitar aliasing e side-effects globais)
+	execContext := deepCopyContext(state.wfContext)
 
 	if len(inputItems) > 0 {
 		if _, ok := execContext["items"]; !ok {
@@ -8744,14 +8740,12 @@ func (e *Engine) executeNode(task ExecTask) {
 	if state.currentExec.ChildExecutionID != nil && *state.currentExec.ChildExecutionID != "" {
 		meta.ChildExecutionID = *state.currentExec.ChildExecutionID
 	}
-	state.contextMu.RUnlock()
 
 	startedAt := time.Now()
 
 	executorFn, ok := e.executors[node.Type]
 	if !ok {
-		state.wg.Done()
-		return
+		return nil
 	}
 
 	if state.sseHub != nil && state.options.IsTest {
@@ -8768,6 +8762,7 @@ func (e *Engine) executeNode(task ExecTask) {
 	duration := int64(0)
 	fromCache := false
 
+	// 3. Pinned Data
 	if pinned, isPinned := state.options.PinnedData[node.ID]; isPinned {
 		newContext = pinned
 		duration = time.Since(startedAt).Milliseconds()
@@ -8791,6 +8786,7 @@ func (e *Engine) executeNode(task ExecTask) {
 		}
 	}
 
+	// 4. Execução real
 	if !fromCache {
 		nodeTraceCtx, nodeSpan := state.tracer.Start(state.ctx, fmt.Sprintf("Node: %s", node.Type), trace.WithAttributes(
 			attribute.String("node_id", node.ID),
@@ -8853,7 +8849,7 @@ func (e *Engine) executeNode(task ExecTask) {
 			if method != "GET" && method != "HEAD" && method != "OPTIONS" {
 				shouldRetry = getBool(node.Data, "retryOnFail")
 			}
-		} else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "SPLIT" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" || node.Type == "WAIT" {
+		} else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" || node.Type == "WAIT" {
 			shouldRetry = false
 		}
 
@@ -8866,7 +8862,6 @@ func (e *Engine) executeNode(task ExecTask) {
 			if retryIntervalMs <= 0 {
 				retryIntervalMs = 1000
 			}
-
 			retryCfg := RetryConfig{
 				MaxRetries:  maxTries - 1,
 				InitialWait: time.Duration(retryIntervalMs) * time.Millisecond,
@@ -8892,11 +8887,8 @@ func (e *Engine) executeNode(task ExecTask) {
 			if logEntry != nil {
 				e.finalizeLog(logEntry, "paused", "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
 			}
-			state.errMu.Lock()
 			state.hasPausedNode = true
-			state.errMu.Unlock()
-			state.wg.Done()
-			return
+			return nil
 		}
 
 		if newContext != nil {
@@ -8908,6 +8900,7 @@ func (e *Engine) executeNode(task ExecTask) {
 			delete(newContext, "__byNode")
 		}
 
+		// 5. Tratamento de erros (SEM LOCK)
 		if execErr != nil {
 			if logEntry != nil {
 				e.finalizeLog(logEntry, "error", "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, nil, execErr.Error())
@@ -8928,20 +8921,13 @@ func (e *Engine) executeNode(task ExecTask) {
 				}
 			}
 
-			state.contextMu.Lock()
 			state.nodeOutputs[node.ID] = errOutput
 
-			// COPY-ON-WRITE no caminho de erro também
-			if oldByNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
-				newByNode := make(map[string]any, len(oldByNode)+2)
-				for k, v := range oldByNode {
-					newByNode[k] = v
-				}
-				newByNode[node.ID] = errOutput
+			if byNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
+				byNode[node.ID] = errOutput
 				if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
-					newByNode[varName] = errOutput
+					byNode[varName] = errOutput
 				}
-				state.wfContext["__byNode"] = newByNode
 			}
 
 			var hasErrorBranch bool
@@ -8949,7 +8935,6 @@ func (e *Engine) executeNode(task ExecTask) {
 			for _, conn := range state.connections {
 				if conn.FromNodeID == node.ID && conn.FromPort == "error" {
 					hasErrorBranch = true
-					state.wg.Add(1)
 					errNextTasks = append(errNextTasks, ExecTask{State: state, NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID})
 				}
 			}
@@ -8958,21 +8943,13 @@ func (e *Engine) executeNode(task ExecTask) {
 				for _, conn := range state.connections {
 					if conn.FromNodeID == node.ID && (conn.FromPort == "main" || conn.FromPort == "") {
 						hasErrorBranch = true
-						state.wg.Add(1)
 						errNextTasks = append(errNextTasks, ExecTask{State: state, NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID})
 					}
 				}
 			}
-			state.contextMu.Unlock()
-
-			for _, t := range errNextTasks {
-				e.taskQueue <- t
-			}
 
 			if !hasErrorBranch {
-				state.errMu.Lock()
 				state.hasFailedNode = true
-				state.errMu.Unlock()
 
 				if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != "in_memory" {
 					res := &StepResult{
@@ -8997,9 +8974,7 @@ func (e *Engine) executeNode(task ExecTask) {
 						e.asyncLogger.EnqueueStepResult(res)
 					}
 				}
-
-				state.wg.Done()
-				return
+				return nil
 			} else {
 				if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != "in_memory" {
 					outBytes, _ := json.Marshal(errOutput)
@@ -9025,9 +9000,7 @@ func (e *Engine) executeNode(task ExecTask) {
 						e.asyncLogger.EnqueueStepResult(res)
 					}
 				}
-
-				state.wg.Done()
-				return
+				return errNextTasks
 			}
 		}
 
@@ -9069,20 +9042,12 @@ func (e *Engine) executeNode(task ExecTask) {
 					"resume_approved": false,
 				})
 			}
-			state.errMu.Lock()
 			state.hasPausedNode = true
-			state.errMu.Unlock()
-			state.wg.Done()
-			return
+			return nil
 		}
 	}
 
-	// ==========================================
-	// CORREÇÃO CRÍTICA (Análise de Escopo):
-	// O cálculo do activePorts e enfileiramento de nextTasks
-	// precisa rodar SEMPRE, venha o newContext de onde vier (Cache ou Execução real).
-	// ==========================================
-
+	// 6. Armazenar output e calcular filhos (SEM LOCK, SEM COW)
 	activePorts := []string{"main"}
 	if apRaw, ok := newContext["__activePorts"]; ok {
 		switch ap := apRaw.(type) {
@@ -9100,17 +9065,14 @@ func (e *Engine) executeNode(task ExecTask) {
 		activePorts = nil
 	}
 
-	// Otimização: Deleta as chaves de controle do próprio mapa original.
 	delete(newContext, "__activePorts")
 	delete(newContext, "__parallel")
 	delete(newContext, "__pause")
 
-	state.contextMu.Lock()
 	state.nodeOutputs[node.ID] = newContext
 
 	varName, _ := node.Data["variableName"].(string)
 
-	// Limpamos o mapa que vai ser guardado na variável nomeada para NÃO conter chaves internas.
 	cleanVarCtx := make(map[string]any, len(newContext))
 	for k, v := range newContext {
 		if !strings.HasPrefix(k, "__") {
@@ -9119,42 +9081,29 @@ func (e *Engine) executeNode(task ExecTask) {
 	}
 
 	if varName != "" {
-		state.wfContext[varName] = cleanVarCtx // Guarda o mapa limpo
+		state.wfContext[varName] = cleanVarCtx
 	}
 
-	// CORREÇÃO CRÍTICA: Promover chaves de controlo de iteração e estados internos.
 	for k, v := range newContext {
 		if k == "item" || k == "index" || strings.HasPrefix(k, "__") {
 			state.wfContext[k] = v
 		}
 	}
 
-	// COPY-ON-WRITE PARA __byNode
-	if oldByNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
-		newByNode := make(map[string]any, len(oldByNode)+2)
-		for k, v := range oldByNode {
-			newByNode[k] = v
-		}
-		newByNode[node.ID] = newContext
+	if byNode, ok := state.wfContext["__byNode"].(map[string]any); ok {
+		byNode[node.ID] = newContext
 		if varName != "" {
-			newByNode[varName] = newContext
+			byNode[varName] = newContext
 		}
-		state.wfContext["__byNode"] = newByNode
 	}
 
-	// ==========================================================
-	// NOVO: PERMITIR QUE TRANSFORMAÇÕES ALTEREM O CONTEXTO GLOBAL
-	// ==========================================================
 	if varName == "" {
-		// Se não tem variableName, é um nó de transformação.
-		// Mesclamos as alterações dele de volta no contexto global!
 		for k, v := range newContext {
 			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "self" {
 				state.wfContext[k] = v
 			}
 		}
 	}
-	// ==========================================================
 
 	shouldStopHere := (state.options.Mode == "upto" || state.options.Mode == "single") && task.NodeID == state.options.TargetNodeID
 
@@ -9173,18 +9122,11 @@ func (e *Engine) executeNode(task ExecTask) {
 						}
 					}
 				}
-
 				if isActive {
-					state.wg.Add(1)
 					nextTasks = append(nextTasks, ExecTask{State: state, NodeID: conn.ToNodeID, StepOrder: task.StepOrder + 1, FromNode: node.ID})
 				}
 			}
 		}
-	}
-	state.contextMu.Unlock()
-
-	for _, t := range nextTasks {
-		e.taskQueue <- t
 	}
 
 	if !fromCache {
@@ -9221,10 +9163,6 @@ func (e *Engine) executeNode(task ExecTask) {
 		}
 	}
 
-	// ==========================================
-	// CORREÇÃO DE LOG (Análise de Escopo):
-	// Cobre o caso "cache idempotente numa retomada" — Pinned Data já finalizou seu próprio log acima.
-	// ==========================================
 	if logEntry != nil && logEntry.Status == "running" {
 		if fromCache {
 			e.finalizeLog(logEntry, "success", "info",
@@ -9242,7 +9180,7 @@ func (e *Engine) executeNode(task ExecTask) {
 		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-output", ExecutionID: state.execID, NodeID: node.ID, Data: newContext})
 	}
 
-	state.wg.Done()
+	return nextTasks
 }
 
 // Helpers usados pelos executores (getStr, getBool, getFloat, getMap) mantidos abaixo.
@@ -9314,6 +9252,45 @@ func getMap(m map[string]any, key string) map[string]any {
 		}
 	}
 	return nil
+}
+
+func deepCopyContext(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		if k == "__byNode" {
+			// __byNode é massivo; para evitar cópia excessiva em loops,
+			// usamos copy-on-write para ele dentro dos executors em vez de deep copy aqui.
+			// Ou podemos clonar referências apenas.
+			dst[k] = v
+			continue
+		}
+		dst[k] = deepCopyAny(v)
+	}
+	return dst
+}
+
+func deepCopyAny(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return deepCopyContext(val)
+	case []any:
+		arr := make([]any, len(val))
+		for i, item := range val {
+			arr[i] = deepCopyAny(item)
+		}
+		return arr
+	case []map[string]any:
+		arr := make([]map[string]any, len(val))
+		for i, item := range val {
+			arr[i] = deepCopyContext(item)
+		}
+		return arr
+	default:
+		return val
+	}
 }
 ```
 
@@ -9909,7 +9886,8 @@ func getValueByPath(current any, path string) any {
 	return current
 }
 
-// setPathInContext insere um valor num path do contexto usando sjson (mais rápido que marshal/unmarshal de maps nativos)
+// setPathInContext insere um valor num path do contexto usando Copy-on-Write (COW) para os mapas aninhados.
+// Isso previne "fatal error: concurrent map writes" em mapas de contexto (ex: SWITCH).
 func setPathInContext(ctx map[string]any, path string, value any) map[string]any {
 	if path == "" {
 		path = "items"
@@ -9919,23 +9897,44 @@ func setPathInContext(ctx map[string]any, path string, value any) map[string]any
 	// Otimização: Tenta atravessar o mapa nativamente para evitar json.Marshal
 	parts := strings.Split(path, ".")
 	if len(parts) > 0 {
+		// current sempre aponta para o mapa que estamos modificando no momento
 		current := ctx
+
 		for i := 0; i < len(parts)-1; i++ {
 			part := parts[i]
 			if part == "" {
 				continue
 			}
+
+			// Se for índice de array, o sjson lida melhor
 			if _, err := strconv.Atoi(part); err == nil {
-				// Se for índice de array, o sjson lida melhor
 				return sjsonSet(ctx, path, value)
 			}
+
+			// Pega o próximo nível
 			next, ok := current[part].(map[string]any)
 			if !ok {
+				// Não existe, cria um novo mapa vazio
 				newMap := make(map[string]any)
 				current[part] = newMap
 				current = newMap
 			} else {
-				current = next
+				// ==========================================================
+				// COPY-ON-WRITE (COW) REAL:
+				// Existe! Mas em vez de usar o mesmo ponteiro (que é compartilhado
+				// com o estado global), CLONAMOS o mapa para isolar a escrita.
+				// Isso previne race conditions e crashes no Go (concurrent map writes).
+				// ==========================================================
+				copiedMap := make(map[string]any, len(next))
+				for k, v := range next {
+					copiedMap[k] = v
+				}
+
+				// O pai agora aponta para a CÓPIA, não mais para o original
+				current[part] = copiedMap
+
+				// Descemos para a cópia, isolando o caminho
+				current = copiedMap
 			}
 		}
 
@@ -9943,6 +9942,8 @@ func setPathInContext(ctx map[string]any, path string, value any) map[string]any
 		if _, err := strconv.Atoi(lastPart); err == nil {
 			return sjsonSet(ctx, path, value)
 		}
+
+		// Finalmente, seta o valor no mapa clonado e isolado
 		current[lastPart] = value
 		return ctx
 	}
@@ -9981,7 +9982,7 @@ func cleanPath(path string) string {
 	path = strings.ReplaceAll(path, "[", ".")
 	path = strings.ReplaceAll(path, "]", "")
 
-	// NOVO: Remove espaços em branco ao redor dos pontos para evitar chaves inválidas
+	// Remove espaços em branco ao redor dos pontos para evitar chaves inválidas
 	path = strings.ReplaceAll(path, " . ", ".")
 	path = strings.ReplaceAll(path, " .", ".")
 	path = strings.ReplaceAll(path, ". ", ".")
@@ -12213,30 +12214,6 @@ func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 
 ---
 
-## `backend/internal/orchestrator/executors/split_node.go`
-
-```go
-package executors
-
-import (
-	"context"
-
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-)
-
-// SplitExecutor signals the engine to execute all successors in parallel.
-func SplitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	// The node itself does not process data, it just flags parallel execution for its outgoing branches.
-	// Since the number of branches is dynamic, we don't explicitly list active ports here.
-	// We'll let the engine default to all connected ports when __activePorts is nil, OR we set __parallel.
-	return orchestrator.WorkflowContext{
-		"__parallel": true,
-	}, nil
-}
-```
-
----
-
 ## `backend/internal/orchestrator/executors/switch_node.go`
 
 ```go
@@ -13104,7 +13081,9 @@ func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
 
 		if getCmd.Err() == nil && len(getCmd.Val()) > 0 {
 			snapshotBytes = []byte(getCmd.Val())
-			json.Unmarshal(snapshotBytes, &snapshot)
+			if err := json.Unmarshal(snapshotBytes, &snapshot); err != nil {
+				log.Printf("Worker: Erro ao fazer unmarshal de snapshot do Redis (Exec: %s): %v", job.ExecutionID, err)
+			}
 		}
 	}
 
@@ -13116,7 +13095,11 @@ func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
 			return
 		}
 		snapshotBytes = wv.Snapshot
-		json.Unmarshal(snapshotBytes, &snapshot)
+		if err := json.Unmarshal(snapshotBytes, &snapshot); err != nil {
+			log.Printf("Worker: Erro ao fazer unmarshal de snapshot do BD (Exec: %s): %v", job.ExecutionID, err)
+			p.markExecutionFailed(job.ExecutionID, job.UserID, "Erro ao decodificar a versão do workflow")
+			return
+		}
 
 		if redis.Client != nil {
 			redis.Client.Set(ctx, redisKey, snapshotBytes, 1*time.Hour)
@@ -13143,7 +13126,9 @@ func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
 
 	var execOptions ExecutionOptions
 	if len(job.ExecOptions) > 0 {
-		_ = json.Unmarshal(job.ExecOptions, &execOptions)
+		if err := json.Unmarshal(job.ExecOptions, &execOptions); err != nil {
+			log.Printf("Worker: Erro ao fazer unmarshal de ExecOptions (Exec: %s): %v", job.ExecutionID, err)
+		}
 	}
 	execOptions.IsFreshJob = job.IsFreshJob
 	execOptions.Version = version
@@ -14168,6 +14153,9 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
                 ]);
             } catch(e) {
                 __error = (e && e.message) ? e.message : String(e);
+                if (e && e.stack) {
+                    __error += "\nStack: " + e.stack;
+                }
                 __result = null;
             } finally {
                 for (var __i = 0; __i < __injectedKeys.length; __i++) {
@@ -16327,7 +16315,7 @@ func setupTestServerPhase1(db *gorm.DB) (*gin.Engine, *config.Config, *realtime.
 	go wsHub.Run()
 	nodeRegistry := node_definition.NewNodeRegistry()
 	node_definition.RegisterBuiltinNodes(nodeRegistry)
-	engine := orchestrator.NewEngine(db, 10, 500)
+	engine := orchestrator.NewEngine(db, 10, 500, "sequential")
 	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}

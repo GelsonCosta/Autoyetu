@@ -14,7 +14,6 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { CopyIcon, CheckIcon, ShieldCheck, ShieldAlert, Play, Loader2 } from "lucide-react";
 import { useState, useTransition } from "react";

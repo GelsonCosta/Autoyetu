@@ -2,6 +2,8 @@ package model
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type CustomNodeType string
@@ -25,10 +27,14 @@ type CustomNode struct {
 	DraftVersion  int `json:"draft_version" gorm:"default:1"`
 
 	// === NOVOS CAMPOS HIERÁRQUICOS ===
-	IntegrationID string `json:"integration_id" gorm:"type:varchar(100);index"` // ex: "custom_http_my_api"
-	GroupID       string `json:"group_id" gorm:"type:varchar(100)"`             // ex: "custom_actions"
+	IntegrationID string  `json:"integration_id" gorm:"type:varchar(100);index"` // ex: "custom_http_my_api"
+	GroupID       string  `json:"group_id" gorm:"type:varchar(100)"`             // ex: "custom_actions"
+	FolderID      *string `json:"folder_id,omitempty" gorm:"type:uuid;index"`
+	IsNative      bool    `json:"is_native" gorm:"default:false"`
 
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-	User      *User     `json:"user,omitempty" gorm:"foreignKey:UserID"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `json:"deleted_at,omitempty" gorm:"index"`
+	User      *User          `json:"user,omitempty" gorm:"foreignKey:UserID"`
+	Folder    *Folder        `json:"folder,omitempty" gorm:"foreignKey:FolderID"`
 }

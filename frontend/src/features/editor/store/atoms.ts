@@ -12,7 +12,7 @@ export const editorAtom = atom<EditorInstance | null>(null);
 export const nodesAtom = atom<Node[]>([]);
 export const edgesAtom = atom<Edge[]>([]);
 
-export type EditorMode = "EDIT_MODE" | "EXECUTION_MODE" | "READ_ONLY_MODE";
+export type EditorMode = "EDIT_MODE" | "EXECUTION_MODE" | "READ_ONLY_MODE" | "WEBHOOK_LISTENING";
 
 export const editorModeAtom = atom<EditorMode>("EDIT_MODE");
 export const activeExecutionIdAtom = atom<string | null>(null);

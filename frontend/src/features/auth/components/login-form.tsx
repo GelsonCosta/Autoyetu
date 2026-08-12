@@ -33,7 +33,7 @@ export function LoginForm() {
     const res = await loginAction(values);
     if (res.success) {
       toast.success("Início de sessão com sucesso!");
-      router.push("/users");
+      router.push("/dashboard");
     } else {
       toast.error(res.error || "Erro ao iniciar sessão");
     }

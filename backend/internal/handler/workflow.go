@@ -174,7 +174,13 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 	}
 	offset := (page - 1) * limit
 
-	query := h.db.Model(&model.Workflow{}).Where("workspace_id = ?", workspaceID)
+	userRole, _ := c.Get("userRole")
+	var query *gorm.DB
+	if userRole == "admin" && (workspaceID == "system" || workspaceID == "" || c.Query("all") == "true") {
+		query = h.db.Model(&model.Workflow{})
+	} else {
+		query = h.db.Model(&model.Workflow{}).Where("workspace_id = ?", workspaceID)
+	}
 
 	if search != "" {
 		searchTerm := "%" + strings.ToLower(search) + "%"
@@ -273,10 +279,17 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 
 func (h *WorkflowHandler) Get(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
 	id := c.Param("id")
 
 	var workflow model.Workflow
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+	var err error
+	if userRole == "admin" {
+		err = h.db.Where("id = ?", id).First(&workflow).Error
+	} else {
+		err = h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error
+	}
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
 		return
 	}

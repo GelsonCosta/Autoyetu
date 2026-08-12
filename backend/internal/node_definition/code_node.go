@@ -6,7 +6,7 @@ var CodeNodeDescriptor = NodeDescriptor{
 	Type:           "CODE",
 	DisplayName:    "Code",
 	Description:    "Run custom JavaScript code to transform data or implement custom logic. Sandboxed and resource-limited.",
-	Icon:           "code",
+	Icon:           "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/javascript/default.svg",
 	Category:       "flow",
 	RootCategoryID: "core",
 	IntegrationID:  "core_flow",

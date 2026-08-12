@@ -12,9 +12,16 @@ interface FolderDialogProps {
   onOpenChange: (open: boolean) => void;
   folderToEdit?: Folder | null;
   currentFolderId?: string | null;
+  type?: "WORKFLOW" | "CUSTOM_NODE";
 }
 
-export function FolderDialog({ open, onOpenChange, folderToEdit, currentFolderId }: FolderDialogProps) {
+export function FolderDialog({
+  open,
+  onOpenChange,
+  folderToEdit,
+  currentFolderId,
+  type = "WORKFLOW",
+}: FolderDialogProps) {
   const [isPending, startTransition] = useTransition();
   const [name, setName] = useState("");
   const queryClient = useQueryClient();
@@ -34,13 +41,14 @@ export function FolderDialog({ open, onOpenChange, folderToEdit, currentFolderId
       if (folderToEdit) {
         res = await updateFolderAction(folderToEdit.id, { name: name.trim() });
       } else {
-        res = await createFolderAction(name.trim(), currentFolderId);
+        res = await createFolderAction(name.trim(), currentFolderId, type);
       }
 
       if (res.success) {
         toast.success(folderToEdit ? "Pasta atualizada" : "Pasta criada");
         queryClient.invalidateQueries({ queryKey: ["folders"] });
         queryClient.invalidateQueries({ queryKey: ["workflows"] });
+        queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
         onOpenChange(false);
       } else {
         toast.error(res.error || "Ocorreu um erro");

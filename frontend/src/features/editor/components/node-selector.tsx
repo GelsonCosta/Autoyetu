@@ -122,7 +122,7 @@ export function NodeSelector({
 
       setNodes((nodes) => {
         const hasInitialTrigger = nodes.some(
-          (node) => node.type === NodeType.INITIAL,
+          (node) => node.type === "INITIAL" || node.type === NodeType.INITIAL,
         );
 
         const centerX = window.innerWidth / 2;
@@ -140,7 +140,7 @@ export function NodeSelector({
         const nodeData: Record<string, any> = { name: descriptor.displayName };
         if (hasVariableName) {
           const effectiveNodes = hasInitialTrigger
-            ? nodes.filter((n) => n.type !== NodeType.INITIAL)
+            ? nodes.filter((n) => n.type !== "INITIAL" && n.type !== NodeType.INITIAL)
             : nodes;
           nodeData.variableName = generateUniqueVariableName(
             descriptor.type,
@@ -277,11 +277,11 @@ export function NodeSelector({
                   : "slide-in-from-left-6"
               } duration-200 ease-out`}
             >
-              {selectedIntegration.groups.map((group) => (
+              {(selectedIntegration.groups ?? []).map((group) => (
                 <ActionGroupList
                   key={group.id}
                   group={group}
-                  hideHeader={selectedIntegration.groups.length === 1}
+                  hideHeader={(selectedIntegration.groups?.length ?? 0) === 1}
                   onNodeSelect={handleNodeSelect}
                 />
               ))}
@@ -296,18 +296,18 @@ export function NodeSelector({
                   : "slide-in-from-left-6"
               } duration-200 ease-out`}
             >
-              {selectedRootCategory.integrations.length > 0 ? (
-                selectedRootCategory.integrations.map((integration) => (
+              {(selectedRootCategory.integrations?.length ?? 0) > 0 ? (
+                selectedRootCategory.integrations!.map((integration) => (
                   <IntegrationSubmenuItem
                     key={integration.id}
                     integration={integration}
                     onClick={() => handleSelectIntegration(integration)}
                   />
                 ))
-              ) : (
+              ) : selectedRootCategory.id === "custom" ? (
                 <div className="p-6 text-center space-y-3 border border-dashed rounded-lg bg-card/40 my-4">
                   <p className="text-xs text-muted-foreground">
-                    Nenhum nó customizado criado nesta organização.
+                    Nenhum nó personalizado criado neste workspace.
                   </p>
                   <Button
                     size="sm"
@@ -321,6 +321,12 @@ export function NodeSelector({
                     <Plus className="size-3.5" />
                     Criar Custom Node
                   </Button>
+                </div>
+              ) : (
+                <div className="p-6 text-center space-y-2 border border-dashed rounded-lg bg-card/40 my-4">
+                  <p className="text-xs text-muted-foreground">
+                    Nenhum nó disponível nesta categoria.
+                  </p>
                 </div>
               )}
             </div>
@@ -406,6 +412,7 @@ function IntegrationSubmenuItem({
   const isComingSoon = integration.isComingSoon;
   const allNodes = integration.groups?.flatMap((g) => g.nodes) ?? [];
   const singleNode = allNodes.length === 1 ? allNodes[0] : null;
+  const resolvedIcon = integration.icon || allNodes[0]?.icon;
 
   const handleDragStart = (e: React.DragEvent) => {
     if (isComingSoon || !singleNode) return;
@@ -436,7 +443,7 @@ function IntegrationSubmenuItem({
     >
       <div className="flex items-center gap-3 min-w-0">
         <div className="p-2 rounded-md bg-muted/60 group-hover:bg-primary/10 transition-colors shrink-0">
-          <NodeIcon icon={integration.icon} className="size-4" alt={integration.displayName} />
+          <NodeIcon icon={resolvedIcon} className="size-4" alt={integration.displayName} />
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-2">

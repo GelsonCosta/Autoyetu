@@ -68,6 +68,11 @@ func TestRender(t *testing.T) {
 			input:    "https://jsonplaceholder.typicode.com/todos/{{ httpRequestss.httpResponse.data.id }}",
 			expected: "https://jsonplaceholder.typicode.com/todos/",
 		},
+		{
+			name:     "Nested sprintf with base64UrlEncode and spaces in format string",
+			input:    `{{base64UrlEncode (sprintf "To: %s\r\nSubject: %s\r\n\r\n%s" "dest@ex.com" "Hello" "World")}}`,
+			expected: "VG86IGRlc3RAZXguY29tDQpTdWJqZWN0OiBIZWxsbw0KDQpXb3JsZA==",
+		},
 	}
 
 	for _, tt := range tests {

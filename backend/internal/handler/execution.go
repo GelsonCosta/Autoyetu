@@ -22,6 +22,7 @@ func NewExecutionHandler(db *gorm.DB, pool *orchestrator.WorkerPool) *ExecutionH
 // List - Lista apenas as execuções do Workspace atual com filtro opcional por estado
 func (h *ExecutionHandler) List(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
@@ -34,13 +35,30 @@ func (h *ExecutionHandler) List(c *gin.Context) {
 	}
 	offset := (page - 1) * limit
 
-	query := h.db.
-		Preload("Workflow").
-		Joins("JOIN workflows ON workflows.id = executions.workflow_id").
-		Where("workflows.workspace_id = ?", workspaceID)
+	var query *gorm.DB
+	var countQuery *gorm.DB
+
+	if userRole == "admin" && (workspaceID == "system" || workspaceID == "") {
+		query = h.db.
+			Preload("Workflow").
+			Joins("JOIN workflows ON workflows.id = executions.workflow_id")
+		countQuery = h.db.
+			Model(&model.Execution{}).
+			Joins("JOIN workflows ON workflows.id = executions.workflow_id")
+	} else {
+		query = h.db.
+			Preload("Workflow").
+			Joins("JOIN workflows ON workflows.id = executions.workflow_id").
+			Where("workflows.workspace_id = ?", workspaceID)
+		countQuery = h.db.
+			Model(&model.Execution{}).
+			Joins("JOIN workflows ON workflows.id = executions.workflow_id").
+			Where("workflows.workspace_id = ?", workspaceID)
+	}
 
 	if status != "" && status != "all" {
 		query = query.Where("executions.status = ?", status)
+		countQuery = countQuery.Where("executions.status = ?", status)
 	}
 
 	var executions []model.Execution
@@ -49,15 +67,6 @@ func (h *ExecutionHandler) List(c *gin.Context) {
 		Limit(limit).
 		Offset(offset).
 		Find(&executions)
-
-	countQuery := h.db.
-		Model(&model.Execution{}).
-		Joins("JOIN workflows ON workflows.id = executions.workflow_id").
-		Where("workflows.workspace_id = ?", workspaceID)
-
-	if status != "" && status != "all" {
-		countQuery = countQuery.Where("executions.status = ?", status)
-	}
 
 	var total int64
 	countQuery.Count(&total)

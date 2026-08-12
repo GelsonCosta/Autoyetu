@@ -20,7 +20,6 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	reg.Register(IfNodeDescriptor, executors.IfExecutor)
 	reg.Register(SwitchNodeDescriptor, executors.SwitchExecutor)
 	reg.Register(LoopNodeDescriptor, executors.LoopExecutor)
-	reg.Register(SplitNodeDescriptor, executors.SplitExecutor)
 	reg.Register(MergeNodeDescriptor, executors.MergeExecutor)
 	reg.Register(EditFieldsNodeDescriptor, executors.EditFieldsExecutor)
 	reg.Register(FilterNodeDescriptor, executors.FilterExecutor)
@@ -93,6 +92,22 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 			Default:     "Webhook Trigger",
 			Placeholder: "e.g. Receive Order",
 			Description: "Custom name for this webhook node",
+		},
+		{
+			DisplayName: "HTTP Method",
+			Name:        "httpMethod",
+			Type:        "options",
+			Default:     "POST",
+			Description: "The HTTP method to listen for.",
+			Group:       "setting",
+			Options: []OptionValue{
+				{Name: "GET", Value: "GET"},
+				{Name: "POST", Value: "POST"},
+				{Name: "PUT", Value: "PUT"},
+				{Name: "DELETE", Value: "DELETE"},
+				{Name: "PATCH", Value: "PATCH"},
+				{Name: "ALL", Value: "ALL"},
+			},
 		},
 		{
 			DisplayName: "Webhook Path (Optional)",
@@ -723,21 +738,6 @@ var LoopNodeDescriptor = NodeDescriptor{
 			Description: "Maximum number of items to process. Protects against excessively large arrays.",
 		},
 	},
-}
-
-var SplitNodeDescriptor = NodeDescriptor{
-	Type:           "SPLIT",
-	DisplayName:    "Parallel Split",
-	Description:    "Executes all connected outgoing branches in parallel.",
-	Icon:           "git-merge",
-	Category:       "flow",
-	RootCategoryID: "data_transformation",
-	IntegrationID:  "data_transform_combine",
-	GroupID:        "combine_actions",
-	Version:        1,
-	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "branch_0", Type: "main"}, {Name: "branch_1", Type: "main"}, {Name: "branch_2", Type: "main"}},
-	Properties:     []NodeProperty{},
 }
 
 var MergeNodeDescriptor = NodeDescriptor{

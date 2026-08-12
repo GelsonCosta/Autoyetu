@@ -13,7 +13,27 @@ import (
 func WorkspaceResolver(db *gorm.DB) gin.HandlerFunc {
     return func(c *gin.Context) {
         userID := c.GetUint("userID")
+        userRole, _ := c.Get("userRole")
         workspaceID := c.GetHeader("X-Workspace-ID")
+
+        if userRole == "admin" {
+            if workspaceID == "" {
+                var ws model.Workspace
+                if err := db.Where("owner_id = ? AND type = ?", userID, "personal").First(&ws).Error; err == nil {
+                    workspaceID = ws.ID
+                } else if err := db.Where("owner_id = ?", userID).First(&ws).Error; err == nil {
+                    workspaceID = ws.ID
+                } else if err := db.First(&ws).Error; err == nil {
+                    workspaceID = ws.ID
+                } else {
+                    workspaceID = "system"
+                }
+            }
+            c.Set("workspaceID", workspaceID)
+            c.Set("workspaceRole", "admin")
+            c.Next()
+            return
+        }
 
         var member model.WorkspaceMember
 

@@ -1,30 +1,52 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/pkg/password"
+	"github.com/google/uuid"
+	"gorm.io/datatypes"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
 func main() {
 	cfg := config.Load()
-	log.Printf("Conectando ao banco de dados para execução do seed em: %s", cfg.DatabaseURL)
+	log.Printf("Iniciando processo de seeding na base de dados: %s", cfg.DatabaseURL)
 
 	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{})
 	if err != nil {
 		log.Fatalf("Erro ao conectar ao banco de dados: %v", err)
 	}
 
-	if err := db.AutoMigrate(&model.User{}); err != nil {
-		log.Fatalf("Erro ao executar AutoMigrate de Utilizadores: %v", err)
+	// 1. AutoMigrate de todos os modelos
+	log.Println("Executando AutoMigrate das tabelas do sistema...")
+	err = db.AutoMigrate(
+		&model.User{},
+		&model.Workspace{},
+		&model.WorkspaceMember{},
+		&model.Folder{},
+		&model.Credential{},
+		&model.CustomNode{},
+		&model.CustomNodeVersion{},
+		&model.Workflow{},
+		&model.WorkflowVersion{},
+		&model.Node{},
+		&model.Connection{},
+		&model.Execution{},
+		&model.ExecutionLog{},
+		&model.NodeIOData{},
+	)
+	if err != nil {
+		log.Fatalf("Erro ao executar AutoMigrate: %v", err)
 	}
 
-	// 1. Criar Utilizador Administrador
+	// 2. Seeding do Utilizador Administrador
 	adminEmail := "admin@autoyetu.com"
 	adminPass := "admin123"
 	adminHash, err := password.Hash(adminPass)
@@ -39,51 +61,472 @@ func main() {
 		Role:         "admin",
 	}
 
-	var existingAdmin model.User
-	if err := db.Where("email = ?", adminEmail).First(&existingAdmin).Error; err == gorm.ErrRecordNotFound {
+	if err := db.Where("email = ?", adminEmail).First(&adminUser).Error; err == gorm.ErrRecordNotFound {
 		if err := db.Create(&adminUser).Error; err != nil {
 			log.Fatalf("Erro ao criar utilizador Admin: %v", err)
 		}
-		log.Printf(" [1/21] Admin criado com sucesso: %s (Role: admin)", adminEmail)
+		log.Printf("✔ Admin criado: %s (ID: %d)", adminEmail, adminUser.ID)
 	} else {
-		existingAdmin.Name = adminUser.Name
-		existingAdmin.Role = "admin"
-		existingAdmin.PasswordHash = adminHash
-		db.Save(&existingAdmin)
-		log.Printf(" [1/21] Admin atualizado com sucesso: %s (Role: admin)", adminEmail)
+		adminUser.Name = "Administrador do Sistema"
+		adminUser.Role = "admin"
+		adminUser.PasswordHash = adminHash
+		db.Save(&adminUser)
+		log.Printf("✔ Admin atualizado: %s (ID: %d)", adminEmail, adminUser.ID)
 	}
 
-	// 2. Criar 20 Utilizadores Normais
-	log.Println("Semeando 20 utilizadores normais...")
-	for i := 1; i <= 20; i++ {
+	// 3. Seeding de 5 Utilizadores Normais
+	log.Println("Semeando utilizadores de teste...")
+	var testUsers []model.User
+	for i := 1; i <= 5; i++ {
 		email := fmt.Sprintf("user%d@autoyetu.com", i)
 		pass := "password123"
-		userHash, err := password.Hash(pass)
-		if err != nil {
-			log.Fatalf("Erro ao gerar hash para utilizador %d: %v", i, err)
-		}
+		userHash, _ := password.Hash(pass)
 
-		user := model.User{
+		u := model.User{
 			Name:         fmt.Sprintf("Utilizador Teste %d", i),
 			Email:        email,
 			PasswordHash: userHash,
 			Role:         "user",
 		}
 
-		var existingUser model.User
-		if err := db.Where("email = ?", email).First(&existingUser).Error; err == gorm.ErrRecordNotFound {
-			if err := db.Create(&user).Error; err != nil {
-				log.Fatalf("Erro ao criar utilizador %s: %v", email, err)
+		if err := db.Where("email = ?", email).First(&u).Error; err == gorm.ErrRecordNotFound {
+			db.Create(&u)
+			log.Printf("  - Criado utilizador: %s", email)
+		}
+		testUsers = append(testUsers, u)
+	}
+
+	// 4. Workspace Principal do Admin
+	log.Println("Semeando Workspace Principal...")
+	var workspace model.Workspace
+	if err := db.Where("owner_id = ?", adminUser.ID).First(&workspace).Error; err == gorm.ErrRecordNotFound {
+		workspace = model.Workspace{
+			ID:      uuid.New().String(),
+			Name:    "Workspace Principal",
+			Type:    "personal",
+			OwnerID: adminUser.ID,
+		}
+		if err := db.Create(&workspace).Error; err != nil {
+			log.Fatalf("Erro ao criar Workspace principal: %v", err)
+		}
+		log.Printf("✔ Workspace criado: %s (%s)", workspace.Name, workspace.ID)
+	} else {
+		log.Printf("✔ Workspace existente reutilizado: %s (%s)", workspace.Name, workspace.ID)
+	}
+
+	// Membro no Workspace
+	var member model.WorkspaceMember
+	if err := db.Where("workspace_id = ? AND user_id = ?", workspace.ID, adminUser.ID).First(&member).Error; err == gorm.ErrRecordNotFound {
+		member = model.WorkspaceMember{
+			ID:          uuid.New().String(),
+			WorkspaceID: workspace.ID,
+			UserID:      adminUser.ID,
+			Role:        "admin",
+			JoinedAt:    time.Now(),
+		}
+		db.Create(&member)
+	}
+
+	// 5. Pastas do Workspace
+	log.Println("Semeando Pastas de Organização...")
+	foldersData := []string{"Automações de Vendas", "Integrações ERP", "Notificações & Alertas"}
+	var folders []model.Folder
+	for _, folderName := range foldersData {
+		var f model.Folder
+		if err := db.Where("workspace_id = ? AND name = ?", workspace.ID, folderName).First(&f).Error; err == gorm.ErrRecordNotFound {
+			f = model.Folder{
+				ID:          uuid.New().String(),
+				WorkspaceID: workspace.ID,
+				Name:        folderName,
 			}
-			log.Printf(" [%d/21] Utilizador criado com sucesso: %s (Role: user)", i+1, email)
+			db.Create(&f)
+			log.Printf("  - Pasta criada: %s", folderName)
+		}
+		folders = append(folders, f)
+	}
+
+	// 6. Credenciais de Exemplo
+	log.Println("Semeando Credenciais de Exemplo...")
+	credentialsData := []struct {
+		Name string
+		Type string
+		Val  string
+	}{
+		{Name: "OpenWeather API Key", Type: "header_auth", Val: "sk_live_openweather_123456"},
+		{Name: "Slack Webhook Bot Token", Type: "bearer_auth", Val: "xoxb-slack-bot-token-987654"},
+	}
+	var credentials []model.Credential
+	for _, cData := range credentialsData {
+		var cred model.Credential
+		if err := db.Where("workspace_id = ? AND name = ?", workspace.ID, cData.Name).First(&cred).Error; err == gorm.ErrRecordNotFound {
+			cred = model.Credential{
+				ID:              uuid.New().String(),
+				WorkspaceID:     workspace.ID,
+				CreatedByUserID: adminUser.ID,
+				Name:            cData.Name,
+				Type:            cData.Type,
+				Value:           cData.Val,
+			}
+			db.Create(&cred)
+			log.Printf("  - Credencial criada: %s", cData.Name)
+		}
+		credentials = append(credentials, cred)
+	}
+
+	// 7. Custom Nodes
+	log.Println("Semeando Custom Nodes...")
+	customNodesData := []struct {
+		Name          string
+		Type          model.CustomNodeType
+		IntegrationID string
+		GroupID       string
+		Descriptor    map[string]any
+		ExecConfig    map[string]any
+	}{
+		{
+			Name:          "Validador NIF Angola",
+			Type:          model.CustomNodeExpr,
+			IntegrationID: "custom_validators",
+			GroupID:       "custom_logic",
+			Descriptor: map[string]any{
+				"displayName":    "Validador NIF AO",
+				"description":    "Valida se um NIF individual ou empresarial de Angola é válido.",
+				"icon":           "shield-check",
+				"category":       "flow",
+				"rootCategoryID": "custom",
+				"integrationID":  "custom_validators",
+				"groupID":        "custom_logic",
+				"inputs":         []map[string]any{{"name": "main", "type": "main"}},
+				"outputs":        []map[string]any{{"name": "valid", "type": "main"}, {"name": "invalid", "type": "main"}},
+				"properties": []map[string]any{
+					{"name": "nif", "displayName": "NIF", "type": "string", "placeholder": "5000123456", "required": true},
+				},
+			},
+			ExecConfig: map[string]any{
+				"expression": `typeof nif === 'string' && (nif.length === 10 || nif.length === 14)`,
+			},
+		},
+		{
+			Name:          "Conversor Moeda AOA / USD",
+			Type:          model.CustomNodeExpr,
+			IntegrationID: "custom_finance",
+			GroupID:       "custom_logic",
+			Descriptor: map[string]any{
+				"displayName":    "Conversor AOA/USD",
+				"description":    "Converte montantes em Kwanza para Dólar Norte-Americano com taxa de referência.",
+				"icon":           "dollar-sign",
+				"category":       "flow",
+				"rootCategoryID": "custom",
+				"integrationID":  "custom_finance",
+				"groupID":        "custom_logic",
+				"inputs":         []map[string]any{{"name": "main", "type": "main"}},
+				"outputs":        []map[string]any{{"name": "main", "type": "main"}},
+				"properties": []map[string]any{
+					{"name": "amountAOA", "displayName": "Montante (AOA)", "type": "number", "default": 1000},
+					{"name": "exchangeRate", "displayName": "Taxa de Câmbio (AOA/USD)", "type": "number", "default": 930},
+				},
+			},
+			ExecConfig: map[string]any{
+				"expression": `Number(amountAOA) / Number(exchangeRate || 930)`,
+			},
+		},
+		{
+			Name:          "Enviar Notificação Push SMS",
+			Type:          model.CustomNodeHTTP,
+			IntegrationID: "custom_messaging",
+			GroupID:       "custom_actions",
+			Descriptor: map[string]any{
+				"displayName":    "SMS Gateway AO",
+				"description":    "Dispara uma mensagem SMS via API de Gateway local.",
+				"icon":           "message-square",
+				"category":       "flow",
+				"rootCategoryID": "custom",
+				"integrationID":  "custom_messaging",
+				"groupID":        "custom_actions",
+				"inputs":         []map[string]any{{"name": "main", "type": "main"}},
+				"outputs":        []map[string]any{{"name": "main", "type": "main"}},
+				"properties": []map[string]any{
+					{"name": "phone", "displayName": "Número Telefone", "type": "string", "placeholder": "+244923000000"},
+					{"name": "message", "displayName": "Mensagem", "type": "string", "placeholder": "A sua encomenda foi enviada!"},
+				},
+			},
+			ExecConfig: map[string]any{
+				"url":    "https://api.sms-gateway.ao/v1/send",
+				"method": "POST",
+				"body":   `{"to": "{{phone}}", "text": "{{message}}"}`,
+			},
+		},
+	}
+
+	for _, cnData := range customNodesData {
+		descJSON, _ := json.Marshal(cnData.Descriptor)
+		execJSON, _ := json.Marshal(cnData.ExecConfig)
+
+		var cn model.CustomNode
+		if err := db.Where("workspace_id = ? AND name = ?", workspace.ID, cnData.Name).First(&cn).Error; err == gorm.ErrRecordNotFound {
+			cn = model.CustomNode{
+				ID:              uuid.New().String(),
+				UserID:          adminUser.ID,
+				WorkspaceID:     workspace.ID,
+				Name:            cnData.Name,
+				Type:            cnData.Type,
+				Descriptor:      model.JSON(cnData.Descriptor),
+				ExecutionConfig: model.JSON(cnData.ExecConfig),
+				ActiveVersion:   1,
+				DraftVersion:    1,
+				IntegrationID:   cnData.IntegrationID,
+				GroupID:         cnData.GroupID,
+			}
+			db.Create(&cn)
+
+			// Versão Publicada 1
+			cnv := model.CustomNodeVersion{
+				ID:              uuid.New().String(),
+				CustomNodeID:    cn.ID,
+				Version:         1,
+				Status:          model.CustomNodeVersionPublished,
+				Name:            cnData.Name,
+				Description:     fmt.Sprintf("Versão inicial de %s", cnData.Name),
+				Descriptor:      model.JSON(cnData.Descriptor),
+				ExecutionConfig: model.JSON(cnData.ExecConfig),
+				AuthorID:        adminUser.ID,
+			}
+			db.Create(&cnv)
+			log.Printf("  - Custom Node criado & publicado: %s", cnData.Name)
 		} else {
-			existingUser.Name = user.Name
-			existingUser.Role = "user"
-			existingUser.PasswordHash = userHash
-			db.Save(&existingUser)
-			log.Printf(" [%d/21] Utilizador atualizado com sucesso: %s (Role: user)", i+1, email)
+			cn.Descriptor = model.JSON(cnData.Descriptor)
+			cn.ExecutionConfig = model.JSON(cnData.ExecConfig)
+			cn.ActiveVersion = 1
+			cn.IntegrationID = cnData.IntegrationID
+			cn.GroupID = cnData.GroupID
+			db.Save(&cn)
+
+			_ = descJSON
+			_ = execJSON
 		}
 	}
 
-	log.Println("Seeding concluído com sucesso! 21 utilizadores (1 Admin + 20 Normais) disponíveis na base de dados.")
+	// 8. Workflows de Exemplo
+	log.Println("Semeando Workflows de Exemplo...")
+	folderID := folders[0].ID
+	workflowsData := []struct {
+		Name        string
+		FolderID    *string
+		Nodes       []model.Node
+		Connections []model.Connection
+	}{
+		{
+			Name:     "Processamento de Encomendas Webhook",
+			FolderID: &folderID,
+			Nodes: []model.Node{
+				{
+					ID:        "node-trigger-1",
+					Name:      "Receber Pedido Webhook",
+					Type:      "WEBHOOK_TRIGGER",
+					PositionX: 100,
+					PositionY: 200,
+					Data: model.JSON{
+						"webhookPath":      "order-received",
+						"requireSignature": false,
+					},
+				},
+				{
+					ID:        "node-code-1",
+					Name:      "Calcular Desconto",
+					Type:      "CODE",
+					PositionX: 450,
+					PositionY: 200,
+					Data: model.JSON{
+						"code": `// Calcula desconto de 10% para compras superiores a 50.000 AOA
+const total = items.reduce((acc, item) => acc + (item.price || 0), 0);
+return { total, discount: total > 50000 ? total * 0.10 : 0 };`,
+					},
+				},
+				{
+					ID:        "node-respond-1",
+					Name:      "Responder ao Webhook",
+					Type:      "RESPOND_TO_WEBHOOK",
+					PositionX: 800,
+					PositionY: 200,
+					Data: model.JSON{
+						"statusCode": 200,
+						"body":       `{ "status": "success", "total": {{node-code-1.total}}, "discount": {{node-code-1.discount}} }`,
+					},
+				},
+			},
+			Connections: []model.Connection{
+				{
+					ID:         uuid.New().String(),
+					FromNodeID: "node-trigger-1",
+					ToNodeID:   "node-code-1",
+					FromOutput: "main",
+					ToInput:    "main",
+				},
+				{
+					ID:         uuid.New().String(),
+					FromNodeID: "node-code-1",
+					ToNodeID:   "node-respond-1",
+					FromOutput: "main",
+					ToInput:    "main",
+				},
+			},
+		},
+		{
+			Name:     "Sincronização Diária de Clientes",
+			FolderID: nil,
+			Nodes: []model.Node{
+				{
+					ID:        "node-schedule-1",
+					Name:      "Agendamento Diário (09:00)",
+					Type:      "CRON_TRIGGER",
+					PositionX: 100,
+					PositionY: 200,
+					Data: model.JSON{
+						"cron": "0 9 * * *",
+					},
+				},
+				{
+					ID:        "node-http-1",
+					Name:      "Buscar Clientes CRM",
+					Type:      "HTTP_REQUEST",
+					PositionX: 450,
+					PositionY: 200,
+					Data: model.JSON{
+						"url":    "https://jsonplaceholder.typicode.com/users",
+						"method": "GET",
+					},
+				},
+			},
+			Connections: []model.Connection{
+				{
+					ID:         uuid.New().String(),
+					FromNodeID: "node-schedule-1",
+					ToNodeID:   "node-http-1",
+					FromOutput: "main",
+					ToInput:    "main",
+				},
+			},
+		},
+	}
+
+	var createdWorkflows []model.Workflow
+	for _, wfData := range workflowsData {
+		var wf model.Workflow
+		if err := db.Where("workspace_id = ? AND name = ?", workspace.ID, wfData.Name).First(&wf).Error; err == gorm.ErrRecordNotFound {
+			wf = model.Workflow{
+				ID:              uuid.New().String(),
+				Name:            wfData.Name,
+				WorkspaceID:     workspace.ID,
+				CreatedByUserID: adminUser.ID,
+				FolderID:        wfData.FolderID,
+				WebhookSecret:   uuid.New().String(),
+				ActiveVersion:   1,
+				DraftVersion:    1,
+			}
+			db.Create(&wf)
+
+			// Snapshot
+			for i := range wfData.Nodes {
+				wfData.Nodes[i].WorkflowID = wf.ID
+			}
+			for i := range wfData.Connections {
+				wfData.Connections[i].WorkflowID = wf.ID
+			}
+
+			snapshotStruct := model.WorkflowSnapshot{
+				Nodes:       wfData.Nodes,
+				Connections: wfData.Connections,
+			}
+			snapBytes, _ := json.Marshal(snapshotStruct)
+
+			wv := model.WorkflowVersion{
+				ID:         uuid.New().String(),
+				WorkflowID: wf.ID,
+				Version:    1,
+				AuthorID:   adminUser.ID,
+				Message:    "Versão inicial semeada",
+				Snapshot:   datatypes.JSON(snapBytes),
+			}
+			db.Create(&wv)
+
+			log.Printf("  - Workflow criado & publicado: %s", wfData.Name)
+			createdWorkflows = append(createdWorkflows, wf)
+		} else {
+			createdWorkflows = append(createdWorkflows, wf)
+		}
+	}
+
+	// 9. Histórico de Execuções de Teste
+	log.Println("Semeando Execuções de Teste...")
+	if len(createdWorkflows) > 0 {
+		targetWF := createdWorkflows[0]
+
+		execsData := []struct {
+			Status     string
+			DurationMs int64
+			Error      *string
+			OffsetMin  int
+		}{
+			{Status: "SUCCESS", DurationMs: 320, Error: nil, OffsetMin: 5},
+			{Status: "SUCCESS", DurationMs: 410, Error: nil, OffsetMin: 25},
+			{Status: "FAILED", DurationMs: 1150, Error: stringPtr("Timeout na ligação ao servidor HTTP remoto"), OffsetMin: 60},
+			{Status: "RUNNING", DurationMs: 0, Error: nil, OffsetMin: 1},
+		}
+
+		for idx, exInfo := range execsData {
+			startTime := time.Now().Add(time.Duration(-exInfo.OffsetMin) * time.Minute)
+			var endTime *time.Time
+			if exInfo.Status != "RUNNING" {
+				t := startTime.Add(time.Duration(exInfo.DurationMs) * time.Millisecond)
+				endTime = &t
+			}
+
+			ex := model.Execution{
+				ID:          uuid.New().String(),
+				WorkflowID:  targetWF.ID,
+				UserID:      adminUser.ID,
+				Version:     1,
+				Status:      exInfo.Status,
+				Error:       exInfo.Error,
+				StartedAt:   startTime,
+				CompletedAt: endTime,
+				DurationMs:  exInfo.DurationMs,
+			}
+
+			if err := db.Where("id = ?", ex.ID).First(&model.Execution{}).Error; err == gorm.ErrRecordNotFound {
+				db.Create(&ex)
+
+				// Log de execução
+				logEntry := model.ExecutionLog{
+					ID:           uuid.New().String(),
+					ExecutionID:  ex.ID,
+					NodeID:       "node-trigger-1",
+					NodeType:     "WEBHOOK_TRIGGER",
+					NodeName:     "Receber Pedido Webhook",
+					StepOrder:    1,
+					Status:       exInfo.Status,
+					Level:        "INFO",
+					Message:      fmt.Sprintf("Execução #%d terminada com estado %s", idx+1, exInfo.Status),
+					DurationMs:   exInfo.DurationMs,
+					StartedAt:    startTime,
+					CompletedAt:  endTime,
+				}
+				db.Create(&logEntry)
+			}
+		}
+		log.Println("  - Execuções de exemplo registradas com sucesso.")
+	}
+
+	log.Println("\n=========================================================")
+	log.Println("   SEEDING CONCLUÍDO COM SUCESSO!")
+	log.Println("=========================================================")
+	log.Printf(" Admin:     %s (Senha: %s)", adminEmail, adminPass)
+	log.Printf(" Workspace: %s", workspace.Name)
+	log.Printf(" Workflows: %d semeados", len(workflowsData))
+	log.Printf(" CustomNodes: %d semeados", len(customNodesData))
+	log.Println("=========================================================")
+}
+
+func stringPtr(s string) *string {
+	return &s
 }

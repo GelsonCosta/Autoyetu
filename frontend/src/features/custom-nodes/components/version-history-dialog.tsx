@@ -58,7 +58,7 @@ export function VersionHistoryDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <History className="h-4 w-4 text-primary" />
-            Histórico de Versões do Custom Node
+            Histórico de Versões do Nó
           </DialogTitle>
           <DialogDescription className="text-xs">
             Visualize o histórico de snapshots, restaure edições anteriores no Rascunho ou altere a versão publicada ativa.

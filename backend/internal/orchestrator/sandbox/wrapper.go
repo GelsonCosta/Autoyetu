@@ -140,6 +140,9 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
                 ]);
             } catch(e) {
                 __error = (e && e.message) ? e.message : String(e);
+                if (e && e.stack) {
+                    __error += "\nStack: " + e.stack;
+                }
                 __result = null;
             } finally {
                 for (var __i = 0; __i < __injectedKeys.length; __i++) {

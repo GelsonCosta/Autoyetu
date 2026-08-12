@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"time"
 
@@ -28,6 +29,7 @@ func RateLimit(redisClient *redis.Client, limit int, window time.Duration) gin.H
 
 		count, err := redisClient.Incr(ctx, key).Result()
 		if err != nil {
+			log.Printf("Rate limit fallback (Redis indisponível): %v", err)
 			// Se o Redis falhar, preferimos permitir a execução a negar (fail-open)
 			c.Next()
 			return

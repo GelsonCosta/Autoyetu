@@ -44,6 +44,7 @@ interface ExecutionNodeDialogProps {
   onDiscard?: () => void;
   children: ReactNode;
   settingsContent?: ReactNode; // Content for the Settings tab
+  hideInput?: boolean;
 }
 
 type ViewTab = "schema" | "table" | "json" | "error";
@@ -67,6 +68,7 @@ export const ExecutionNodeDialog = ({
   onDiscard,
   children,
   settingsContent,
+  hideInput = false,
 }: ExecutionNodeDialogProps) => {
   const [leftTab, setLeftTab] = useState<ViewTab>("json");
   const [rightTab, setRightTab] = useState<ViewTab>("json");
@@ -78,7 +80,8 @@ export const ExecutionNodeDialog = ({
         showCloseButton={false}
       >
         {/* Left Column: Input (28%) */}
-        <aside className="w-[28%] shrink-0 border-r border-border flex flex-col bg-muted/20">
+        {!hideInput && (
+          <aside className="w-[28%] shrink-0 border-r border-border flex flex-col bg-muted/20">
           <div className="p-4 border-b border-border flex justify-between items-center">
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">
@@ -120,6 +123,7 @@ export const ExecutionNodeDialog = ({
             )}
           </div>
         </aside>
+        )}
 
         {/* Center Column: Settings */}
         <main className="flex-grow flex flex-col bg-background min-w-0">

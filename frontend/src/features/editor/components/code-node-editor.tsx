@@ -75,6 +75,14 @@ declare const $workflow: {
 declare const $execution: {
     id: string;
 };
+
+/** Standard console API provided by the engine */
+declare const console: {
+    log(...args: any[]): void;
+    info(...args: any[]): void;
+    warn(...args: any[]): void;
+    error(...args: any[]): void;
+};
 `;
 
 function sanitizeVarName(name: string): string {
@@ -179,16 +187,23 @@ export function CodeNodeEditor({
     return generateNodeTypes(nodes, nodeIOData);
   }, [nodeSignature]);
 
-  // Handle external value changes safely (e.g. node switching or reset),
-  // avoiding calling setValue when the change originated from local typing.
+  // Update the editor value only if the change came from OUTSIDE (e.g. node switch or undo).
+  // If the editor is focused, the user is typing, so we ignore React state updates to prevent cursor jumps.
+  const lastNodeIdRef = useRef(nodeId);
+
   useEffect(() => {
     if (editorRef.current) {
       const currentValue = editorRef.current.getValue();
       if (value !== currentValue) {
-        editorRef.current.setValue(value);
+        if (lastNodeIdRef.current !== nodeId) {
+          editorRef.current.setValue(value);
+          lastNodeIdRef.current = nodeId;
+        } else if (!editorRef.current.hasTextFocus()) {
+          editorRef.current.setValue(value);
+        }
       }
     }
-  }, [value]);
+  }, [value, nodeId]);
 
   useEffect(() => {
     if (monaco) {
@@ -206,6 +221,7 @@ export function CodeNodeEditor({
           target: ts.ScriptTarget?.ES2020 || 7,
           allowNonTsExtensions: true,
           allowJs: true,
+          lib: ["es2020"],
         });
 
         // Limpar typings antigos antes de injetar os novos

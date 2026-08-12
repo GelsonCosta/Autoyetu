@@ -83,10 +83,16 @@ func (h *CredentialHandler) Get(c *gin.Context) {
 
 func (h *CredentialHandler) List(c *gin.Context) {
     workspaceID := c.GetString("workspaceID")
+    userRole, _ := c.Get("userRole")
     showArchived := c.Query("archived") == "true"
 
     var creds []model.Credential
-    query := h.db.Where("workspace_id = ?", workspaceID)
+    var query *gorm.DB
+    if userRole == "admin" && (workspaceID == "system" || workspaceID == "") {
+        query = h.db.Model(&model.Credential{})
+    } else {
+        query = h.db.Where("workspace_id = ?", workspaceID)
+    }
 
     if showArchived {
         // Mostra apenas os arquivados
@@ -104,7 +110,7 @@ func (h *CredentialHandler) List(c *gin.Context) {
         var count int64
         h.db.Model(&model.WorkflowVersion{}).
             Joins("JOIN workflows ON workflows.id = workflow_versions.workflow_id").
-            Where("workflows.workspace_id = ? AND workflow_versions.snapshot::text ILIKE ?", workspaceID, searchPattern).
+            Where("workflow_versions.snapshot::text ILIKE ?", searchPattern).
             Count(&count)
         creds[i].UsageCount = count
     }

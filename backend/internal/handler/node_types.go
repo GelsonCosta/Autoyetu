@@ -23,12 +23,13 @@ func NewNodeTypesHandler(registry *node_definition.NodeRegistry) *NodeTypesHandl
 //	?search=texto  → busca textual em todos os nodes (displayName, description, tags)
 //	?flat=true     → retorna apenas uma lista flat de nodes (sem a árvore hierárquica)
 func (h *NodeTypesHandler) List(c *gin.Context) {
+	workspaceID := c.GetString("workspaceID")
 	search := c.Query("search")
 	flat := c.Query("flat") == "true"
 
 	// 1. Modo Busca (Search)
 	if search != "" {
-		results := h.registry.SearchNodes(search)
+		results := h.registry.SearchNodesForWorkspace(search, workspaceID)
 		c.JSON(http.StatusOK, gin.H{
 			"nodeTypes": results,
 			"total":     len(results),
@@ -38,7 +39,7 @@ func (h *NodeTypesHandler) List(c *gin.Context) {
 
 	// 2. Modo Lista Plana (Flat)
 	if flat {
-		descriptors := h.registry.AllDescriptors()
+		descriptors := h.registry.AllDescriptorsForWorkspace(workspaceID)
 		c.JSON(http.StatusOK, gin.H{
 			"nodeTypes": descriptors,
 		})
@@ -46,11 +47,8 @@ func (h *NodeTypesHandler) List(c *gin.Context) {
 	}
 
 	// 3. Modo Padrão: Retorna a árvore hierárquica completa (4 níveis)
-	tree := h.registry.GetHierarchyTree()
-
-	// Mantemos AllDescriptors também para retrocompatibilidade com possíveis
-	// componentes antigos do frontend que esperavam uma lista plana.
-	descriptors := h.registry.AllDescriptors()
+	tree := h.registry.GetHierarchyTreeForWorkspace(workspaceID)
+	descriptors := h.registry.AllDescriptorsForWorkspace(workspaceID)
 
 	c.JSON(http.StatusOK, gin.H{
 		"hierarchy":  tree,

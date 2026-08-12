@@ -7,7 +7,6 @@ import { BaseTriggerNode } from "@/features/triggers/components/base-trigger-nod
 import { NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
 import type { NodeDescriptor, PortDef } from "../../types/node-descriptor.types";
-import { WebhookTriggerDialog } from "@/features/triggers/components/webhook-trigger/dialog";
 import {
   GlobeIcon,
   MousePointerIcon,
@@ -47,9 +46,20 @@ const ICON_MAP: Record<string, LucideIcon> = {
  * If the icon starts with "/", it's a path to an image (e.g. "/logos/gemini.svg").
  * Otherwise, look it up in the ICON_MAP; fallback to GlobeIcon.
  */
-function resolveIcon(iconName: string): LucideIcon | string {
-  if (iconName.startsWith("/")) return iconName;
-  return ICON_MAP[iconName] || GlobeIcon;
+function resolveIcon(iconName?: string): LucideIcon | string {
+  if (!iconName) return GlobeIcon;
+  const isUrlOrPath =
+    iconName.startsWith("/") ||
+    iconName.startsWith("http://") ||
+    iconName.startsWith("https://") ||
+    iconName.startsWith("data:") ||
+    iconName.includes(".svg") ||
+    iconName.includes(".png") ||
+    iconName.includes(".jpg") ||
+    iconName.includes("<svg");
+
+  if (isUrlOrPath) return iconName;
+  return ICON_MAP[iconName.toLowerCase()] || GlobeIcon;
 }
 
 interface GenericNodeProps extends NodeProps {
@@ -65,7 +75,6 @@ interface GenericNodeProps extends NodeProps {
 const GenericNodeInner = memo(
   ({ descriptor, ...props }: GenericNodeProps) => {
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [webhookDialogOpen, setWebhookDialogOpen] = useState(false);
 
     const nodeData = props.data as Record<string, any>;
     const nodeName = nodeData?.name || descriptor.displayName;
@@ -87,9 +96,7 @@ const GenericNodeInner = memo(
     }, [descriptor, nodeData]);
 
     const handleOpenSettings = () => {
-      if (descriptor.type === "WEBHOOK_TRIGGER") {
-        setWebhookDialogOpen(true);
-      }
+      if (descriptor.type === "MANUAL_TRIGGER") return;
       setSettingsOpen(true);
     };
 
@@ -135,13 +142,6 @@ const GenericNodeInner = memo(
           nodeId={props.id}
           descriptor={descriptor}
         />
-        {descriptor.type === "WEBHOOK_TRIGGER" && (
-          <WebhookTriggerDialog
-            open={webhookDialogOpen}
-            onOpenChange={setWebhookDialogOpen}
-            nodeData={nodeData}
-          />
-        )}
         <BaseComponent
           {...props}
           id={props.id}

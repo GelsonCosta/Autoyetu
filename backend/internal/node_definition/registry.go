@@ -111,12 +111,28 @@ func (r *NodeRegistry) GetExecutor(nodeType string) (orchestrator.Executor, bool
 }
 
 // AllDescriptors returns all registered descriptors (for the API endpoint).
+func isDescriptorAllowedForWorkspace(desc NodeDescriptor, targetWorkspaceID string) bool {
+	if !desc.IsCustom && !strings.HasPrefix(desc.Type, "CUSTOM_") {
+		return true
+	}
+	if targetWorkspaceID == "" {
+		return true
+	}
+	return desc.WorkspaceID == targetWorkspaceID
+}
+
+// AllDescriptors returns all registered descriptors (for the API endpoint).
 func (r *NodeRegistry) AllDescriptors() []NodeDescriptor {
+	return r.AllDescriptorsForWorkspace("")
+}
+
+// AllDescriptorsForWorkspace returns descriptors accessible in a specific workspace.
+func (r *NodeRegistry) AllDescriptorsForWorkspace(workspaceID string) []NodeDescriptor {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	result := make([]NodeDescriptor, 0, len(r.descriptors))
 	for key, desc := range r.descriptors {
-		if !strings.Contains(key, ":v") {
+		if !strings.Contains(key, ":v") && isDescriptorAllowedForWorkspace(desc, workspaceID) {
 			result = append(result, desc)
 		}
 	}
@@ -160,8 +176,13 @@ func formatTitleCase(s string) string {
 	return strings.Join(words, " ")
 }
 
-// GetHierarchyTree constrói a árvore completa de 4 níveis para o frontend.
+// GetHierarchyTree constrói a árvore completa de 4 níveis para o frontend (sem filtro de workspace).
 func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
+	return r.GetHierarchyTreeForWorkspace("")
+}
+
+// GetHierarchyTreeForWorkspace constrói a árvore completa filtrando os custom nodes pelo workspaceID.
+func (r *NodeRegistry) GetHierarchyTreeForWorkspace(workspaceID string) HierarchyTree {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -172,8 +193,12 @@ func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
 		if strings.Contains(key, ":v") {
 			continue
 		}
+		if !isDescriptorAllowedForWorkspace(desc, workspaceID) {
+			continue
+		}
+
 		rootID := desc.RootCategoryID
-		if desc.IsCustom || strings.HasPrefix(desc.Type, "CUSTOM_") {
+		if desc.IsCustom {
 			if rootID == "" || rootID == "action" {
 				rootID = "custom"
 			}
@@ -240,6 +265,21 @@ func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
 				integ = Integration{ID: integID, RootCategoryID: rootID, DisplayName: displayName, Order: 999}
 			}
 
+			// If integration icon is empty, inherit from the first node descriptor inside
+			if integ.Icon == "" {
+				for _, gNodes := range groups {
+					for _, n := range gNodes {
+						if n.Icon != "" {
+							integ.Icon = n.Icon
+							break
+						}
+					}
+					if integ.Icon != "" {
+						break
+					}
+				}
+			}
+
 			// If all nodes in this integration are coming soon, mark integration as coming soon
 			hasNodes := false
 			allComing := true
@@ -294,18 +334,25 @@ func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
 
 // SearchNodes permite buscar nodes por texto (para o autocomplete do frontend).
 func (r *NodeRegistry) SearchNodes(query string) []NodeDescriptor {
+	return r.SearchNodesForWorkspace(query, "")
+}
+
+// SearchNodesForWorkspace permite buscar nodes filtrados por workspace.
+func (r *NodeRegistry) SearchNodesForWorkspace(query string, workspaceID string) []NodeDescriptor {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	query = strings.ToLower(strings.TrimSpace(query))
 	if query == "" {
-		return r.AllDescriptors()
+		return r.AllDescriptorsForWorkspace(workspaceID)
 	}
 
 	var results []NodeDescriptor
 	for key, desc := range r.descriptors {
-		// Skip versioned entries (e.g. CUSTOM_X:v1) — same as AllDescriptors
 		if strings.Contains(key, ":v") {
+			continue
+		}
+		if !isDescriptorAllowedForWorkspace(desc, workspaceID) {
 			continue
 		}
 		haystack := strings.ToLower(

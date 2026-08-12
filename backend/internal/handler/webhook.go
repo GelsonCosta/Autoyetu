@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -45,7 +46,8 @@ type WebhookConfig struct {
 	HasRespondNode   bool              `json:"has_respond_node"`
 	UserID           uint              `json:"created_by_user_id"`
 	WorkspaceID      string            `json:"workspace_id"`
-	WebhookPaths     map[string]string `json:"webhook_paths,omitempty"` // Mapeia webhookPath -> NodeID
+	WebhookPaths     map[string]string `json:"webhook_paths,omitempty"`   // Mapeia webhookPath -> NodeID
+	WebhookMethods   map[string]string `json:"webhook_methods,omitempty"` // Mapeia NodeID -> HttpMethod
 }
 
 func (h *WebhookHandler) Trigger(c *gin.Context) {
@@ -59,7 +61,9 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	if redis.Client != nil {
 		raw, err := redis.Client.Get(c.Request.Context(), redisKey).Bytes()
 		if err == nil && len(raw) > 0 {
-			json.Unmarshal(raw, &wfCfg)
+			if err := json.Unmarshal(raw, &wfCfg); err != nil {
+				log.Printf("Erro ao fazer unmarshal das configurações do workflow: %v", err)
+			}
 		}
 	}
 
@@ -82,9 +86,13 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		}
 
 		var snapshot model.WorkflowSnapshot
-		json.Unmarshal(wv.Snapshot, &snapshot)
+		if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+			log.Printf("Erro ao fazer unmarshal de snapshot do Webhook: %v", err)
+			return
+		}
 
 		requireSig, hasRespondNode := extractWebhookFlags(snapshot.Nodes)
+		paths, methods := extractWebhookPathsAndMethods(snapshot.Nodes)
 		wfCfg = WebhookConfig{
 			ActiveVersion:    workflow.ActiveVersion,
 			WebhookSecret:    workflow.WebhookSecret,
@@ -92,7 +100,8 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 			HasRespondNode:   hasRespondNode,
 			UserID:           workflow.CreatedByUserID,
 			WorkspaceID:      workflow.WorkspaceID,
-			WebhookPaths:     extractWebhookPaths(snapshot.Nodes), // NOVO
+			WebhookPaths:     paths,
+			WebhookMethods:   methods,
 		}
 
 		if redis.Client != nil {
@@ -112,8 +121,14 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 				return
 			}
 			var snapshot model.WorkflowSnapshot
-			json.Unmarshal(wv.Snapshot, &snapshot)
-			wfCfg.WebhookPaths = extractWebhookPaths(snapshot.Nodes)
+			if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+				log.Printf("Erro ao fazer unmarshal de snapshot no check webhook: %v", err)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "snapshot inválido"})
+				return
+			}
+			paths, methods := extractWebhookPathsAndMethods(snapshot.Nodes)
+			wfCfg.WebhookPaths = paths
+			wfCfg.WebhookMethods = methods
 		}
 
 		nodeID, found := wfCfg.WebhookPaths[webhookPath]
@@ -132,6 +147,23 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	}
 	defer c.Request.Body.Close()
 
+	// Validação de Método HTTP
+	var expectedMethod string
+	if startNodeID != "" {
+		expectedMethod = wfCfg.WebhookMethods[startNodeID]
+	} else {
+		for _, m := range wfCfg.WebhookMethods {
+			expectedMethod = m
+			break
+		}
+	}
+
+	if expectedMethod != "ALL" && expectedMethod != "ANY" {
+		if strings.ToUpper(expectedMethod) != c.Request.Method {
+			c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "método HTTP não suportado por este webhook"})
+			return
+		}
+	}
 	// Validação de Assinatura
 	if wfCfg.RequireSignature && wfCfg.WebhookSecret != "" {
 		sig := c.GetHeader("X-Autoyetu-Signature")
@@ -159,13 +191,8 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		StartedAt:  time.Now(),
 	}
 
-	// === CORREÇÃO CRÍTICA (Bug 1) ===
-	// INSERT síncrono ANTES do Submit para evitar a race condition onde o worker
-	// processa o job antes da linha existir na tabela executions.
-	if err := h.db.Create(&execution).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao registrar execução"})
-		return
-	}
+	// Removido db.Create síncrono para evitar estrangulamento da DB em burst (2000+ RPS).
+	// O worker irá criar o registo quando começar a processar o job.
 
 	webhookData := map[string]any{
 		"webhook": map[string]any{
@@ -266,6 +293,130 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	})
 }
 
+func (h *WebhookHandler) TriggerTest(c *gin.Context) {
+	workflowID := c.Param("workflowId")
+	webhookPath := c.Param("webhookPath")
+
+	var workflow model.Workflow
+	if err := h.db.Where("id = ?", workflowID).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
+
+	// Lemos o Snapshot Draft (não publicado)
+	version := workflow.DraftVersion
+	var wv model.WorkflowVersion
+	if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Order("created_at DESC").First(&wv).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "versão draft do workflow não encontrada"})
+		return
+	}
+
+	var snapshot model.WorkflowSnapshot
+	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+		log.Printf("Erro ao decodificar snapshot no TriggerTest: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao carregar o workflow"})
+		return
+	}
+
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload excede o limite máximo de 10MB"})
+		return
+	}
+	defer c.Request.Body.Close()
+
+	// Encontra o NodeID a partir do path
+	startNodeID := ""
+	if webhookPath != "" {
+		paths, _ := extractWebhookPathsAndMethods(snapshot.Nodes)
+		nodeID, found := paths[webhookPath]
+		if !found {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste draft."})
+			return
+		}
+		startNodeID = nodeID
+	}
+
+	// Validação de Método HTTP
+	var nodeConfig map[string]any
+	if startNodeID != "" {
+		for _, n := range snapshot.Nodes {
+			if n.ID == startNodeID {
+				nodeConfig = n.Data
+				break
+			}
+		}
+	} else {
+		for _, n := range snapshot.Nodes {
+			if n.Type == "WEBHOOK_TRIGGER" {
+				nodeConfig = n.Data
+				startNodeID = n.ID
+				break
+			}
+		}
+	}
+
+	if nodeConfig != nil {
+		configuredMethod, _ := nodeConfig["httpMethod"].(string)
+		if configuredMethod == "" {
+			configuredMethod = "POST"
+		}
+		if configuredMethod != "ALL" && configuredMethod != "ANY" && !strings.EqualFold(configuredMethod, c.Request.Method) {
+			c.JSON(http.StatusMethodNotAllowed, gin.H{"error": fmt.Sprintf("Método HTTP não permitido. Esperado: %s", configuredMethod)})
+			return
+		}
+	}
+
+	execution := model.Execution{
+		ID:         uuid.New().String(),
+		WorkflowID: workflowID,
+		UserID:     workflow.CreatedByUserID,
+		Version:    version,
+		Status:     "QUEUED",
+		StartedAt:  time.Now(),
+	}
+
+	// Removido db.Create síncrono para evitar estrangulamento da DB em burst.
+	// O worker irá criar o registo de teste.
+
+	webhookData := map[string]any{
+		"__isTest": true,
+		"webhook": map[string]any{
+			"method":  c.Request.Method,
+			"headers": c.Request.Header,
+			"body":    parseBody(body, c.GetHeader("Content-Type")),
+			"path":    c.Request.URL.Path,
+		},
+	}
+
+	job := orchestrator.Job{
+		ExecutionID:    execution.ID,
+		WorkflowID:     workflowID,
+		UserID:         workflow.CreatedByUserID,
+		WorkspaceID:    workflow.WorkspaceID,
+		Version:        version,
+		InitialContext: webhookData,
+		IsFreshJob:     true,
+		ExecOptions: orchestrator.ExecutionOptions{
+			StartNodeID:     startNodeID,
+			PersistenceMode: "redis_only", // Modo teste
+			IsTest:          true,         // NECESSÁRIO para SSE/WebSockets no frontend!
+		},
+	}
+
+	submitted := h.pool.Submit(job)
+	if !submitted {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":      "webhook de teste recebido, execução do rascunho iniciada",
+		"execution_id": execution.ID,
+	})
+}
+
 func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 	userID := c.GetUint("userID")
 	workspaceID := c.GetString("workspaceID")
@@ -293,7 +444,11 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 	}
 
 	var snapshot model.WorkflowSnapshot
-	json.Unmarshal(wv.Snapshot, &snapshot)
+	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+		log.Printf("Erro ao decodificar snapshot no handleTestWebhook: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao carregar o workflow"})
+		return
+	}
 	execution := model.Execution{
 		ID:         uuid.New().String(),
 		WorkflowID: workflowID,
@@ -325,6 +480,10 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 			Version:        version,
 			InitialContext: webhookData,
 			IsFreshJob:     true,
+			ExecOptions: orchestrator.ExecutionOptions{
+				PersistenceMode: "redis_only",
+				IsTest:          true,
+			},
 		})
 		if !submitted {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
@@ -349,17 +508,23 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 	})
 }
 
-// extractWebhookPaths lê o snapshot e mapeia custom paths para Node IDs
-func extractWebhookPaths(nodes []model.Node) map[string]string {
+// extractWebhookPathsAndMethods lê o snapshot e mapeia custom paths para Node IDs e Node IDs para HttpMethods
+func extractWebhookPathsAndMethods(nodes []model.Node) (map[string]string, map[string]string) {
 	paths := make(map[string]string)
+	methods := make(map[string]string)
 	for _, n := range nodes {
 		if n.Type == "WEBHOOK_TRIGGER" {
 			if pathStr, ok := n.Data["webhookPath"].(string); ok && pathStr != "" {
 				paths[pathStr] = n.ID
 			}
+			if methodStr, ok := n.Data["httpMethod"].(string); ok && methodStr != "" {
+				methods[n.ID] = methodStr
+			} else {
+				methods[n.ID] = "POST" // Default para coincidir com o Frontend
+			}
 		}
 	}
-	return paths
+	return paths, methods
 }
 
 func parseBody(body []byte, contentType string) any {

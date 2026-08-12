@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { CustomNode, CustomNodeType } from "../types/custom-node.types";
 import {
   useCreateCustomNode,
   useUpdateCustomNode,
+  usePublishCustomNodeVersion,
+  useDeleteCustomNode,
 } from "../hooks/use-custom-nodes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,10 +25,22 @@ import {
   Minimize2,
   History,
   Send,
+  Trash2,
+  Wand2Icon,
+  PlusIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { usePublishCustomNodeVersion } from "../hooks/use-custom-nodes";
 import { VersionHistoryDialog } from "./version-history-dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   NodeDescriptor,
   NodeProperty,
@@ -34,9 +48,16 @@ import {
 import Editor from "@monaco-editor/react";
 import { setupAutoyetuMonaco, AUTOYETU_LIGHT_THEME_NAME, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
 import { useAppTheme } from "@/lib/theme-store";
+import { useQuery } from "@tanstack/react-query";
+import { clientFetchApi } from "@/lib/client-api";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { NODE_DESCRIPTOR_SCHEMA } from "../utils/descriptor-schema";
 import { VisualPropertyBuilder } from "./visual-property-builder";
 import { CustomNodePreview } from "./custom-node-preview";
+import {
+  registerTemplateIntellisense,
+  EXECUTION_PRESETS,
+} from "../utils/template-intellisense";
 
 interface CustomNodeEditorProps {
   initialData?: CustomNode;
@@ -69,9 +90,58 @@ export const CustomNodeEditor = ({
   const createMutation = useCreateCustomNode();
   const updateMutation = useUpdateCustomNode();
   const publishMutation = usePublishCustomNodeVersion();
+  const deleteMutation = useDeleteCustomNode();
   const { monacoThemeName } = useAppTheme();
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+
+  const handleDeleteNode = async () => {
+    if (isNew || !initialData?.id) return;
+    try {
+      await deleteMutation.mutateAsync(initialData.id);
+      toast.success(`Nó "${name}" eliminado com sucesso!`);
+      navigate({ to: "/custom-nodes" });
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao eliminar nó personalizado");
+    } finally {
+      setShowDeleteModal(false);
+    }
+  };
   const [maximizedEditor, setMaximizedEditor] = useState<"descriptor" | "config" | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const configEditorRef = useRef<any>(null);
+
+  const insertSnippet = (snippet: string) => {
+    if (!configEditorRef.current) return;
+    const editor = configEditorRef.current;
+    const selection = editor.getSelection();
+    const id = { major: 1, minor: 1 };
+    const op = { identifier: id, range: selection, text: snippet, forceMoveMarkers: true };
+    editor.executeEdits("quick-insert", [op]);
+    editor.focus();
+  };
+
+  const handleApplyPreset = (presetId: string) => {
+    const preset = EXECUTION_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setConfigJson(JSON.stringify(preset.config, null, 2));
+    if (preset.type && preset.type !== type) {
+      setType(preset.type as CustomNodeType);
+    }
+    toast.success(`Modelo "${preset.name}" aplicado!`);
+  };
+
+  const { data: currentUser } = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: () => clientFetchApi("/auth/me").then((res: any) => res?.user || res),
+    staleTime: 300000,
+  });
+  const isAdmin = currentUser?.role === "admin";
+
+  const [rootCategory, setRootCategory] = useState<"action" | "app_trigger">(
+    (initialData?.descriptor?.rootCategoryId as any) === "app_trigger"
+      ? "app_trigger"
+      : "action"
+  );
 
   const [name, setName] = useState(initialData?.name || "");
   const [integrationName, setIntegrationName] = useState(
@@ -120,13 +190,58 @@ export const CustomNodeEditor = ({
     handleUpdateDescriptorObj({ properties });
   };
 
-  // Sync Descriptor JSON -> Descriptor Object
+  // Bidirectional Handlers for Form Builder -> Descriptor Object & JSON
+  const handleNameChange = (val: string) => {
+    setName(val);
+    handleUpdateDescriptorObj({ displayName: val });
+  };
+
+  const handleIntegrationNameChange = (val: string) => {
+    setIntegrationName(val);
+    const slugInteg = isAdmin
+      ? val.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")
+      : val.trim()
+      ? "custom_" + val.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")
+      : "";
+    handleUpdateDescriptorObj({ integrationId: slugInteg });
+  };
+
+  const handleGroupNameChange = (val: string) => {
+    setGroupName(val);
+    const currentInteg = descriptorObj.integrationId || (isAdmin ? "integration" : "custom_integration");
+    const slugGroup = val.trim()
+      ? currentInteg + "_" + val.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")
+      : "";
+    handleUpdateDescriptorObj({ groupId: slugGroup });
+  };
+
+  // Sync Descriptor JSON -> Form Builder & Descriptor Object
   const handleDescriptorJsonChange = (jsonStr: string) => {
     setDescriptorJson(jsonStr);
     try {
       const parsed = JSON.parse(jsonStr);
       if (typeof parsed === "object" && parsed !== null) {
         setDescriptorObj(parsed);
+
+        if (parsed.displayName && parsed.displayName !== name) {
+          setName(parsed.displayName);
+        }
+        if (parsed.integrationId !== undefined) {
+          const cleanInteg = parsed.integrationId.replace(/^custom_/, "");
+          if (cleanInteg !== integrationName) {
+            setIntegrationName(cleanInteg);
+          }
+        }
+        if (parsed.groupId !== undefined) {
+          const parts = parsed.groupId.split("_");
+          const lastGroup = parts.length > 1 ? parts[parts.length - 1] : parsed.groupId;
+          if (lastGroup !== groupName) {
+            setGroupName(lastGroup);
+          }
+        }
+        if (parsed.rootCategoryId === "app_trigger" || parsed.rootCategoryId === "action") {
+          setRootCategory(parsed.rootCategoryId);
+        }
       }
     } catch (e) {
       // Invalid JSON typing in progress, don't crash
@@ -141,41 +256,60 @@ export const CustomNodeEditor = ({
 
     let parsedDescriptor: NodeDescriptor;
     let parsedConfig: Record<string, any>;
-
-    const slugInteg = integrationName.trim()
-      ? "custom_" +
-        integrationName
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, "_")
-      : "custom_" +
-        name
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, "_");
-
-    const slugGroup = groupName.trim()
-      ? slugInteg +
-        "_" +
-        groupName
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, "_")
-      : slugInteg + "_actions";
+    let slugInteg = "";
+    let slugGroup = "";
 
     try {
       parsedDescriptor = JSON.parse(descriptorJson);
+
+      slugInteg = parsedDescriptor.integrationId || (isAdmin
+        ? integrationName.trim()
+          ? integrationName.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")
+          : name.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")
+        : integrationName.trim()
+        ? "custom_" +
+          integrationName
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "_")
+        : "custom_" +
+          name
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "_"));
+
+      slugGroup = parsedDescriptor.groupId || (groupName.trim()
+        ? slugInteg +
+          "_" +
+          groupName
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "_")
+        : slugInteg + "_actions");
+
       let rawSlug = parsedDescriptor.type || name;
-      if (isNew || !rawSlug || rawSlug === "CUSTOM_MY_NODE" || rawSlug === "CUSTOM_NODE") {
-        const slug = name.trim().toUpperCase().replace(/[^A-Z0-9]/g, "_");
-        const uniqueId = Math.random().toString(36).substring(2, 7).toUpperCase();
-        rawSlug = `CUSTOM_${slug}_${uniqueId}`;
-      } else if (!rawSlug.startsWith("CUSTOM_")) {
-        rawSlug = `CUSTOM_${rawSlug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+      if (isAdmin) {
+        if (isNew || !rawSlug || rawSlug === "CUSTOM_MY_NODE" || rawSlug === "CUSTOM_NODE") {
+          const slug = name.trim().toUpperCase().replace(/[^A-Z0-9]/g, "_");
+          const uniqueId = Math.random().toString(36).substring(2, 7).toUpperCase();
+          rawSlug = `${slug}_${uniqueId}`;
+        } else {
+          rawSlug = rawSlug.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+        }
+        parsedDescriptor.isCustom = false;
+        parsedDescriptor.rootCategoryId = rootCategory;
+      } else {
+        if (isNew || !rawSlug || rawSlug === "CUSTOM_MY_NODE" || rawSlug === "CUSTOM_NODE") {
+          const slug = name.trim().toUpperCase().replace(/[^A-Z0-9]/g, "_");
+          const uniqueId = Math.random().toString(36).substring(2, 7).toUpperCase();
+          rawSlug = `CUSTOM_${slug}_${uniqueId}`;
+        } else if (!rawSlug.startsWith("CUSTOM_")) {
+          rawSlug = `CUSTOM_${rawSlug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+        }
+        parsedDescriptor.isCustom = true;
+        parsedDescriptor.rootCategoryId = "custom";
       }
       parsedDescriptor.type = rawSlug;
-      parsedDescriptor.isCustom = true;
-      parsedDescriptor.rootCategoryId = "custom";
       parsedDescriptor.displayName = name;
       parsedDescriptor.integrationId = slugInteg;
       parsedDescriptor.groupId = slugGroup;
@@ -202,9 +336,11 @@ export const CustomNodeEditor = ({
 
     if (isNew) {
       createMutation.mutate(payload, {
-        onSuccess: () => {
-          toast.success("Custom node criado com sucesso!");
-          navigate({ to: "/custom-nodes" });
+        onSuccess: (res: any) => {
+          toast.success("Rascunho guardado com sucesso!");
+          if (res?.id) {
+            navigate({ to: "/custom-nodes/$id", params: { id: res.id } });
+          }
         },
         onError: (err) => toast.error(`Erro ao criar node: ${err.message}`),
       });
@@ -213,8 +349,7 @@ export const CustomNodeEditor = ({
         { id: initialData!.id, data: payload },
         {
           onSuccess: () => {
-            toast.success("Custom node guardado com sucesso!");
-            navigate({ to: "/custom-nodes" });
+            toast.success("Rascunho guardado com sucesso!");
           },
           onError: (err) =>
             toast.error(`Erro ao atualizar node: ${err.message}`),
@@ -225,12 +360,13 @@ export const CustomNodeEditor = ({
 
   const handlePublish = async () => {
     if (isNew || !initialData?.id) {
-      toast.error("Guarde primeiro o nó antes de publicar uma versão.");
+      toast.error("Guarde primeiro o rascunho antes de publicar uma versão.");
       return;
     }
     try {
       await publishMutation.mutateAsync(initialData.id);
       toast.success("Nova versão publicada com sucesso!");
+      navigate({ to: "/custom-nodes" });
     } catch (err: any) {
       toast.error(err?.message || "Erro ao publicar versão");
     }
@@ -253,7 +389,7 @@ export const CustomNodeEditor = ({
             <div className="flex items-center gap-2">
               <h1 className="text-base font-bold flex items-center gap-2">
                 {isNew
-                  ? "Criar Novo Custom Node"
+                  ? isAdmin ? "Criar Novo Nó Nativo" : "Criar Novo Custom Node"
                   : `Editar: ${initialData?.name}`}
                 <SparklesIcon className="size-4 text-primary" />
               </h1>
@@ -286,25 +422,36 @@ export const CustomNodeEditor = ({
               <Button
                 variant="outline"
                 size="sm"
+                onClick={() => setShowDeleteModal(true)}
+                className="gap-1.5 text-xs h-9 text-destructive hover:bg-destructive/10 border-destructive/30"
+              >
+                <Trash2 className="size-3.5" />
+                Eliminar
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={() => setShowHistory(true)}
                 className="gap-1.5 text-xs h-9"
               >
                 <History className="size-3.5 text-muted-foreground" />
                 Histórico
               </Button>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handlePublish}
-                disabled={publishMutation.isPending}
-                className="gap-1.5 text-xs h-9 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20"
-              >
-                <Send className="size-3.5" />
-                Publicar Versão
-              </Button>
             </>
           )}
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handlePublish}
+            disabled={isNew || !initialData?.id || publishMutation.isPending}
+            title={isNew ? "Guarde o rascunho primeiro para ativar a publicação" : "Publicar esta versão e voltar à listagem"}
+            className="gap-1.5 text-xs h-9 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20 disabled:opacity-50"
+          >
+            <Send className="size-3.5" />
+            Publicar Versão
+          </Button>
 
           <Button
             onClick={handleSave}
@@ -330,6 +477,32 @@ export const CustomNodeEditor = ({
               </CardTitle>
             </CardHeader>
             <CardContent className="p-4 space-y-4">
+              {isAdmin && (
+                <div className="space-y-1 p-3 bg-primary/5 rounded-lg border border-primary/20">
+                  <Label className="text-xs font-semibold text-primary">
+                    Categoria Raiz Nativa do Sistema (Nível 0)
+                  </Label>
+                  <Select
+                    value={rootCategory}
+                    onValueChange={(val: any) => {
+                      setRootCategory(val);
+                      handleUpdateDescriptorObj({ rootCategoryId: val });
+                    }}
+                  >
+                    <SelectTrigger className="h-8 text-xs font-sans bg-card">
+                      <SelectValue placeholder="Selecione a Categoria Raiz" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="action">Action (Ação Nao-Gatilho)</SelectItem>
+                      <SelectItem value="app_trigger">App Trigger (Gatilho de Aplicação)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[10px] text-muted-foreground">
+                    Modo Administrador: este nó será publicado como <strong>Nó Nativo Global</strong> para todos os workspaces.
+                  </p>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label className="text-xs font-medium">
@@ -337,12 +510,7 @@ export const CustomNodeEditor = ({
                   </Label>
                   <Input
                     value={name}
-                    onChange={(e) => {
-                      setName(e.target.value);
-                      handleUpdateDescriptorObj({
-                        displayName: e.target.value,
-                      });
-                    }}
+                    onChange={(e) => handleNameChange(e.target.value)}
                     placeholder="Ex: Obter Repositório"
                     className="h-8 text-xs font-sans"
                   />
@@ -370,7 +538,7 @@ export const CustomNodeEditor = ({
                   </Label>
                   <Input
                     value={integrationName}
-                    onChange={(e) => setIntegrationName(e.target.value)}
+                    onChange={(e) => handleIntegrationNameChange(e.target.value)}
                     placeholder="Ex: GitHub Custom (ou deixe vazio para nó direto)"
                     className="h-8 text-xs font-sans"
                   />
@@ -385,7 +553,7 @@ export const CustomNodeEditor = ({
                   </Label>
                   <Input
                     value={groupName}
-                    onChange={(e) => setGroupName(e.target.value)}
+                    onChange={(e) => handleGroupNameChange(e.target.value)}
                     placeholder="Ex: Repositórios, Utilizadores, etc."
                     className="h-8 text-xs font-sans"
                   />
@@ -561,33 +729,123 @@ export const CustomNodeEditor = ({
                     : "border shadow-xs"
                 }
               >
-                <CardHeader className="p-3 border-b bg-muted/20 flex flex-row items-center justify-between">
-                  <CardTitle className="text-xs font-semibold text-muted-foreground uppercase">
-                    Configuração de Execução Backend ({type})
-                  </CardTitle>
+                <CardHeader className="p-3 border-b bg-muted/20 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <CardTitle className="text-xs font-semibold text-muted-foreground uppercase">
+                      Configuração de Execução Backend ({type})
+                    </CardTitle>
+                    <Badge variant="outline" className="text-[10px] uppercase font-mono">
+                      IntelliSense Ativo
+                    </Badge>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Select onValueChange={(val: any) => { if (val) handleApplyPreset(val); }}>
+                      <SelectTrigger className="h-7 text-xs bg-card border-border/80 min-w-44">
+                        <SelectValue placeholder="Carregar Modelo Pronto..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {EXECUTION_PRESETS.map((p) => (
+                          <SelectItem key={p.id} value={p.id} className="text-xs">
+                            {p.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() =>
+                        setMaximizedEditor((prev) =>
+                          prev === "config" ? null : "config",
+                        )
+                      }
+                      className="h-7 w-7"
+                      title={
+                        maximizedEditor === "config"
+                          ? "Minimizar Editor"
+                          : "Maximizar Editor"
+                      }
+                    >
+                      {maximizedEditor === "config" ? (
+                        <Minimize2 className="h-4 w-4" />
+                      ) : (
+                        <Maximize2 className="h-4 w-4" />
+                      )}
+                    </Button>
+                  </div>
+                </CardHeader>
+
+                {/* Quick-Insert Toolbar */}
+                <div className="p-2 border-b bg-muted/10 flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider px-1">
+                    Inserção Rápida:
+                  </span>
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() =>
-                      setMaximizedEditor((prev) =>
-                        prev === "config" ? null : "config",
-                      )
-                    }
-                    className="h-7 w-7"
-                    title={
-                      maximizedEditor === "config"
-                        ? "Minimizar Editor"
-                        : "Maximizar Editor"
-                    }
+                    variant="outline"
+                    size="sm"
+                    onClick={() => insertSnippet('base64UrlEncode()')}
+                    className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                    title="Codificar Base64 URL-Safe"
                   >
-                    {maximizedEditor === "config" ? (
-                      <Minimize2 className="h-4 w-4" />
-                    ) : (
-                      <Maximize2 className="h-4 w-4" />
-                    )}
+                    base64UrlEncode()
                   </Button>
-                </CardHeader>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => insertSnippet('sprintf("To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s", $json.to, $json.subject, $json.body)')}
+                    className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                    title="Formatar String com Sprintf"
+                  >
+                    sprintf()
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => insertSnippet('urlEncode()')}
+                    className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                    title="Escapar URL"
+                  >
+                    urlEncode()
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => insertSnippet('{{$credentials.access_token}}')}
+                    className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
+                    title="Token de Acesso da Credencial"
+                  >
+                    {"{{$credentials.access_token}}"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => insertSnippet('{{$json.input}}')}
+                    className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
+                    title="Entrada do Nó Anterior"
+                  >
+                    {"{{$json.input}}"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => insertSnippet('{{base64UrlEncode (sprintf "To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s" $json.to $json.subject $json.body)}}')}
+                    className="h-6 text-[11px] px-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold gap-1"
+                    title="Mensagem Completa para API Gmail"
+                  >
+                    <Wand2Icon className="size-3" />
+                    Gmail RFC 2822
+                  </Button>
+                </div>
+
                 <CardContent className="p-0 flex-1 min-h-0">
                   <div
                     className={
@@ -603,6 +861,10 @@ export const CustomNodeEditor = ({
                       onChange={(value) => setConfigJson(value || "")}
                       theme={monacoThemeName}
                       beforeMount={setupAutoyetuMonaco}
+                      onMount={(editor, monaco) => {
+                        configEditorRef.current = editor;
+                        registerTemplateIntellisense(monaco);
+                      }}
                       options={{
                         ...COMMON_MONACO_OPTIONS,
                         minimap: { enabled: false },
@@ -623,12 +885,37 @@ export const CustomNodeEditor = ({
       </div>
 
       {!isNew && initialData?.id && (
-        <VersionHistoryDialog
-          customNodeId={initialData.id}
-          activeVersion={initialData.active_version}
-          open={showHistory}
-          onOpenChange={setShowHistory}
-        />
+        <>
+          <VersionHistoryDialog
+            customNodeId={initialData.id}
+            activeVersion={initialData.active_version}
+            open={showHistory}
+            onOpenChange={setShowHistory}
+          />
+
+          <AlertDialog open={showDeleteModal} onOpenChange={setShowDeleteModal}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{isAdmin ? "Eliminar Nó Nativo?" : "Eliminar Nó Personalizado?"}</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Tem a certeza que deseja eliminar o nó <strong>"{name}"</strong>?
+                  <br />
+                  <br />
+                  Se este nó estiver em uso por workflows existentes, ele deixará de estar disponível para novos workflows, mas os workflows ativos continuarão a funcionar normalmente.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={handleDeleteNode}
+                  className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+                >
+                  Eliminar Nó
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </>
       )}
     </div>
   );

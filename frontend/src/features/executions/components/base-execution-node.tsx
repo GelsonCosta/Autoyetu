@@ -68,9 +68,9 @@ export const BaseExecutionNode = memo(
           >
             <BaseNodeContent className="h-full min-h-[inherit] justify-center items-center">
               {typeof Icon === "string" ? (
-                <img src={Icon} alt={name} className="w-4 h-4 object-contain" />
+                <img src={Icon} alt={name} className="size-5.5 object-contain" />
               ) : (
-                <Icon className="size-4 text-muted-foreground" />
+                <Icon className="size-5.5 text-muted-foreground" />
               )}
               {children}
               {safeInputs.map((input, index) => (

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	json "github.com/goccy/go-json"
 
@@ -24,12 +25,29 @@ type CustomNodeHandler struct {
 }
 
 func NewCustomNodeHandler(db *gorm.DB, registry *node_definition.NodeRegistry, engine *orchestrator.Engine) *CustomNodeHandler {
-	return &CustomNodeHandler{db: db, registry: registry, engine: engine}
+	h := &CustomNodeHandler{db: db, registry: registry, engine: engine}
+	h.LoadAllCustomNodes()
+	return h
+}
+
+func (h *CustomNodeHandler) LoadAllCustomNodes() {
+	var customNodes []model.CustomNode
+	if err := h.db.Unscoped().Find(&customNodes).Error; err == nil {
+		for _, cn := range customNodes {
+			if cn.DeletedAt.Valid {
+				h.registerCustomNodeExecutorOnly(cn)
+			} else {
+				h.registerCustomNode(cn)
+			}
+		}
+	}
 }
 
 func (h *CustomNodeHandler) Create(c *gin.Context) {
 	userID := c.GetUint("userID")
-	workspaceID := c.GetString("workspaceID") // ADICIONADO
+	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
+	isAdmin := userRole == "admin"
 
 	var input struct {
 		Name            string               `json:"name" binding:"required"`
@@ -38,6 +56,7 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		ExecutionConfig model.JSON           `json:"execution_config" binding:"required"`
 		IntegrationID   string               `json:"integration_id"`
 		GroupID         string               `json:"group_id"`
+		FolderID        *string              `json:"folder_id"`
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -51,28 +70,47 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 	}
 
 	targetType := desc.Type
-	if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" {
-		slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(input.Name, "_"))
-		if slug == "" {
-			slug = "NODE"
+	if isAdmin {
+		if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" {
+			slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(input.Name, "_"))
+			if slug == "" {
+				slug = "NODE"
+			}
+			shortID := strings.ToUpper(uuid.New().String()[:8])
+			targetType = fmt.Sprintf("%s_%s", slug, shortID)
+		} else {
+			targetType = strings.ToUpper(strings.ReplaceAll(targetType, " ", "_"))
 		}
-		shortID := strings.ToUpper(uuid.New().String()[:8])
-		targetType = fmt.Sprintf("CUSTOM_%s_%s", slug, shortID)
-	} else if !strings.HasPrefix(targetType, "CUSTOM_") {
-		targetType = "CUSTOM_" + strings.ToUpper(strings.ReplaceAll(targetType, " ", "_"))
-	}
+		if _, isBuiltin := h.registry.GetDescriptor(targetType); isBuiltin {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Identificador já em uso por outro nó do sistema"})
+			return
+		}
+		desc.Type = targetType
+		desc.IsCustom = false
+		if desc.RootCategoryID != "app_trigger" && desc.RootCategoryID != "action" {
+			desc.RootCategoryID = "action"
+		}
+	} else {
+		if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" {
+			slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(input.Name, "_"))
+			if slug == "" {
+				slug = "NODE"
+			}
+			shortID := strings.ToUpper(uuid.New().String()[:8])
+			targetType = fmt.Sprintf("CUSTOM_%s_%s", slug, shortID)
+		} else if !strings.HasPrefix(targetType, "CUSTOM_") {
+			targetType = "CUSTOM_" + strings.ToUpper(strings.ReplaceAll(targetType, " ", "_"))
+		}
 
-	// Check collision with built-in system nodes
-	if _, isBuiltin := h.registry.GetDescriptor(strings.TrimPrefix(targetType, "CUSTOM_")); isBuiltin {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Identificador reservado por nós nativos do sistema"})
-		return
-	}
-
-	desc.Type = targetType
-	desc.IsCustom = true
-	if desc.RootCategoryID == "" {
+		if _, isBuiltin := h.registry.GetDescriptor(strings.TrimPrefix(targetType, "CUSTOM_")); isBuiltin {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Identificador reservado por nós nativos do sistema"})
+			return
+		}
+		desc.Type = targetType
+		desc.IsCustom = true
 		desc.RootCategoryID = "custom"
 	}
+
 	bDescUpdated, _ := json.Marshal(desc)
 	var mapDesc model.JSON
 	_ = json.Unmarshal(bDescUpdated, &mapDesc)
@@ -81,6 +119,7 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		ID:              uuid.New().String(),
 		UserID:          userID,
 		WorkspaceID:     workspaceID,
+		FolderID:        input.FolderID,
 		Name:            input.Name,
 		Type:            input.Type,
 		Descriptor:      mapDesc,
@@ -89,6 +128,7 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		GroupID:         input.GroupID,
 		DraftVersion:    1,
 		ActiveVersion:   0,
+		IsNative:        isAdmin,
 	}
 
 	if err := h.db.Create(&customNode).Error; err != nil {
@@ -113,9 +153,24 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 
 func (h *CustomNodeHandler) List(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
+	folderID := c.Query("folder_id")
+
+	var query *gorm.DB
+	if userRole == "admin" {
+		query = h.db.Model(&model.CustomNode{})
+	} else {
+		query = h.db.Where("workspace_id = ? AND is_native = ?", workspaceID, false)
+	}
+
+	if folderID == "root" || folderID == "null" {
+		query = query.Where("folder_id IS NULL")
+	} else if folderID != "" && folderID != "all" {
+		query = query.Where("folder_id = ?", folderID)
+	}
 
 	var customNodes []model.CustomNode
-	if err := h.db.Where("workspace_id = ?", workspaceID).Find(&customNodes).Error; err != nil {
+	if err := query.Find(&customNodes).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao listar custom nodes"})
 		return
 	}
@@ -128,7 +183,7 @@ func (h *CustomNodeHandler) Get(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 
 	var customNode model.CustomNode
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
+	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_native = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
 		return
 	}
@@ -359,10 +414,17 @@ func (h *CustomNodeHandler) GetPublishedVersionDescriptors(c *gin.Context) {
 func (h *CustomNodeHandler) Update(c *gin.Context) {
 	id := c.Param("id")
 	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
+	isAdmin := userRole == "admin"
 
 	var customNode model.CustomNode
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
+	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_native = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado ou sem permissão"})
+		return
+	}
+
+	if customNode.IsNative && !isAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Apenas administradores podem atualizar nós nativos do sistema"})
 		return
 	}
 
@@ -371,6 +433,7 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 		Type            model.CustomNodeType `json:"type"`
 		Descriptor      model.JSON           `json:"descriptor"`
 		ExecutionConfig model.JSON           `json:"execution_config"`
+		FolderID        *string              `json:"folder_id"`
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -379,6 +442,9 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 	}
 
 	updates := map[string]interface{}{}
+	if input.FolderID != nil {
+		updates["folder_id"] = input.FolderID
+	}
 	if input.Name != "" {
 		updates["name"] = input.Name
 	}
@@ -389,12 +455,19 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 		var desc node_definition.NodeDescriptor
 		if bDesc, err := json.Marshal(input.Descriptor); err == nil {
 			_ = json.Unmarshal(bDesc, &desc)
-			if !strings.HasPrefix(desc.Type, "CUSTOM_") && desc.Type != "" {
-				desc.Type = "CUSTOM_" + desc.Type
-			}
-			desc.IsCustom = true
-			if desc.RootCategoryID == "" {
-				desc.RootCategoryID = "custom"
+			if customNode.IsNative {
+				desc.IsCustom = false
+				if desc.RootCategoryID != "app_trigger" && desc.RootCategoryID != "action" {
+					desc.RootCategoryID = "action"
+				}
+			} else {
+				if !strings.HasPrefix(desc.Type, "CUSTOM_") && desc.Type != "" {
+					desc.Type = "CUSTOM_" + desc.Type
+				}
+				desc.IsCustom = true
+				if desc.RootCategoryID == "" {
+					desc.RootCategoryID = "custom"
+				}
 			}
 			bDescUpdated, _ := json.Marshal(desc)
 			var mapDesc model.JSON
@@ -418,31 +491,325 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 	c.JSON(http.StatusOK, customNode)
 }
 
+type ExportCustomNodesPackage struct {
+	Version         string             `json:"version"`
+	ExportedAt      time.Time          `json:"exported_at"`
+	SourceWorkspace string             `json:"source_workspace_id"`
+	Folders         []model.Folder     `json:"folders"`
+	CustomNodes     []model.CustomNode `json:"custom_nodes"`
+}
+
+func (h *CustomNodeHandler) Export(c *gin.Context) {
+	workspaceID := c.GetString("workspaceID")
+	folderID := c.Query("folder_id")
+
+	var folders []model.Folder
+	var customNodes []model.CustomNode
+
+	if folderID == "" || folderID == "all" {
+		h.db.Where("workspace_id = ? AND type = ?", workspaceID, "CUSTOM_NODE").Find(&folders)
+		h.db.Where("workspace_id = ?", workspaceID).Find(&customNodes)
+	} else {
+		targetFolderIDs := h.collectSubfolderIDs(workspaceID, folderID)
+		h.db.Where("workspace_id = ? AND type = ? AND id IN ?", workspaceID, "CUSTOM_NODE", targetFolderIDs).Find(&folders)
+		h.db.Where("workspace_id = ? AND folder_id IN ?", workspaceID, targetFolderIDs).Find(&customNodes)
+	}
+
+	pkg := ExportCustomNodesPackage{
+		Version:         "1.0",
+		ExportedAt:      time.Now(),
+		SourceWorkspace: workspaceID,
+		Folders:         folders,
+		CustomNodes:     customNodes,
+	}
+
+	c.JSON(http.StatusOK, pkg)
+}
+
+func (h *CustomNodeHandler) collectSubfolderIDs(workspaceID string, rootFolderID string) []string {
+	ids := []string{rootFolderID}
+	var children []model.Folder
+	h.db.Where("workspace_id = ? AND type = ? AND parent_folder_id = ?", workspaceID, "CUSTOM_NODE", rootFolderID).Find(&children)
+	for _, child := range children {
+		ids = append(ids, h.collectSubfolderIDs(workspaceID, child.ID)...)
+	}
+	return ids
+}
+
+type ImportCustomNodesInput struct {
+	ConflictStrategy string                   `json:"conflict_strategy"` // "KEEP_BOTH" | "OVERWRITE" | "SKIP"
+	TargetFolderID   *string                  `json:"target_folder_id"`
+	Package          ExportCustomNodesPackage `json:"package"`
+}
+
+type ImportCustomNodesResult struct {
+	ImportedCount    int `json:"imported_count"`
+	OverwrittenCount int `json:"overwritten_count"`
+	SkippedCount     int `json:"skipped_count"`
+	CopiesCreated    int `json:"copies_created"`
+}
+
+func (h *CustomNodeHandler) Import(c *gin.Context) {
+	userID := c.GetUint("userID")
+	workspaceID := c.GetString("workspaceID")
+
+	var input ImportCustomNodesInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Pacote ou parâmetros de importação inválidos", "details": err.Error()})
+		return
+	}
+
+	if input.ConflictStrategy == "" {
+		input.ConflictStrategy = "KEEP_BOTH"
+	}
+
+	folderIDMap := make(map[string]string)
+	for _, pkgFolder := range input.Package.Folders {
+		newFolderID := uuid.New().String()
+		folderIDMap[pkgFolder.ID] = newFolderID
+	}
+
+	for _, pkgFolder := range input.Package.Folders {
+		newFolderID := folderIDMap[pkgFolder.ID]
+		var parentID *string
+		if pkgFolder.ParentFolderID != nil && folderIDMap[*pkgFolder.ParentFolderID] != "" {
+			pID := folderIDMap[*pkgFolder.ParentFolderID]
+			parentID = &pID
+		} else {
+			parentID = input.TargetFolderID
+		}
+
+		newFolder := model.Folder{
+			ID:             newFolderID,
+			WorkspaceID:    workspaceID,
+			ParentFolderID: parentID,
+			Name:           pkgFolder.Name,
+			Type:           "CUSTOM_NODE",
+		}
+		var existingFolder model.Folder
+		if parentID == nil {
+			if err := h.db.Where("workspace_id = ? AND type = ? AND parent_folder_id IS NULL AND name = ?", workspaceID, "CUSTOM_NODE", pkgFolder.Name).First(&existingFolder).Error; err == nil {
+				folderIDMap[pkgFolder.ID] = existingFolder.ID
+			} else {
+				h.db.Create(&newFolder)
+			}
+		} else {
+			if err := h.db.Where("workspace_id = ? AND type = ? AND parent_folder_id = ? AND name = ?", workspaceID, "CUSTOM_NODE", *parentID, pkgFolder.Name).First(&existingFolder).Error; err == nil {
+				folderIDMap[pkgFolder.ID] = existingFolder.ID
+			} else {
+				h.db.Create(&newFolder)
+			}
+		}
+	}
+
+	result := ImportCustomNodesResult{}
+
+	for _, pkgCn := range input.Package.CustomNodes {
+		var mappedFolderID *string
+		if pkgCn.FolderID != nil && folderIDMap[*pkgCn.FolderID] != "" {
+			fID := folderIDMap[*pkgCn.FolderID]
+			mappedFolderID = &fID
+		} else {
+			mappedFolderID = input.TargetFolderID
+		}
+
+		var existingCn model.CustomNode
+		var desc node_definition.NodeDescriptor
+		b, _ := json.Marshal(pkgCn.Descriptor)
+		_ = json.Unmarshal(b, &desc)
+		nodeType := desc.Type
+		if nodeType == "" {
+			nodeType = string(pkgCn.Type)
+		}
+
+		err := h.db.Where("workspace_id = ? AND (name = ? OR type = ?)", workspaceID, pkgCn.Name, nodeType).First(&existingCn).Error
+		if err == nil {
+			switch input.ConflictStrategy {
+			case "SKIP":
+				result.SkippedCount++
+				continue
+
+			case "OVERWRITE":
+				existingCn.Descriptor = pkgCn.Descriptor
+				existingCn.ExecutionConfig = pkgCn.ExecutionConfig
+				existingCn.IntegrationID = pkgCn.IntegrationID
+				existingCn.GroupID = pkgCn.GroupID
+				if mappedFolderID != nil {
+					existingCn.FolderID = mappedFolderID
+				}
+				h.db.Save(&existingCn)
+				h.registerCustomNode(existingCn)
+				result.OverwrittenCount++
+
+			case "KEEP_BOTH":
+				fallthrough
+			default:
+				newName := fmt.Sprintf("%s (Cópia)", pkgCn.Name)
+				newSlug := fmt.Sprintf("CUSTOM_%s_%s", strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(pkgCn.Name, "_")), strings.ToUpper(uuid.New().String()[:6]))
+				desc.Type = newSlug
+				desc.DisplayName = newName
+				desc.IsCustom = true
+				bUpdated, _ := json.Marshal(desc)
+				var mapDesc model.JSON
+				_ = json.Unmarshal(bUpdated, &mapDesc)
+
+				newCn := model.CustomNode{
+					ID:              uuid.New().String(),
+					UserID:          userID,
+					WorkspaceID:     workspaceID,
+					FolderID:        mappedFolderID,
+					Name:            newName,
+					Type:            pkgCn.Type,
+					Descriptor:      mapDesc,
+					ExecutionConfig: pkgCn.ExecutionConfig,
+					IntegrationID:   pkgCn.IntegrationID,
+					GroupID:         pkgCn.GroupID,
+					ActiveVersion:   1,
+					DraftVersion:    1,
+				}
+				h.db.Create(&newCn)
+				pubVer := model.CustomNodeVersion{
+					CustomNodeID:    newCn.ID,
+					Version:         1,
+					Status:          model.CustomNodeVersionPublished,
+					Name:            newCn.Name,
+					Descriptor:      newCn.Descriptor,
+					ExecutionConfig: newCn.ExecutionConfig,
+					AuthorID:        userID,
+				}
+				h.db.Create(&pubVer)
+				h.registerCustomNode(newCn)
+				result.CopiesCreated++
+			}
+		} else {
+			newCn := model.CustomNode{
+				ID:              uuid.New().String(),
+				UserID:          userID,
+				WorkspaceID:     workspaceID,
+				FolderID:        mappedFolderID,
+				Name:            pkgCn.Name,
+				Type:            pkgCn.Type,
+				Descriptor:      pkgCn.Descriptor,
+				ExecutionConfig: pkgCn.ExecutionConfig,
+				IntegrationID:   pkgCn.IntegrationID,
+				GroupID:         pkgCn.GroupID,
+				ActiveVersion:   1,
+				DraftVersion:    1,
+			}
+			h.db.Create(&newCn)
+			pubVer := model.CustomNodeVersion{
+				CustomNodeID:    newCn.ID,
+				Version:         1,
+				Status:          model.CustomNodeVersionPublished,
+				Name:            newCn.Name,
+				Descriptor:      newCn.Descriptor,
+				ExecutionConfig: newCn.ExecutionConfig,
+				AuthorID:        userID,
+			}
+			h.db.Create(&pubVer)
+			h.registerCustomNode(newCn)
+			result.ImportedCount++
+		}
+	}
+
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *CustomNodeHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
 	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
+	isAdmin := userRole == "admin"
 
 	var customNode model.CustomNode
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
+	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_native = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado ou sem permissão"})
 		return
 	}
 
-	if err := h.db.Delete(&customNode).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao eliminar custom node"})
+	if customNode.IsNative && !isAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Apenas administradores podem eliminar nós nativos do sistema"})
 		return
 	}
 
 	var desc node_definition.NodeDescriptor
 	b, _ := json.Marshal(customNode.Descriptor)
-	if err := json.Unmarshal(b, &desc); err == nil && desc.Type != "" {
-		h.registry.UnregisterCustom(desc.Type)
-		if h.engine != nil {
-			h.engine.Unregister(desc.Type)
+	_ = json.Unmarshal(b, &desc)
+	nodeType := desc.Type
+	if nodeType == "" {
+		nodeType = string(customNode.Type)
+	}
+
+	// Smart Delete Check:
+	// Verifica se este tipo de Custom Node está a ser usado em algum snapshot de workflow neste workspace
+	var usageCount int64
+	if nodeType != "" {
+		h.db.Model(&model.WorkflowVersion{}).
+			Joins("JOIN workflows ON workflows.id = workflow_versions.workflow_id").
+			Where("workflows.workspace_id = ?", workspaceID).
+			Where("workflow_versions.snapshot->'nodes' @> ?", fmt.Sprintf(`[{"type": "%s"}]`, nodeType)).
+			Count(&usageCount)
+	}
+
+	isSoftDelete := usageCount > 0
+
+	if isSoftDelete {
+		// Está em uso por 1 ou mais workflows ➔ SOFT DELETE (para preservar a execução)
+		if err := h.db.Delete(&customNode).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao desativar custom node"})
+			return
+		}
+	} else {
+		// NÃO está em uso por nenhum workflow ➔ HARD DELETE DEFINITIVO (zero dead data!)
+		if err := h.db.Unscoped().Delete(&customNode).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao eliminar custom node"})
+			return
+		}
+		_ = h.db.Unscoped().Where("custom_node_id = ?", customNode.ID).Delete(&model.CustomNodeVersion{})
+		if h.engine != nil && nodeType != "" {
+			h.engine.Unregister(nodeType)
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Custom node eliminado com sucesso"})
+	// Remove sempre do NodeRegistry UI (gaveta de seleção Node Selector)
+	if nodeType != "" {
+		h.registry.UnregisterCustom(nodeType)
+	}
+
+	deleteMode := "hard"
+	if isSoftDelete {
+		deleteMode = "soft"
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":     "Custom node eliminado com sucesso",
+		"delete_mode": deleteMode,
+	})
+}
+
+func (h *CustomNodeHandler) registerCustomNodeExecutorOnly(cn model.CustomNode) {
+	var desc node_definition.NodeDescriptor
+	b, _ := json.Marshal(cn.Descriptor)
+	_ = json.Unmarshal(b, &desc)
+
+	targetType := desc.Type
+	if targetType == "" {
+		targetType = string(cn.Type)
+	}
+	if !cn.IsNative && !strings.HasPrefix(targetType, "CUSTOM_") && targetType != "" {
+		targetType = "CUSTOM_" + targetType
+	}
+
+	bConfig, _ := json.Marshal(cn.ExecutionConfig)
+	var exec orchestrator.Executor
+	if cn.Type == model.CustomNodeExpr {
+		exec = executors.NewExprTransformExecutor(bConfig)
+	} else {
+		exec = executors.NewCustomHTTPExecutor(bConfig)
+	}
+	if h.engine != nil && targetType != "" {
+		h.engine.Register(targetType, exec)
+	}
 }
 
 func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
@@ -450,25 +817,42 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 	b, _ := json.Marshal(cn.Descriptor)
 	_ = json.Unmarshal(b, &desc)
 
-	if !strings.HasPrefix(desc.Type, "CUSTOM_") && desc.Type != "" {
-		desc.Type = "CUSTOM_" + desc.Type
-	}
-	desc.IsCustom = true
-	if desc.RootCategoryID == "" {
-		desc.RootCategoryID = "custom"
+	if !cn.IsNative {
+		if !strings.HasPrefix(desc.Type, "CUSTOM_") && desc.Type != "" {
+			desc.Type = "CUSTOM_" + desc.Type
+		}
+		desc.IsCustom = true
+		desc.WorkspaceID = cn.WorkspaceID
+		if desc.RootCategoryID == "" {
+			desc.RootCategoryID = "custom"
+		}
+	} else {
+		desc.IsCustom = false
+		desc.WorkspaceID = ""
+		if desc.RootCategoryID != "app_trigger" && desc.RootCategoryID != "action" {
+			desc.RootCategoryID = "action"
+		}
 	}
 
 	if desc.IntegrationID == "" || desc.IntegrationID == "custom" || desc.IntegrationID == "custom_integration" {
 		desc.IntegrationID = cn.IntegrationID
 		if desc.IntegrationID == "" || desc.IntegrationID == "custom_integration" || desc.IntegrationID == "custom" {
 			slug := strings.ToLower(regexp.MustCompile(`[^a-zA-Z0-9_]+`).ReplaceAllString(cn.Name, "_"))
-			desc.IntegrationID = "custom_" + slug
+			if cn.IsNative {
+				desc.IntegrationID = slug
+			} else {
+				desc.IntegrationID = "custom_" + slug
+			}
 		}
 	}
 	if desc.GroupID == "" {
 		desc.GroupID = cn.GroupID
 		if desc.GroupID == "" {
-			desc.GroupID = desc.IntegrationID + "_custom_actions"
+			if cn.IsNative {
+				desc.GroupID = desc.IntegrationID + "_actions"
+			} else {
+				desc.GroupID = desc.IntegrationID + "_custom_actions"
+			}
 		}
 	}
 	bConfig, _ := json.Marshal(cn.ExecutionConfig)
@@ -491,7 +875,16 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 		pb, _ := json.Marshal(pv.Descriptor)
 		_ = json.Unmarshal(pb, &pDesc)
 		pDesc.Version = pv.Version
-		pDesc.IsCustom = true
+		if !cn.IsNative {
+			pDesc.IsCustom = true
+			pDesc.WorkspaceID = cn.WorkspaceID
+		} else {
+			pDesc.IsCustom = false
+			pDesc.WorkspaceID = ""
+			if pDesc.RootCategoryID != "app_trigger" && pDesc.RootCategoryID != "action" {
+				pDesc.RootCategoryID = "action"
+			}
+		}
 
 		pvConfig, _ := json.Marshal(pv.ExecutionConfig)
 		var pvExec orchestrator.Executor

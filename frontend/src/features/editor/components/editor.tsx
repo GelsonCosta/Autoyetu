@@ -71,11 +71,10 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   useWorkflowWebSocket();
   useKeyboardShortcuts(workflowId);
 
-  // Build nodeTypes dynamically from descriptors
+  // Build nodeTypes dynamically from descriptors, with fallback for deleted/custom canvas nodes
   const nodeTypes = useMemo(() => {
-    if (!descriptors || descriptors.length === 0) return defaultNodeTypes;
-    return buildNodeTypes(descriptors);
-  }, [descriptors]);
+    return buildNodeTypes(descriptors || [], nodes, edges);
+  }, [descriptors, nodes, edges]);
 
   const loadedWorkflowIdRef = useRef<string | null>(null);
 

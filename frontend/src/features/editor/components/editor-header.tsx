@@ -126,6 +126,7 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         disabledReason={getDisabledReason()}
       />
       <Button
+        type="button"
         size="sm"
         onClick={handleSave}
         disabled={saveWorkflow.isPending}
@@ -140,6 +141,7 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         Guardar
       </Button>
       <Button
+        type="button"
         size="sm"
         onClick={handlePublish}
         disabled={publishWorkflow.isPending}

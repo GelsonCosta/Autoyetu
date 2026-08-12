@@ -19,13 +19,12 @@ type Config struct {
 	DBMaxIdleConns       int
 	DBConnMaxLifetimeHrs int
 
-	// NOVO: Configurações de Concorrência
+	// Configurações de Concorrência
 	WorkerPoolSize       int // Workers externos consumindo a fila Redis
-	EngineWorkerPoolSize int // Goroutines internas processando ramos do DAG
 	SandboxPoolSize      int // VMs QuickJS para o Node CODE
 
-	// Loggs Limit
 	MaxNodeRunsLogged int
+	MaxNodeOutputsRetained int
 
 	RedisPoolSize int
 	DBPrepareStmt bool
@@ -34,6 +33,8 @@ type Config struct {
 func Load() *Config {
 	_ = godotenv.Load(".env")
 	_ = godotenv.Load("../.env")
+
+
 
 	return &Config{
 		Port:          getEnv("PORT", "8080"),
@@ -46,16 +47,13 @@ func Load() *Config {
 		DBMaxIdleConns:       getEnvInt("DB_MAX_IDLE_CONNS", 25),
 		DBConnMaxLifetimeHrs: getEnvInt("DB_CONN_MAX_LIFETIME_HRS", 1),
 
-		// Defaults seguros para concorrência
 		WorkerPoolSize:       getEnvInt("WORKER_POOL_SIZE", 10),
-		EngineWorkerPoolSize: getEnvInt("ENGINE_WORKER_POOL_SIZE", 10),
 		SandboxPoolSize:      getEnvInt("SANDBOX_POOL_SIZE", 8),
 
-		// Default: Se um node rodar mais de 500 vezes (ex: em um loop),
-		// paramos de gravar o Input/Output no banco para não estourar a tabela.
-		MaxNodeRunsLogged: getEnvInt("MAX_NODE_RUNS_LOGGED", 500),
-		RedisPoolSize:     getEnvInt("REDIS_POOL_SIZE", 20),
-		// Desativado por padrão para compatibilidade com o modo transaction do PgBouncer
+		MaxNodeRunsLogged:      getEnvInt("MAX_NODE_RUNS_LOGGED", 500),
+		MaxNodeOutputsRetained: getEnvInt("ENGINE_MAX_NODE_OUTPUTS_RETAINED", 50),
+
+		RedisPoolSize: getEnvInt("REDIS_POOL_SIZE", 25),
 		DBPrepareStmt: getEnvBool("DB_PREPARE_STMT", false),
 	}
 }

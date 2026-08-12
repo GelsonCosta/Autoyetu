@@ -32,7 +32,8 @@ var (
 		"join": true, "contains": true, "hasPrefix": true, "hasSuffix": true,
 		"add": true, "sub": true, "mul": true, "div": true,
 		"ternary": true, "date": true, "uuid": true,
-		"base64Encode": true, "base64Decode": true, "urlEncode": true,
+		"base64Encode": true, "base64Decode": true, "base64UrlEncode": true, "base64UrlDecode": true,
+		"urlEncode": true, "urlDecode": true,
 	}
 	exprRegex      = regexp.MustCompile(`\{\{\s*([^\}]+?)\s*\}\}`)
 	pathTokenRegex = regexp.MustCompile(`([a-zA-Z_$%][a-zA-Z0-9_$%]*)|\[(\d+)\]`)
@@ -104,6 +105,73 @@ func isNumber(s string) bool {
 	return err == nil
 }
 
+func splitArgs(expr string) []string {
+	var tokens []string
+	var current strings.Builder
+	inDoubleQuotes := false
+	inSingleQuotes := false
+	parenDepth := 0
+	escaped := false
+
+	for i := 0; i < len(expr); i++ {
+		ch := expr[i]
+
+		if escaped {
+			current.WriteByte(ch)
+			escaped = false
+			continue
+		}
+
+		if ch == '\\' && (inDoubleQuotes || inSingleQuotes) {
+			current.WriteByte(ch)
+			escaped = true
+			continue
+		}
+
+		if ch == '"' && !inSingleQuotes {
+			inDoubleQuotes = !inDoubleQuotes
+			current.WriteByte(ch)
+			continue
+		}
+
+		if ch == '\'' && !inDoubleQuotes {
+			inSingleQuotes = !inSingleQuotes
+			current.WriteByte(ch)
+			continue
+		}
+
+		if !inDoubleQuotes && !inSingleQuotes {
+			if ch == '(' {
+				parenDepth++
+				current.WriteByte(ch)
+				continue
+			} else if ch == ')' {
+				if parenDepth > 0 {
+					parenDepth--
+				}
+				current.WriteByte(ch)
+				continue
+			}
+
+			if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') && parenDepth == 0 {
+				if current.Len() > 0 {
+					tokens = append(tokens, current.String())
+					current.Reset()
+				}
+				continue
+			}
+		}
+
+		current.WriteByte(ch)
+	}
+
+	if current.Len() > 0 {
+		tokens = append(tokens, current.String())
+	}
+
+	return tokens
+}
+
 func normalizeToken(token string) string {
 	token = strings.TrimSpace(token)
 	if token == "" {
@@ -111,9 +179,13 @@ func normalizeToken(token string) string {
 	}
 	if isNumber(token) ||
 		strings.HasPrefix(token, `"`) || strings.HasPrefix(token, `'`) ||
-		token == "true" || token == "false" || token == "nil" ||
-		strings.HasPrefix(token, "(") {
+		token == "true" || token == "false" || token == "nil" {
 		return token
+	}
+
+	if strings.HasPrefix(token, "(") && strings.HasSuffix(token, ")") {
+		inner := token[1 : len(token)-1]
+		return "(" + convertPathToTemplate(inner) + ")"
 	}
 
 	cleanExpr := token
@@ -134,7 +206,7 @@ func convertPathToTemplate(expr string) string {
 		return ""
 	}
 
-	parts := strings.Fields(expr)
+	parts := splitArgs(expr)
 	if len(parts) > 0 {
 		firstToken := parts[0]
 		if builtins[firstToken] {
@@ -269,6 +341,8 @@ var globalFuncMap = template.FuncMap{
 	"uuid": func() string {
 		return uuid.New().String()
 	},
+	"sprintf": fmt.Sprintf,
+	"printf":  fmt.Sprintf,
 	"base64Encode": func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
 	},
@@ -279,7 +353,24 @@ var globalFuncMap = template.FuncMap{
 		}
 		return string(b)
 	},
+	"base64UrlEncode": func(s string) string {
+		return base64.URLEncoding.EncodeToString([]byte(s))
+	},
+	"base64UrlDecode": func(s string) string {
+		b, err := base64.URLEncoding.DecodeString(s)
+		if err != nil {
+			return s
+		}
+		return string(b)
+	},
 	"urlEncode": url.QueryEscape,
+	"urlDecode": func(s string) string {
+		u, err := url.QueryUnescape(s)
+		if err != nil {
+			return s
+		}
+		return u
+	},
 	"default": func(defaultValue, value any) any {
 		if value == nil || value == "" {
 			return defaultValue

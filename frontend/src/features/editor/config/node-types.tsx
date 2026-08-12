@@ -15,16 +15,100 @@ import type { NodeDescriptor } from "../types/node-descriptor.types";
  */
 const genericNodeComponentCache = new Map<string, React.ComponentType<any>>();
 
-export function buildNodeTypes(descriptors: NodeDescriptor[]): NodeTypes {
+function createFallbackDescriptorForNode(
+  node: Node,
+  edges: Edge[] = [],
+): NodeDescriptor {
+  const nodeType = (node.type as string) || "CUSTOM_DELETED";
+  const label =
+    (node.data?.label as string) ||
+    (node.data?.name as string) ||
+    nodeType;
+
+  // Collect ports from node data and connected edges
+  const inputPortNames = new Set<string>(["main"]);
+  const outputPortNames = new Set<string>(["main"]);
+
+  if (Array.isArray(node.data?.inputs)) {
+    (node.data.inputs as any[]).forEach(
+      (p) => p?.name && inputPortNames.add(p.name),
+    );
+  }
+  if (Array.isArray(node.data?.outputs)) {
+    (node.data.outputs as any[]).forEach(
+      (p) => p?.name && outputPortNames.add(p.name),
+    );
+  }
+
+  for (const edge of edges) {
+    if (edge.target === node.id && edge.targetHandle) {
+      inputPortNames.add(edge.targetHandle);
+    }
+    if (edge.source === node.id && edge.sourceHandle) {
+      outputPortNames.add(edge.sourceHandle);
+    }
+  }
+
+  const inputs = Array.from(inputPortNames).map((name) => ({
+    name,
+    type: "main",
+  }));
+  const outputs = Array.from(outputPortNames).map((name) => ({
+    name,
+    type: "main",
+  }));
+
+  return {
+    type: nodeType,
+    displayName: label,
+    description: "Nó personalizado desativado/removido do catálogo.",
+    icon: "code",
+    category: "action",
+    rootCategoryId: "custom",
+    integrationId: "custom_deleted",
+    groupId: "custom_deleted",
+    version: 1,
+    isCustom: true,
+    inputs,
+    outputs,
+    properties: [],
+    defaults: {},
+  };
+}
+
+export function buildNodeTypes(
+  descriptors: NodeDescriptor[],
+  nodes: Node[] = [],
+  edges: Edge[] = [],
+): NodeTypes {
   const types: Record<string, React.ComponentType<any>> = {
     INITIAL: InitialNode,
   };
+
+  // 1. Register all descriptors from API
   for (const desc of descriptors) {
     if (!genericNodeComponentCache.has(desc.type)) {
       genericNodeComponentCache.set(desc.type, createGenericNode(desc));
     }
     types[desc.type] = genericNodeComponentCache.get(desc.type)!;
   }
+
+  // 2. Register fallback components for nodes present on canvas but missing from descriptors
+  for (const node of nodes) {
+    const nodeType = node.type;
+    if (nodeType && nodeType !== "INITIAL" && !types[nodeType]) {
+      const fallbackKey = `fallback_${nodeType}_${node.id}`;
+      if (!genericNodeComponentCache.has(fallbackKey)) {
+        const fallbackDesc = createFallbackDescriptorForNode(node, edges);
+        genericNodeComponentCache.set(
+          fallbackKey,
+          createGenericNode(fallbackDesc),
+        );
+      }
+      types[nodeType] = genericNodeComponentCache.get(fallbackKey)!;
+    }
+  }
+
   return types;
 }
 

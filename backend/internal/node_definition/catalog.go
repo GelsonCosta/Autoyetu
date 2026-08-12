@@ -5,20 +5,23 @@ var RootCategoriesCatalog = map[string]RootCategory{
 	"triggers": {
 		ID: "triggers", DisplayName: "Triggers", Icon: "zap", Order: 0,
 	},
+	"app_trigger": {
+		ID: "app_trigger", DisplayName: "App Triggers", Icon: "zap", Order: 1,
+	},
 	"core": {
-		ID: "core", DisplayName: "Core", Icon: "cpu", Order: 1,
+		ID: "core", DisplayName: "Core", Icon: "cpu", Order: 2,
 	},
 	"action": {
-		ID: "action", DisplayName: "Actions", Icon: "box", Order: 2,
+		ID: "action", DisplayName: "Actions", Icon: "box", Order: 3,
 	},
 	"data_transformation": {
-		ID: "data_transformation", DisplayName: "Data Transformation", Icon: "shuffle", Order: 3,
+		ID: "data_transformation", DisplayName: "Data Transformation", Icon: "shuffle", Order: 4,
 	},
 	"human_review": {
-		ID: "human_review", DisplayName: "Human Review", Icon: "user-check", Order: 4,
+		ID: "human_review", DisplayName: "Human Review", Icon: "user-check", Order: 5,
 	},
 	"custom": {
-		ID: "custom", DisplayName: "Custom Nodes", Icon: "sparkles", Order: 5,
+		ID: "custom", DisplayName: "Custom Nodes", Icon: "sparkles", Order: 6,
 	},
 }
 
@@ -52,7 +55,7 @@ var IntegrationsCatalog = map[string]Integration{
 
 	// Data Transformation
 	"data_transform_items":   {ID: "data_transform_items", RootCategoryID: "data_transformation", DisplayName: "Add or Remove Items", Icon: "filter", Color: "#8B5CF6", Order: 0},
-	"data_transform_combine": {ID: "data_transform_combine", RootCategoryID: "data_transformation", DisplayName: "Combine & Split Data", Icon: "git-merge", Color: "#8B5CF6", Order: 1},
+	"data_transform_combine": {ID: "data_transform_combine", RootCategoryID: "data_transformation", DisplayName: "Combine Data", Icon: "git-merge", Color: "#8B5CF6", Order: 1},
 	"data_transform_ops":     {ID: "data_transform_ops", RootCategoryID: "data_transformation", DisplayName: "Data Operations & Math", Icon: "calculator", Color: "#8B5CF6", Order: 2},
 
 	// Human Review

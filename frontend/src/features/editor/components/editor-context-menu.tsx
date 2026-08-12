@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { useNodeDescriptors } from "../hooks/use-node-descriptors";
 import type { NodeDescriptor } from "../types/node-descriptor.types";
 import { generateUniqueVariableName } from "../utils/naming";
+import { NodeIcon } from "./node-icon-helper";
 
 type MenuType = "canvas" | "node" | "edge" | null;
 
@@ -145,12 +146,14 @@ export const EditorContextMenu = () => {
         y: position.y,
       });
 
+      const currentNodes = getNodes();
+
       if (descriptor.category === "trigger") {
         const triggerTypes = (descriptors ?? [])
           .filter((d) => d.category === "trigger")
           .map((d) => d.type);
-        const hasTrigger = getNodes().some((n) =>
-          triggerTypes.includes(n.type as string),
+        const hasTrigger = currentNodes.some(
+          (n) => triggerTypes.includes(n.type as string) && n.type !== "INITIAL" && n.type !== NodeType.INITIAL,
         );
         if (hasTrigger) {
           toast.error("Já existe um trigger neste workflow");
@@ -163,19 +166,32 @@ export const EditorContextMenu = () => {
       
       const nodeData: Record<string, any> = { name: descriptor.displayName };
       if (hasVariableName) {
-        nodeData.variableName = generateUniqueVariableName(descriptor.type, getNodes());
+        const effectiveNodes = currentNodes.filter(
+          (n) => n.type !== "INITIAL" && n.type !== NodeType.INITIAL,
+        );
+        nodeData.variableName = generateUniqueVariableName(descriptor.type, effectiveNodes);
       }
 
-      addNodes({
+      const newNode: Node = {
         id: crypto.randomUUID(),
         type: descriptor.type,
         position: flowPosition,
         data: nodeData,
-      });
+      };
+
+      const hasInitialTrigger = currentNodes.some(
+        (n) => n.type === "INITIAL" || n.type === NodeType.INITIAL,
+      );
+
+      if (hasInitialTrigger) {
+        setNodes([newNode]);
+      } else {
+        addNodes(newNode);
+      }
 
       handleClose();
     },
-    [position, screenToFlowPosition, addNodes, getNodes, descriptors, handleClose]
+    [position, screenToFlowPosition, addNodes, setNodes, getNodes, descriptors, handleClose]
   );
 
   const handleAddNodeFromEdge = useCallback(
@@ -308,19 +324,13 @@ export const EditorContextMenu = () => {
             Adicionar node
           </div>
           {availableDescriptors.map((desc) => {
-            const IconComp = ICON_MAP[desc.icon] || GlobeIcon;
-            const isImgIcon = desc.icon.startsWith("/");
             return (
               <button
                 key={desc.type}
                 onClick={() => menuType === "canvas" ? addNodeToCanvas(desc) : handleAddNodeFromEdge(desc)}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent transition-colors cursor-pointer"
               >
-                {isImgIcon ? (
-                  <img src={desc.icon} alt={desc.displayName} className="size-4" />
-                ) : (
-                  <IconComp className="size-4" />
-                )}
+                <NodeIcon icon={desc.icon} className="size-4" alt={desc.displayName} />
                 {desc.displayName}
               </button>
             );

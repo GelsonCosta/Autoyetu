@@ -116,186 +116,185 @@ export function WebhookInfoDialog({
   };
 
   const handleTestWebhook = () => {
-    let parsedBody: any = { test: true };
-    try {
-      if (testPayload.trim()) {
-        parsedBody = JSON.parse(testPayload);
-      }
-    } catch {
-      toast.error("Payload JSON inválido. Por favor corrija a sintaxe.");
-      return;
-    }
-
-    startTestTransition(async () => {
-      const res = await testWebhookAction(workflow.id, parsedBody);
-      if (res.success && res.data) {
-        toast.success("Webhook de teste disparado com sucesso!");
-        if (res.data.execution_id) {
-          setActiveExecutionId(res.data.execution_id);
-          setEditorMode("EXECUTION_MODE");
-          onOpenChange(false);
-        }
-      } else {
-        toast.error(res.error || "Erro ao disparar webhook de teste");
-      }
-    });
+    toast.error("O teste via editor foi movido diretamente para as definições do nó Webhook (Test URL).");
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[650px] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Webhook className="w-5 h-5 text-primary" />
-            Endpoints & Segurança de Webhook
-          </DialogTitle>
-          <DialogDescription>
-            Utilize as URLs e o segredo de assinatura para acionar a execução deste workflow a partir de sistemas externos com total segurança.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="grid gap-6 py-4">
-          <div className="space-y-3">
-            <Label className="font-bold text-sm">Default Webhook URL</Label>
-            <div className="flex gap-2">
-              <Input readOnly value={defaultWebhookUrl} className="font-mono text-xs bg-muted/50" />
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => handleCopy(defaultWebhookUrl, defaultWebhookUrl)}
-                className="shrink-0"
-              >
-                {copiedUrl === defaultWebhookUrl ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-              </Button>
-            </div>
-          </div>
-
-          {customWebhookUrls.length > 0 && (
-            <div className="space-y-3 p-4 border rounded-lg bg-muted/30">
-              <Label className="font-bold text-xs">Endpoints de Webhook no Workflow ({customWebhookUrls.length})</Label>
-              <div className="space-y-2">
-                {customWebhookUrls.map((item) => (
-                  <div key={item.id} className="space-y-1 bg-card p-2.5 rounded border">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold">{item.name}</span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        {item.path ? `Path: /${item.path}` : "Default Path"}
-                      </span>
-                    </div>
-                    <div className="flex gap-2 mt-1">
-                      <Input readOnly value={item.url} className="font-mono text-xs h-7 bg-muted/50" />
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        onClick={() => handleCopy(item.url, item.url)}
-                        className="shrink-0 h-7 w-7"
-                      >
-                        {copiedUrl === item.url ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+      <DialogContent className="sm:max-w-[850px] max-h-[90vh] overflow-y-auto p-0 border-none bg-background/95 backdrop-blur-xl shadow-2xl">
+        <div className="bg-gradient-to-br from-indigo-500/10 via-purple-500/5 to-transparent p-6 border-b border-border/50">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-3 text-xl font-bold">
+              <div className="p-2 bg-primary/10 rounded-xl shadow-inner border border-primary/20">
+                <Webhook className="w-6 h-6 text-primary" />
               </div>
-            </div>
-          )}
+              Endpoints & Segurança de Webhook
+            </DialogTitle>
+            <DialogDescription className="text-sm mt-2 opacity-80">
+              Utilize as URLs e o segredo de assinatura para acionar a execução deste workflow a partir de sistemas externos com total segurança.
+            </DialogDescription>
+          </DialogHeader>
+        </div>
 
-          <div className="p-4 border rounded-lg bg-amber-500/5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-amber-600" />
-                <Label className="text-amber-700 font-bold">Segredo de Assinatura (HMAC)</Label>
-              </div>
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={handleRegenerate}
-                disabled={isPending}
-                className="h-7 text-xs border-amber-200 hover:bg-amber-100 text-amber-700"
-              >
-                {isPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <RefreshCw className="w-3 h-3 mr-1" />}
-                Regenerar
-              </Button>
-            </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-0 divide-y md:divide-y-0 md:divide-x divide-border/50 bg-background/50">
+          
+          {/* Coluna Esquerda: Configurações e URLs */}
+          <div className="p-6 space-y-6">
             
-            <div className="flex gap-2">
-              <div className="relative flex-1">
-                <Input 
-                  readOnly 
-                  type={showSecret ? "text" : "password"}
-                  value={webhookSecret} 
-                  className="font-mono text-xs pr-10" 
-                />
+            <div className="space-y-2">
+              <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Default Webhook URL</Label>
+              <div className="flex gap-2 group relative">
+                <div className="absolute inset-0 bg-primary/5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
+                <Input readOnly value={defaultWebhookUrl} className="font-mono text-xs bg-muted/40 border-muted-foreground/20 focus-visible:ring-primary/30 h-9" />
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   size="icon"
-                  className="absolute right-1 top-1 h-7 w-7 text-muted-foreground"
-                  onClick={() => setShowSecret(!showSecret)}
+                  onClick={() => handleCopy(defaultWebhookUrl, defaultWebhookUrl)}
+                  className="shrink-0 h-9 w-9 bg-card hover:bg-primary hover:text-primary-foreground border-muted-foreground/20 transition-all duration-300"
                 >
-                  {showSecret ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                  {copiedUrl === defaultWebhookUrl ? <Check className="w-4 h-4 scale-110" /> : <Copy className="w-4 h-4" />}
                 </Button>
               </div>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => handleCopy(webhookSecret, "secret")}
-                className="shrink-0"
-              >
-                {copiedSecret ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-              </Button>
             </div>
+
+            {customWebhookUrls.length > 0 && (
+              <div className="space-y-3">
+                <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground flex items-center justify-between">
+                  Endpoints Customizados
+                  <span className="bg-primary/10 text-primary px-2 py-0.5 rounded-full text-[10px] font-bold">{customWebhookUrls.length}</span>
+                </Label>
+                <div className="space-y-3">
+                  {customWebhookUrls.map((item) => (
+                    <div key={item.id} className="space-y-2 p-3 rounded-xl border border-border/60 bg-gradient-to-b from-card to-muted/20 shadow-sm relative overflow-hidden group">
+                      <div className="absolute top-0 left-0 w-1 h-full bg-primary/30 group-hover:bg-primary transition-colors" />
+                      <div className="flex items-center justify-between pl-2">
+                        <span className="font-semibold text-sm truncate">{item.name}</span>
+                        <span className="font-mono text-[10px] text-muted-foreground bg-background px-2 py-0.5 rounded-md border border-border/50">
+                          {item.path ? `/${item.path}` : "Default"}
+                        </span>
+                      </div>
+                      <div className="flex gap-2 pl-2 mt-2">
+                        <Input readOnly value={item.url} className="font-mono text-xs h-8 bg-background/80 border-border/50" />
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          onClick={() => handleCopy(item.url, item.url)}
+                          className="shrink-0 h-8 w-8 bg-background/80 hover:bg-primary hover:text-primary-foreground transition-all duration-300"
+                        >
+                          {copiedUrl === item.url ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="p-4 rounded-xl bg-gradient-to-br from-amber-500/10 to-orange-500/5 border border-amber-500/20 relative overflow-hidden">
+              <div className="absolute -right-4 -top-4 w-16 h-16 bg-amber-500/10 rounded-full blur-xl" />
+              <div className="flex items-center justify-between mb-3 relative z-10">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 bg-amber-500/20 rounded-md">
+                    <KeyRound className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  </div>
+                  <Label className="text-amber-800 dark:text-amber-200 font-bold text-xs uppercase tracking-wider">Segredo (HMAC)</Label>
+                </div>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={handleRegenerate}
+                  disabled={isPending}
+                  className="h-7 text-xs border-amber-500/30 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 transition-colors"
+                >
+                  {isPending ? <Loader2 className="w-3 h-3 mr-1.5 animate-spin" /> : <RefreshCw className="w-3 h-3 mr-1.5" />}
+                  Regenerar
+                </Button>
+              </div>
+              
+              <div className="flex gap-2 relative z-10">
+                <div className="relative flex-1 group">
+                  <Input 
+                    readOnly 
+                    type={showSecret ? "text" : "password"}
+                    value={webhookSecret} 
+                    className="font-mono text-xs pr-10 bg-background/60 border-amber-500/20 focus-visible:ring-amber-500/30 h-9" 
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="absolute right-1 top-1 h-7 w-7 text-muted-foreground hover:text-amber-600"
+                    onClick={() => setShowSecret(!showSecret)}
+                  >
+                    {showSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </Button>
+                </div>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => handleCopy(webhookSecret, "secret")}
+                  className="shrink-0 h-9 w-9 bg-background/60 border-amber-500/20 hover:bg-amber-500 hover:text-white transition-all duration-300"
+                >
+                  {copiedSecret ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* Coluna Direita: Teste e cURL */}
+          <div className="p-6 space-y-6 bg-muted/5">
             
-            <div className="text-xs text-amber-700/80 space-y-2">
-              <p>
-                <strong>Assinatura Obrigatória:</strong> Os pedidos que exigem validação devem incluir o cabeçalho <code>X-Autoyetu-Signature</code> contendo o hash <strong>HMAC-SHA256</strong> (hex) do raw body.
-              </p>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground flex items-center gap-2">
+                  <div className="w-2 h-2 rounded-full bg-blue-500" />
+                  Test URL vs Production URL
+                </Label>
+              </div>
+              
+              <div className="p-4 border border-blue-500/20 bg-gradient-to-br from-blue-500/5 to-transparent rounded-xl space-y-4 shadow-sm relative overflow-hidden group">
+                <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/5 rounded-full blur-2xl group-hover:bg-blue-500/10 transition-colors" />
+                <div className="relative z-10 space-y-3 text-[11px] text-muted-foreground leading-relaxed">
+                  <p>
+                    <strong className="text-foreground">Test URL (<code className="text-[10px]">/api/webhook-test/</code>)</strong><br/>
+                    Utilizado para testes. Executa a versão <strong>Draft (Rascunho)</strong> do seu workflow. Para acionar, abra o nó Webhook no canvas e clique em <em>Listen for Test Event</em>.
+                  </p>
+                  <div className="h-px w-full bg-border/50" />
+                  <p>
+                    <strong className="text-foreground">Production URL (<code className="text-[10px]">/api/webhooks/</code>)</strong><br/>
+                    Utilizado em produção. Executa a versão <strong>Ativa (Publicada)</strong> do seu workflow. O editor não precisa estar aberto.
+                  </p>
+                </div>
+              </div>
             </div>
-          </div>
 
-          {/* Test Trigger Section */}
-          <div className="p-4 border border-blue-500/20 bg-blue-500/5 rounded-lg space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-blue-600">Testar Webhook no Editor</span>
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleTestWebhook}
-                disabled={isTesting}
-                className="bg-blue-600 hover:bg-blue-700 text-white text-xs h-8"
-              >
-                {isTesting ? (
-                  <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                ) : (
-                  <Play className="w-3.5 h-3.5 mr-1.5" />
-                )}
-                Enviar Payload de Teste
-              </Button>
+            <div className="space-y-3 pt-2">
+              <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Exemplo de Integração (cURL)</Label>
+              <div className="relative group rounded-xl overflow-hidden border border-border/50 shadow-sm">
+                <div className="absolute top-0 left-0 w-full h-8 bg-muted/80 border-b border-border/50 flex items-center px-3 justify-between z-10">
+                  <div className="flex gap-1.5">
+                    <div className="w-2.5 h-2.5 rounded-full bg-red-500/80" />
+                    <div className="w-2.5 h-2.5 rounded-full bg-amber-500/80" />
+                    <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/80" />
+                  </div>
+                  <span className="text-[10px] font-mono text-muted-foreground font-semibold tracking-widest">bash</span>
+                </div>
+                <pre className="bg-[#0D1117] text-[#C9D1D9] p-4 pt-12 rounded-xl font-mono text-[11px] overflow-x-auto border-none w-full shadow-inner leading-relaxed">
+                  <span className="text-[#79C0FF]">curl</span> <span className="text-[#FF7B72]">-X</span> POST <span className="text-[#A5D6FF]">{defaultWebhookUrl}</span> \
+{"\n"}  <span className="text-[#FF7B72]">-H</span> <span className="text-[#A5D6FF]">"Content-Type: application/json"</span> \
+{"\n"}  <span className="text-[#FF7B72]">-H</span> <span className="text-[#A5D6FF]">"X-Autoyetu-Signature: &lt;hmac-sha256-signature&gt;"</span> \
+{"\n"}  <span className="text-[#FF7B72]">-d</span> <span className="text-[#A5D6FF]">'{testPayload.replace(/\n/g, "")}'</span>
+                </pre>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => handleCopy(curlExample, "curl")}
+                  className="absolute top-10 right-2 h-8 w-8 bg-white/10 hover:bg-white/20 border-white/10 text-white shadow-sm opacity-0 group-hover:opacity-100 transition-all duration-300 z-20"
+                >
+                  {copiedCurl ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </Button>
+              </div>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Dispare um evento de teste direto do editor para validar a execução do workflow e inspecionar a resposta em tempo real.
-            </p>
-            <Textarea
-              value={testPayload}
-              onChange={(e) => setTestPayload(e.target.value)}
-              className="font-mono text-xs h-24 bg-card"
-              placeholder="Digite o payload JSON de teste..."
-            />
-          </div>
 
-          <div className="space-y-2">
-            <Label>Exemplo (cURL)</Label>
-            <div className="relative">
-              <pre className="bg-muted p-4 rounded-lg font-mono text-xs overflow-x-auto text-muted-foreground border">
-                {curlExample}
-              </pre>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => handleCopy(curlExample, "curl")}
-                className="absolute top-2 right-2 h-7 w-7 bg-background/50 hover:bg-background shadow-xs"
-              >
-                {copiedCurl ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-              </Button>
-            </div>
           </div>
         </div>
       </DialogContent>

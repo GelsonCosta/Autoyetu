@@ -9,7 +9,7 @@ import {
 import { useAtomValue } from "jotai";
 import { nodeIODataAtom, nodesAtom } from "../store/atoms";
 import { Badge } from "@/components/ui/badge";
-import { ScrollArea } from "@/components/ui/scroll-area";
+
 import { ChevronRight, ChevronDown } from "lucide-react";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
@@ -467,7 +467,7 @@ export const ExpressionEditorModal = ({
             <div className="p-3 border-b text-xs font-semibold text-muted-foreground uppercase tracking-wider">
               Available Node Variables
             </div>
-            <ScrollArea className="flex-1">
+            <div className="flex-1 overflow-auto">
               <div className="p-2 flex flex-col gap-3">
                 {nodes.length === 0 ? (
                   <div className="text-sm text-muted-foreground p-4 text-center">
@@ -507,7 +507,7 @@ export const ExpressionEditorModal = ({
                   })
                 )}
               </div>
-            </ScrollArea>
+            </div>
           </div>
 
           {/* Right Area: Code Editor */}

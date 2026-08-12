@@ -182,12 +182,26 @@ func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
 	// Isso previne que jobs re-enfileirados pelo Redis (após crash ou falha de ACK)
 	// sejam executados novamente e sobrescrevam o status final no banco de dados.
 	var exec model.Execution
-	if err := p.db.WithContext(ctx).First(&exec, "id = ?", job.ExecutionID).Error; err == nil {
+	err := p.db.WithContext(ctx).First(&exec, "id = ?", job.ExecutionID).Error
+	if err == nil {
 		if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
 			log.Printf("Worker: Job %s já está no estado terminal %s. Ignorando processamento.", job.ExecutionID, exec.Status)
 			return
 		}
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+	} else if errors.Is(err, gorm.ErrRecordNotFound) {
+		// O job veio do webhook de forma assíncrona. Criamos a execução agora.
+		exec = model.Execution{
+			ID:         job.ExecutionID,
+			WorkflowID: job.WorkflowID,
+			UserID:     job.UserID,
+			Version:    job.Version,
+			Status:     "QUEUED",
+			StartedAt:  time.Now(),
+		}
+		if createErr := p.db.WithContext(ctx).Create(&exec).Error; createErr != nil {
+			log.Printf("Worker: Erro ao criar a execução (recuperação assíncrona) %s: %v", job.ExecutionID, createErr)
+		}
+	} else {
 		log.Printf("Worker: Erro ao verificar status da execução %s: %v", job.ExecutionID, err)
 	}
 
@@ -221,7 +235,9 @@ func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
 
 		if getCmd.Err() == nil && len(getCmd.Val()) > 0 {
 			snapshotBytes = []byte(getCmd.Val())
-			json.Unmarshal(snapshotBytes, &snapshot)
+			if err := json.Unmarshal(snapshotBytes, &snapshot); err != nil {
+				log.Printf("Worker: Erro ao fazer unmarshal de snapshot do Redis (Exec: %s): %v", job.ExecutionID, err)
+			}
 		}
 	}
 
@@ -233,7 +249,11 @@ func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
 			return
 		}
 		snapshotBytes = wv.Snapshot
-		json.Unmarshal(snapshotBytes, &snapshot)
+		if err := json.Unmarshal(snapshotBytes, &snapshot); err != nil {
+			log.Printf("Worker: Erro ao fazer unmarshal de snapshot do BD (Exec: %s): %v", job.ExecutionID, err)
+			p.markExecutionFailed(job.ExecutionID, job.UserID, "Erro ao decodificar a versão do workflow")
+			return
+		}
 
 		if redis.Client != nil {
 			redis.Client.Set(ctx, redisKey, snapshotBytes, 1*time.Hour)
@@ -260,7 +280,9 @@ func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
 
 	var execOptions ExecutionOptions
 	if len(job.ExecOptions) > 0 {
-		_ = json.Unmarshal(job.ExecOptions, &execOptions)
+		if err := json.Unmarshal(job.ExecOptions, &execOptions); err != nil {
+			log.Printf("Worker: Erro ao fazer unmarshal de ExecOptions (Exec: %s): %v", job.ExecutionID, err)
+		}
 	}
 	execOptions.IsFreshJob = job.IsFreshJob
 	execOptions.Version = version
@@ -275,7 +297,7 @@ func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 
-	_, err := p.engine.ExecuteWithOptions(
+	_, err = p.engine.ExecuteWithOptions(
 		ctx, job.WorkflowID, job.ExecutionID, nodes, conns,
 		job.UserID, wsID, p.wsHub, job.InitialContext,
 		execOptions,

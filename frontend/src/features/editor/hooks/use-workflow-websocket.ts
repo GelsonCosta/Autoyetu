@@ -34,6 +34,9 @@ export function useWorkflowWebSocket() {
   const _setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
   const setEditorMode = useSetAtom(editorModeAtom);
 
+  const editorMode = useAtomValue(editorModeAtom);
+  const editorModeRef = useRef(editorMode);
+
   // Wrapper que actualiza o ref imediatamente (síncrono) E o atom (assíncrono via re-render).
   // Resolve a race condition: eventos WS podem chegar antes do useEffect sincronizar o ref.
   const setActiveExecutionId = useCallback((id: string | null) => {
@@ -45,6 +48,10 @@ export function useWorkflowWebSocket() {
   useEffect(() => {
     activeExecutionIdRef.current = activeExecutionId;
   }, [activeExecutionId]);
+
+  useEffect(() => {
+    editorModeRef.current = editorMode;
+  }, [editorMode]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -83,7 +90,17 @@ export function useWorkflowWebSocket() {
         data.type === "node-input" ||
         data.type === "node-output"
       ) {
-        const activeId = activeExecutionIdRef.current;
+        let activeId = activeExecutionIdRef.current;
+        const currentMode = editorModeRef.current;
+
+        // Se estamos à escuta de um webhook e chega um evento de node (que contém o executionId)
+        if (currentMode === "WEBHOOK_LISTENING" && !activeId && data.executionId) {
+          console.log(`[WS] First event received while listening for webhook. Locking to ExecutionID: ${data.executionId}`);
+          setActiveExecutionId(data.executionId);
+          setEditorMode("EXECUTION_MODE");
+          activeId = data.executionId;
+        }
+
         // Sem execução de teste activa no editor → ignora qualquer evento de node
         if (!activeId) return;
         // executionId do evento não coincide com a execução activa → ignora

@@ -35,7 +35,7 @@ export function RegisterForm() {
     const res = await registerAction(values);
     if (res.success) {
       toast.success("Conta criada com sucesso!");
-      router.push("/users");
+      router.push("/dashboard");
     } else {
       toast.error(res.error || "Erro ao criar conta");
     }

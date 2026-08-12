@@ -10,13 +10,30 @@ import {
   restoreCustomNodeVersion,
   setPublishedCustomNodeVersion,
   getPublishedVersionDescriptors,
+  importCustomNodes,
 } from "../actions/custom-node.actions";
-import { CustomNode, CustomNodeVersion, PublishedVersionDescriptor } from "../types/custom-node.types";
+import { CustomNode, CustomNodeVersion, PublishedVersionDescriptor, ImportCustomNodesInput } from "../types/custom-node.types";
 
-export const useCustomNodes = () => {
+export const useCustomNodes = (folderId?: string) => {
   return useQuery({
-    queryKey: ["custom-nodes"],
-    queryFn: () => getCustomNodes(),
+    queryKey: ["custom-nodes", folderId || "all"],
+    queryFn: () => getCustomNodes(folderId),
+  });
+};
+
+export const useImportCustomNodes = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: ImportCustomNodesInput) => importCustomNodes(input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
+      queryClient.invalidateQueries({ queryKey: ["folders"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
+    },
   });
 };
 
@@ -52,6 +69,8 @@ export const useCreateCustomNode = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -67,6 +86,8 @@ export const useUpdateCustomNode = () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id] });
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id, "versions"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -83,6 +104,8 @@ export const usePublishCustomNodeVersion = () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", id, "versions"] });
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", "by-type"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -98,6 +121,8 @@ export const useRestoreCustomNodeVersion = () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id] });
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id, "versions"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -114,6 +139,8 @@ export const useSetPublishedCustomNodeVersion = () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id, "versions"] });
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", "by-type"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -127,6 +154,8 @@ export const useDeleteCustomNode = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
