@@ -86,13 +86,17 @@ func (w *quickjsWorker) run(wg *sync.WaitGroup) {
 
 		var httpConfig map[string]any
 		if err := json.Unmarshal([]byte(args[0].ToString()), &httpConfig); err != nil {
-			return qctx.NewString(fmt.Sprintf(`{"error":"invalid config: %s"}`, err.Error()))
+			errMap := map[string]string{"error": fmt.Sprintf("invalid config: %s", err.Error())}
+			out, _ := json.Marshal(errMap)
+			return qctx.NewString(string(out))
 		}
 
 		// CORREÇÃO: Usar w.currentCtx para permitir cancelamento se o workflow for abortado
 		res, err := w.currentHTTPFunc(w.currentCtx, httpConfig, w.currentContext)
 		if err != nil {
-			return qctx.NewString(fmt.Sprintf(`{"error":"HTTP call failed: %s"}`, err.Error()))
+			errMap := map[string]string{"error": fmt.Sprintf("HTTP call failed: %s", err.Error())}
+			out, _ := json.Marshal(errMap)
+			return qctx.NewString(string(out))
 		}
 
 		out, _ := json.Marshal(res)

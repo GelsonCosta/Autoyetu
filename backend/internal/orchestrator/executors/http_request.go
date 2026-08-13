@@ -202,8 +202,14 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 					bodyReader = strings.NewReader(renderedBody)
 				}
 			}
-		} else if !sendBody && (method == "POST" || method == "PUT" || method == "PATCH") {
-			legacyBody := getStr(data, "body", "")
+		} else if !sendBody && (method == "POST" || method == "PUT" || method == "PATCH") && data["body"] != nil {
+			var legacyBody string
+			if str, ok := data["body"].(string); ok {
+				legacyBody = str
+			} else if b, err := json.Marshal(data["body"]); err == nil {
+				legacyBody = string(b)
+			}
+			
 			if legacyBody != "" {
 				renderedBody, _ := template.Render(legacyBody, params.Context)
 				finalRenderedBody = renderedBody
@@ -241,6 +247,10 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 		}
 
 		sendHeaders := getBool(data, "sendHeaders")
+		if !sendHeaders && data["headers"] != nil {
+			sendHeaders = true // Allow passing headers without explicitly setting sendHeaders=true (for $http sandbox)
+		}
+		
 		if sendHeaders {
 			if kvPairs := getKeyValuePairs(data, "headers"); len(kvPairs) > 0 {
 				for _, kv := range kvPairs {

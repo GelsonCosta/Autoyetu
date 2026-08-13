@@ -448,7 +448,10 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 	if input.Name != "" {
 		updates["name"] = input.Name
 	}
-	if input.Type != "" {
+	if input.Type != "" && string(input.Type) != string(customNode.Type) {
+		updates["type"] = input.Type
+		h.registry.UnregisterCustom(string(customNode.Type))
+	} else if input.Type != "" {
 		updates["type"] = input.Type
 	}
 	if input.Descriptor != nil {
@@ -473,6 +476,12 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 			var mapDesc model.JSON
 			_ = json.Unmarshal(bDescUpdated, &mapDesc)
 			updates["descriptor"] = mapDesc
+			
+			// Se o type mudou dentro do descritor (e não foi enviado no input.Type), sincronizar a bd e limpar a memória
+			if desc.Type != "" && desc.Type != string(customNode.Type) && updates["type"] == nil {
+				updates["type"] = desc.Type
+				h.registry.UnregisterCustom(string(customNode.Type))
+			}
 		} else {
 			updates["descriptor"] = input.Descriptor
 		}
@@ -552,6 +561,8 @@ type ImportCustomNodesResult struct {
 func (h *CustomNodeHandler) Import(c *gin.Context) {
 	userID := c.GetUint("userID")
 	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
+	isAdmin := userRole == "admin"
 
 	var input ImportCustomNodesInput
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -622,7 +633,36 @@ func (h *CustomNodeHandler) Import(c *gin.Context) {
 			nodeType = string(pkgCn.Type)
 		}
 
-		err := h.db.Where("workspace_id = ? AND (name = ? OR type = ?)", workspaceID, pkgCn.Name, nodeType).First(&existingCn).Error
+		if isAdmin {
+			nodeType = strings.TrimPrefix(nodeType, "CUSTOM_")
+			desc.Type = nodeType
+			desc.IsCustom = false
+			if desc.RootCategoryID != "app_trigger" && desc.RootCategoryID != "action" {
+				desc.RootCategoryID = "action"
+			}
+		} else {
+			if !strings.HasPrefix(nodeType, "CUSTOM_") {
+				nodeType = "CUSTOM_" + strings.ToUpper(strings.ReplaceAll(nodeType, " ", "_"))
+			}
+			desc.Type = nodeType
+			desc.IsCustom = true
+			if desc.RootCategoryID == "" {
+				desc.RootCategoryID = "custom"
+			}
+		}
+
+		bUpdatedDesc, _ := json.Marshal(desc)
+		var mapDesc model.JSON
+		_ = json.Unmarshal(bUpdatedDesc, &mapDesc)
+		pkgCn.Descriptor = mapDesc
+		pkgCn.Type = model.CustomNodeType(nodeType)
+
+		var err error
+		if isAdmin {
+			err = h.db.Where("(is_native = ? OR workspace_id = ?) AND (name = ? OR type = ?)", true, workspaceID, pkgCn.Name, nodeType).First(&existingCn).Error
+		} else {
+			err = h.db.Where("workspace_id = ? AND (name = ? OR type = ?)", workspaceID, pkgCn.Name, nodeType).First(&existingCn).Error
+		}
 		if err == nil {
 			switch input.ConflictStrategy {
 			case "SKIP":
@@ -650,8 +690,8 @@ func (h *CustomNodeHandler) Import(c *gin.Context) {
 				desc.DisplayName = newName
 				desc.IsCustom = true
 				bUpdated, _ := json.Marshal(desc)
-				var mapDesc model.JSON
-				_ = json.Unmarshal(bUpdated, &mapDesc)
+				var mapDescCopy model.JSON
+				_ = json.Unmarshal(bUpdated, &mapDescCopy)
 
 				newCn := model.CustomNode{
 					ID:              uuid.New().String(),
@@ -659,13 +699,14 @@ func (h *CustomNodeHandler) Import(c *gin.Context) {
 					WorkspaceID:     workspaceID,
 					FolderID:        mappedFolderID,
 					Name:            newName,
-					Type:            pkgCn.Type,
-					Descriptor:      mapDesc,
+					Type:            model.CustomNodeType(desc.Type),
+					Descriptor:      mapDescCopy,
 					ExecutionConfig: pkgCn.ExecutionConfig,
 					IntegrationID:   pkgCn.IntegrationID,
 					GroupID:         pkgCn.GroupID,
 					ActiveVersion:   1,
 					DraftVersion:    1,
+					IsNative:        isAdmin,
 				}
 				h.db.Create(&newCn)
 				pubVer := model.CustomNodeVersion{
@@ -695,6 +736,7 @@ func (h *CustomNodeHandler) Import(c *gin.Context) {
 				GroupID:         pkgCn.GroupID,
 				ActiveVersion:   1,
 				DraftVersion:    1,
+				IsNative:        isAdmin,
 			}
 			h.db.Create(&newCn)
 			pubVer := model.CustomNodeVersion{
@@ -804,6 +846,8 @@ func (h *CustomNodeHandler) registerCustomNodeExecutorOnly(cn model.CustomNode) 
 	var exec orchestrator.Executor
 	if cn.Type == model.CustomNodeExpr {
 		exec = executors.NewExprTransformExecutor(bConfig)
+	} else if cn.Type == model.CustomNodeCode {
+		exec = executors.NewCustomCodeExecutor(bConfig)
 	} else {
 		exec = executors.NewCustomHTTPExecutor(bConfig)
 	}
@@ -816,6 +860,10 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 	var desc node_definition.NodeDescriptor
 	b, _ := json.Marshal(cn.Descriptor)
 	_ = json.Unmarshal(b, &desc)
+
+	if cn.Name != "" {
+		desc.DisplayName = cn.Name
+	}
 
 	if !cn.IsNative {
 		if !strings.HasPrefix(desc.Type, "CUSTOM_") && desc.Type != "" {
@@ -859,6 +907,8 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 	var exec orchestrator.Executor
 	if cn.Type == model.CustomNodeExpr {
 		exec = executors.NewExprTransformExecutor(bConfig)
+	} else if cn.Type == model.CustomNodeCode {
+		exec = executors.NewCustomCodeExecutor(bConfig)
 	} else {
 		exec = executors.NewCustomHTTPExecutor(bConfig)
 	}
@@ -890,6 +940,8 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 		var pvExec orchestrator.Executor
 		if cn.Type == model.CustomNodeExpr {
 			pvExec = executors.NewExprTransformExecutor(pvConfig)
+		} else if cn.Type == model.CustomNodeCode {
+			pvExec = executors.NewCustomCodeExecutor(pvConfig)
 		} else {
 			pvExec = executors.NewCustomHTTPExecutor(pvConfig)
 		}

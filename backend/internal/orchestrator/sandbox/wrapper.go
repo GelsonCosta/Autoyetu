@@ -73,35 +73,74 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
                 length: __input.length
             };
 
-            // ─── 4. Variáveis de Contexto ───
+            // ─── 4. Variáveis de Contexto globais do Autoyetu ───
             var $context  = __context;
             var $node     = __context;
             var $workflow = { id: "` + opts.WorkflowID + `" };
             var $execution = { id: "` + opts.ExecutionID + `" };
+            var $json     = __context;
+            var $params   = __context.$params || {};
+            var $credentials = __context.$credentials || {};
 
             // ─── 5. API $http (Chama o node HTTP nativo do Autoyetu) ───
-            var $http = {
-                request: function(config) {
-                    var reqJSON = JSON.stringify(config);
-                    var raw = __goHTTPRequest(reqJSON);
-                    if (!raw) {
-                        throw new Error("HTTP request failed: no response from engine");
-                    }
-                    var resp = JSON.parse(raw);
-                    if (resp.error) {
-                        throw new Error("HTTP Engine Error: " + resp.error);
-                    }
-                    return resp;
+            var $http = function(config) {
+                var reqJSON = JSON.stringify(config);
+                var raw = __goHTTPRequest(reqJSON);
+                if (!raw) {
+                    throw new Error("HTTP request failed: no response from engine");
                 }
+                var resp = JSON.parse(raw);
+                if (resp.error) {
+                    throw new Error("HTTP Engine Error: " + resp.error);
+                }
+                return resp;
             };
+            $http.request = $http;
 
-            // ─── 6. Helpers ───
+            // ─── 6. Helpers & Polyfills ───
             var $now = function() { return new Date().toISOString(); };
             var $uuid = function() {
                 return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
                     var r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
                     return v.toString(16);
                 });
+            };
+
+            // Polyfill para btoa e atob (Base64) em QuickJS
+            var btoa = function(str) {
+                var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
+                var block, charCode, idx = 0, map = chars, output = '';
+                for (block = 0; str.charAt(idx | 0) || (map = '=', idx % 1); output += map.charAt(63 & block >> 8 - idx % 1 * 8)) {
+                    charCode = str.charCodeAt(idx += 3/4);
+                    if (charCode > 0xFF) { throw new Error("'btoa' failed: The string to be encoded contains characters outside of the Latin1 range."); }
+                    block = block << 8 | charCode;
+                }
+                return output;
+            };
+            var atob = function(input) {
+                var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
+                var str = String(input).replace(/[=]+$/, '');
+                if (str.length % 4 == 1) { throw new Error("'atob' failed: The string to be decoded is not correctly encoded."); }
+                var bc = 0, bs, buffer, idx = 0, output = '';
+                for (; buffer = str.charAt(idx++); ~buffer && (bs = bc % 4 ? bs * 64 + buffer : buffer, bc++ % 4) ? output += String.fromCharCode(255 & bs >> (-2 * bc & 6)) : 0) {
+                    buffer = chars.indexOf(buffer);
+                }
+                return output;
+            };
+            
+            // TextEncoder simples e base64UrlEncode
+            var TextEncoder = function() {};
+            TextEncoder.prototype.encode = function(string) {
+                var str = unescape(encodeURIComponent(string));
+                var bytes = new Uint8Array(str.length);
+                for (var i = 0; i < str.length; i++) {
+                    bytes[i] = str.charCodeAt(i);
+                }
+                return bytes;
+            };
+            
+            var base64UrlEncode = function(str) {
+                return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
             };
 
             // ─── 7. Executa o código do usuário isolado ───
@@ -122,8 +161,8 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
                     }
                 }
 
-                var __paramNames = ["$input", "$context", "$node", "$workflow", "$execution", "console", "$http", "$now", "$uuid"];
-                var __paramValues = [$input, $context, $node, $workflow, $execution, console, $http, $now, $uuid];
+                var __paramNames = ["$input", "$context", "$node", "$workflow", "$execution", "console", "$http", "$now", "$uuid", "$json", "$params", "$credentials", "btoa", "atob", "base64UrlEncode", "TextEncoder"];
+                var __paramValues = [$input, $context, $node, $workflow, $execution, console, $http, $now, $uuid, $json, $params, $credentials, btoa, atob, base64UrlEncode, TextEncoder];
 
                 var AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
                 var userFn = AsyncFunction.apply(null, __paramNames.concat(["` + escapedUserCode + `"]));

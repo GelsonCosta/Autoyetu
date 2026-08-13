@@ -11,6 +11,7 @@ type CustomNodeType string
 const (
 	CustomNodeHTTP CustomNodeType = "HTTP"
 	CustomNodeExpr CustomNodeType = "EXPR"
+	CustomNodeCode CustomNodeType = "CODE"
 )
 
 type CustomNode struct {

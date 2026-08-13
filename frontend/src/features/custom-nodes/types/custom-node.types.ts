@@ -1,6 +1,6 @@
 import { NodeDescriptor } from "@/features/editor/types/node-descriptor.types";
 
-export type CustomNodeType = "HTTP" | "EXPR";
+export type CustomNodeType = "HTTP" | "EXPR" | "CODE";
 
 export interface CustomNode {
   id: string;

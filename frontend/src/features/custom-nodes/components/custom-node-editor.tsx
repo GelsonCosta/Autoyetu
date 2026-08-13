@@ -58,6 +58,11 @@ import {
   registerTemplateIntellisense,
   EXECUTION_PRESETS,
 } from "../utils/template-intellisense";
+import {
+  registerJsTemplateIntellisense,
+  setupJsMonacoCompiler,
+  JS_EXECUTION_PRESETS,
+} from "../utils/js-intellisense";
 
 interface CustomNodeEditorProps {
   initialData?: CustomNode;
@@ -121,9 +126,23 @@ export const CustomNodeEditor = ({
   };
 
   const handleApplyPreset = (presetId: string) => {
-    const preset = EXECUTION_PRESETS.find((p) => p.id === presetId);
+    const preset =
+      EXECUTION_PRESETS.find((p) => p.id === presetId) ||
+      JS_EXECUTION_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
-    setConfigJson(JSON.stringify(preset.config, null, 2));
+
+    if (preset.type === "CODE") {
+      if (preset.config && typeof preset.config === "object" && "code" in preset.config && typeof preset.config.code === "string") {
+        setConfigJson(preset.config.code);
+      } else if (typeof preset.config === "string") {
+        setConfigJson(preset.config);
+      } else {
+        setConfigJson(JSON.stringify(preset.config, null, 2));
+      }
+    } else {
+      setConfigJson(JSON.stringify(preset.config, null, 2));
+    }
+
     if (preset.type && preset.type !== type) {
       setType(preset.type as CustomNodeType);
     }
@@ -163,20 +182,44 @@ export const CustomNodeEditor = ({
     JSON.stringify(initialData?.descriptor || DEFAULT_DESCRIPTOR, null, 2),
   );
 
-  const [configJson, setConfigJson] = useState(
-    JSON.stringify(
-      initialData?.execution_config ||
-        (type === "HTTP"
-          ? {
-              url: "https://api.example.com/data",
-              method: "GET",
-              headers: { "Content-Type": "application/json" },
-            }
-          : { script: 'output := {"result": $json.input * 2}' }),
-      null,
-      2,
-    ),
-  );
+  const getInitialConfig = () => {
+    if (!initialData?.execution_config) {
+      if (type === "CODE") {
+        return `// Código JavaScript executado no Sandbox QuickJS\nconst inputData = $json.input || $json;\n\nreturn {\n  result: inputData,\n  status: "success"\n};`;
+      }
+      if (type === "HTTP") {
+        return JSON.stringify(
+          {
+            url: "https://api.example.com/data",
+            method: "GET",
+            headers: { "Content-Type": "application/json" },
+          },
+          null,
+          2,
+        );
+      }
+      return JSON.stringify(
+        { script: 'output := {"result": $json.input * 2}' },
+        null,
+        2,
+      );
+    }
+
+    if (initialData.type === "CODE" || type === "CODE") {
+      if (typeof initialData.execution_config === "string") {
+        return initialData.execution_config;
+      }
+      if (
+        initialData.execution_config &&
+        typeof initialData.execution_config.code === "string"
+      ) {
+        return initialData.execution_config.code;
+      }
+    }
+    return JSON.stringify(initialData.execution_config, null, 2);
+  };
+
+  const [configJson, setConfigJson] = useState(getInitialConfig());
 
   // Sync Descriptor Object -> Descriptor JSON
   const handleUpdateDescriptorObj = (patch: Partial<NodeDescriptor>) => {
@@ -318,11 +361,24 @@ export const CustomNodeEditor = ({
       return;
     }
 
-    try {
-      parsedConfig = JSON.parse(configJson);
-    } catch (e) {
-      toast.error("JSON da Configuração de Execução inválido");
-      return;
+    if (type === "CODE") {
+      try {
+        const obj = JSON.parse(configJson);
+        if (obj && typeof obj === "object" && typeof obj.code === "string") {
+          parsedConfig = obj;
+        } else {
+          parsedConfig = { code: configJson };
+        }
+      } catch (e) {
+        parsedConfig = { code: configJson };
+      }
+    } else {
+      try {
+        parsedConfig = JSON.parse(configJson);
+      } catch (e) {
+        toast.error("JSON da Configuração de Execução inválido");
+        return;
+      }
     }
 
     const payload = {
@@ -580,9 +636,9 @@ export const CustomNodeEditor = ({
                 <Label className="text-xs font-medium">
                   Tipo de Execução Backend
                 </Label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-2.5">
                   <div
-                    className={`border rounded-lg p-3 cursor-pointer transition-all flex flex-col gap-1 ${
+                    className={`border rounded-lg p-2.5 cursor-pointer transition-all flex flex-col gap-1 ${
                       type === "HTTP"
                         ? "border-primary bg-primary/5 ring-1 ring-primary/20"
                         : "hover:border-border/80 bg-card"
@@ -592,12 +648,43 @@ export const CustomNodeEditor = ({
                     <div className="font-semibold text-xs text-foreground">
                       HTTP Request
                     </div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-[10px] text-muted-foreground leading-tight">
                       Mapeia parâmetros do formulário para chamadas REST / API.
                     </div>
                   </div>
+
                   <div
-                    className={`border rounded-lg p-3 cursor-pointer transition-all flex flex-col gap-1 ${
+                    className={`border rounded-lg p-2.5 cursor-pointer transition-all flex flex-col gap-1 ${
+                      type === "CODE"
+                        ? "border-primary bg-primary/5 ring-1 ring-primary/20"
+                        : "hover:border-border/80 bg-card"
+                    }`}
+                    onClick={() => {
+                      setType("CODE");
+                      if (!configJson || configJson.includes("url") || configJson.includes("script")) {
+                        setConfigJson(
+                          JSON.stringify(
+                            {
+                              code: `// Código JavaScript executado no Sandbox QuickJS\nconst inputData = $json.input || $json;\n\nreturn {\n  result: inputData,\n  status: "success"\n};`,
+                            },
+                            null,
+                            2,
+                          ),
+                        );
+                      }
+                    }}
+                  >
+                    <div className="font-semibold text-xs text-foreground flex items-center justify-between">
+                      <span>Código JS</span>
+                      <Badge variant="secondary" className="text-[9px] px-1 py-0 uppercase">JS</Badge>
+                    </div>
+                    <div className="text-[10px] text-muted-foreground leading-tight">
+                      Executa código JavaScript nativo com $json, $credentials e $http.
+                    </div>
+                  </div>
+
+                  <div
+                    className={`border rounded-lg p-2.5 cursor-pointer transition-all flex flex-col gap-1 ${
                       type === "EXPR"
                         ? "border-primary bg-primary/5 ring-1 ring-primary/20"
                         : "hover:border-border/80 bg-card"
@@ -605,10 +692,10 @@ export const CustomNodeEditor = ({
                     onClick={() => setType("EXPR")}
                   >
                     <div className="font-semibold text-xs text-foreground">
-                      Expressão Go (expr)
+                      Expressão Go
                     </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      Executa um script de expressão Go em memória.
+                    <div className="text-[10px] text-muted-foreground leading-tight">
+                      Executa um script de expressão Go simples em memória.
                     </div>
                   </div>
                 </div>
@@ -745,7 +832,7 @@ export const CustomNodeEditor = ({
                         <SelectValue placeholder="Carregar Modelo Pronto..." />
                       </SelectTrigger>
                       <SelectContent>
-                        {EXECUTION_PRESETS.map((p) => (
+                        {(type === "CODE" ? JS_EXECUTION_PRESETS : EXECUTION_PRESETS).map((p) => (
                           <SelectItem key={p.id} value={p.id} className="text-xs">
                             {p.name}
                           </SelectItem>
@@ -783,67 +870,119 @@ export const CustomNodeEditor = ({
                   <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider px-1">
                     Inserção Rápida:
                   </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => insertSnippet('base64UrlEncode()')}
-                    className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
-                    title="Codificar Base64 URL-Safe"
-                  >
-                    base64UrlEncode()
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => insertSnippet('sprintf("To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s", $json.to, $json.subject, $json.body)')}
-                    className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
-                    title="Formatar String com Sprintf"
-                  >
-                    sprintf()
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => insertSnippet('urlEncode()')}
-                    className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
-                    title="Escapar URL"
-                  >
-                    urlEncode()
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => insertSnippet('{{$credentials.access_token}}')}
-                    className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
-                    title="Token de Acesso da Credencial"
-                  >
-                    {"{{$credentials.access_token}}"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => insertSnippet('{{$json.input}}')}
-                    className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
-                    title="Entrada do Nó Anterior"
-                  >
-                    {"{{$json.input}}"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => insertSnippet('{{base64UrlEncode (sprintf "To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s" $json.to $json.subject $json.body)}}')}
-                    className="h-6 text-[11px] px-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold gap-1"
-                    title="Mensagem Completa para API Gmail"
-                  >
-                    <Wand2Icon className="size-3" />
-                    Gmail RFC 2822
-                  </Button>
+                  {type === "CODE" ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet('$json.')}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
+                        title="Dados do Nó Anterior"
+                      >
+                        $json
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet('$credentials.')}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
+                        title="Credencial Autenticada"
+                      >
+                        $credentials
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          insertSnippet(
+                            'await $http({\n  url: "https://api.example.com",\n  method: "GET",\n  headers: {\n    "Authorization": "Bearer " + $credentials.access_token\n  }\n});',
+                          )
+                        }
+                        className="h-6 text-[11px] px-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold font-mono gap-1"
+                        title="Requisição HTTP Nativa dentro do JS"
+                      >
+                        <Wand2Icon className="size-3" />
+                        $http()
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet('return {\n  result: $json.input\n};')}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                        title="Retornar Objeto de Saída"
+                      >
+                        return
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet('base64UrlEncode()')}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                        title="Codificar Base64 URL-Safe"
+                      >
+                        base64UrlEncode()
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet('sprintf("To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s", $json.to, $json.subject, $json.body)')}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                        title="Formatar String com Sprintf"
+                      >
+                        sprintf()
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet('urlEncode()')}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                        title="Escapar URL"
+                      >
+                        urlEncode()
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet('{{$credentials.access_token}}')}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
+                        title="Token de Acesso da Credencial"
+                      >
+                        {"{{$credentials.access_token}}"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet('{{$json.input}}')}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
+                        title="Entrada do Nó Anterior"
+                      >
+                        {"{{$json.input}}"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet('{{base64UrlEncode (sprintf "To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s" $json.to $json.subject $json.body)}}')}
+                        className="h-6 text-[11px] px-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold gap-1"
+                        title="Mensagem Completa para API Gmail"
+                      >
+                        <Wand2Icon className="size-3" />
+                        Gmail RFC 2822
+                      </Button>
+                    </>
+                  )}
                 </div>
 
                 <CardContent className="p-0 flex-1 min-h-0">
@@ -856,14 +995,20 @@ export const CustomNodeEditor = ({
                   >
                     <Editor
                       height="100%"
-                      defaultLanguage={type === "EXPR" ? "expr" : "json"}
+                      defaultLanguage={type === "CODE" ? "javascript" : type === "EXPR" ? "expr" : "json"}
+                      language={type === "CODE" ? "javascript" : type === "EXPR" ? "expr" : "json"}
                       value={configJson}
                       onChange={(value) => setConfigJson(value || "")}
                       theme={monacoThemeName}
                       beforeMount={setupAutoyetuMonaco}
                       onMount={(editor, monaco) => {
                         configEditorRef.current = editor;
-                        registerTemplateIntellisense(monaco);
+                        if (type === "CODE") {
+                          registerJsTemplateIntellisense(monaco);
+                          setupJsMonacoCompiler(monaco);
+                        } else {
+                          registerTemplateIntellisense(monaco);
+                        }
                       }}
                       options={{
                         ...COMMON_MONACO_OPTIONS,
