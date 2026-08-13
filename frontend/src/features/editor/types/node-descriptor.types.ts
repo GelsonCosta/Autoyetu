@@ -61,6 +61,8 @@ export interface NodeDescriptor {
   defaults?: Record<string, any>;
   comingSoon?: boolean;
   isCustom?: boolean;
+  isTrigger?: boolean;
+  triggerType?: "webhook" | "polling" | "cron" | string;
 }
 
 export interface PortDef {

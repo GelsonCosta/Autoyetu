@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { CustomNode, CustomNodeType } from "../types/custom-node.types";
 import {
@@ -27,7 +27,11 @@ import {
   Send,
   Trash2,
   Wand2Icon,
-  PlusIcon,
+  GlobeIcon,
+  ZapIcon,
+  ClockIcon,
+  WebhookIcon,
+  BrainIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { VersionHistoryDialog } from "./version-history-dialog";
@@ -96,6 +100,158 @@ const DEFAULT_DESCRIPTOR: NodeDescriptor = {
   properties: [],
   defaults: {},
 };
+
+const DEFAULT_WEBHOOK_PROPERTIES: NodeProperty[] = [
+  {
+    displayName: "HTTP Method",
+    name: "httpMethod",
+    type: "options",
+    default: "POST",
+    description: "The HTTP method to listen for.",
+    options: [
+      { name: "POST", value: "POST" },
+      { name: "GET", value: "GET" },
+      { name: "PUT", value: "PUT" },
+      { name: "DELETE", value: "DELETE" },
+      { name: "PATCH", value: "PATCH" },
+      { name: "HEAD", value: "HEAD" },
+      { name: "ALL", value: "ALL" },
+    ],
+  },
+  {
+    displayName: "Webhook Path (Optional)",
+    name: "webhookPath",
+    type: "string",
+    placeholder: "e.g. telegram-webhook or my-endpoint",
+    description: "Custom path for this webhook URL. If empty, the system uses the default URL.",
+  },
+  {
+    displayName: "Authentication",
+    name: "authentication",
+    type: "options",
+    default: "none",
+    description: "Require authentication for any service calling your webhook URL.",
+    options: [
+      { name: "None", value: "none" },
+      { name: "Basic Auth", value: "basicAuth" },
+      { name: "Header Auth", value: "headerAuth" },
+      { name: "JWT Auth", value: "jwtAuth" },
+    ],
+  },
+  {
+    displayName: "Basic Auth User",
+    name: "basicAuthUser",
+    type: "string",
+    placeholder: "e.g. admin",
+    displayOptions: { show: { authentication: ["basicAuth"] } },
+  },
+  {
+    displayName: "Basic Auth Password",
+    name: "basicAuthPassword",
+    type: "string",
+    placeholder: "e.g. secretpassword",
+    displayOptions: { show: { authentication: ["basicAuth"] } },
+  },
+  {
+    displayName: "Header Name",
+    name: "headerAuthName",
+    type: "string",
+    default: "X-API-Key",
+    placeholder: "e.g. X-API-Key, Authorization, or X-Telegram-Bot-Api-Secret-Token",
+    displayOptions: { show: { authentication: ["headerAuth"] } },
+  },
+  {
+    displayName: "Header Value",
+    name: "headerAuthValue",
+    type: "string",
+    placeholder: "e.g. your-secret-token",
+    displayOptions: { show: { authentication: ["headerAuth"] } },
+  },
+  {
+    displayName: "JWT Secret Key",
+    name: "jwtSecret",
+    type: "string",
+    placeholder: "e.g. your-256-bit-secret",
+    description: "Secret key used to verify the incoming Bearer JWT token.",
+    displayOptions: { show: { authentication: ["jwtAuth"] } },
+  },
+  {
+    displayName: "Respond",
+    name: "respondMode",
+    type: "options",
+    default: "immediately",
+    description: "When and how the webhook node responds to the caller.",
+    options: [
+      { name: "Immediately", value: "immediately" },
+      { name: "When Last Node Finishes", value: "lastNode" },
+      { name: "Using 'Respond to Webhook' Node", value: "respondNode" },
+    ],
+  },
+  {
+    displayName: "Response Code",
+    name: "responseCode",
+    type: "number",
+    default: 200,
+    displayOptions: { show: { respondMode: ["immediately", "lastNode"] } },
+  },
+  {
+    displayName: "Response Message",
+    name: "responseData",
+    type: "string",
+    default: "Workflow got started",
+    displayOptions: { show: { respondMode: ["immediately"] } },
+  },
+  {
+    displayName: "Require Signature (HMAC)",
+    name: "requireSignature",
+    type: "boolean",
+    default: false,
+    description: "If true, requests must include the X-Autoyetu-Signature header matching the workflow's Webhook Secret.",
+  },
+];
+
+const DEFAULT_POLLING_PROPERTIES: NodeProperty[] = [
+  {
+    displayName: "URL da API",
+    name: "url",
+    type: "string",
+    placeholder: "https://api.exemplo.com/recursos",
+    description: "Endpoint HTTP a consultar periodicamente.",
+    required: true,
+  },
+  {
+    displayName: "Método HTTP",
+    name: "method",
+    type: "options",
+    default: "GET",
+    options: [
+      { name: "GET", value: "GET" },
+      { name: "POST", value: "POST" },
+    ],
+  },
+  {
+    displayName: "Expressão Cron",
+    name: "cron",
+    type: "string",
+    default: "*/5 * * * *",
+    description: "Intervalo de agendamento (ex: */5 * * * * para cada 5 minutos).",
+    required: true,
+  },
+  {
+    displayName: "Caminho dos Itens (JSON Path)",
+    name: "itemsPath",
+    type: "string",
+    placeholder: "data ou items",
+    description: "Caminho no JSON da resposta onde está o array de dados novos.",
+  },
+  {
+    displayName: "Chave Única do Item (ID Path)",
+    name: "idPath",
+    type: "string",
+    placeholder: "id ou uuid",
+    description: "Campo identificador único para deduplicação automática no Redis.",
+  },
+];
 
 export const CustomNodeEditor = ({
   initialData,
@@ -179,8 +335,13 @@ export const CustomNodeEditor = ({
   });
   const isAdmin = currentUser?.role === "admin";
 
+  const isTriggerType = (t: CustomNodeType) => t === "WEBHOOK" || t === "POLLING";
+
   const [rootCategory, setRootCategory] = useState<"action" | "app_trigger">(
-    (initialData?.descriptor?.rootCategoryId as any) === "app_trigger"
+    (initialData?.descriptor?.rootCategoryId as any) === "app_trigger" ||
+    initialData?.type === "WEBHOOK" ||
+    initialData?.type === "POLLING" ||
+    initialData?.descriptor?.isTrigger
       ? "app_trigger"
       : "action",
   );
@@ -199,6 +360,63 @@ export const CustomNodeEditor = ({
       setType(initialData.type);
     }
   }, [initialData?.type]);
+
+  // Auto-sync trigger-related descriptor fields when execution type changes
+  const handleTypeChange = (newType: CustomNodeType) => {
+    setType(newType);
+    if (newType === "WEBHOOK") {
+      const props = (!descriptorObj.properties || descriptorObj.properties.length === 0)
+        ? DEFAULT_WEBHOOK_PROPERTIES
+        : descriptorObj.properties;
+      handleUpdateDescriptorObj({
+        category: "trigger",
+        isTrigger: true,
+        triggerType: "webhook",
+        rootCategoryId: "app_trigger",
+        inputs: [],
+        outputs: [{ name: "main", type: "main" }],
+        properties: props,
+      });
+      setRootCategory("app_trigger");
+      const wh = JSON.stringify(
+        { method: "POST", path: "", headers: {}, respond_immediately: false },
+        null, 2
+      );
+      setConfigJson(wh);
+    } else if (newType === "POLLING") {
+      const props = (!descriptorObj.properties || descriptorObj.properties.length === 0)
+        ? DEFAULT_POLLING_PROPERTIES
+        : descriptorObj.properties;
+      handleUpdateDescriptorObj({
+        category: "trigger",
+        isTrigger: true,
+        triggerType: "polling",
+        rootCategoryId: "app_trigger",
+        inputs: [],
+        outputs: [{ name: "main", type: "main" }],
+        properties: props,
+      });
+      setRootCategory("app_trigger");
+      const poll = JSON.stringify(
+        { url: "https://api.example.com/data", method: "GET", headers: {}, cron: "*/5 * * * *" },
+        null, 2
+      );
+      setConfigJson(poll);
+    } else {
+      if (isTriggerType(type)) {
+        // Reverting from trigger type — reset trigger flags
+        handleUpdateDescriptorObj({
+          category: "action",
+          isTrigger: false,
+          triggerType: undefined,
+          rootCategoryId: "action",
+          inputs: [{ name: "main", type: "main" }],
+          outputs: [{ name: "main", type: "main" }],
+        });
+        setRootCategory("action");
+      }
+    }
+  };
 
   const [activeTab, setActiveTab] = useState<
     "visual" | "json_descriptor" | "config"
@@ -226,6 +444,18 @@ export const CustomNodeEditor = ({
           },
           null,
           2,
+        );
+      }
+      if (type === "WEBHOOK") {
+        return JSON.stringify(
+          { method: "POST", path: "", headers: {}, respond_immediately: false },
+          null, 2
+        );
+      }
+      if (type === "POLLING") {
+        return JSON.stringify(
+          { url: "https://api.example.com/data", method: "GET", headers: {}, cron: "*/5 * * * *" },
+          null, 2
         );
       }
       return JSON.stringify(
@@ -461,6 +691,24 @@ export const CustomNodeEditor = ({
       }
     }
 
+    // Ensure trigger flags are always in the descriptor
+    if (type === "WEBHOOK") {
+      parsedDescriptor.isTrigger = true;
+      parsedDescriptor.triggerType = "webhook";
+      parsedDescriptor.category = "trigger";
+      parsedDescriptor.inputs = [];
+      if (!parsedDescriptor.outputs?.length) parsedDescriptor.outputs = [{ name: "main", type: "main" }];
+    } else if (type === "POLLING") {
+      parsedDescriptor.isTrigger = true;
+      parsedDescriptor.triggerType = "polling";
+      parsedDescriptor.category = "trigger";
+      parsedDescriptor.inputs = [];
+      if (!parsedDescriptor.outputs?.length) parsedDescriptor.outputs = [{ name: "main", type: "main" }];
+    } else {
+      parsedDescriptor.isTrigger = false;
+      parsedDescriptor.triggerType = undefined;
+    }
+
     const payload = {
       name,
       type,
@@ -639,12 +887,8 @@ export const CustomNodeEditor = ({
                       <SelectValue placeholder="Selecione a Categoria Raiz" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="action">
-                        Action (Ação Nao-Gatilho)
-                      </SelectItem>
-                      <SelectItem value="app_trigger">
-                        App Trigger (Gatilho de Aplicação)
-                      </SelectItem>
+                      <SelectItem value="action">Action (Ação Não-Gatilho)</SelectItem>
+                      <SelectItem value="app_trigger">App Trigger (Gatilho de Aplicação / Webhook / Polling)</SelectItem>
                     </SelectContent>
                   </Select>
                   <p className="text-[10px] text-muted-foreground">
@@ -729,83 +973,106 @@ export const CustomNodeEditor = ({
               </div>
 
               {/* Execution Engine Selector */}
-              <div className="space-y-1 pt-1">
-                <Label className="text-xs font-medium">
-                  Tipo de Execução Backend
-                </Label>
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div
-                    className={`border rounded-lg p-2.5 cursor-pointer transition-all flex flex-col gap-1 ${
-                      type === "HTTP"
-                        ? "border-primary bg-primary/5 ring-1 ring-primary/20"
-                        : "hover:border-border/80 bg-card"
-                    }`}
-                    onClick={() => setType("HTTP")}
-                  >
-                    <div className="font-semibold text-xs text-foreground">
-                      HTTP Request
+              <div className="space-y-2 pt-1">
+                <Label className="text-xs font-medium">Tipo de Execução Backend</Label>
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
+                  {([
+                    {
+                      id: "HTTP" as CustomNodeType,
+                      label: "HTTP Request",
+                      icon: GlobeIcon,
+                      color: "text-blue-500",
+                      bg: "bg-blue-500/10",
+                      ring: "ring-blue-500/30",
+                      desc: "Chama APIs REST com template de parâmetros.",
+                    },
+                    {
+                      id: "CODE" as CustomNodeType,
+                      label: "Código JavaScript",
+                      icon: Code2Icon,
+                      color: "text-yellow-500",
+                      bg: "bg-yellow-500/10",
+                      ring: "ring-yellow-500/30",
+                      desc: "Sandbox QuickJS com $json, $credentials e $http.",
+                      badge: "JS",
+                    },
+                    {
+                      id: "EXPR" as CustomNodeType,
+                      label: "Expressão Go",
+                      icon: BrainIcon,
+                      color: "text-purple-500",
+                      bg: "bg-purple-500/10",
+                      ring: "ring-purple-500/30",
+                      desc: "Script de expressão compilada em Go em memória.",
+                    },
+                    ...(isAdmin ? [
+                      {
+                        id: "WEBHOOK" as CustomNodeType,
+                        label: "Trigger Webhook",
+                        icon: WebhookIcon,
+                        color: "text-emerald-500",
+                        bg: "bg-emerald-500/10",
+                        ring: "ring-emerald-500/30",
+                        desc: "Inicia um workflow via chamada HTTP externa.",
+                        badge: "TRIGGER",
+                      },
+                      {
+                        id: "POLLING" as CustomNodeType,
+                        label: "Trigger Polling",
+                        icon: ClockIcon,
+                        color: "text-orange-500",
+                        bg: "bg-orange-500/10",
+                        ring: "ring-orange-500/30",
+                        desc: "Executa automaticamente em intervalos cron.",
+                        badge: "TRIGGER",
+                      },
+                    ] : []),
+                  ] as Array<{
+                    id: CustomNodeType;
+                    label: string;
+                    icon: React.ElementType;
+                    color: string;
+                    bg: string;
+                    ring: string;
+                    desc: string;
+                    badge?: string;
+                  }>).map(({ id, label, icon: Icon, color, bg, ring, desc, badge }) => (
+                    <div
+                      key={id}
+                      className={`border rounded-xl p-3 cursor-pointer transition-all flex flex-col gap-1.5 group ${
+                        type === id
+                          ? `${bg} border-transparent ring-1 ${ring}`
+                          : "hover:bg-muted/40 bg-card"
+                      }`}
+                      onClick={() => handleTypeChange(id)}
+                    >
+                      <div className="flex items-center justify-between">
+                        <Icon className={`size-4 ${type === id ? color : "text-muted-foreground group-hover:" + color}`} />
+                        {badge && (
+                          <Badge variant="secondary" className="text-[8px] px-1 py-0 uppercase font-bold">
+                            {badge}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className={`font-semibold text-xs ${type === id ? "text-foreground" : "text-muted-foreground"}`}>
+                        {label}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground leading-tight">
+                        {desc}
+                      </div>
                     </div>
-                    <div className="text-[10px] text-muted-foreground leading-tight">
-                      Mapeia parâmetros do formulário para chamadas REST / API.
-                    </div>
-                  </div>
-
-                  <div
-                    className={`border rounded-lg p-2.5 cursor-pointer transition-all flex flex-col gap-1 ${
-                      type === "CODE"
-                        ? "border-primary bg-primary/5 ring-1 ring-primary/20"
-                        : "hover:border-border/80 bg-card"
-                    }`}
-                    onClick={() => {
-                      setType("CODE");
-                      if (
-                        !configJson ||
-                        configJson.includes("url") ||
-                        configJson.includes("script")
-                      ) {
-                        setConfigJson(
-                          JSON.stringify(
-                            {
-                              code: `// Código JavaScript executado no Sandbox QuickJS\nconst inputData = $json.input || $json;\n\nreturn {\n  result: inputData,\n  status: "success"\n};`,
-                            },
-                            null,
-                            2,
-                          ),
-                        );
-                      }
-                    }}
-                  >
-                    <div className="font-semibold text-xs text-foreground flex items-center justify-between">
-                      <span>Código JS</span>
-                      <Badge
-                        variant="secondary"
-                        className="text-[9px] px-1 py-0 uppercase"
-                      >
-                        JS
-                      </Badge>
-                    </div>
-                    <div className="text-[10px] text-muted-foreground leading-tight">
-                      Executa código JavaScript nativo com $json, $credentials e
-                      $http.
-                    </div>
-                  </div>
-
-                  <div
-                    className={`border rounded-lg p-2.5 cursor-pointer transition-all flex flex-col gap-1 ${
-                      type === "EXPR"
-                        ? "border-primary bg-primary/5 ring-1 ring-primary/20"
-                        : "hover:border-border/80 bg-card"
-                    }`}
-                    onClick={() => setType("EXPR")}
-                  >
-                    <div className="font-semibold text-xs text-foreground">
-                      Expressão Go
-                    </div>
-                    <div className="text-[10px] text-muted-foreground leading-tight">
-                      Executa um script de expressão Go simples em memória.
-                    </div>
-                  </div>
+                  ))}
                 </div>
+                {isTriggerType(type) && (
+                  <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-700 dark:text-amber-400">
+                    <ZapIcon className="size-3.5 mt-0.5 shrink-0" />
+                    <span>
+                      Este nó será registado como <strong>Trigger</strong>.
+                      {type === "WEBHOOK" && " O utilizador configurará o path do webhook e método HTTP na propriedade do nó no canvas."}
+                      {type === "POLLING" && " Configura a URL de polling e o intervalo cron em 'Execution Config'."}
+                    </span>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>

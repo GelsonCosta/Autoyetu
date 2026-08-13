@@ -26,7 +26,11 @@ type NodeDescriptor struct {
 	Defaults         map[string]any  `json:"defaults,omitempty"`    // Default data values
 	ComingSoon       bool            `json:"comingSoon,omitempty"`  // Nodes shown but not yet functional
 	IsCustom         bool            `json:"isCustom,omitempty"`    // True for user-created custom nodes
-	WorkspaceID      string          `json:"workspaceId,omitempty"`  // Workspace ID for custom node isolation
+	WorkspaceID      string          `json:"workspaceId,omitempty"` // Workspace ID for custom node isolation
+
+	// NOVOS CAMPOS PARA TRIGGERS DINÂMICOS
+	IsTrigger   bool   `json:"isTrigger,omitempty"`
+	TriggerType string `json:"triggerType,omitempty"`
 }
 
 // PortDef defines a connection port on a node.

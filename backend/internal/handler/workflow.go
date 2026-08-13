@@ -11,6 +11,7 @@ import (
 	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gin-gonic/gin"
@@ -19,10 +20,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// reservedVariableNames previne que usuários nomeiem variáveis com chaves que o motor usa internamente,
-// o que causaria conflitos silenciosos e sobrescrita de dados críticos de execução.
 var reservedVariableNames = map[string]bool{
-	// Contexto base / Outputs de Executores
 	"self": true, "items": true, "webhook": true, "index": true, "item": true,
 	"merged": true, "ifResult": true, "switchValue": true, "matchedCase": true,
 	"approved": true, "logs": true, "count": true, "response": true, "model": true,
@@ -30,16 +28,10 @@ var reservedVariableNames = map[string]bool{
 	"httpResponse": true, "polling_empty": true, "aggregatedList": true, "value": true,
 	"sum": true, "min": true, "max": true, "average": true, "formattedDate": true,
 	"iso": true, "unix": true, "passed": true, "error": true, "errorMessage": true,
-
-	// Metadados internos migrados para o prefixo __
 	"__isTest": true, "__credential": true, "__paginationToken": true,
 	"__callStack": true, "__loopState": true, "__byNode": true, "__activePorts": true,
 	"__parallel": true, "__pause": true, "__waitSuspended": true,
-
-	// Variáveis de execução isoladas na struct Meta (bloqueadas por segurança)
 	"runIndex": true, "executionID": true, "resumeApproved": true, "childExecutionID": true,
-
-	// Variáveis de Sandbox/Template (mantidas no JS, mas bloqueadas no contexto Go)
 	"$prev": true, "$inputItems": true, "$json": true, "$node": true, "$context": true,
 	"$input": true, "$workflow": true, "$execution": true, "$http": true, "$now": true, "$uuid": true,
 }
@@ -47,13 +39,13 @@ var reservedVariableNames = map[string]bool{
 type WorkflowHandler struct {
 	db        *gorm.DB
 	scheduler *scheduler.Scheduler
+	registry  *node_definition.NodeRegistry
 }
 
-func NewWorkflowHandler(db *gorm.DB, sched *scheduler.Scheduler) *WorkflowHandler {
-	return &WorkflowHandler{db: db, scheduler: sched}
+func NewWorkflowHandler(db *gorm.DB, sched *scheduler.Scheduler, registry *node_definition.NodeRegistry) *WorkflowHandler {
+	return &WorkflowHandler{db: db, scheduler: sched, registry: registry}
 }
 
-// cacheWorkflowSnapshot salva o snapshot no Redis para leitura ultra-rápida pelos workers
 func (h *WorkflowHandler) cacheWorkflowSnapshot(workflowID string, version int, snapshotBytes []byte) {
 	if redis.Client == nil {
 		return
@@ -62,8 +54,7 @@ func (h *WorkflowHandler) cacheWorkflowSnapshot(workflowID string, version int, 
 	redis.Client.Set(context.Background(), key, snapshotBytes, 1*time.Hour)
 }
 
-// NOVO: Extrai as flags do webhook e cachefica para o handler do webhook não ir ao Postgres
-func extractWebhookFlags(nodes []model.Node) (bool, bool) {
+func (h *WorkflowHandler) extractWebhookFlags(nodes []model.Node) (bool, bool) {
 	requireSig := true
 	hasRespondNode := false
 	for _, n := range nodes {
@@ -86,7 +77,7 @@ func (h *WorkflowHandler) cacheWebhookConfig(workflowID string, wf model.Workflo
 	var snapshot model.WorkflowSnapshot
 	json.Unmarshal(snapshotBytes, &snapshot)
 
-	requireSig, hasRespondNode := extractWebhookFlags(snapshot.Nodes)
+	requireSig, hasRespondNode := h.extractWebhookFlags(snapshot.Nodes)
 
 	cfg := map[string]any{
 		"active_version":     wf.ActiveVersion,
@@ -97,7 +88,7 @@ func (h *WorkflowHandler) cacheWebhookConfig(workflowID string, wf model.Workflo
 		"workspace_id":       wf.WorkspaceID,
 	}
 	b, _ := json.Marshal(cfg)
-	redis.Client.Set(context.Background(), "wf:webhookcfg:"+workflowID, b, 0) // Sem TTL, invalidado no próximo publish
+	redis.Client.Set(context.Background(), "wf:webhookcfg:"+workflowID, b, 0)
 }
 
 func (h *WorkflowHandler) Create(c *gin.Context) {
@@ -214,7 +205,7 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 		}
 	} else {
 		if all {
-			// Do not filter by folder_id, return workflows across all folders
+			// Do not filter by folder_id
 		} else if folderID != "" {
 			if folderID == "root" || folderID == "null" {
 				query = query.Where("folder_id IS NULL")
@@ -418,12 +409,9 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 
 	tx.Commit()
 
-	// CORREÇÃO: Invalidar caches do Redis para este workflow
 	if redis.Client != nil {
 		ctx := context.Background()
-		// Limpa o cache do snapshot de rascunho
 		redis.Client.Del(ctx, fmt.Sprintf("wf:snapshot:%s:%d", workflow.ID, workflow.DraftVersion))
-		// Limpa o cache da config do webhook (para ser recarregada na próxima execução)
 		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
 	}
 
@@ -483,14 +471,11 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
 		Update("message", "Versão publicada")
 	tx.Commit()
 
-	// CORREÇÃO: Invalidar caches antigos do Redis ao publicar
 	if redis.Client != nil {
 		ctx := context.Background()
 		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
-		// Não precisamos de apagar o snapshot, pois vamos atualizá-lo logo abaixo
 	}
 
-	// OTIMIZAÇÃO: Cachear snapshot e config do webhook no Redis
 	if len(publishedSnapshotBytes) > 0 {
 		h.cacheWorkflowSnapshot(workflow.ID, workflow.ActiveVersion, publishedSnapshotBytes)
 		h.cacheWebhookConfig(workflow.ID, workflow, publishedSnapshotBytes)
@@ -558,7 +543,6 @@ func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
 	}
 	tx.Commit()
 
-	// CORREÇÃO: Invalidar caches do Redis ao restaurar versão
 	if redis.Client != nil {
 		ctx := context.Background()
 		redis.Client.Del(ctx, fmt.Sprintf("wf:snapshot:%s:%d", workflow.ID, workflow.DraftVersion))
@@ -585,7 +569,18 @@ func (h *WorkflowHandler) syncWorkflowSchedules(workflow *model.Workflow) {
 
 	var cronExpr string
 	for _, node := range snapshot.Nodes {
-		if node.Type == "POLLING_TRIGGER" || node.Type == "CRON_TRIGGER" {
+		isPolling := node.Type == "POLLING_TRIGGER" || node.Type == "CRON_TRIGGER"
+
+		// Checagem dinâmica no registro para Native Nodes
+		if !isPolling && h.registry != nil {
+			if desc, ok := h.registry.GetDescriptor(node.Type); ok {
+				if desc.IsTrigger && (desc.TriggerType == "polling" || desc.TriggerType == "cron") {
+					isPolling = true
+				}
+			}
+		}
+
+		if isPolling {
 			nodeData := map[string]any(node.Data)
 			if nodeData == nil {
 				continue

@@ -28,13 +28,12 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	gormLogger "gorm.io/gorm/logger" // Novo import necessário
+	gormLogger "gorm.io/gorm/logger"
 )
 
 func main() {
 	cfg := config.Load()
 
-	// Inicializa OpenTelemetry Tracing
 	tp := tracing.Init()
 	defer func() {
 		if tp != nil {
@@ -45,10 +44,9 @@ func main() {
 	logger.Setup(logger.LogLevelInfo)
 	log.Printf("Autoyetu API iniciando na porta %s", cfg.Port)
 
-	// Configuração otimizada do GORM
 	gormCfg := &gorm.Config{
-		Logger:      gormLogger.Default.LogMode(gormLogger.Silent), // Desativa logs de SQL no terminal (essencial em prod)
-		PrepareStmt: cfg.DBPrepareStmt,                             // Reutiliza prepared statements (boost massivo de performance)
+		Logger:      gormLogger.Default.LogMode(gormLogger.Silent),
+		PrepareStmt: cfg.DBPrepareStmt,
 	}
 
 	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), gormCfg)
@@ -56,20 +54,18 @@ func main() {
 		log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
 	}
 
-	// Extrai o sql.DB genérico para configurar o pool de conexões
 	sqlDB, err := db.DB()
 	if err != nil {
 		log.Fatalf("Falha ao obter a instância sql.DB do GORM: %v", err)
 	}
 
-	// Aplica as configurações do pool de conexões
-	sqlDB.SetMaxOpenConns(cfg.DBMaxOpenConns)                                     // Máximo de conexões simultâneas abertas no banco
-	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)                                     // Máximo de conexões inativas mantidas vivas no pool
-	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour) // Renova conexões velhas para evitar resets do DB
+	sqlDB.SetMaxOpenConns(cfg.DBMaxOpenConns)
+	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)
+	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour)
 
 	log.Printf("Pool do Postgres configurado: MaxOpen=%d, MaxIdle=%d, Lifetime=%dh",
 		cfg.DBMaxOpenConns, cfg.DBMaxIdleConns, cfg.DBConnMaxLifetimeHrs)
-	// AutoMigrate com os novos modelos de Workspace e Folder
+
 	err = db.AutoMigrate(
 		&model.User{},
 		&model.Workspace{},
@@ -102,7 +98,6 @@ func main() {
 		log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
 	}
 
-	// Inicializa o Sandbox QuickJS (necessário para testes/execuções síncronas do Node CODE via API)
 	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig(cfg.SandboxPoolSize))
 	defer executors.ShutdownCodeSandboxPool()
 
@@ -112,7 +107,6 @@ func main() {
 	nodeRegistry := node_definition.NewNodeRegistry()
 	node_definition.RegisterBuiltinNodes(nodeRegistry)
 
-	// Sanitize any existing DB custom nodes that accidentally usurped built-in system node types (e.g., 'CODE') or lack NATIVE_ prefix
 	var conflictingNodes []model.CustomNode
 	if err := db.Where("(is_native = ? AND (type NOT LIKE 'NATIVE_%' OR descriptor->>'type' NOT LIKE 'NATIVE_%')) OR type IN (?) OR descriptor->>'type' IN (?)", true, []string{"CODE", "HTTP", "HTTP_REQUEST", "IF", "SWITCH", "GEMINI", "MANUAL_TRIGGER", "WEBHOOK"}, []string{"CODE", "HTTP", "HTTP_REQUEST", "IF", "SWITCH", "GEMINI", "MANUAL_TRIGGER", "WEBHOOK"}).Find(&conflictingNodes).Error; err == nil {
 		for _, cn := range conflictingNodes {
@@ -146,25 +140,27 @@ func main() {
 	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
 	engine.SetCustomExecutorFactory(func(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
 		sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
-		sConfig := string(config)
-		if sType == "CODE" || strings.Contains(sType, "CODE") || strings.Contains(sConfig, `"code"`) {
+		switch sType {
+		case "CODE":
 			return executors.NewCustomCodeExecutor(config)
-		} else if sType == "EXPR" || strings.Contains(sType, "EXPR") {
+		case "EXPR":
 			return executors.NewExprTransformExecutor(config)
+		case "WEBHOOK":
+			return executors.NewCustomWebhookTriggerExecutor(config)
+		case "POLLING":
+			return executors.NewCustomPollingTriggerExecutor(config)
+		default:
+			return executors.NewCustomHTTPExecutor(config)
 		}
-		return executors.NewCustomHTTPExecutor(config)
 	})
 
 	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}
 
-	// INICIA O LOGGER ASSÍNCRONO NA API TAMBÉM!
-	// Necessário porque a API executa o motor diretamente para testes síncronos e webhooks
 	engine.GetAsyncLogger().Start()
 	defer engine.GetAsyncLogger().Stop()
 
-	// WorkerPool agora recebe db, engine e wsHub para poder consumir do Redis e executar
 	pool := orchestrator.NewWorkerPool(0, nil, nil, wsHub)
 
 	sched := scheduler.NewScheduler(db, func(ctx context.Context, workflowID string) error {
@@ -210,7 +206,6 @@ func main() {
 
 		c.Header("Access-Control-Allow-Credentials", "true")
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		// Adicionado X-Workspace-ID aos headers permitidos
 		c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Workspace-ID")
 		if c.Request.Method == "OPTIONS" {
 			c.AbortWithStatus(204)
@@ -234,7 +229,7 @@ func main() {
 
 	authHandler := handler.NewAuthHandler(db, cfg)
 	userHandler := handler.NewUserHandler(db)
-	workflowHandler := handler.NewWorkflowHandler(db, sched)
+	workflowHandler := handler.NewWorkflowHandler(db, sched, nodeRegistry)
 	credentialHandler := handler.NewCredentialHandler(db)
 	executionHandler := handler.NewExecutionHandler(db, pool)
 	executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
@@ -246,7 +241,6 @@ func main() {
 	customNodeHandler := handler.NewCustomNodeHandler(db, nodeRegistry, engine)
 	oauthHandler := handler.NewOAuthHandler(db, wsHub)
 
-	// Novos Handlers
 	workspaceHandler := handler.NewWorkspaceHandler(db)
 	folderHandler := handler.NewFolderHandler(db)
 
@@ -254,7 +248,7 @@ func main() {
 	r.POST("/api/auth/login", authHandler.Login)
 	r.POST("/api/auth/logout", authHandler.Logout)
 
-	webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
+	webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub, nodeRegistry)
 	r.Any("/api/webhooks/:workflowId", webhookHandler.Trigger)
 	r.Any("/api/webhooks/:workflowId/:webhookPath", webhookHandler.Trigger)
 	r.Any("/api/webhook-test/:workflowId", webhookHandler.TriggerTest)
@@ -267,7 +261,6 @@ func main() {
 	r.GET("/api/template-suggestions", suggestionsHandler.GetSuggestions)
 	r.GET("/api/oauth/callback", oauthHandler.Callback)
 
-	// Grupo Autenticado COM Workspace Resolver
 	auth := r.Group("/api")
 	auth.Use(middleware.AuthRequired(cfg.JWTSecret))
 	auth.Use(middleware.WorkspaceResolver(db))
@@ -289,7 +282,6 @@ func main() {
 			adminUsers.DELETE("/:id", userHandler.Delete)
 		}
 
-		// Rotas de Workspaces e Folders
 		auth.GET("/workspaces", workspaceHandler.List)
 		auth.POST("/workspaces", workspaceHandler.Create)
 		auth.GET("/workspaces/:id/members", workspaceHandler.ListMembers)
@@ -308,7 +300,6 @@ func main() {
 		auth.DELETE("/workflows/:id", workflowHandler.Delete)
 		auth.POST("/workflows/:id/publish", workflowHandler.Publish)
 
-		// NOVAS ROTAS DE VERSIONAMENTO
 		auth.GET("/workflows/:id/versions", workflowHandler.ListVersions)
 		auth.POST("/workflows/:id/versions/:versionId/restore", workflowHandler.RestoreVersion)
 

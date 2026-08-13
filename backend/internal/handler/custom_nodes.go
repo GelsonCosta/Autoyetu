@@ -73,6 +73,9 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 
 	targetType := desc.Type
 	if isAdmin {
+		if desc.IsTrigger && !strings.Contains(targetType, "TRIGGER") {
+			targetType += "_TRIGGER"
+		}
 		if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" || h.registry.IsBuiltin(targetType) {
 			slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(input.Name, "_"))
 			if slug == "" {
@@ -500,6 +503,9 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 						desc.Type = fmt.Sprintf("CUSTOM_%s_%s", slug, shortID)
 					}
 				}
+			}
+			if desc.IsTrigger && !strings.Contains(desc.Type, "TRIGGER") {
+				desc.Type += "_TRIGGER"
 			}
 			if customNode.IsNative {
 				if !strings.HasPrefix(desc.Type, "NATIVE_") && desc.Type != "" {
@@ -1020,13 +1026,19 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 	}
 }
 
+// Substitua a função buildExecutor por esta:
 func buildExecutor(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
 	sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
-	sConfig := string(config)
-	if sType == "CODE" || strings.Contains(sType, "CODE") || strings.Contains(sConfig, `"code"`) {
+	switch sType {
+	case "CODE":
 		return executors.NewCustomCodeExecutor(config)
-	} else if sType == "EXPR" || strings.Contains(sType, "EXPR") {
+	case "EXPR":
 		return executors.NewExprTransformExecutor(config)
+	case "WEBHOOK":
+		return executors.NewCustomWebhookTriggerExecutor(config)
+	case "POLLING":
+		return executors.NewCustomPollingTriggerExecutor(config)
+	default:
+		return executors.NewCustomHTTPExecutor(config)
 	}
-	return executors.NewCustomHTTPExecutor(config)
 }

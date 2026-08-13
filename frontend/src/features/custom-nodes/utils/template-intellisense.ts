@@ -59,7 +59,7 @@ export function registerTemplateIntellisense(monaco: Monaco) {
   // Completion Provider para sub-expressões de template
   monaco.languages.registerCompletionItemProvider("json", {
     triggerCharacters: ["{", "$", "b", "s", "u", "p"],
-    provideCompletionItems: (model, position) => {
+    provideCompletionItems: (model: any, position: any) => {
       const textUntilPosition = model.getValueInRange({
         startLineNumber: 1,
         startColumn: 1,

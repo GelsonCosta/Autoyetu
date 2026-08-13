@@ -9,9 +9,11 @@ import (
 type CustomNodeType string
 
 const (
-	CustomNodeHTTP CustomNodeType = "HTTP"
-	CustomNodeExpr CustomNodeType = "EXPR"
-	CustomNodeCode CustomNodeType = "CODE"
+	CustomNodeHTTP    CustomNodeType = "HTTP"
+	CustomNodeExpr    CustomNodeType = "EXPR"
+	CustomNodeCode    CustomNodeType = "CODE"
+	CustomNodeWebhook CustomNodeType = "WEBHOOK"
+	CustomNodePolling CustomNodeType = "POLLING"
 )
 
 type CustomNode struct {

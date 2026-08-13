@@ -40,7 +40,6 @@ func main() {
 	logger.Setup(logger.LogLevelInfo)
 	log.Printf("Autoyetu Worker iniciando...")
 
-	// 1. Database Setup
 	gormCfg := &gorm.Config{
 		Logger:      gormLogger.Default.LogMode(gormLogger.Silent),
 		PrepareStmt: cfg.DBPrepareStmt,
@@ -63,40 +62,38 @@ func main() {
 		log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
 	}
 
-	// 2. Inicializa o Sandbox QuickJS
 	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig(cfg.SandboxPoolSize))
 	defer executors.ShutdownCodeSandboxPool()
 
-	// 3. WebSocket Hub (Apenas para publicar no Redis, não aceita conexões diretas)
 	wsHub := realtime.NewHub()
 	go wsHub.Run()
 
-	// 4. Node Registry
 	nodeRegistry := node_definition.NewNodeRegistry()
 	node_definition.RegisterBuiltinNodes(nodeRegistry)
 
 	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
 	engine.SetCustomExecutorFactory(func(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
 		sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
-		sConfig := string(config)
-		if sType == "CODE" || strings.Contains(sType, "CODE") || strings.Contains(sConfig, `"code"`) {
+		switch sType {
+		case "CODE":
 			return executors.NewCustomCodeExecutor(config)
-		} else if sType == "EXPR" || strings.Contains(sType, "EXPR") {
+		case "EXPR":
 			return executors.NewExprTransformExecutor(config)
+		case "WEBHOOK":
+			return executors.NewCustomWebhookTriggerExecutor(config)
+		case "POLLING":
+			return executors.NewCustomPollingTriggerExecutor(config)
+		default:
+			return executors.NewCustomHTTPExecutor(config)
 		}
-		return executors.NewCustomHTTPExecutor(config)
 	})
 
-	// 5. Engine e AsyncLogger
 	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}
 	engine.GetAsyncLogger().Start()
 	defer engine.GetAsyncLogger().Stop()
 
-	// =========================================================
-	// HOT-RELOAD: Ouve mudanças da API em tempo real via Redis
-	// =========================================================
 	go func() {
 		pubsub := redis.SubscribeCustomNodeUpdates(context.Background())
 		if pubsub == nil {
@@ -138,13 +135,10 @@ func main() {
 			}
 		}
 	}()
-	// =========================================================
 
-	// 6. Worker Pool (Aqui os workers reais começam a consumir a fila)
 	pool := orchestrator.NewWorkerPool(cfg.WorkerPoolSize, db, engine, wsHub)
 	pool.Start()
 
-	// 7. Background Tasks (Devem rodar no Worker, não na API)
 	integrity := orchestrator.NewIntegrityChecker(db)
 	integrity.RepairOrphanedExecutions(context.Background())
 

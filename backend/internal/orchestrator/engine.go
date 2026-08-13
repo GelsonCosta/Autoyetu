@@ -499,6 +499,15 @@ func (e *Engine) ExecuteWithOptions(
 
 	if state.engineErr != nil {
 		sm.ToFailed(state.engineErr.Error())
+		if redis.Client != nil && execID != "" {
+			respData := map[string]any{
+				"statusCode": 500,
+				"body":       fmt.Sprintf(`{"error": "%s"}`, strings.ReplaceAll(state.engineErr.Error(), `"`, `\"`)),
+			}
+			data, _ := json.Marshal(respData)
+			channel := fmt.Sprintf("webhook:response:%s", execID)
+			redis.Client.Publish(context.Background(), channel, data)
+		}
 		go e.updateExecutionState(execID, sm.Status, &sm.LastError, nil, time.Since(workflowStartTime).Milliseconds())
 		if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 			go func(execID string) {
@@ -517,6 +526,15 @@ func (e *Engine) ExecuteWithOptions(
 	if state.hasFailedNode {
 		errMsg := "Workflow concluído com falhas em um ou mais nodes"
 		sm.ToFailed(errMsg)
+		if redis.Client != nil && execID != "" {
+			respData := map[string]any{
+				"statusCode": 500,
+				"body":       `{"error": "Workflow concluído com falhas em um ou mais nodes"}`,
+			}
+			data, _ := json.Marshal(respData)
+			channel := fmt.Sprintf("webhook:response:%s", execID)
+			redis.Client.Publish(context.Background(), channel, data)
+		}
 		go e.updateExecutionState(execID, sm.Status, &errMsg, nil, time.Since(workflowStartTime).Milliseconds())
 		if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 			go func(execID string) {
@@ -538,6 +556,16 @@ func (e *Engine) ExecuteWithOptions(
 		}
 	}
 	outputBytes, _ := json.Marshal(outputCtx)
+
+	if redis.Client != nil && execID != "" {
+		respData := map[string]any{
+			"statusCode": 200,
+			"body":       string(outputBytes),
+		}
+		data, _ := json.Marshal(respData)
+		channel := fmt.Sprintf("webhook:response:%s", execID)
+		redis.Client.Publish(context.Background(), channel, data)
+	}
 
 	go e.updateExecutionState(execID, sm.Status, nil, outputBytes, time.Since(workflowStartTime).Milliseconds())
 
