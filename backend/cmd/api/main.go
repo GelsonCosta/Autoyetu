@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
-
-	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
 	"github.com/gelsoncosta/autoyetu/internal/handler"
@@ -111,24 +112,49 @@ func main() {
 	nodeRegistry := node_definition.NewNodeRegistry()
 	node_definition.RegisterBuiltinNodes(nodeRegistry)
 
-	var customNodes []model.CustomNode
-	if err := db.Find(&customNodes).Error; err == nil {
-		for _, cn := range customNodes {
-			var desc node_definition.NodeDescriptor
-			b, _ := json.Marshal(cn.Descriptor)
-			_ = json.Unmarshal(b, &desc)
-
-			bConfig, _ := json.Marshal(cn.ExecutionConfig)
-			var exec orchestrator.Executor
-			if cn.Type == model.CustomNodeExpr {
-				exec = executors.NewExprTransformExecutor(bConfig)
-			} else {
-				exec = executors.NewCustomHTTPExecutor(bConfig)
+	// Sanitize any existing DB custom nodes that accidentally usurped built-in system node types (e.g., 'CODE') or lack NATIVE_ prefix
+	var conflictingNodes []model.CustomNode
+	if err := db.Where("(is_native = ? AND (type NOT LIKE 'NATIVE_%' OR descriptor->>'type' NOT LIKE 'NATIVE_%')) OR type IN (?) OR descriptor->>'type' IN (?)", true, []string{"CODE", "HTTP", "HTTP_REQUEST", "IF", "SWITCH", "GEMINI", "MANUAL_TRIGGER", "WEBHOOK"}, []string{"CODE", "HTTP", "HTTP_REQUEST", "IF", "SWITCH", "GEMINI", "MANUAL_TRIGGER", "WEBHOOK"}).Find(&conflictingNodes).Error; err == nil {
+		for _, cn := range conflictingNodes {
+			slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(cn.Name, "_"))
+			if slug == "" {
+				slug = "NODE"
 			}
-			nodeRegistry.RegisterCustom(desc, exec)
+			shortID := cn.ID
+			if len(shortID) >= 8 {
+				shortID = shortID[:8]
+			}
+			newType := fmt.Sprintf("NATIVE_%s_%s", slug, shortID)
+			if !cn.IsNative {
+				newType = fmt.Sprintf("CUSTOM_%s_%s", slug, shortID)
+			}
+			var descMap map[string]any
+			if b, err := json.Marshal(cn.Descriptor); err == nil {
+				_ = json.Unmarshal(b, &descMap)
+				descMap["type"] = newType
+				bNew, _ := json.Marshal(descMap)
+				_ = json.Unmarshal(bNew, &cn.Descriptor)
+			}
+			db.Model(&model.CustomNode{}).Where("id = ?", cn.ID).Updates(map[string]any{
+				"type":       newType,
+				"descriptor": cn.Descriptor,
+			})
+			log.Printf("[Sanitize] Renomeado tipo do custom/native node '%s' (ID: %s) de '%s' para '%s' para liberar nó nativo.", cn.Name, cn.ID, cn.Type, newType)
 		}
 	}
+
 	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
+	engine.SetCustomExecutorFactory(func(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
+		sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
+		sConfig := string(config)
+		if sType == "CODE" || strings.Contains(sType, "CODE") || strings.Contains(sConfig, `"code"`) {
+			return executors.NewCustomCodeExecutor(config)
+		} else if sType == "EXPR" || strings.Contains(sType, "EXPR") {
+			return executors.NewExprTransformExecutor(config)
+		}
+		return executors.NewCustomHTTPExecutor(config)
+	})
+
 	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}
@@ -215,7 +241,7 @@ func main() {
 	scheduleHandler := handler.NewScheduleHandler(sched)
 	logHandler := handler.NewLogHandler(db)
 	metricsHandler := handler.NewMetricsHandler(db, pool)
-	nodeTypesHandler := handler.NewNodeTypesHandler(nodeRegistry)
+	nodeTypesHandler := handler.NewNodeTypesHandler(nodeRegistry, db)
 	suggestionsHandler := handler.NewTemplateSuggestionsHandler(db, nodeRegistry)
 	customNodeHandler := handler.NewCustomNodeHandler(db, nodeRegistry, engine)
 	oauthHandler := handler.NewOAuthHandler(db, wsHub)

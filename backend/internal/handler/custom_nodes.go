@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -71,15 +73,15 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 
 	targetType := desc.Type
 	if isAdmin {
-		if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" {
+		if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" || h.registry.IsBuiltin(targetType) {
 			slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(input.Name, "_"))
 			if slug == "" {
 				slug = "NODE"
 			}
 			shortID := strings.ToUpper(uuid.New().String()[:8])
-			targetType = fmt.Sprintf("%s_%s", slug, shortID)
-		} else {
-			targetType = strings.ToUpper(strings.ReplaceAll(targetType, " ", "_"))
+			targetType = fmt.Sprintf("NATIVE_%s_%s", slug, shortID)
+		} else if !strings.HasPrefix(targetType, "NATIVE_") {
+			targetType = "NATIVE_" + strings.ToUpper(strings.ReplaceAll(targetType, " ", "_"))
 		}
 		if _, isBuiltin := h.registry.GetDescriptor(targetType); isBuiltin {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Identificador já em uso por outro nó do sistema"})
@@ -87,11 +89,11 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		}
 		desc.Type = targetType
 		desc.IsCustom = false
-		if desc.RootCategoryID != "app_trigger" && desc.RootCategoryID != "action" {
+		if desc.RootCategoryID == "" {
 			desc.RootCategoryID = "action"
 		}
 	} else {
-		if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" {
+		if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" || h.registry.IsBuiltin(targetType) {
 			slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(input.Name, "_"))
 			if slug == "" {
 				slug = "NODE"
@@ -130,7 +132,7 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		ActiveVersion:   0,
 		IsNative:        isAdmin,
 	}
-
+	h.publishNodeChange("upsert", customNode)
 	if err := h.db.Create(&customNode).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao criar custom node"})
 		return
@@ -196,7 +198,7 @@ func (h *CustomNodeHandler) ListVersions(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 
 	var customNode model.CustomNode
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
+	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_native = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
 		return
 	}
@@ -216,7 +218,7 @@ func (h *CustomNodeHandler) PublishVersion(c *gin.Context) {
 	userID := c.GetUint("userID")
 
 	var customNode model.CustomNode
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
+	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_native = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
 		return
 	}
@@ -259,12 +261,28 @@ func (h *CustomNodeHandler) PublishVersion(c *gin.Context) {
 		}
 	}
 
+	// Atualizar a propriedade "version" dentro do descritor JSON
+	var descObj map[string]interface{}
+	if b, err := json.Marshal(customNode.Descriptor); err == nil {
+		_ = json.Unmarshal(b, &descObj)
+		descObj["version"] = newVersionNum
+		if tStr, ok := descObj["type"].(string); ok && tStr != "" {
+			customNode.Type = model.CustomNodeType(tStr)
+		}
+		bUpdated, _ := json.Marshal(descObj)
+		var mapDesc model.JSON
+		_ = json.Unmarshal(bUpdated, &mapDesc)
+		customNode.Descriptor = mapDesc
+	}
+
 	customNode.ActiveVersion = newVersionNum
 	customNode.DraftVersion = newVersionNum + 1
 
-	if err := tx.Model(&customNode).Select("ActiveVersion", "DraftVersion").Updates(map[string]interface{}{
+	if err := tx.Model(&customNode).Updates(map[string]interface{}{
 		"active_version": customNode.ActiveVersion,
 		"draft_version":  customNode.DraftVersion,
+		"descriptor":     customNode.Descriptor,
+		"type":           customNode.Type,
 	}).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar versão ativa do nó"})
@@ -273,6 +291,7 @@ func (h *CustomNodeHandler) PublishVersion(c *gin.Context) {
 
 	tx.Commit()
 	h.registerCustomNode(customNode)
+	h.publishNodeChange("upsert", customNode)
 	c.JSON(http.StatusOK, gin.H{
 		"message":     fmt.Sprintf("Versão %d publicada com sucesso", newVersionNum),
 		"custom_node": customNode,
@@ -285,7 +304,7 @@ func (h *CustomNodeHandler) RestoreVersion(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 
 	var customNode model.CustomNode
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
+	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_native = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
 		return
 	}
@@ -308,6 +327,7 @@ func (h *CustomNodeHandler) RestoreVersion(c *gin.Context) {
 	}
 
 	h.registerCustomNode(customNode)
+	h.publishNodeChange("upsert", customNode)
 	c.JSON(http.StatusOK, gin.H{
 		"message":     fmt.Sprintf("Versão %s restaurada no rascunho com sucesso", versionStr),
 		"custom_node": customNode,
@@ -320,7 +340,7 @@ func (h *CustomNodeHandler) SetPublishedVersion(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 
 	var customNode model.CustomNode
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&customNode).Error; err != nil {
+	if err := h.db.Where("id = ? AND (workspace_id = ? OR is_native = ?)", id, workspaceID, true).First(&customNode).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Custom node não encontrado"})
 		return
 	}
@@ -339,6 +359,7 @@ func (h *CustomNodeHandler) SetPublishedVersion(c *gin.Context) {
 
 	customNode.ActiveVersion = verNum
 	h.registerCustomNode(customNode)
+	h.publishNodeChange("upsert", customNode)
 	c.JSON(http.StatusOK, gin.H{
 		"message":     fmt.Sprintf("Versão %d definida como publicada", verNum),
 		"custom_node": customNode,
@@ -350,10 +371,7 @@ func (h *CustomNodeHandler) GetPublishedVersionDescriptors(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 
 	var customNode model.CustomNode
-	query := h.db.Where("type = ? OR id::text = ? OR descriptor->>'type' = ?", nodeType, nodeType, nodeType)
-	if workspaceID != "" {
-		query = query.Where("workspace_id = ?", workspaceID)
-	}
+	query := h.db.Where("(type = ? OR id::text = ? OR descriptor->>'type' = ?) AND (workspace_id = ? OR is_native = ?)", nodeType, nodeType, nodeType, workspaceID, true)
 	if err := query.First(&customNode).Error; err != nil {
 		c.JSON(http.StatusOK, []interface{}{})
 		return
@@ -434,6 +452,8 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 		Descriptor      model.JSON           `json:"descriptor"`
 		ExecutionConfig model.JSON           `json:"execution_config"`
 		FolderID        *string              `json:"folder_id"`
+		IntegrationID   string               `json:"integration_id"`
+		GroupID         string               `json:"group_id"`
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -448,19 +468,45 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 	if input.Name != "" {
 		updates["name"] = input.Name
 	}
-	if input.Type != "" && string(input.Type) != string(customNode.Type) {
-		updates["type"] = input.Type
-		h.registry.UnregisterCustom(string(customNode.Type))
-	} else if input.Type != "" {
+	if input.Type != "" {
 		updates["type"] = input.Type
 	}
+	if input.IntegrationID != "" {
+		updates["integration_id"] = input.IntegrationID
+	}
+	if input.GroupID != "" {
+		updates["group_id"] = input.GroupID
+	}
+
 	if input.Descriptor != nil {
 		var desc node_definition.NodeDescriptor
 		if bDesc, err := json.Marshal(input.Descriptor); err == nil {
 			_ = json.Unmarshal(bDesc, &desc)
+			if desc.Type == "" || desc.Type == "CUSTOM_MY_NODE" || desc.Type == "CUSTOM_NODE" || h.registry.IsBuiltin(desc.Type) {
+				if customNode.Type != "" && !h.registry.IsBuiltin(string(customNode.Type)) {
+					desc.Type = string(customNode.Type)
+				} else {
+					slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(customNode.Name, "_"))
+					if slug == "" {
+						slug = "NODE"
+					}
+					shortID := customNode.ID
+					if len(shortID) >= 8 {
+						shortID = shortID[:8]
+					}
+					if customNode.IsNative {
+						desc.Type = fmt.Sprintf("NATIVE_%s_%s", slug, shortID)
+					} else {
+						desc.Type = fmt.Sprintf("CUSTOM_%s_%s", slug, shortID)
+					}
+				}
+			}
 			if customNode.IsNative {
+				if !strings.HasPrefix(desc.Type, "NATIVE_") && desc.Type != "" {
+					desc.Type = "NATIVE_" + desc.Type
+				}
 				desc.IsCustom = false
-				if desc.RootCategoryID != "app_trigger" && desc.RootCategoryID != "action" {
+				if desc.RootCategoryID == "" {
 					desc.RootCategoryID = "action"
 				}
 			} else {
@@ -472,16 +518,17 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 					desc.RootCategoryID = "custom"
 				}
 			}
+			if input.IntegrationID != "" {
+				desc.IntegrationID = input.IntegrationID
+			}
+			if input.GroupID != "" {
+				desc.GroupID = input.GroupID
+			}
 			bDescUpdated, _ := json.Marshal(desc)
 			var mapDesc model.JSON
 			_ = json.Unmarshal(bDescUpdated, &mapDesc)
 			updates["descriptor"] = mapDesc
-			
-			// Se o type mudou dentro do descritor (e não foi enviado no input.Type), sincronizar a bd e limpar a memória
-			if desc.Type != "" && desc.Type != string(customNode.Type) && updates["type"] == nil {
-				updates["type"] = desc.Type
-				h.registry.UnregisterCustom(string(customNode.Type))
-			}
+
 		} else {
 			updates["descriptor"] = input.Descriptor
 		}
@@ -494,9 +541,21 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao atualizar custom node"})
 		return
 	}
-
-	h.db.First(&customNode, id)
+	// Recarregar o custom node atualizado da BD
+	if err := h.db.Where("id = ?", id).First(&customNode).Error; err != nil {
+		fmt.Printf("[DEBUG Update] Falha ao recarregar custom node %s: %v\n", id, err)
+	}
+	fmt.Printf("[DEBUG Update] Node recarregado: Name=%s, Type=%s, Descriptor keys=%v\n", customNode.Name, customNode.Type, func() []string {
+		keys := []string{}
+		if customNode.Descriptor != nil {
+			for k := range customNode.Descriptor {
+				keys = append(keys, k)
+			}
+		}
+		return keys
+	}())
 	h.registerCustomNode(customNode)
+	h.publishNodeChange("upsert", customNode)
 	c.JSON(http.StatusOK, customNode)
 }
 
@@ -543,6 +602,18 @@ func (h *CustomNodeHandler) collectSubfolderIDs(workspaceID string, rootFolderID
 		ids = append(ids, h.collectSubfolderIDs(workspaceID, child.ID)...)
 	}
 	return ids
+}
+
+// publishNodeChange notifica o worker para fazer hot-reload
+func (h *CustomNodeHandler) publishNodeChange(action string, cn model.CustomNode) {
+	if redis.Client == nil {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"action":      action, // "upsert" ou "delete"
+		"custom_node": cn,
+	})
+	redis.PublishCustomNodeUpdate(context.Background(), payload)
 }
 
 type ImportCustomNodesInput struct {
@@ -637,7 +708,7 @@ func (h *CustomNodeHandler) Import(c *gin.Context) {
 			nodeType = strings.TrimPrefix(nodeType, "CUSTOM_")
 			desc.Type = nodeType
 			desc.IsCustom = false
-			if desc.RootCategoryID != "app_trigger" && desc.RootCategoryID != "action" {
+			if desc.RootCategoryID == "" {
 				desc.RootCategoryID = "action"
 			}
 		} else {
@@ -796,27 +867,35 @@ func (h *CustomNodeHandler) Delete(c *gin.Context) {
 	isSoftDelete := usageCount > 0
 
 	if isSoftDelete {
-		// Está em uso por 1 ou mais workflows ➔ SOFT DELETE (para preservar a execução)
+		// SOFT DELETE: O node é arquivado.
+		// O executor DEVE FICAR na memória do Engine para não quebrar os workflows publicados que o usam!
 		if err := h.db.Delete(&customNode).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao desativar custom node"})
 			return
 		}
+		if nodeType != "" {
+			h.registry.UnregisterCustom(nodeType)
+		}
 	} else {
-		// NÃO está em uso por nenhum workflow ➔ HARD DELETE DEFINITIVO (zero dead data!)
+		// HARD DELETE: O node não está em uso. Pode ser apagado da BD e da memória.
 		if err := h.db.Unscoped().Delete(&customNode).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Erro ao eliminar custom node"})
 			return
 		}
 		_ = h.db.Unscoped().Where("custom_node_id = ?", customNode.ID).Delete(&model.CustomNodeVersion{})
+
 		if h.engine != nil && nodeType != "" {
 			h.engine.Unregister(nodeType)
 		}
+		if nodeType != "" {
+			h.registry.UnregisterCustom(nodeType)
+		}
 	}
 
-	// Remove sempre do NodeRegistry UI (gaveta de seleção Node Selector)
-	if nodeType != "" {
-		h.registry.UnregisterCustom(nodeType)
-	}
+	// Notifica o Worker.
+	// Se foi Soft Delete, o Worker precisa de saber que o node foi "atualizado" (marcado como apagado na BD)
+	// para o esconder da UI do Node Selector, mas o Worker NÃO deve remover o executor do Engine.
+	h.publishNodeChange("soft_delete", customNode)
 
 	deleteMode := "hard"
 	if isSoftDelete {
@@ -864,6 +943,9 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 	if cn.Name != "" {
 		desc.DisplayName = cn.Name
 	}
+	if cn.ActiveVersion > 0 {
+		desc.Version = cn.ActiveVersion
+	}
 
 	if !cn.IsNative {
 		if !strings.HasPrefix(desc.Type, "CUSTOM_") && desc.Type != "" {
@@ -877,7 +959,7 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 	} else {
 		desc.IsCustom = false
 		desc.WorkspaceID = ""
-		if desc.RootCategoryID != "app_trigger" && desc.RootCategoryID != "action" {
+		if desc.RootCategoryID == "" {
 			desc.RootCategoryID = "action"
 		}
 	}
@@ -904,20 +986,17 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 		}
 	}
 	bConfig, _ := json.Marshal(cn.ExecutionConfig)
-	var exec orchestrator.Executor
-	if cn.Type == model.CustomNodeExpr {
-		exec = executors.NewExprTransformExecutor(bConfig)
-	} else if cn.Type == model.CustomNodeCode {
-		exec = executors.NewCustomCodeExecutor(bConfig)
+	exec := buildExecutor(cn.Type, bConfig)
+	if cn.ActiveVersion > 0 {
+		h.registry.RegisterCustom(desc, exec)
 	} else {
-		exec = executors.NewCustomHTTPExecutor(bConfig)
+		h.registry.UnregisterCustom(desc.Type)
 	}
-	h.registry.RegisterCustom(desc, exec)
 	if h.engine != nil {
-		h.engine.Register(desc.Type, exec)
+		h.engine.InvalidateCustomNode(desc.Type)
 	}
 
-	// Regista todas as versões publicadas deste nó no registry
+	// Regista todas as versões publicadas com os seus respetivos executores
 	var pubVersions []model.CustomNodeVersion
 	h.db.Where("custom_node_id = ? AND status = ?", cn.ID, model.CustomNodeVersionPublished).Find(&pubVersions)
 	for _, pv := range pubVersions {
@@ -925,26 +1004,29 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 		pb, _ := json.Marshal(pv.Descriptor)
 		_ = json.Unmarshal(pb, &pDesc)
 		pDesc.Version = pv.Version
-		if !cn.IsNative {
-			pDesc.IsCustom = true
-			pDesc.WorkspaceID = cn.WorkspaceID
-		} else {
-			pDesc.IsCustom = false
-			pDesc.WorkspaceID = ""
-			if pDesc.RootCategoryID != "app_trigger" && pDesc.RootCategoryID != "action" {
-				pDesc.RootCategoryID = "action"
-			}
-		}
+
+		pDesc.Type = desc.Type
+		pDesc.IsCustom = !cn.IsNative
+		pDesc.WorkspaceID = cn.WorkspaceID
 
 		pvConfig, _ := json.Marshal(pv.ExecutionConfig)
-		var pvExec orchestrator.Executor
-		if cn.Type == model.CustomNodeExpr {
-			pvExec = executors.NewExprTransformExecutor(pvConfig)
-		} else if cn.Type == model.CustomNodeCode {
-			pvExec = executors.NewCustomCodeExecutor(pvConfig)
-		} else {
-			pvExec = executors.NewCustomHTTPExecutor(pvConfig)
-		}
+		pvExec := buildExecutor(cn.Type, pvConfig)
+
 		h.registry.RegisterCustom(pDesc, pvExec)
+		if h.engine != nil && pDesc.Type != "" {
+			versionKey := fmt.Sprintf("%s:v%d", pDesc.Type, pv.Version)
+			h.engine.Register(versionKey, pvExec)
+		}
 	}
+}
+
+func buildExecutor(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
+	sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
+	sConfig := string(config)
+	if sType == "CODE" || strings.Contains(sType, "CODE") || strings.Contains(sConfig, `"code"`) {
+		return executors.NewCustomCodeExecutor(config)
+	} else if sType == "EXPR" || strings.Contains(sType, "EXPR") {
+		return executors.NewExprTransformExecutor(config)
+	}
+	return executors.NewCustomHTTPExecutor(config)
 }

@@ -324,11 +324,9 @@ export function NodeSettingsPanel({
     }
   }
 
-  const isCustomNode =
-    descriptor.isCustom || descriptor.type.startsWith("CUSTOM_");
   const { data: publishedVersions } = useCustomNodePublishedVersions(
-    descriptor.type,
-    isCustomNode,
+    descriptor.type || "",
+    !!descriptor.type,
   );
 
   const activeDescriptor = useMemo(() => {

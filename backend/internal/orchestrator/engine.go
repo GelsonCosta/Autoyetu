@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -66,15 +67,17 @@ type ExecutionOptions struct {
 }
 
 type Engine struct {
-	db                  *gorm.DB
-	executors           map[string]Executor
-	cb                  *CircuitBreakerManager
-	asyncLogger         *AsyncLogger
-	idempotencyMgr      *IdempotencyManager
+	db                     *gorm.DB
+	executors              map[string]Executor
+	cb                     *CircuitBreakerManager
+	asyncLogger            *AsyncLogger
+	idempotencyMgr         *IdempotencyManager
 	internalWorkerCount    int
 	maxNodeRunsLogged      int
 	maxNodeOutputsRetained int
 	topoCache              sync.Map
+	customExecutorFactory  func(cnType model.CustomNodeType, config []byte) Executor
+	mu                     sync.RWMutex
 }
 
 type topoCacheVal struct {
@@ -132,8 +135,6 @@ func NewEngine(db *gorm.DB, maxNodeRunsLogged, maxNodeOutputsRetained int) *Engi
 
 	return e
 }
-
-
 
 func (e *Engine) GetAsyncLogger() *AsyncLogger {
 	return e.asyncLogger
@@ -307,18 +308,10 @@ func (e *Engine) ExecuteWithOptions(
 		options.PersistenceMode = "postgres"
 	}
 
-	cacheKey := fmt.Sprintf("%s:%d", workflowID, options.Version)
-	if options.Version > 0 {
-		if _, ok := e.topoCache.Load(cacheKey); !ok {
-			if _, err := TopologicalSort(nodes, connections); err != nil {
-				return nil, fmt.Errorf("ciclo acidental detectado no workflow: %w", err)
-			}
-			e.topoCache.Store(cacheKey, &topoCacheVal{Err: nil})
-		}
-	} else {
-		if _, err := TopologicalSort(nodes, connections); err != nil {
-			return nil, fmt.Errorf("ciclo acidental detectado no workflow: %w", err)
-		}
+	// CORREÇÃO: Removido o cache topoCache. A verificação de ciclo é rápida (O(V+E))
+	// e o cache causava bugs onde workflows corrigidos não executavam.
+	if _, err := TopologicalSort(nodes, connections); err != nil {
+		return nil, fmt.Errorf("ciclo acidental detectado no workflow: %w", err)
 	}
 
 	incomingConns := make(map[string][]ConnectionData)
@@ -675,9 +668,31 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 
 	startedAt := time.Now()
 
-	executorFn, ok := e.executors[node.Type]
+	targetType := node.Type
+	if verVal, ok := node.Data["version"]; ok {
+		var verInt int
+		switch v := verVal.(type) {
+		case float64:
+			verInt = int(v)
+		case int:
+			verInt = v
+		case string:
+			verInt, _ = strconv.Atoi(v)
+		}
+		if verInt > 0 {
+			vKey := fmt.Sprintf("%s:v%d", node.Type, verInt)
+			if _, exists := e.executors[vKey]; exists {
+				targetType = vKey
+			}
+		}
+	}
+
+	executorFn, ok := e.executors[targetType]
 	if !ok {
-		return nil
+		executorFn, ok = e.resolveDynamicExecutor(targetType, node.Type, state.workspaceID)
+		if !ok {
+			return nil
+		}
 	}
 
 	if state.sseHub != nil && state.options.IsTest {
@@ -1222,5 +1237,108 @@ func deepCopyAny(v any) any {
 		return arr
 	default:
 		return val
+	}
+}
+
+// SetCustomExecutorFactory configures the factory function to build executors for custom node types.
+func (e *Engine) SetCustomExecutorFactory(fn func(cnType model.CustomNodeType, config []byte) Executor) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.customExecutorFactory = fn
+}
+
+// resolveDynamicExecutor queries PostgreSQL on-demand for custom node execution configs if not cached.
+func (e *Engine) resolveDynamicExecutor(targetType, baseType, workspaceID string) (Executor, bool) {
+	if e.db == nil {
+		return nil, false
+	}
+
+	var verNum int
+	cleanType := baseType
+	if strings.Contains(targetType, ":v") {
+		parts := strings.Split(targetType, ":v")
+		cleanType = parts[0]
+		verNum, _ = strconv.Atoi(parts[1])
+	}
+
+	var customNode model.CustomNode
+	query := e.db.Where("type = ? OR descriptor->>'type' = ? OR id::text = ?", cleanType, cleanType, cleanType)
+
+	// If cleanType is formatted as NATIVE_SLUG_SHORTID or CUSTOM_SLUG_SHORTID
+	if strings.HasPrefix(cleanType, "NATIVE_") || strings.HasPrefix(cleanType, "CUSTOM_") {
+		parts := strings.Split(cleanType, "_")
+		if len(parts) >= 3 {
+			shortID := strings.ToLower(parts[len(parts)-1])
+			slugName := strings.ReplaceAll(parts[1], "_", " ")
+			if len(shortID) >= 3 {
+				query = e.db.Where("type = ? OR descriptor->>'type' = ? OR id::text LIKE ? OR LOWER(name) = ?", cleanType, cleanType, shortID+"%", strings.ToLower(slugName))
+			}
+		}
+	}
+
+	if workspaceID != "" {
+		query = query.Where("workspace_id = ? OR is_native = ?", workspaceID, true)
+	}
+	if err := query.First(&customNode).Error; err != nil {
+		var ver model.CustomNodeVersion
+		verQuery := e.db.Where("descriptor->>'type' = ?", cleanType)
+		if strings.HasPrefix(cleanType, "NATIVE_") || strings.HasPrefix(cleanType, "CUSTOM_") {
+			parts := strings.Split(cleanType, "_")
+			if len(parts) >= 3 {
+				slugName := strings.ReplaceAll(parts[1], "_", " ")
+				verQuery = e.db.Where("descriptor->>'type' = ? OR LOWER(name) = ?", cleanType, strings.ToLower(slugName))
+			}
+		}
+		if errVer := verQuery.Order("version desc").First(&ver).Error; errVer == nil {
+			_ = e.db.Where("id = ?", ver.CustomNodeID).First(&customNode)
+		} else {
+			log.Printf("[Engine] Dynamic executor resolution failed for type '%s' (cleanType '%s'): %v", targetType, cleanType, err)
+			return nil, false
+		}
+	}
+
+	var execConfig model.JSON
+	if verNum > 0 && verNum != customNode.ActiveVersion {
+		var ver model.CustomNodeVersion
+		if err := e.db.Where("custom_node_id = ? AND version = ?", customNode.ID, verNum).First(&ver).Error; err == nil {
+			execConfig = ver.ExecutionConfig
+		} else {
+			execConfig = customNode.ExecutionConfig
+		}
+	} else {
+		execConfig = customNode.ExecutionConfig
+	}
+
+	bConfig, _ := json.Marshal(execConfig)
+	var exec Executor
+	if e.customExecutorFactory != nil {
+		exec = e.customExecutorFactory(customNode.Type, bConfig)
+	}
+
+	if exec == nil {
+		log.Printf("[Engine] Factory returned nil executor for type '%s'", targetType)
+		return nil, false
+	}
+
+	e.mu.Lock()
+	e.executors[targetType] = exec
+	if !strings.Contains(targetType, ":v") && customNode.ActiveVersion > 0 {
+		vKey := fmt.Sprintf("%s:v%d", targetType, customNode.ActiveVersion)
+		e.executors[vKey] = exec
+	}
+	e.mu.Unlock()
+
+	return exec, true
+}
+
+// InvalidateCustomNode removes a cached dynamic executor from the engine RAM.
+func (e *Engine) InvalidateCustomNode(nodeType string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.executors, nodeType)
+	for k := range e.executors {
+		if strings.HasPrefix(k, nodeType+":v") {
+			delete(e.executors, k)
+		}
 	}
 }

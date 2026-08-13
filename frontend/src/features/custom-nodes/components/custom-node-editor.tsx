@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { CustomNode, CustomNodeType } from "../types/custom-node.types";
 import {
@@ -46,11 +46,21 @@ import {
   NodeProperty,
 } from "@/features/editor/types/node-descriptor.types";
 import Editor from "@monaco-editor/react";
-import { setupAutoyetuMonaco, AUTOYETU_LIGHT_THEME_NAME, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
+import {
+  setupAutoyetuMonaco,
+  AUTOYETU_LIGHT_THEME_NAME,
+  COMMON_MONACO_OPTIONS,
+} from "@/lib/monaco-theme";
 import { useAppTheme } from "@/lib/theme-store";
 import { useQuery } from "@tanstack/react-query";
 import { clientFetchApi } from "@/lib/client-api";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { NODE_DESCRIPTOR_SCHEMA } from "../utils/descriptor-schema";
 import { VisualPropertyBuilder } from "./visual-property-builder";
 import { CustomNodePreview } from "./custom-node-preview";
@@ -111,7 +121,9 @@ export const CustomNodeEditor = ({
       setShowDeleteModal(false);
     }
   };
-  const [maximizedEditor, setMaximizedEditor] = useState<"descriptor" | "config" | null>(null);
+  const [maximizedEditor, setMaximizedEditor] = useState<
+    "descriptor" | "config" | null
+  >(null);
   const [showHistory, setShowHistory] = useState(false);
   const configEditorRef = useRef<any>(null);
 
@@ -120,7 +132,12 @@ export const CustomNodeEditor = ({
     const editor = configEditorRef.current;
     const selection = editor.getSelection();
     const id = { major: 1, minor: 1 };
-    const op = { identifier: id, range: selection, text: snippet, forceMoveMarkers: true };
+    const op = {
+      identifier: id,
+      range: selection,
+      text: snippet,
+      forceMoveMarkers: true,
+    };
     editor.executeEdits("quick-insert", [op]);
     editor.focus();
   };
@@ -132,7 +149,12 @@ export const CustomNodeEditor = ({
     if (!preset) return;
 
     if (preset.type === "CODE") {
-      if (preset.config && typeof preset.config === "object" && "code" in preset.config && typeof preset.config.code === "string") {
+      if (
+        preset.config &&
+        typeof preset.config === "object" &&
+        "code" in preset.config &&
+        typeof preset.config.code === "string"
+      ) {
         setConfigJson(preset.config.code);
       } else if (typeof preset.config === "string") {
         setConfigJson(preset.config);
@@ -151,7 +173,8 @@ export const CustomNodeEditor = ({
 
   const { data: currentUser } = useQuery({
     queryKey: ["auth-me"],
-    queryFn: () => clientFetchApi("/auth/me").then((res: any) => res?.user || res),
+    queryFn: () =>
+      clientFetchApi("/auth/me").then((res: any) => res?.user || res),
     staleTime: 300000,
   });
   const isAdmin = currentUser?.role === "admin";
@@ -159,7 +182,7 @@ export const CustomNodeEditor = ({
   const [rootCategory, setRootCategory] = useState<"action" | "app_trigger">(
     (initialData?.descriptor?.rootCategoryId as any) === "app_trigger"
       ? "app_trigger"
-      : "action"
+      : "action",
   );
 
   const [name, setName] = useState(initialData?.name || "");
@@ -170,6 +193,13 @@ export const CustomNodeEditor = ({
     initialData?.descriptor?.groupId?.split("_").pop() || "",
   );
   const [type, setType] = useState<CustomNodeType>(initialData?.type || "HTTP");
+
+  useEffect(() => {
+    if (initialData?.type) {
+      setType(initialData.type);
+    }
+  }, [initialData?.type]);
+
   const [activeTab, setActiveTab] = useState<
     "visual" | "json_descriptor" | "config"
   >("visual");
@@ -242,18 +272,32 @@ export const CustomNodeEditor = ({
   const handleIntegrationNameChange = (val: string) => {
     setIntegrationName(val);
     const slugInteg = isAdmin
-      ? val.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")
+      ? val
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "_")
       : val.trim()
-      ? "custom_" + val.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")
-      : "";
+        ? "custom_" +
+          val
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "_")
+        : "";
     handleUpdateDescriptorObj({ integrationId: slugInteg });
   };
 
   const handleGroupNameChange = (val: string) => {
     setGroupName(val);
-    const currentInteg = descriptorObj.integrationId || (isAdmin ? "integration" : "custom_integration");
+    const currentInteg =
+      descriptorObj.integrationId ||
+      (isAdmin ? "integration" : "custom_integration");
     const slugGroup = val.trim()
-      ? currentInteg + "_" + val.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")
+      ? currentInteg +
+        "_" +
+        val
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "_")
       : "";
     handleUpdateDescriptorObj({ groupId: slugGroup });
   };
@@ -277,12 +321,16 @@ export const CustomNodeEditor = ({
         }
         if (parsed.groupId !== undefined) {
           const parts = parsed.groupId.split("_");
-          const lastGroup = parts.length > 1 ? parts[parts.length - 1] : parsed.groupId;
+          const lastGroup =
+            parts.length > 1 ? parts[parts.length - 1] : parsed.groupId;
           if (lastGroup !== groupName) {
             setGroupName(lastGroup);
           }
         }
-        if (parsed.rootCategoryId === "app_trigger" || parsed.rootCategoryId === "action") {
+        if (
+          parsed.rootCategoryId === "app_trigger" ||
+          parsed.rootCategoryId === "action"
+        ) {
           setRootCategory(parsed.rootCategoryId);
         }
       }
@@ -305,36 +353,57 @@ export const CustomNodeEditor = ({
     try {
       parsedDescriptor = JSON.parse(descriptorJson);
 
-      slugInteg = parsedDescriptor.integrationId || (isAdmin
-        ? integrationName.trim()
-          ? integrationName.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")
-          : name.trim().toLowerCase().replace(/[^a-z0-9]/g, "_")
-        : integrationName.trim()
-        ? "custom_" +
-          integrationName
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "_")
-        : "custom_" +
-          name
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "_"));
+      slugInteg =
+        parsedDescriptor.integrationId ||
+        (isAdmin
+          ? integrationName.trim()
+            ? integrationName
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "_")
+            : name
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "_")
+          : integrationName.trim()
+            ? "custom_" +
+              integrationName
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "_")
+            : "custom_" +
+              name
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "_"));
 
-      slugGroup = parsedDescriptor.groupId || (groupName.trim()
-        ? slugInteg +
-          "_" +
-          groupName
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "_")
-        : slugInteg + "_actions");
+      slugGroup =
+        parsedDescriptor.groupId ||
+        (groupName.trim()
+          ? slugInteg +
+            "_" +
+            groupName
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9]/g, "_")
+          : slugInteg + "_actions");
 
       let rawSlug = parsedDescriptor.type || name;
       if (isAdmin) {
-        if (isNew || !rawSlug || rawSlug === "CUSTOM_MY_NODE" || rawSlug === "CUSTOM_NODE") {
-          const slug = name.trim().toUpperCase().replace(/[^A-Z0-9]/g, "_");
-          const uniqueId = Math.random().toString(36).substring(2, 7).toUpperCase();
+        if (
+          isNew ||
+          !rawSlug ||
+          rawSlug === "CUSTOM_MY_NODE" ||
+          rawSlug === "CUSTOM_NODE"
+        ) {
+          const slug = name
+            .trim()
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, "_");
+          const uniqueId = Math.random()
+            .toString(36)
+            .substring(2, 7)
+            .toUpperCase();
           rawSlug = `${slug}_${uniqueId}`;
         } else {
           rawSlug = rawSlug.toUpperCase().replace(/[^A-Z0-9]/g, "_");
@@ -342,9 +411,20 @@ export const CustomNodeEditor = ({
         parsedDescriptor.isCustom = false;
         parsedDescriptor.rootCategoryId = rootCategory;
       } else {
-        if (isNew || !rawSlug || rawSlug === "CUSTOM_MY_NODE" || rawSlug === "CUSTOM_NODE") {
-          const slug = name.trim().toUpperCase().replace(/[^A-Z0-9]/g, "_");
-          const uniqueId = Math.random().toString(36).substring(2, 7).toUpperCase();
+        if (
+          isNew ||
+          !rawSlug ||
+          rawSlug === "CUSTOM_MY_NODE" ||
+          rawSlug === "CUSTOM_NODE"
+        ) {
+          const slug = name
+            .trim()
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, "_");
+          const uniqueId = Math.random()
+            .toString(36)
+            .substring(2, 7)
+            .toUpperCase();
           rawSlug = `CUSTOM_${slug}_${uniqueId}`;
         } else if (!rawSlug.startsWith("CUSTOM_")) {
           rawSlug = `CUSTOM_${rawSlug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
@@ -445,7 +525,9 @@ export const CustomNodeEditor = ({
             <div className="flex items-center gap-2">
               <h1 className="text-base font-bold flex items-center gap-2">
                 {isNew
-                  ? isAdmin ? "Criar Novo Nó Nativo" : "Criar Novo Custom Node"
+                  ? isAdmin
+                    ? "Criar Novo Nó Nativo"
+                    : "Criar Novo Custom Node"
                   : `Editar: ${initialData?.name}`}
                 <SparklesIcon className="size-4 text-primary" />
               </h1>
@@ -454,12 +536,16 @@ export const CustomNodeEditor = ({
                   <Badge variant="secondary" className="text-[10px] font-mono">
                     Rascunho v{initialData.draft_version || 1}
                   </Badge>
-                  {initialData.active_version && initialData.active_version > 0 ? (
+                  {initialData.active_version &&
+                  initialData.active_version > 0 ? (
                     <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] font-mono">
                       Publicada v{initialData.active_version}
                     </Badge>
                   ) : (
-                    <Badge variant="outline" className="text-amber-600 dark:text-amber-400 border-amber-500/30 text-[10px]">
+                    <Badge
+                      variant="outline"
+                      className="text-amber-600 dark:text-amber-400 border-amber-500/30 text-[10px]"
+                    >
                       Sem Versão Publicada
                     </Badge>
                   )}
@@ -502,7 +588,11 @@ export const CustomNodeEditor = ({
             size="sm"
             onClick={handlePublish}
             disabled={isNew || !initialData?.id || publishMutation.isPending}
-            title={isNew ? "Guarde o rascunho primeiro para ativar a publicação" : "Publicar esta versão e voltar à listagem"}
+            title={
+              isNew
+                ? "Guarde o rascunho primeiro para ativar a publicação"
+                : "Publicar esta versão e voltar à listagem"
+            }
             className="gap-1.5 text-xs h-9 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20 disabled:opacity-50"
           >
             <Send className="size-3.5" />
@@ -549,12 +639,17 @@ export const CustomNodeEditor = ({
                       <SelectValue placeholder="Selecione a Categoria Raiz" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="action">Action (Ação Nao-Gatilho)</SelectItem>
-                      <SelectItem value="app_trigger">App Trigger (Gatilho de Aplicação)</SelectItem>
+                      <SelectItem value="action">
+                        Action (Ação Nao-Gatilho)
+                      </SelectItem>
+                      <SelectItem value="app_trigger">
+                        App Trigger (Gatilho de Aplicação)
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                   <p className="text-[10px] text-muted-foreground">
-                    Modo Administrador: este nó será publicado como <strong>Nó Nativo Global</strong> para todos os workspaces.
+                    Modo Administrador: este nó será publicado como{" "}
+                    <strong>Nó Nativo Global</strong> para todos os workspaces.
                   </p>
                 </div>
               )}
@@ -594,7 +689,9 @@ export const CustomNodeEditor = ({
                   </Label>
                   <Input
                     value={integrationName}
-                    onChange={(e) => handleIntegrationNameChange(e.target.value)}
+                    onChange={(e) =>
+                      handleIntegrationNameChange(e.target.value)
+                    }
                     placeholder="Ex: GitHub Custom (ou deixe vazio para nó direto)"
                     className="h-8 text-xs font-sans"
                   />
@@ -661,7 +758,11 @@ export const CustomNodeEditor = ({
                     }`}
                     onClick={() => {
                       setType("CODE");
-                      if (!configJson || configJson.includes("url") || configJson.includes("script")) {
+                      if (
+                        !configJson ||
+                        configJson.includes("url") ||
+                        configJson.includes("script")
+                      ) {
                         setConfigJson(
                           JSON.stringify(
                             {
@@ -676,10 +777,16 @@ export const CustomNodeEditor = ({
                   >
                     <div className="font-semibold text-xs text-foreground flex items-center justify-between">
                       <span>Código JS</span>
-                      <Badge variant="secondary" className="text-[9px] px-1 py-0 uppercase">JS</Badge>
+                      <Badge
+                        variant="secondary"
+                        className="text-[9px] px-1 py-0 uppercase"
+                      >
+                        JS
+                      </Badge>
                     </div>
                     <div className="text-[10px] text-muted-foreground leading-tight">
-                      Executa código JavaScript nativo com $json, $credentials e $http.
+                      Executa código JavaScript nativo com $json, $credentials e
+                      $http.
                     </div>
                   </div>
 
@@ -821,19 +928,33 @@ export const CustomNodeEditor = ({
                     <CardTitle className="text-xs font-semibold text-muted-foreground uppercase">
                       Configuração de Execução Backend ({type})
                     </CardTitle>
-                    <Badge variant="outline" className="text-[10px] uppercase font-mono">
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] uppercase font-mono"
+                    >
                       IntelliSense Ativo
                     </Badge>
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <Select onValueChange={(val: any) => { if (val) handleApplyPreset(val); }}>
+                    <Select
+                      onValueChange={(val: any) => {
+                        if (val) handleApplyPreset(val);
+                      }}
+                    >
                       <SelectTrigger className="h-7 text-xs bg-card border-border/80 min-w-44">
                         <SelectValue placeholder="Carregar Modelo Pronto..." />
                       </SelectTrigger>
                       <SelectContent>
-                        {(type === "CODE" ? JS_EXECUTION_PRESETS : EXECUTION_PRESETS).map((p) => (
-                          <SelectItem key={p.id} value={p.id} className="text-xs">
+                        {(type === "CODE"
+                          ? JS_EXECUTION_PRESETS
+                          : EXECUTION_PRESETS
+                        ).map((p) => (
+                          <SelectItem
+                            key={p.id}
+                            value={p.id}
+                            className="text-xs"
+                          >
                             {p.name}
                           </SelectItem>
                         ))}
@@ -876,7 +997,7 @@ export const CustomNodeEditor = ({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => insertSnippet('$json.')}
+                        onClick={() => insertSnippet("$json.")}
                         className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
                         title="Dados do Nó Anterior"
                       >
@@ -886,7 +1007,7 @@ export const CustomNodeEditor = ({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => insertSnippet('$credentials.')}
+                        onClick={() => insertSnippet("$credentials.")}
                         className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
                         title="Credencial Autenticada"
                       >
@@ -911,7 +1032,9 @@ export const CustomNodeEditor = ({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => insertSnippet('return {\n  result: $json.input\n};')}
+                        onClick={() =>
+                          insertSnippet("return {\n  result: $json.input\n};")
+                        }
                         className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
                         title="Retornar Objeto de Saída"
                       >
@@ -924,7 +1047,7 @@ export const CustomNodeEditor = ({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => insertSnippet('base64UrlEncode()')}
+                        onClick={() => insertSnippet("base64UrlEncode()")}
                         className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
                         title="Codificar Base64 URL-Safe"
                       >
@@ -934,7 +1057,11 @@ export const CustomNodeEditor = ({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => insertSnippet('sprintf("To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s", $json.to, $json.subject, $json.body)')}
+                        onClick={() =>
+                          insertSnippet(
+                            'sprintf("To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s", $json.to, $json.subject, $json.body)',
+                          )
+                        }
                         className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
                         title="Formatar String com Sprintf"
                       >
@@ -944,7 +1071,7 @@ export const CustomNodeEditor = ({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => insertSnippet('urlEncode()')}
+                        onClick={() => insertSnippet("urlEncode()")}
                         className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
                         title="Escapar URL"
                       >
@@ -954,7 +1081,9 @@ export const CustomNodeEditor = ({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => insertSnippet('{{$credentials.access_token}}')}
+                        onClick={() =>
+                          insertSnippet("{{$credentials.access_token}}")
+                        }
                         className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
                         title="Token de Acesso da Credencial"
                       >
@@ -964,7 +1093,7 @@ export const CustomNodeEditor = ({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => insertSnippet('{{$json.input}}')}
+                        onClick={() => insertSnippet("{{$json.input}}")}
                         className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
                         title="Entrada do Nó Anterior"
                       >
@@ -974,7 +1103,11 @@ export const CustomNodeEditor = ({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => insertSnippet('{{base64UrlEncode (sprintf "To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s" $json.to $json.subject $json.body)}}')}
+                        onClick={() =>
+                          insertSnippet(
+                            '{{base64UrlEncode (sprintf "To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s" $json.to $json.subject $json.body)}}',
+                          )
+                        }
                         className="h-6 text-[11px] px-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold gap-1"
                         title="Mensagem Completa para API Gmail"
                       >
@@ -995,8 +1128,20 @@ export const CustomNodeEditor = ({
                   >
                     <Editor
                       height="100%"
-                      defaultLanguage={type === "CODE" ? "javascript" : type === "EXPR" ? "expr" : "json"}
-                      language={type === "CODE" ? "javascript" : type === "EXPR" ? "expr" : "json"}
+                      defaultLanguage={
+                        type === "CODE"
+                          ? "javascript"
+                          : type === "EXPR"
+                            ? "expr"
+                            : "json"
+                      }
+                      language={
+                        type === "CODE"
+                          ? "javascript"
+                          : type === "EXPR"
+                            ? "expr"
+                            : "json"
+                      }
                       value={configJson}
                       onChange={(value) => setConfigJson(value || "")}
                       theme={monacoThemeName}
@@ -1041,12 +1186,19 @@ export const CustomNodeEditor = ({
           <AlertDialog open={showDeleteModal} onOpenChange={setShowDeleteModal}>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>{isAdmin ? "Eliminar Nó Nativo?" : "Eliminar Nó Personalizado?"}</AlertDialogTitle>
+                <AlertDialogTitle>
+                  {isAdmin
+                    ? "Eliminar Nó Nativo?"
+                    : "Eliminar Nó Personalizado?"}
+                </AlertDialogTitle>
                 <AlertDialogDescription>
-                  Tem a certeza que deseja eliminar o nó <strong>"{name}"</strong>?
+                  Tem a certeza que deseja eliminar o nó{" "}
+                  <strong>"{name}"</strong>?
                   <br />
                   <br />
-                  Se este nó estiver em uso por workflows existentes, ele deixará de estar disponível para novos workflows, mas os workflows ativos continuarão a funcionar normalmente.
+                  Se este nó estiver em uso por workflows existentes, ele
+                  deixará de estar disponível para novos workflows, mas os
+                  workflows ativos continuarão a funcionar normalmente.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

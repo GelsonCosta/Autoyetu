@@ -156,7 +156,10 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         (p) => p.name === "variableName",
       );
 
-      const nodeData: Record<string, any> = { name: descriptor.displayName };
+      const nodeData: Record<string, any> = {
+        name: descriptor.displayName,
+        version: descriptor.version || 1,
+      };
       if (hasVariableName) {
         const hasInitialTrigger = nodes.some(
           (node: Node) => node.type === NodeType.INITIAL,

@@ -6,6 +6,7 @@ import { BaseExecutionNode } from "@/features/executions/components/base-executi
 import { BaseTriggerNode } from "@/features/triggers/components/base-trigger-node";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
+import { useNodeDescriptors, findDescriptor } from "../../hooks/use-node-descriptors";
 import type { NodeDescriptor, PortDef } from "../../types/node-descriptor.types";
 import {
   GlobeIcon,
@@ -41,11 +42,6 @@ const ICON_MAP: Record<string, LucideIcon> = {
   workflow: Workflow,
 };
 
-/**
- * Resolves an icon from a descriptor to a LucideIcon component or a string path.
- * If the icon starts with "/", it's a path to an image (e.g. "/logos/gemini.svg").
- * Otherwise, look it up in the ICON_MAP; fallback to GlobeIcon.
- */
 function resolveIcon(iconName?: string): LucideIcon | string {
   if (!iconName) return GlobeIcon;
   const isUrlOrPath =
@@ -62,116 +58,137 @@ function resolveIcon(iconName?: string): LucideIcon | string {
   return ICON_MAP[iconName.toLowerCase()] || GlobeIcon;
 }
 
-interface GenericNodeProps extends NodeProps {
-  descriptor: NodeDescriptor;
-}
+const DEFAULT_FALLBACK_DESCRIPTOR: NodeDescriptor = {
+  type: "CUSTOM_NODE",
+  displayName: "Nó Personalizado",
+  description: "Configuração do nó",
+  icon: "code",
+  category: "action",
+  rootCategoryId: "custom",
+  integrationId: "custom",
+  groupId: "custom",
+  version: 1,
+  isCustom: true,
+  inputs: [{ name: "main", type: "main" }],
+  outputs: [{ name: "main", type: "main" }],
+  properties: [],
+  defaults: {},
+};
 
 /**
  * GenericNode — A single component that renders any node type based on its descriptor.
- * Uses BaseTriggerNode for triggers, BaseExecutionNode for actions.
- * Opens NodeSettingsPanel (dynamic form) on settings/double-click.
- * Special-cases WEBHOOK_TRIGGER to also show its custom dialog.
+ * Dynamically resolves the exact descriptor by node.type from useNodeDescriptors().
  */
-const GenericNodeInner = memo(
-  ({ descriptor, ...props }: GenericNodeProps) => {
-    const [settingsOpen, setSettingsOpen] = useState(false);
+export const GenericNode = memo((props: NodeProps) => {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { data: descriptors } = useNodeDescriptors();
 
-    const nodeData = props.data as Record<string, any>;
-    const nodeName = nodeData?.name || descriptor.displayName;
-    const nodeStatus = (nodeData?.status as NodeStatus) || "initial";
-    const hasWarning = nodeData?.hasWarning === true;
-    const icon = resolveIcon(descriptor.icon);
-
-    // Build description from node data
-    const description = useMemo(() => {
-      if (descriptor.type === "HTTP_REQUEST") {
-        const url = nodeData?.url || nodeData?.endpoint;
-        const method = nodeData?.method || "GET";
-        return url ? `${method}: ${url}` : "Not configured";
-      }
-      if (descriptor.type === "WEBHOOK_TRIGGER") {
-        return "POST webhook";
-      }
-      return descriptor.description;
-    }, [descriptor, nodeData]);
-
-    const handleOpenSettings = () => {
-      if (descriptor.type === "MANUAL_TRIGGER") return;
-      setSettingsOpen(true);
+  const descriptor = useMemo(() => {
+    const nodeType = props.type;
+    if (descriptors && nodeType) {
+      const found = findDescriptor(descriptors, nodeType);
+      if (found) return found;
+    }
+    const label =
+      (props.data?.name as string) ||
+      (props.data?.label as string) ||
+      props.type ||
+      "Nó";
+    return {
+      ...DEFAULT_FALLBACK_DESCRIPTOR,
+      type: props.type || "CUSTOM_NODE",
+      displayName: label,
     };
+  }, [descriptors, props.type, props.data?.name, props.data?.label]);
 
-    const isTrigger = descriptor.category === "trigger";
-    const isComingSoon = descriptor.comingSoon;
+  const nodeData = props.data as Record<string, any>;
+  const nodeName = nodeData?.name || descriptor.displayName;
+  const nodeStatus = (nodeData?.status as NodeStatus) || "initial";
+  const hasWarning = nodeData?.hasWarning === true;
+  const icon = resolveIcon(descriptor.icon);
 
-    const BaseComponent = isTrigger ? BaseTriggerNode : BaseExecutionNode;
+  // Build description from node data
+  const description = useMemo(() => {
+    if (descriptor.type === "HTTP_REQUEST") {
+      const url = nodeData?.url || nodeData?.endpoint;
+      const method = nodeData?.method || "GET";
+      return url ? `${method}: ${url}` : "Not configured";
+    }
+    if (descriptor.type === "WEBHOOK_TRIGGER") {
+      return "POST webhook";
+    }
+    return descriptor.description;
+  }, [descriptor, nodeData]);
 
-    const outputs = useMemo(() => {
-      if (descriptor.defaults?.hasDynamicOutputs || descriptor.type === "SWITCH") {
-        const rawCases = nodeData?.cases;
-        let casesArray: any[] = [];
-        if (Array.isArray(rawCases)) {
-          casesArray = rawCases;
-        } else if (typeof rawCases === "string") {
-          try {
-            const parsed = JSON.parse(rawCases);
-            if (Array.isArray(parsed)) casesArray = parsed;
-          } catch {}
+  const handleOpenSettings = () => {
+    if (descriptor.type === "MANUAL_TRIGGER") return;
+    setSettingsOpen(true);
+  };
+
+  const isTrigger = descriptor.category === "trigger";
+  const isComingSoon = descriptor.comingSoon;
+
+  const BaseComponent = isTrigger ? BaseTriggerNode : BaseExecutionNode;
+
+  const outputs = useMemo(() => {
+    if (
+      descriptor.defaults?.hasDynamicOutputs ||
+      descriptor.type === "SWITCH"
+    ) {
+      const rawCases = nodeData?.cases;
+      let casesArray: any[] = [];
+      if (Array.isArray(rawCases)) {
+        casesArray = rawCases;
+      } else if (typeof rawCases === "string") {
+        try {
+          const parsed = JSON.parse(rawCases);
+          if (Array.isArray(parsed)) casesArray = parsed;
+        } catch {}
+      }
+      if (casesArray.length === 0) {
+        const casesProp = descriptor.properties?.find(
+          (p) => p.name === "cases",
+        );
+        if (Array.isArray(casesProp?.default)) {
+          casesArray = casesProp.default;
         }
-        if (casesArray.length === 0) {
-          const casesProp = descriptor.properties?.find((p) => p.name === "cases");
-          if (Array.isArray(casesProp?.default)) {
-            casesArray = casesProp.default;
-          }
-        }
+      }
 
-        const dynamicOutputs: PortDef[] = casesArray.map((_: any, index: number) => ({
+      const dynamicOutputs: PortDef[] = casesArray.map(
+        (_: any, index: number) => ({
           name: `case_${index}`,
           type: "main",
-        }));
-        dynamicOutputs.push({ name: "default", type: "main" });
-        return dynamicOutputs;
-      }
-      return descriptor.outputs;
-    }, [descriptor, nodeData?.cases]);
+        }),
+      );
+      dynamicOutputs.push({ name: "default", type: "main" });
+      return dynamicOutputs;
+    }
+    return descriptor.outputs;
+  }, [descriptor, nodeData?.cases]);
 
-    return (
-      <>
-        <NodeSettingsPanel
-          open={settingsOpen}
-          onOpenChange={setSettingsOpen}
-          nodeId={props.id}
-          descriptor={descriptor}
-        />
-        <BaseComponent
-          {...props}
-          id={props.id}
-          icon={icon}
-          name={isComingSoon ? `${nodeName} (Soon)` : nodeName}
-          status={isComingSoon ? "initial" : nodeStatus}
-          description={description}
-          inputs={descriptor.inputs}
-          outputs={outputs}
-          onSettings={handleOpenSettings}
-          onDoubleClick={handleOpenSettings}
-          hasWarning={hasWarning}
-        />
-      </>
-    );
-  },
-);
+  return (
+    <>
+      <NodeSettingsPanel
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        nodeId={props.id}
+        descriptor={descriptor}
+      />
+      <BaseComponent
+        {...props}
+        id={props.id}
+        icon={icon}
+        name={isComingSoon ? `${nodeName} (Soon)` : nodeName}
+        status={isComingSoon ? "initial" : nodeStatus}
+        description={description}
+        inputs={descriptor.inputs}
+        outputs={outputs}
+        onSettings={handleOpenSettings}
+        onDoubleClick={handleOpenSettings}
+        hasWarning={hasWarning}
+      />
+    </>
+  );
+});
 
-GenericNodeInner.displayName = "GenericNode";
-
-/**
- * createGenericNode — Factory that creates a React component for a given descriptor.
- * Called once per descriptor at registration time.
- */
-export function createGenericNode(
-  descriptor: NodeDescriptor,
-): React.ComponentType<NodeProps> {
-  const Component = memo((props: NodeProps) => (
-    <GenericNodeInner {...props} descriptor={descriptor} />
-  ));
-  Component.displayName = `GenericNode_${descriptor.type}`;
-  return Component;
-}
+GenericNode.displayName = "GenericNode";

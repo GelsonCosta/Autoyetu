@@ -418,6 +418,15 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 
 	tx.Commit()
 
+	// CORREÇÃO: Invalidar caches do Redis para este workflow
+	if redis.Client != nil {
+		ctx := context.Background()
+		// Limpa o cache do snapshot de rascunho
+		redis.Client.Del(ctx, fmt.Sprintf("wf:snapshot:%s:%d", workflow.ID, workflow.DraftVersion))
+		// Limpa o cache da config do webhook (para ser recarregada na próxima execução)
+		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
+	}
+
 	h.cacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, snapshotBytes)
 
 	warnings := detectNamingConflicts(req.Nodes, req.Connections)
@@ -473,6 +482,13 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
 		Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).
 		Update("message", "Versão publicada")
 	tx.Commit()
+
+	// CORREÇÃO: Invalidar caches antigos do Redis ao publicar
+	if redis.Client != nil {
+		ctx := context.Background()
+		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
+		// Não precisamos de apagar o snapshot, pois vamos atualizá-lo logo abaixo
+	}
 
 	// OTIMIZAÇÃO: Cachear snapshot e config do webhook no Redis
 	if len(publishedSnapshotBytes) > 0 {
@@ -541,6 +557,13 @@ func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
 		return
 	}
 	tx.Commit()
+
+	// CORREÇÃO: Invalidar caches do Redis ao restaurar versão
+	if redis.Client != nil {
+		ctx := context.Background()
+		redis.Client.Del(ctx, fmt.Sprintf("wf:snapshot:%s:%d", workflow.ID, workflow.DraftVersion))
+		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
+	}
 
 	h.cacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, oldVersion.Snapshot)
 

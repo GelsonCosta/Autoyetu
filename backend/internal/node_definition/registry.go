@@ -12,16 +12,18 @@ import (
 // NodeRegistry is the central registry that stores both NodeDescriptors (metadata)
 // and Executors (runtime functions) for all registered node types.
 type NodeRegistry struct {
-	mu          sync.RWMutex
-	descriptors map[string]NodeDescriptor
-	executors   map[string]orchestrator.Executor
+	mu           sync.RWMutex
+	descriptors  map[string]NodeDescriptor
+	executors    map[string]orchestrator.Executor
+	builtinTypes map[string]bool
 }
 
 // NewNodeRegistry creates a new empty registry.
 func NewNodeRegistry() *NodeRegistry {
 	return &NodeRegistry{
-		descriptors: make(map[string]NodeDescriptor),
-		executors:   make(map[string]orchestrator.Executor),
+		descriptors:  make(map[string]NodeDescriptor),
+		executors:    make(map[string]orchestrator.Executor),
+		builtinTypes: make(map[string]bool),
 	}
 }
 
@@ -35,6 +37,7 @@ func (r *NodeRegistry) Register(desc NodeDescriptor, exec orchestrator.Executor)
 		panic(fmt.Sprintf("node type %q already registered", desc.Type))
 	}
 	r.descriptors[desc.Type] = desc
+	r.builtinTypes[desc.Type] = true
 	if exec != nil {
 		r.executors[desc.Type] = exec
 	}
@@ -46,6 +49,7 @@ func (r *NodeRegistry) RegisterComingSoon(desc NodeDescriptor) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.descriptors[desc.Type] = desc
+	r.builtinTypes[desc.Type] = true
 }
 
 // RegisterCustom registers or updates a custom node type dynamically.
@@ -176,35 +180,42 @@ func formatTitleCase(s string) string {
 	return strings.Join(words, " ")
 }
 
-// GetHierarchyTree constrói a árvore completa de 4 níveis para o frontend (sem filtro de workspace).
-func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
-	return r.GetHierarchyTreeForWorkspace("")
-}
-
-// GetHierarchyTreeForWorkspace constrói a árvore completa filtrando os custom nodes pelo workspaceID.
-func (r *NodeRegistry) GetHierarchyTreeForWorkspace(workspaceID string) HierarchyTree {
+// BuiltinDescriptors returns only non-custom, built-in descriptors registered in memory.
+func (r *NodeRegistry) BuiltinDescriptors() []NodeDescriptor {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	result := make([]NodeDescriptor, 0, len(r.builtinTypes))
+	for typeKey := range r.builtinTypes {
+		if desc, ok := r.descriptors[typeKey]; ok {
+			result = append(result, desc)
+		}
+	}
+	return result
+}
 
-	// Mapa: rootCatID -> integID -> groupID -> []nodes
+// IsBuiltin returns true if nodeType is a compiled built-in system node.
+func (r *NodeRegistry) IsBuiltin(nodeType string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.builtinTypes[nodeType]
+}
+
+// BuildHierarchyTreeFromDescriptors builds a 4-level HierarchyTree from any slice of descriptors.
+func BuildHierarchyTreeFromDescriptors(descriptors []NodeDescriptor, workspaceID string) HierarchyTree {
 	tree := make(map[string]map[string]map[string][]NodeDescriptor)
 
-	for key, desc := range r.descriptors {
-		if strings.Contains(key, ":v") {
-			continue
-		}
+	for _, desc := range descriptors {
 		if !isDescriptorAllowedForWorkspace(desc, workspaceID) {
 			continue
 		}
-
 		rootID := desc.RootCategoryID
 		if desc.IsCustom {
-			if rootID == "" || rootID == "action" {
+			if rootID == "" {
 				rootID = "custom"
 			}
 		}
 		if rootID == "" {
-			rootID = "action" // fallback
+			rootID = "action"
 		}
 		integID := desc.IntegrationID
 		if integID == "" {
@@ -221,7 +232,6 @@ func (r *NodeRegistry) GetHierarchyTreeForWorkspace(workspaceID string) Hierarch
 		if tree[rootID][integID] == nil {
 			tree[rootID][integID] = make(map[string][]NodeDescriptor)
 		}
-		// Check for duplicate type within this group before appending
 		alreadyAdded := false
 		for _, existing := range tree[rootID][integID][groupID] {
 			if existing.Type == desc.Type {
@@ -265,7 +275,6 @@ func (r *NodeRegistry) GetHierarchyTreeForWorkspace(workspaceID string) Hierarch
 				integ = Integration{ID: integID, RootCategoryID: rootID, DisplayName: displayName, Order: 999}
 			}
 
-			// If integration icon is empty, inherit from the first node descriptor inside
 			if integ.Icon == "" {
 				for _, gNodes := range groups {
 					for _, n := range gNodes {
@@ -280,7 +289,6 @@ func (r *NodeRegistry) GetHierarchyTreeForWorkspace(workspaceID string) Hierarch
 				}
 			}
 
-			// If all nodes in this integration are coming soon, mark integration as coming soon
 			hasNodes := false
 			allComing := true
 			for _, gNodes := range groups {
@@ -330,6 +338,16 @@ func (r *NodeRegistry) GetHierarchyTreeForWorkspace(workspaceID string) Hierarch
 	sort.Slice(rootCats, func(i, j int) bool { return rootCats[i].Order < rootCats[j].Order })
 
 	return HierarchyTree{RootCategories: rootCats}
+}
+
+// GetHierarchyTree constrói a árvore completa de 4 níveis para o frontend (sem filtro de workspace).
+func (r *NodeRegistry) GetHierarchyTree() HierarchyTree {
+	return r.GetHierarchyTreeForWorkspace("")
+}
+
+// GetHierarchyTreeForWorkspace constrói a árvore completa filtrando os custom nodes pelo workspaceID.
+func (r *NodeRegistry) GetHierarchyTreeForWorkspace(workspaceID string) HierarchyTree {
+	return BuildHierarchyTreeFromDescriptors(r.AllDescriptorsForWorkspace(workspaceID), workspaceID)
 }
 
 // SearchNodes permite buscar nodes por texto (para o autocomplete do frontend).

@@ -137,7 +137,10 @@ export function NodeSelector({
           (p) => p.name === "variableName",
         );
 
-        const nodeData: Record<string, any> = { name: descriptor.displayName };
+        const nodeData: Record<string, any> = {
+          name: descriptor.displayName,
+          version: descriptor.version || 1,
+        };
         if (hasVariableName) {
           const effectiveNodes = hasInitialTrigger
             ? nodes.filter((n) => n.type !== "INITIAL" && n.type !== NodeType.INITIAL)

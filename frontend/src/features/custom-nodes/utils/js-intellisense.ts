@@ -46,9 +46,9 @@ export function registerJsTemplateIntellisense(monaco: Monaco) {
           range,
         },
         {
-          label: "$http",
+          label: "$http.request",
           kind: monaco.languages.CompletionItemKind.Function,
-          insertText: 'await $http({\n  url: "${1:https://api.example.com}",\n  method: "${2:POST}",\n  headers: {\n    "Authorization": "Bearer " + $credentials.access_token,\n    "Content-Type": "application/json"\n  },\n  body: {\n    data: $json.input\n  }\n});',
+          insertText: 'await \\$http.request({\n  url: "${1:https://api.example.com}",\n  method: "${2:POST}",\n  headers: {\n    "Authorization": "Bearer " + \\$credentials.access_token,\n    "Content-Type": "application/json"\n  },\n  body: {\n    data: \\$json.input\n  }\n});',
           insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
           detail: "Autoyetu: Requisição HTTP Nativa",
           documentation: "Executa uma requisição HTTP dentro do script JS e retorna a resposta da API.",
@@ -107,15 +107,23 @@ export function setupJsMonacoCompiler(monaco: Monaco) {
   const dts = `
     /**
      * Faz uma requisição HTTP a partir do backend e retorna a resposta.
-     * @param config Configuração da requisição HTTP.
-     * @returns Um objeto contendo a resposta e os dados (JSON, text, etc).
+     * Podes usar \`await $http.request({...})\` para aguardar o resultado.
      */
-    declare function $http(config: {
-      url: string;
-      method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-      headers?: Record<string, string>;
-      body?: any;
-    }): Promise<{ data: any; headers: any; status: number }>;
+    declare const $http: {
+      /** Faz a chamada HTTP e retorna os dados */
+      request(config: {
+        /** O método HTTP (GET, POST, etc). Padrão é GET. */
+        method?: string;
+        /** O URL da requisição (ex: https://api.exemplo.com) */
+        url: string;
+        /** Cabeçalhos a enviar na requisição (ex: Authorization) */
+        headers?: Record<string, string>;
+        /** Corpo da requisição. Se for um objeto, é enviado como JSON. */
+        body?: any;
+        /** Timeout opcional em milissegundos */
+        timeout?: number;
+      }): any;
+    };
 
     /**
      * Codifica uma string em formato Base64 URL-Safe (exigido por algumas APIs como o Gmail).
@@ -130,19 +138,42 @@ export function setupJsMonacoCompiler(monaco: Monaco) {
 
     /**
      * Dados retornados pelo nó anterior na execução.
+     * As propriedades exatas dependem do output do nó anterior no fluxo.
+     * Aceita qualquer propriedade dinamicamente (ex: \`$json.cliente.nome\`).
      */
-    declare const $json: any;
+    declare const $json: {
+      [key: string]: any;
+      /** Corpo genérico frequentemente retornado por webhooks ou requests */
+      body?: Record<string, any>;
+      /** Propriedade comum usada como input de dados */
+      input?: any;
+    };
 
     /**
-     * Parâmetros e propriedades preenchidos na interface do nó.
+     * Parâmetros preenchidos na interface gráfica deste Custom Node.
+     * Onde cada chave é o "Name" do parâmetro que definiste na secção Propriedades.
      */
-    declare const $params: Record<string, any>;
+    declare const $params: {
+      [paramName: string]: any;
+    };
 
     /**
      * Credenciais autenticadas e selecionadas na interface gráfica.
-     * Podes usar $credentials.access_token se for OAuth2.
+     * Podes usar as propriedades abaixo ou qualquer outra configurada na credencial.
      */
-    declare const $credentials: any;
+    declare const $credentials: {
+      [key: string]: string;
+      /** Token de acesso (comum em integrações OAuth2 e Bearer) */
+      access_token?: string;
+      /** Refresh token (OAuth2) */
+      refresh_token?: string;
+      /** Chave de API genérica */
+      api_key?: string;
+      /** Username para Autenticação Básica */
+      username?: string;
+      /** Password para Autenticação Básica */
+      password?: string;
+    };
 
     /**
      * Objeto que contém informações sobre a execução atual.

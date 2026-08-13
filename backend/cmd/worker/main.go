@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -53,7 +54,6 @@ func main() {
 	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)
 	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour)
 
-	// NOVO: Garante que a tabela de StepResult existe no Worker (caso seja iniciado isolado)
 	_ = db.AutoMigrate(&orchestrator.StepResult{})
 
 	if err := encryption.Init(cfg.EncryptionKey); err != nil {
@@ -75,31 +75,70 @@ func main() {
 	nodeRegistry := node_definition.NewNodeRegistry()
 	node_definition.RegisterBuiltinNodes(nodeRegistry)
 
-	var customNodes []model.CustomNode
-	if err := db.Find(&customNodes).Error; err == nil {
-		for _, cn := range customNodes {
-			var desc node_definition.NodeDescriptor
-			b, _ := json.Marshal(cn.Descriptor)
-			_ = json.Unmarshal(b, &desc)
-
-			bConfig, _ := json.Marshal(cn.ExecutionConfig)
-			var exec orchestrator.Executor
-			if cn.Type == model.CustomNodeExpr {
-				exec = executors.NewExprTransformExecutor(bConfig)
-			} else {
-				exec = executors.NewCustomHTTPExecutor(bConfig)
-			}
-			nodeRegistry.RegisterCustom(desc, exec)
+	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
+	engine.SetCustomExecutorFactory(func(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
+		sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
+		sConfig := string(config)
+		if sType == "CODE" || strings.Contains(sType, "CODE") || strings.Contains(sConfig, `"code"`) {
+			return executors.NewCustomCodeExecutor(config)
+		} else if sType == "EXPR" || strings.Contains(sType, "EXPR") {
+			return executors.NewExprTransformExecutor(config)
 		}
-	}
+		return executors.NewCustomHTTPExecutor(config)
+	})
 
 	// 5. Engine e AsyncLogger
-	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
 	for nodeType, execFn := range nodeRegistry.AllExecutors() {
 		engine.Register(nodeType, execFn)
 	}
 	engine.GetAsyncLogger().Start()
 	defer engine.GetAsyncLogger().Stop()
+
+	// =========================================================
+	// HOT-RELOAD: Ouve mudanças da API em tempo real via Redis
+	// =========================================================
+	go func() {
+		pubsub := redis.SubscribeCustomNodeUpdates(context.Background())
+		if pubsub == nil {
+			log.Println("Aviso: Redis PubSub indisponível. Hot-reload de custom nodes desativado.")
+			return
+		}
+		defer pubsub.Close()
+
+		ch := pubsub.Channel()
+		for msg := range ch {
+			var event struct {
+				Action     string           `json:"action"`
+				CustomNode model.CustomNode `json:"custom_node"`
+			}
+			if err := json.Unmarshal([]byte(msg.Payload), &event); err != nil {
+				continue
+			}
+
+			var desc node_definition.NodeDescriptor
+			b, _ := json.Marshal(event.CustomNode.Descriptor)
+			_ = json.Unmarshal(b, &desc)
+			nodeType := desc.Type
+			if nodeType == "" {
+				nodeType = string(event.CustomNode.Type)
+			}
+
+			if event.Action == "hard_delete" {
+				nodeRegistry.UnregisterCustom(nodeType)
+				engine.InvalidateCustomNode(nodeType)
+				log.Printf("[Hot-Reload] Custom node %s removido do Worker.", nodeType)
+			} else if event.Action == "soft_delete" {
+				nodeRegistry.UnregisterCustom(nodeType)
+				engine.InvalidateCustomNode(nodeType)
+				log.Printf("[Hot-Reload] Custom node %s arquivado no Worker.", nodeType)
+			} else {
+				nodeRegistry.UnregisterCustom(nodeType)
+				engine.InvalidateCustomNode(nodeType)
+				log.Printf("[Hot-Reload] Custom node %s invalidado no Worker (recarregamento dinâmico da BD).", desc.Type)
+			}
+		}
+	}()
+	// =========================================================
 
 	// 6. Worker Pool (Aqui os workers reais começam a consumir a fila)
 	pool := orchestrator.NewWorkerPool(cfg.WorkerPoolSize, db, engine, wsHub)
@@ -125,10 +164,9 @@ func main() {
 	<-quit
 	log.Println("Sinal de desligamento recebido. Aguardando execuções em andamento (máx 60s)...")
 
-	// Canal para sinalizar quando o pool parar completamente
 	done := make(chan struct{})
 	go func() {
-		pool.Stop() // Isso fecha o canal 'quit' interno e espera as WaitGroups
+		pool.Stop()
 		close(done)
 	}()
 

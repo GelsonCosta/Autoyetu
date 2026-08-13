@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { clientFetchApi } from "@/lib/client-api";
 import type {
   HierarchyTree,
@@ -13,13 +13,13 @@ import type {
  * Uses React Query with a staleTime since descriptors rarely change at runtime.
  */
 export function useNodeDescriptors() {
-  return useSuspenseQuery<NodeDescriptor[]>({
+  return useQuery<NodeDescriptor[]>({
     queryKey: ["node-types"],
     queryFn: async () => {
       const res = (await clientFetchApi("/node-types")) as NodeTypesResponse;
       return res.nodeTypes ?? [];
     },
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
   });
 }
 
@@ -36,7 +36,7 @@ export function useNodeHierarchy() {
         nodeTypes: res.nodeTypes ?? [],
       };
     },
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
   });
 }
 
@@ -55,7 +55,7 @@ export function useSearchNodeTypes(searchQuery: string) {
       return res.nodeTypes ?? [];
     },
     enabled: trimmed.length > 0,
-    staleTime: 60 * 1000,
+    staleTime: 0,
   });
 }
 
