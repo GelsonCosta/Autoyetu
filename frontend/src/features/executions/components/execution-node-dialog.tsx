@@ -17,7 +17,7 @@ import {
   PinIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { SchemaView, TableView, JsonView } from "./data-view-panels";
+import { SchemaView, TableView, JsonView, BinaryView, extractBinaryObjects } from "./data-view-panels";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -41,13 +41,14 @@ interface ExecutionNodeDialogProps {
   errorData?: any;
   onExecuteStep?: (mode: "single" | "upto") => void;
   onPinData?: () => void;
+  isPinned?: boolean;
   onDiscard?: () => void;
   children: ReactNode;
   settingsContent?: ReactNode; // Content for the Settings tab
   hideInput?: boolean;
 }
 
-type ViewTab = "schema" | "table" | "json" | "error";
+type ViewTab = "schema" | "table" | "json" | "binary" | "error";
 
 export const ExecutionNodeDialog = ({
   open,
@@ -65,13 +66,25 @@ export const ExecutionNodeDialog = ({
   errorData,
   onExecuteStep,
   onPinData,
+  isPinned,
   onDiscard,
   children,
   settingsContent,
   hideInput = false,
 }: ExecutionNodeDialogProps) => {
-  const [leftTab, setLeftTab] = useState<ViewTab>("json");
-  const [rightTab, setRightTab] = useState<ViewTab>("json");
+  const hasInputBinary = extractBinaryObjects(inputData).length > 0;
+  const hasOutputBinary = extractBinaryObjects(outputData).length > 0;
+
+  const [leftTab, setLeftTab] = useState<ViewTab>(hasInputBinary ? "binary" : "json");
+  const [rightTab, setRightTab] = useState<ViewTab>(hasOutputBinary ? "binary" : "json");
+
+  const leftTabs: ViewTab[] = hasInputBinary
+    ? ["binary", "schema", "table", "json"]
+    : ["schema", "table", "json"];
+
+  const rightTabs: ViewTab[] = hasOutputBinary
+    ? ["binary", "schema", "table", "json"]
+    : ["schema", "table", "json"];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -90,24 +103,29 @@ export const ExecutionNodeDialog = ({
               <ArrowRightIcon className="w-4 h-4 text-muted-foreground" />
             </div>
             <div className="flex gap-1">
-              {["schema", "table", "json"].map((tab) => (
+              {leftTabs.map((tab) => (
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => setLeftTab(tab as ViewTab)}
+                  onClick={() => setLeftTab(tab)}
                   className={cn(
                     "text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all",
                     leftTab === tab
-                      ? "bg-primary/20 text-primary"
+                      ? tab === "binary"
+                        ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                        : "bg-primary/20 text-primary"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {tab}
+                  {tab === "binary" ? "$binary" : tab}
                 </button>
               ))}
             </div>
           </div>
           <div className="flex-1 relative overflow-hidden bg-background flex flex-col min-h-0">
+            {leftTab === "binary" && (
+              <BinaryView data={inputData} emptyMessage="No input binary files" />
+            )}
             {leftTab === "json" && (
               <JsonView data={inputData} emptyMessage="No input data" />
             )}
@@ -143,15 +161,20 @@ export const ExecutionNodeDialog = ({
             </div>
             <div className="flex items-center gap-2">
               <Button
-                variant="outline"
+                variant={isPinned ? "default" : "outline"}
                 size="sm"
                 onClick={onPinData}
-                className="flex items-center gap-2"
+                className={cn(
+                  "flex items-center gap-2 transition-colors",
+                  isPinned
+                    ? "bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40 hover:bg-amber-500/30"
+                    : ""
+                )}
                 type="button"
-                title="Pin Data for this node"
+                title={isPinned ? "Dados fixados (Pinned). Clique para editar ou remover" : "Fixar dados (Mock) para este nó"}
               >
-                <PinIcon className="w-4 h-4" />
-                Pin Data
+                <PinIcon className={cn("w-4 h-4", isPinned && "fill-current")} />
+                <span>{isPinned ? "Pinned Data" : "Pin Data"}</span>
               </Button>
               <div className="flex items-center">
                 <Button
@@ -287,19 +310,21 @@ export const ExecutionNodeDialog = ({
               )}
             </div>
             <div className="flex gap-1 items-center">
-              {["schema", "table", "json"].map((tab) => (
+              {rightTabs.map((tab) => (
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => setRightTab(tab as ViewTab)}
+                  onClick={() => setRightTab(tab)}
                   className={cn(
                     "text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all",
                     rightTab === tab
-                      ? "bg-primary/20 text-primary"
+                      ? tab === "binary"
+                        ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                        : "bg-primary/20 text-primary"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {tab}
+                  {tab === "binary" ? "$binary" : tab}
                 </button>
               ))}
               <button
@@ -317,6 +342,9 @@ export const ExecutionNodeDialog = ({
             </div>
           </div>
           <div className="flex-1 relative overflow-hidden bg-background flex flex-col min-h-0">
+            {rightTab === "binary" && (
+              <BinaryView data={outputData} emptyMessage="No output binary files" />
+            )}
             {rightTab === "json" && (
               <JsonView data={outputData} emptyMessage="No output data yet" />
             )}

@@ -168,6 +168,14 @@ export const EditorContextMenu = () => {
         name: descriptor.displayName,
         version: descriptor.version || 1,
       };
+
+      // Populate default property values from descriptor
+      descriptor.properties?.forEach((prop) => {
+        if (prop.default !== undefined && !(prop.name in nodeData)) {
+          nodeData[prop.name] = prop.default;
+        }
+      });
+
       if (hasVariableName) {
         const effectiveNodes = currentNodes.filter(
           (n) => n.type !== "INITIAL" && n.type !== NodeType.INITIAL,
@@ -202,21 +210,29 @@ export const EditorContextMenu = () => {
       if (!edgeData) return;
       
       const newNodeId = crypto.randomUUID();
-      let variableName;
+      const nodeData: Record<string, any> = {
+        name: descriptor.displayName,
+        version: descriptor.version || 1,
+        status: "initial",
+      };
+
+      // Populate default property values from descriptor
+      descriptor.properties?.forEach((prop) => {
+        if (prop.default !== undefined && !(prop.name in nodeData)) {
+          nodeData[prop.name] = prop.default;
+        }
+      });
+
       if (descriptor.properties?.some((p) => p.name === "variableName")) {
         const allNodes = getNodes();
-        variableName = generateUniqueVariableName(descriptor.type, allNodes);
+        nodeData.variableName = generateUniqueVariableName(descriptor.type, allNodes);
       }
 
       const newNode: Node = {
         id: newNodeId,
         type: descriptor.type,
         position: edgeData.position,
-        data: {
-          name: descriptor.displayName,
-          status: "initial",
-          ...(variableName ? { variableName } : {}),
-        },
+        data: nodeData,
       };
 
       setEdges((edges) => {

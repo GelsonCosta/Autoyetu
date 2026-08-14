@@ -292,9 +292,12 @@ export function NodeSettingsPanel({
     (nodeData?.variableName as string) ||
     (isCustomOrHttp ? "httpRequest" : nodeType);
 
+  const isPinned = Boolean(draftValues.pinnedData !== undefined && draftValues.pinnedData !== null);
+  const effectiveOutputData = ioData?.output !== undefined ? ioData.output : (draftValues.pinnedData ?? nodeData.pinnedData);
+
   const visualOutputData = isCleaned
-    ? extractPayload(ioData?.output, variableName, nodeType)
-    : ioData?.output;
+    ? extractPayload(effectiveOutputData, variableName, nodeType)
+    : effectiveOutputData;
 
   let visualInputData = ioData?.input;
   if (Array.isArray(ioData?.input) && ioData.input.length > 0) {
@@ -428,14 +431,27 @@ export function NodeSettingsPanel({
             nodes,
             edges,
           });
+
+          // Coletar pinnedData de todos os nós para enviar na execução
+          const pinnedDataMap: Record<string, any> = {};
+          nodes.forEach((n) => {
+            const pData = n.id === nodeId ? draftValues.pinnedData : n.data?.pinnedData;
+            if (pData !== undefined && pData !== null) {
+              pinnedDataMap[n.id] = pData;
+            }
+          });
+
           const res = await executeWorkflow.mutateAsync({
             id: workflowId,
-            options: { mode, nodeId },
+            options: {
+              mode,
+              nodeId,
+              pinnedData: Object.keys(pinnedDataMap).length > 0 ? pinnedDataMap : undefined,
+            },
           });
           if (res?.execution_id) {
             setActiveExecutionId(res.execution_id);
             setEditorMode("EXECUTION_MODE");
-            // onOpenChange(false); // Mantemos o modal aberto para ver os resultados
             toast.success("Execução iniciada", { id: toastId });
           } else {
             toast.dismiss(toastId);
@@ -446,6 +462,7 @@ export function NodeSettingsPanel({
         }
       }}
       onPinData={() => setIsPinDataModalOpen(true)}
+      isPinned={isPinned}
       onDiscard={handleDiscard}
       hideInput={
         activeDescriptor.type === "WEBHOOK_TRIGGER" ||
@@ -495,8 +512,16 @@ export function NodeSettingsPanel({
         open={isPinDataModalOpen}
         onOpenChange={setIsPinDataModalOpen}
         nodeId={nodeId}
-        initialData={nodeData.pinnedData}
-        onSave={(data) => handleValuesChange({ pinnedData: data })}
+        isPinned={isPinned}
+        initialData={draftValues.pinnedData ?? nodeData.pinnedData ?? visualOutputData}
+        onSave={(data) => {
+          handleValuesChange({ pinnedData: data });
+          if (data !== undefined && data !== null) {
+            toast.success("Dados fixados (Pinned) com sucesso!");
+          } else {
+            toast.info("Dados desafixados (Unpinned).");
+          }
+        }}
       />
 
       {/* Parameters form — only shows properties with group="parameter" (or no group) */}

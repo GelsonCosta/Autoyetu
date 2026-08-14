@@ -6,7 +6,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAppTheme } from "@/lib/theme-store";
 import { setupAutoyetuMonaco, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
-import { JsonView, SchemaView, TableView } from "@/features/executions/components/data-view-panels";
+import { JsonView, SchemaView, TableView, BinaryView, extractBinaryObjects } from "@/features/executions/components/data-view-panels";
 import { useAtomValue } from "jotai";
 import { nodeIODataAtom } from "../store/atoms";
 import {
@@ -170,8 +170,19 @@ export function CodeNodeEditor({
   const libUri = "ts:filename/sandbox-context.d.ts";
   const disposableRef = useRef<any>(null);
 
-  const [leftTab, setLeftTab] = useState<"schema" | "table" | "json">("json");
-  const [rightTab, setRightTab] = useState<"schema" | "table" | "json">("json");
+  const hasInputBinary = extractBinaryObjects(inputData).length > 0;
+  const hasOutputBinary = extractBinaryObjects(outputData).length > 0;
+
+  const [leftTab, setLeftTab] = useState<"schema" | "table" | "json" | "binary">(hasInputBinary ? "binary" : "json");
+  const [rightTab, setRightTab] = useState<"schema" | "table" | "json" | "binary">(hasOutputBinary ? "binary" : "json");
+
+  const leftTabs = hasInputBinary
+    ? (["binary", "schema", "table", "json"] as const)
+    : (["schema", "table", "json"] as const);
+
+  const rightTabs = hasOutputBinary
+    ? (["binary", "schema", "table", "json"] as const)
+    : (["schema", "table", "json"] as const);
 
   // Re-generate types ONLY when node names or graph structure actually change,
   // preventing addExtraLib from firing on every keystroke which resets the cursor position.
@@ -350,21 +361,26 @@ export function CodeNodeEditor({
                 Input <ArrowRight className="w-3 h-3 text-muted-foreground" />
               </span>
               <div className="flex gap-1">
-                {["schema", "table", "json"].map((tab) => (
+                {leftTabs.map((tab) => (
                   <button
                     key={tab}
                     type="button"
                     onClick={() => setLeftTab(tab as any)}
                     className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all ${
-                      leftTab === tab ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"
+                      leftTab === tab
+                        ? tab === "binary"
+                          ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                          : "bg-primary/20 text-primary"
+                        : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    {tab}
+                    {tab === "binary" ? "$binary" : tab}
                   </button>
                 ))}
               </div>
             </div>
             <div className="flex-1 relative overflow-hidden bg-background">
+              {leftTab === "binary" && <BinaryView data={inputData} emptyMessage="No input binary files" />}
               {leftTab === "json" && <JsonView data={inputData} emptyMessage="No input data" />}
               {leftTab === "schema" && (
                 <div className="p-3 overflow-y-auto h-full">
@@ -421,21 +437,26 @@ export function CodeNodeEditor({
                 Output <ArrowRight className="w-3 h-3 text-muted-foreground rotate-180" />
               </span>
               <div className="flex gap-1">
-                {["schema", "table", "json"].map((tab) => (
+                {rightTabs.map((tab) => (
                   <button
                     key={tab}
                     type="button"
                     onClick={() => setRightTab(tab as any)}
                     className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all ${
-                      rightTab === tab ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"
+                      rightTab === tab
+                        ? tab === "binary"
+                          ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                          : "bg-primary/20 text-primary"
+                        : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    {tab}
+                    {tab === "binary" ? "$binary" : tab}
                   </button>
                 ))}
               </div>
             </div>
             <div className="flex-1 relative overflow-hidden bg-background">
+              {rightTab === "binary" && <BinaryView data={outputData} emptyMessage="No output binary files" />}
               {rightTab === "json" && <JsonView data={outputData} emptyMessage="No output data yet" />}
               {rightTab === "schema" && (
                 <div className="p-3 overflow-y-auto h-full">

@@ -116,6 +116,8 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		desc.RootCategoryID = "custom"
 	}
 
+	ensureCustomNodeProperties(&desc, input.Name)
+
 	bDescUpdated, _ := json.Marshal(desc)
 	var mapDesc model.JSON
 	_ = json.Unmarshal(bDescUpdated, &mapDesc)
@@ -530,6 +532,7 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 			if input.GroupID != "" {
 				desc.GroupID = input.GroupID
 			}
+			ensureCustomNodeProperties(&desc, customNode.Name)
 			bDescUpdated, _ := json.Marshal(desc)
 			var mapDesc model.JSON
 			_ = json.Unmarshal(bDescUpdated, &mapDesc)
@@ -1041,4 +1044,52 @@ func buildExecutor(cnType model.CustomNodeType, config []byte) orchestrator.Exec
 	default:
 		return executors.NewCustomHTTPExecutor(config)
 	}
+}
+
+func ensureCustomNodeProperties(desc *node_definition.NodeDescriptor, nodeName string) {
+	if desc == nil {
+		return
+	}
+	hasVarName := false
+	for _, p := range desc.Properties {
+		if p.Name == "variableName" {
+			hasVarName = true
+			break
+		}
+	}
+	if !hasVarName {
+		varNameDefault := toCamelCase(nodeName)
+		if varNameDefault == "" {
+			varNameDefault = "customNode"
+		}
+		varNameProp := node_definition.NodeProperty{
+			DisplayName: "Variable Name",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     varNameDefault,
+			Placeholder: "e.g. " + varNameDefault,
+			Description: fmt.Sprintf("Reference output in context: {{%s.property}}", varNameDefault),
+		}
+		desc.Properties = append([]node_definition.NodeProperty{varNameProp}, desc.Properties...)
+	}
+}
+
+func toCamelCase(str string) string {
+	if str == "" {
+		return ""
+	}
+	words := regexp.MustCompile(`[^a-zA-Z0-9]+`).Split(str, -1)
+	var res strings.Builder
+	for _, w := range words {
+		if w == "" {
+			continue
+		}
+		wLower := strings.ToLower(w)
+		if res.Len() == 0 {
+			res.WriteString(wLower)
+		} else {
+			res.WriteString(strings.ToUpper(wLower[:1]) + wLower[1:])
+		}
+	}
+	return res.String()
 }

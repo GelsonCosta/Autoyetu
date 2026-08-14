@@ -141,6 +141,14 @@ export function NodeSelector({
           name: descriptor.displayName,
           version: descriptor.version || 1,
         };
+
+        // Populate default property values from descriptor
+        descriptor.properties?.forEach((prop) => {
+          if (prop.default !== undefined && !(prop.name in nodeData)) {
+            nodeData[prop.name] = prop.default;
+          }
+        });
+
         if (hasVariableName) {
           const effectiveNodes = hasInitialTrigger
             ? nodes.filter((n) => n.type !== "INITIAL" && n.type !== NodeType.INITIAL)

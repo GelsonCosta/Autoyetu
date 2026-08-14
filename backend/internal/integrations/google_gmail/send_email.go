@@ -33,6 +33,14 @@ var SendEmailDescriptor = node_definition.NodeDescriptor{
 	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
 	Properties: []node_definition.NodeProperty{
 		{
+			DisplayName: "Variable Name",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "gmail",
+			Placeholder: "e.g. gmail",
+			Description: "Reference the email sending response in subsequent nodes: {{gmail.status}}",
+		},
+		{
 			DisplayName: "To",
 			Name:        "to",
 			Type:        "string",

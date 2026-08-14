@@ -66,6 +66,65 @@ type ExecutionOptions struct {
 	StartNodeID      string                     `json:"start_node_id,omitempty"`
 }
 
+// ParsePinnedData converts any arbitrary JSON value (object, array of objects, JSON string)
+// into a standardized WorkflowContext map for mocking node executions.
+func ParsePinnedData(raw any) (WorkflowContext, bool) {
+	if raw == nil {
+		return nil, false
+	}
+	switch v := raw.(type) {
+	case map[string]any:
+		if len(v) == 0 {
+			return nil, false
+		}
+		return WorkflowContext(v), true
+	case []any:
+		if len(v) == 0 {
+			return nil, false
+		}
+		res := make(WorkflowContext)
+		res["items"] = v
+		res["data"] = v
+		// If slice contains map elements, merge top-level properties from first element
+		if len(v) > 0 {
+			if firstMap, ok := v[0].(map[string]any); ok {
+				for k, val := range firstMap {
+					if _, exists := res[k]; !exists {
+						res[k] = val
+					}
+				}
+			}
+		}
+		return res, true
+	case string:
+		str := strings.TrimSpace(v)
+		if str == "" || str == "null" {
+			return nil, false
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(str), &parsed); err == nil {
+			return ParsePinnedData(parsed)
+		}
+		return WorkflowContext{"data": str, "value": str}, true
+	default:
+		bytes, err := json.Marshal(v)
+		if err != nil {
+			return nil, false
+		}
+		var parsed any
+		if err := json.Unmarshal(bytes, &parsed); err != nil {
+			return nil, false
+		}
+		if parsedMap, ok := parsed.(map[string]any); ok {
+			return WorkflowContext(parsedMap), true
+		}
+		if parsedSlice, ok := parsed.([]any); ok {
+			return ParsePinnedData(parsedSlice)
+		}
+		return nil, false
+	}
+}
+
 type Engine struct {
 	db                     *gorm.DB
 	executors              map[string]Executor
@@ -308,6 +367,19 @@ func (e *Engine) ExecuteWithOptions(
 		options.PersistenceMode = "postgres"
 	}
 
+	if options.PinnedData == nil {
+		options.PinnedData = make(map[string]WorkflowContext)
+	}
+	for _, n := range nodes {
+		if pinned, ok := n.Data["pinnedData"]; ok && pinned != nil {
+			if _, exists := options.PinnedData[n.ID]; !exists {
+				if parsed, ok := ParsePinnedData(pinned); ok {
+					options.PinnedData[n.ID] = parsed
+				}
+			}
+		}
+	}
+
 	// CORREÇÃO: Removido o cache topoCache. A verificação de ciclo é rápida (O(V+E))
 	// e o cache causava bugs onde workflows corrigidos não executavam.
 	if _, err := TopologicalSort(nodes, connections); err != nil {
@@ -366,7 +438,7 @@ func (e *Engine) ExecuteWithOptions(
 	defer span.End()
 
 	var currentExec model.Execution
-	if !options.IsFreshJob && execID != "" {
+	if !options.IsFreshJob && execID != "" && e.db != nil {
 		e.db.First(&currentExec, "id = ?", execID)
 	}
 
@@ -739,7 +811,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 
 	// 3. Pinned Data
 	if pinned, isPinned := state.options.PinnedData[node.ID]; isPinned {
-		newContext = pinned
+		newContext = deepCopyContext(pinned)
 		duration = time.Since(startedAt).Milliseconds()
 		fromCache = true
 		if logEntry != nil {

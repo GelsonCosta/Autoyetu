@@ -160,6 +160,14 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         name: descriptor.displayName,
         version: descriptor.version || 1,
       };
+
+      // Populate default property values from descriptor
+      descriptor.properties?.forEach((prop) => {
+        if (prop.default !== undefined && !(prop.name in nodeData)) {
+          nodeData[prop.name] = prop.default;
+        }
+      });
+
       if (hasVariableName) {
         const hasInitialTrigger = nodes.some(
           (node: Node) => node.type === NodeType.INITIAL,

@@ -104,9 +104,19 @@ export const ExecuteWorkflowButton = ({
         setEditorMode("WEBHOOK_LISTENING");
         return; // Retorna imediatamente, não simula a execução. O frontend agora fica à escuta.
       } else {
+        const pinnedDataMap: Record<string, any> = {};
+        currentNodes.forEach((n) => {
+          if (n.data?.pinnedData !== undefined && n.data?.pinnedData !== null) {
+            pinnedDataMap[n.id] = n.data.pinnedData;
+          }
+        });
+
         res = await executeWorkflow.mutateAsync({
           id: workflowId,
-          options: { test: buttonConfig.isTest },
+          options: {
+            test: buttonConfig.isTest,
+            pinnedData: Object.keys(pinnedDataMap).length > 0 ? pinnedDataMap : undefined,
+          },
         });
       }
 

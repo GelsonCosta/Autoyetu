@@ -3,10 +3,13 @@ package scheduler
 import (
 	"context"
 	"log"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 	"gorm.io/gorm"
@@ -43,6 +46,11 @@ func (s *Scheduler) Start() {
 	// Agenda verificação de execuções pausadas no Wait Node a cada 15 segundos
 	s.cron.AddFunc("@every 15s", func() {
 		s.checkWaitingExecutions()
+	})
+
+	// Agenda limpeza periódica de blobs temporários expirados a cada 1 hora
+	s.cron.AddFunc("@every 1h", func() {
+		s.cleanupExpiredBlobs()
 	})
 
 	s.cron.Start()
@@ -194,4 +202,42 @@ func (s *Scheduler) ListSchedules() []model.ScheduledWorkflow {
 		s.db.Find(&scheduled)
 	}
 	return scheduled
+}
+
+// cleanupExpiredBlobs remove blobs temporários de execuções antigas com base na retenção configurada (padrão 24h)
+func (s *Scheduler) cleanupExpiredBlobs() {
+	if s.db == nil {
+		return
+	}
+
+	retentionHours := 24
+	if envHours := os.Getenv("AUTOYETU_BLOB_RETENTION_HOURS"); envHours != "" {
+		if h, err := strconv.Atoi(envHours); err == nil && h > 0 {
+			retentionHours = h
+		}
+	}
+
+	cutoffTime := time.Now().Add(-time.Duration(retentionHours) * time.Hour)
+
+	var oldExecutions []model.Execution
+	err := s.db.Select("id").
+		Where("created_at < ? AND status IN ?", cutoffTime, []string{"completed", "failed", "cancelled"}).
+		Limit(100).
+		Find(&oldExecutions).Error
+
+	if err != nil || len(oldExecutions) == 0 {
+		return
+	}
+
+	cleanedCount := 0
+	ctx := context.Background()
+	for _, exec := range oldExecutions {
+		if err := storage.DeleteExecutionBlobs(ctx, exec.ID); err == nil {
+			cleanedCount++
+		}
+	}
+
+	if cleanedCount > 0 {
+		log.Printf("🧹 Scheduler: Limpeza de blobs temporários concluiu %d execuções expiradas (> %dh)", cleanedCount, retentionHours)
+	}
 }

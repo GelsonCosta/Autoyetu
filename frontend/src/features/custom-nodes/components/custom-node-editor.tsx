@@ -97,11 +97,31 @@ const DEFAULT_DESCRIPTOR: NodeDescriptor = {
   inputs: [{ name: "main", type: "main" }],
   outputs: [{ name: "main", type: "main" }],
   credentials: [],
-  properties: [],
-  defaults: {},
+  properties: [
+    {
+      displayName: "Variable Name",
+      name: "variableName",
+      type: "string",
+      default: "customNode",
+      placeholder: "e.g. customNode",
+      description: "Nome de referência em expressões subsequentes: {{customNode.campo}}",
+    },
+  ],
+  defaults: {
+    variableName: "customNode",
+  },
 };
 
 const DEFAULT_WEBHOOK_PROPERTIES: NodeProperty[] = [
+  {
+    displayName: "Variable Name",
+    name: "variableName",
+    type: "string",
+    default: "webhook",
+    placeholder: "e.g. webhook",
+    description:
+      "Nome de referência para o payload do webhook: {{webhook.body}} ou {{webhook.query}}",
+  },
   {
     displayName: "HTTP Method",
     name: "httpMethod",
@@ -216,6 +236,15 @@ const DEFAULT_WEBHOOK_PROPERTIES: NodeProperty[] = [
 
 const DEFAULT_POLLING_PROPERTIES: NodeProperty[] = [
   {
+    displayName: "Variable Name",
+    name: "variableName",
+    type: "string",
+    default: "polling",
+    placeholder: "e.g. polling",
+    description:
+      "Nome de referência para os itens do polling: {{polling.polling_items}}",
+  },
+  {
     displayName: "URL da API",
     name: "url",
     type: "string",
@@ -232,6 +261,29 @@ const DEFAULT_POLLING_PROPERTIES: NodeProperty[] = [
       { name: "GET", value: "GET" },
       { name: "POST", value: "POST" },
     ],
+  },
+  {
+    displayName: "Autenticação",
+    name: "authType",
+    type: "options",
+    default: "none",
+    description: "Tipo de autenticação necessária para a API.",
+    options: [
+      { name: "Nenhuma (Pública)", value: "none" },
+      { name: "Bearer Token", value: "bearer" },
+      { name: "Header (API Key)", value: "header" },
+      { name: "Basic Auth", value: "basic" },
+      { name: "Query Parameter", value: "query" },
+    ],
+  },
+  {
+    displayName: "Credencial",
+    name: "credentialId",
+    type: "credential",
+    description: "Selecione uma credencial salva para autenticar na API.",
+    displayOptions: {
+      show: { authType: ["bearer", "header", "basic", "query", "oauth2"] },
+    },
   },
   {
     displayName: "Expressão Cron",

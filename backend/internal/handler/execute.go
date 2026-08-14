@@ -93,14 +93,16 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 
 	// Permitir receber pinnedData e inputData do body
 	var body struct {
-		PinnedData map[string]map[string]any `json:"pinnedData"`
-		InputData  map[string]any            `json:"inputData"`
+		PinnedData map[string]any `json:"pinnedData"`
+		InputData  map[string]any `json:"inputData"`
 	}
 	execOptions.PinnedData = make(map[string]orchestrator.WorkflowContext)
 	if err := c.ShouldBindJSON(&body); err == nil {
 		if body.PinnedData != nil {
 			for k, v := range body.PinnedData {
-				execOptions.PinnedData[k] = v
+				if parsed, ok := orchestrator.ParsePinnedData(v); ok {
+					execOptions.PinnedData[k] = parsed
+				}
 			}
 		}
 	}
@@ -108,8 +110,10 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 	// Adicionar pinnedData dos próprios nós do snapshot
 	for _, node := range nodes {
 		if pinned, ok := node.Data["pinnedData"]; ok && pinned != nil {
-			if pinnedMap, isMap := pinned.(map[string]any); isMap {
-				execOptions.PinnedData[node.ID] = pinnedMap
+			if _, exists := execOptions.PinnedData[node.ID]; !exists {
+				if parsed, ok := orchestrator.ParsePinnedData(pinned); ok {
+					execOptions.PinnedData[node.ID] = parsed
+				}
 			}
 		}
 	}

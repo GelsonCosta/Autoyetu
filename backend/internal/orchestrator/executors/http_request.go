@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
 	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 	"github.com/tidwall/gjson"
 )
@@ -93,6 +95,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 
 	var allData []any
 	var lastHttpResponse map[string]any
+	var binaryResult map[string]any
 	currentPage := 1
 
 	variableName := getStr(data, "variableName", "httpRequest")
@@ -153,35 +156,43 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 		contentType := getStr(data, "contentType", "json")
 
 		if sendBody && (method == "POST" || method == "PUT" || method == "PATCH") {
-			rawBody := getStr(data, "body", "")
-			if rawBody != "" {
-				renderedBody, err := template.Render(rawBody, params.Context)
-				if err != nil {
-					return nil, fmt.Errorf("failed to render body template: %w", err)
-				}
-				finalRenderedBody = renderedBody
-
-				switch contentType {
-				case "json":
-					bodyReader = strings.NewReader(renderedBody)
-				case "form-urlencoded":
-					formData := url.Values{}
-					var formMap map[string]any
-					if err := json.Unmarshal([]byte(renderedBody), &formMap); err == nil {
-						for k, v := range formMap {
-							formData.Set(k, fmt.Sprintf("%v", v))
-						}
-						bodyReader = strings.NewReader(formData.Encode())
-					} else {
-						bodyReader = strings.NewReader(renderedBody)
+			switch contentType {
+			case "binary":
+				propName := getStr(data, "binaryPropertyToSend", "data")
+				binObj, found := getBinaryObjectFromContext(params.Context, propName)
+				if found && binObj.StoragePath != "" {
+					stream, err := storage.ReadStream(ctx, binObj.StoragePath)
+					if err != nil {
+						return nil, fmt.Errorf("failed to open binary stream from $binary.%s: %w", propName, err)
 					}
-				case "multipart/form-data":
-					var b bytes.Buffer
-					writer := multipart.NewWriter(&b)
-					if mFields := getMultipartFields(data, "multipartFields"); len(mFields) > 0 {
-						for _, mf := range mFields {
-							renderedVal, _ := template.Render(mf.Value, params.Context)
-							if mf.Type == "file" {
+					bodyReader = stream
+					if binObj.MimeType != "" {
+						contentType = binObj.MimeType
+					} else {
+						contentType = "application/octet-stream"
+					}
+				} else {
+					return nil, fmt.Errorf("binary property $binary.%s not found in workflow context", propName)
+				}
+			case "multipart/form-data":
+				var b bytes.Buffer
+				writer := multipart.NewWriter(&b)
+				if mFields := getMultipartFields(data, "multipartFields"); len(mFields) > 0 {
+					for _, mf := range mFields {
+						renderedVal, _ := template.Render(mf.Value, params.Context)
+						if mf.Type == "file" {
+							// Check if renderedVal references a $binary property
+							trimmedVal := strings.TrimPrefix(renderedVal, "$binary.")
+							if binObj, found := getBinaryObjectFromContext(params.Context, trimmedVal); found && binObj.StoragePath != "" {
+								binStream, err := storage.ReadStream(ctx, binObj.StoragePath)
+								if err == nil {
+									part, err := writer.CreateFormFile(mf.Name, binObj.FileName)
+									if err == nil {
+										_, _ = io.Copy(part, binStream)
+									}
+									binStream.Close()
+								}
+							} else {
 								file, err := os.Open(renderedVal)
 								if err == nil {
 									part, err := writer.CreateFormFile(mf.Name, filepath.Base(renderedVal))
@@ -190,16 +201,41 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 									}
 									file.Close()
 								}
-							} else {
-								_ = writer.WriteField(mf.Name, renderedVal)
 							}
+						} else {
+							_ = writer.WriteField(mf.Name, renderedVal)
 						}
 					}
-					writer.Close()
-					bodyReader = &b
-					contentType = writer.FormDataContentType()
-				default:
-					bodyReader = strings.NewReader(renderedBody)
+				}
+				writer.Close()
+				bodyReader = &b
+				contentType = writer.FormDataContentType()
+			default:
+				rawBody := getStr(data, "body", "")
+				if rawBody != "" {
+					renderedBody, err := template.Render(rawBody, params.Context)
+					if err != nil {
+						return nil, fmt.Errorf("failed to render body template: %w", err)
+					}
+					finalRenderedBody = renderedBody
+
+					switch contentType {
+					case "json":
+						bodyReader = strings.NewReader(renderedBody)
+					case "form-urlencoded":
+						formData := url.Values{}
+						var formMap map[string]any
+						if err := json.Unmarshal([]byte(renderedBody), &formMap); err == nil {
+							for k, v := range formMap {
+								formData.Set(k, fmt.Sprintf("%v", v))
+							}
+							bodyReader = strings.NewReader(formData.Encode())
+						} else {
+							bodyReader = strings.NewReader(renderedBody)
+						}
+					default:
+						bodyReader = strings.NewReader(renderedBody)
+					}
 				}
 			}
 		} else if !sendBody && (method == "POST" || method == "PUT" || method == "PATCH") && data["body"] != nil {
@@ -239,9 +275,15 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 				req.Header.Set("Content-Type", "application/json")
 			case "form-urlencoded":
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			default:
+				if contentType != "" {
+					req.Header.Set("Content-Type", contentType)
+				}
 			}
-		} else if method == "POST" || method == "PUT" || method == "PATCH" {
-			if bodyReader != nil {
+		} else if (method == "POST" || method == "PUT" || method == "PATCH") && bodyReader != nil {
+			if contentType != "" {
+				req.Header.Set("Content-Type", contentType)
+			} else {
 				req.Header.Set("Content-Type", "application/json")
 			}
 		}
@@ -340,26 +382,71 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			}
 		}
 
-		respBody, err := io.ReadAll(resp.Body)
-		if err != nil {
-			if continueOnFail {
-				return buildErrorResult(params.Context, variableName, err), nil
-			}
-			return nil, fmt.Errorf("failed to read response body from %s: %w", renderedURL, err)
-		}
+		respContentType := resp.Header.Get("Content-Type")
+		isBinaryFormat := responseFormat == "binary" || (responseFormat == "autodetect" && isBinaryContentType(respContentType))
 
-		// ── Parse Response ───────────────────────────────────────
 		var responseData any
-		switch responseFormat {
-		case "json":
-			if err := json.Unmarshal(respBody, &responseData); err != nil {
-				responseData = string(respBody)
+
+		if isBinaryFormat && resp.StatusCode < 400 {
+			// Stream response directly to Blob Storage (zero RAM overhead, 64KB chunks)
+			execID := getStr(params.Context, "__executionId", "exec_direct")
+			fileName := extractFileName(resp, renderedURL)
+			binPropName := getStr(data, "binaryPropertyName", "data")
+
+			binObj, err := storage.SaveStream(ctx, execID, fileName, respContentType, resp.Body)
+			if err != nil {
+				if continueOnFail {
+					return buildErrorResult(params.Context, variableName, err), nil
+				}
+				return nil, fmt.Errorf("failed to stream binary response to storage: %w", err)
 			}
-		case "text":
-			responseData = string(respBody)
-		default:
-			if err := json.Unmarshal(respBody, &responseData); err != nil {
+
+			binaryResult = map[string]any{
+				binPropName: binObj,
+			}
+			responseData = fmt.Sprintf("[Binary File: %s (%d bytes)]", binObj.FileName, binObj.FileSize)
+		} else {
+			respBody, err := io.ReadAll(resp.Body)
+			if err != nil {
+				if continueOnFail {
+					return buildErrorResult(params.Context, variableName, err), nil
+				}
+				return nil, fmt.Errorf("failed to read response body from %s: %w", renderedURL, err)
+			}
+
+			// ── Parse Response ───────────────────────────────────────
+			switch responseFormat {
+			case "json":
+				if err := json.Unmarshal(respBody, &responseData); err != nil {
+					responseData = string(respBody)
+				}
+			case "text":
 				responseData = string(respBody)
+			default:
+				if err := json.Unmarshal(respBody, &responseData); err != nil {
+					responseData = string(respBody)
+				}
+			}
+
+			if resp.StatusCode >= 400 {
+				httpResponse := map[string]any{
+					"status":     resp.StatusCode,
+					"statusText": resp.Status,
+					"data":       responseData,
+				}
+				if includeHeaders {
+					headerMap := make(map[string]string)
+					for k, v := range resp.Header {
+						headerMap[k] = strings.Join(v, ", ")
+					}
+					httpResponse["headers"] = headerMap
+				}
+				return nil, &orchestrator.WorkflowError{
+					Message: fmt.Sprintf("HTTP %d: %s ao chamar URL %s\n\n[Body Enviado]:\n%s\n\n[Resposta da API]:\n%s", resp.StatusCode, resp.Status, renderedURL, finalRenderedBody, string(respBody)),
+					Output: orchestrator.WorkflowContext{
+						"httpResponse": httpResponse,
+					},
+				}
 			}
 		}
 
@@ -376,16 +463,6 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 				headerMap[k] = strings.Join(v, ", ")
 			}
 			httpResponse["headers"] = headerMap
-		}
-		if resp.StatusCode >= 400 {
-			// Em vez de apenas retornar um erro de string, retornamos um WorkflowError
-			// que carrega o httpResponse para a rota de erro!
-			return nil, &orchestrator.WorkflowError{
-				Message: fmt.Errorf("HTTP %d: %s ao chamar URL %s\n\n[Body Enviado]:\n%s\n\n[Resposta da API]:\n%s", resp.StatusCode, resp.Status, renderedURL, finalRenderedBody, string(respBody)).Error(),
-				Output: orchestrator.WorkflowContext{
-					"httpResponse": httpResponse,
-				},
-			}
 		}
 
 		lastHttpResponse = httpResponse
@@ -450,9 +527,14 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 		lastHttpResponse["data"] = allData
 	}
 
-	return orchestrator.WorkflowContext{
+	resultContext := orchestrator.WorkflowContext{
 		"httpResponse": lastHttpResponse,
-	}, nil
+	}
+	if binaryResult != nil {
+		resultContext["$binary"] = binaryResult
+	}
+
+	return resultContext, nil
 }
 
 // ── Helper functions ─────────────────────────────────────────
@@ -622,4 +704,104 @@ func getMultipartFields(m map[string]any, key string) []multipartField {
 		}
 	}
 	return fields
+}
+
+func isBinaryContentType(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	if ct == "" {
+		return false
+	}
+	// Binary media types that should stream directly to storage
+	if strings.HasPrefix(ct, "image/") ||
+		strings.HasPrefix(ct, "video/") ||
+		strings.HasPrefix(ct, "audio/") ||
+		strings.HasPrefix(ct, "application/pdf") ||
+		strings.HasPrefix(ct, "application/zip") ||
+		strings.HasPrefix(ct, "application/x-zip") ||
+		strings.HasPrefix(ct, "application/gzip") ||
+		strings.HasPrefix(ct, "application/octet-stream") ||
+		strings.HasPrefix(ct, "application/vnd.") ||
+		strings.HasPrefix(ct, "application/msword") {
+		return true
+	}
+	return false
+}
+
+func extractFileName(resp *http.Response, targetURL string) string {
+	cd := resp.Header.Get("Content-Disposition")
+	if cd != "" {
+		_, params, err := mime.ParseMediaType(cd)
+		if err == nil {
+			if filename, ok := params["filename*"]; ok && filename != "" {
+				parts := strings.SplitN(filename, "''", 2)
+				if len(parts) == 2 {
+					return parts[1]
+				}
+				return filename
+			}
+			if filename, ok := params["filename"]; ok && filename != "" {
+				return filename
+			}
+		}
+	}
+
+	parsed, err := url.Parse(targetURL)
+	if err == nil && parsed.Path != "" && parsed.Path != "/" {
+		base := filepath.Base(parsed.Path)
+		if base != "" && base != "." && base != "/" {
+			return base
+		}
+	}
+
+	ext := ".bin"
+	ct := resp.Header.Get("Content-Type")
+	if exts, err := mime.ExtensionsByType(ct); err == nil && len(exts) > 0 {
+		ext = exts[0]
+	}
+	return "download" + ext
+}
+
+func getBinaryObjectFromContext(ctx orchestrator.WorkflowContext, propName string) (storage.BinaryObject, bool) {
+	if ctx == nil {
+		return storage.BinaryObject{}, false
+	}
+
+	// 1. Look directly in root $binary
+	if binMap, ok := ctx["$binary"].(map[string]any); ok {
+		if rawObj, exists := binMap[propName]; exists {
+			return parseBinaryObject(rawObj)
+		}
+	}
+
+	// 2. Look in nested node contexts (e.g. context[nodeName]["$binary"][propName])
+	for _, v := range ctx {
+		if subMap, ok := v.(map[string]any); ok {
+			if binMap, ok := subMap["$binary"].(map[string]any); ok {
+				if rawObj, exists := binMap[propName]; exists {
+					return parseBinaryObject(rawObj)
+				}
+			}
+		}
+	}
+
+	return storage.BinaryObject{}, false
+}
+
+func parseBinaryObject(raw any) (storage.BinaryObject, bool) {
+	if raw == nil {
+		return storage.BinaryObject{}, false
+	}
+	if b, ok := raw.(storage.BinaryObject); ok {
+		return b, true
+	}
+	if m, ok := raw.(map[string]any); ok {
+		bJSON, err := json.Marshal(m)
+		if err == nil {
+			var obj storage.BinaryObject
+			if err := json.Unmarshal(bJSON, &obj); err == nil && obj.StoragePath != "" {
+				return obj, true
+			}
+		}
+	}
+	return storage.BinaryObject{}, false
 }

@@ -10,17 +10,25 @@ interface PinDataModalProps {
   onOpenChange: (open: boolean) => void;
   nodeId?: string;
   initialData?: any;
+  isPinned?: boolean;
   onSave: (data: any) => void;
 }
 
-export function PinDataModal({ open, onOpenChange, nodeId, initialData, onSave }: PinDataModalProps) {
+export function PinDataModal({
+  open,
+  onOpenChange,
+  nodeId,
+  initialData,
+  isPinned,
+  onSave,
+}: PinDataModalProps) {
   const [value, setValue] = useState("{}");
   const { theme } = useAppTheme();
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      if (initialData) {
+      if (initialData !== undefined && initialData !== null) {
         setValue(JSON.stringify(initialData, null, 2));
       } else {
         setValue("");
@@ -40,17 +48,29 @@ export function PinDataModal({ open, onOpenChange, nodeId, initialData, onSave }
       onSave(parsed);
       onOpenChange(false);
     } catch (err: any) {
-      setError(err.message || "Invalid JSON");
+      setError(err.message || "JSON inválido");
     }
+  };
+
+  const handleUnpin = () => {
+    onSave(undefined);
+    onOpenChange(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl h-[70vh] flex flex-col bg-background z-[100]">
         <DialogHeader>
-          <DialogTitle>Pin Data for Node {nodeId}</DialogTitle>
+          <div className="flex items-center gap-2">
+            <DialogTitle>Pin Data do Node {nodeId}</DialogTitle>
+            {isPinned && (
+              <span className="text-[11px] bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-medium">
+                Ativo
+              </span>
+            )}
+          </div>
           <DialogDescription>
-            Enter a valid JSON object or array. This data will be used as the output for this node in future executions. Leave empty to clear.
+            Insira um objeto ou lista JSON. Quando fixado (Pinned), o motor usará diretamente estes dados como saída do nó sem executar a lógica real (útil para testes rápidos e mocks).
           </DialogDescription>
         </DialogHeader>
 
@@ -74,13 +94,27 @@ export function PinDataModal({ open, onOpenChange, nodeId, initialData, onSave }
           )}
         </div>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button onClick={handleSave}>
-            Save Pinned Data
-          </Button>
+        <DialogFooter className="flex items-center justify-between sm:justify-between w-full">
+          <div>
+            {isPinned && (
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={handleUnpin}
+                type="button"
+              >
+                Desafixar (Unpin)
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              Cancelar
+            </Button>
+            <Button size="sm" onClick={handleSave}>
+              Salvar Pinned Data
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

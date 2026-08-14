@@ -67,6 +67,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	workspaceHandler := handler.NewWorkspaceHandler(app.DB)
 	folderHandler := handler.NewFolderHandler(app.DB)
 	webhookHandler := handler.NewWebhookHandler(webhookService, app.DB)
+	binaryHandler := handler.NewBinaryHandler(app.DB)
 
 	// 4. Public API Routes
 	r.POST("/api/auth/register", authHandler.Register)
@@ -170,6 +171,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 		auth.GET("/executions", executionHandler.List)
 		auth.GET("/executions/:id", executionHandler.Get)
 		auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
+		auth.GET("/executions/:id/binary/:fileId", binaryHandler.DownloadBinary)
 		auth.POST("/executions/:id/resume", executionHandler.Resume)
 		auth.PATCH("/executions/:id/logs/:nodeId", logHandler.UpdateNodeName)
 

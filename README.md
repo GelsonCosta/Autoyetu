@@ -33,4 +33,7 @@ persistNodeIO continua incondicional — grava IO completo de todo nó, em toda 
 
 ###########################################################################
 
-Arquivos Gigantes (+100MB / Vídeos): No futuro, podemos implementar um armazenamento de blobs temporário em disco/S3 (similar à chave $binary do n8n) para que arquivos gigantescos não sobrecarreguem a memória do Redis durante o trânsito do workflow.
+Agora vamos falar sobre arquivos. Para arquivos pequenos, como pdfs e documentos textuais pequenos podemos usar In-Memory Context.
+Arquivos Gigantes (exemplo +100MB / Vídeos): podemos implementar um armazenamento de blobs temporário em disco e s3 ou outro(Pattern Adapter com o defaut sendo o proprio disco do servidor) (similar à chave $binary do n8n) para que arquivos gigantescos não sobrecarreguem a memória do Redis durante o trânsito do workflow. Faça um plano de implementação.
+
+Quero que arquivos sejam cidadãos de primeira classe no autoyetu.

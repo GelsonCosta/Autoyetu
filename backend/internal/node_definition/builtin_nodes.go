@@ -62,6 +62,14 @@ var ManualTriggerDescriptor = NodeDescriptor{
 			Placeholder: "e.g. Start Here",
 			Description: "Custom name for this trigger node",
 		},
+		{
+			DisplayName: "Variable Name",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "manualTrigger",
+			Placeholder: "e.g. manualTrigger",
+			Description: "Reference in context: {{manualTrigger.timestamp}}",
+		},
 	},
 }
 
@@ -89,6 +97,14 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 			Default:     "Webhook Trigger",
 			Placeholder: "e.g. Receive Order",
 			Description: "Custom name for this webhook node",
+		},
+		{
+			DisplayName: "Variable Name",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "webhook",
+			Placeholder: "e.g. webhook",
+			Description: "Use this name to reference the webhook payload in other nodes: {{webhook.body}} or {{webhook.query}}",
 		},
 		{
 			DisplayName: "HTTP Method",
@@ -515,11 +531,23 @@ var HTTPRequestDescriptor = NodeDescriptor{
 				{Name: "JSON", Value: "json"},
 				{Name: "Form URL-encoded", Value: "form-urlencoded"},
 				{Name: "Multipart / Form-Data", Value: "multipart"},
+				{Name: "Binary File", Value: "binary"},
 				{Name: "Raw / Custom", Value: "raw"},
 			},
 			Description: "The format of the request body",
 			DisplayOptions: &DisplayRule{
 				Show: map[string][]any{"sendBody": {true}},
+			},
+		},
+		{
+			DisplayName: "Binary Property to Send",
+			Name:        "binaryPropertyToSend",
+			Type:        "string",
+			Default:     "data",
+			Placeholder: "e.g. data or invoice",
+			Description: "The $binary property to send as the request body (e.g. data)",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"sendBody": {true}, "contentType": {"binary"}},
 			},
 		},
 		{
@@ -529,7 +557,7 @@ var HTTPRequestDescriptor = NodeDescriptor{
 			Description: "Request body content. Use {{variables}} for dynamic values.",
 			Placeholder: `{"key": "value"}`,
 			DisplayOptions: &DisplayRule{
-				Show: map[string][]any{"sendBody": {true}},
+				Show: map[string][]any{"sendBody": {true}, "contentType": {"json", "form-urlencoded", "raw"}},
 			},
 		},
 		{
@@ -627,9 +655,22 @@ var HTTPRequestDescriptor = NodeDescriptor{
 				{Name: "Auto-detect", Value: "autodetect"},
 				{Name: "JSON", Value: "json"},
 				{Name: "Text", Value: "text"},
+				{Name: "File / Binary ($binary)", Value: "binary"},
 			},
-			Description: "How to parse the response body",
+			Description: "How to parse the response body. Selecting 'File / Binary' streams the response directly to storage without RAM overhead.",
 			Group:       "setting",
+		},
+		{
+			DisplayName: "Binary Output Property",
+			Name:        "binaryPropertyName",
+			Type:        "string",
+			Default:     "data",
+			Placeholder: "e.g. data or invoice",
+			Description: "The property under $binary where the file metadata will be placed (accessible as {{node.$binary.data}})",
+			Group:       "setting",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"responseFormat": {"binary"}},
+			},
 		},
 		{
 			DisplayName: "Include Response Headers",
