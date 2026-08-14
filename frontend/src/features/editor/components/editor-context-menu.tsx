@@ -334,7 +334,7 @@ export const EditorContextMenu = () => {
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 min-w-[180px] bg-popover border border-border rounded-lg shadow-lg py-1"
+      className="fixed z-50 min-w-45 bg-popover border border-border rounded-lg shadow-lg py-1"
       style={{ left: position.x, top: position.y }}
     >
       {(menuType === "canvas" || menuType === "edge") && (

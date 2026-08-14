@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gin-gonic/gin"
@@ -53,6 +54,20 @@ func (h *ScheduleHandler) DeleteSchedule(c *gin.Context) {
 }
 
 func (h *ScheduleHandler) ListSchedules(c *gin.Context) {
-	schedules := h.scheduler.ListSchedules()
-	c.JSON(http.StatusOK, gin.H{"schedules": schedules})
+	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
+	roleStr, _ := userRole.(string)
+
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+
+	result := h.scheduler.ListPaginated(workspaceID, roleStr, page, limit)
+
+	c.JSON(http.StatusOK, gin.H{
+		"schedules":  result.Schedules,
+		"page":       result.Page,
+		"limit":      result.Limit,
+		"total":      result.Total,
+		"totalPages": result.TotalPages,
+	})
 }

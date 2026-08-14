@@ -177,7 +177,7 @@ func (h *WorkflowHandler) ListVersions(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, versions)
+	c.JSON(http.StatusOK, gin.H{"versions": versions})
 }
 
 func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {

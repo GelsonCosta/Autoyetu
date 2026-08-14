@@ -215,11 +215,27 @@ func (s *WorkflowService) Get(id string, workspaceID string, userRole string, ve
 	version := workflow.DraftVersion
 	if versionParam == "active" && workflow.ActiveVersion > 0 {
 		version = workflow.ActiveVersion
+	} else if versionParam != "" && versionParam != "draft" {
+		if vInt, errConv := strconv.Atoi(versionParam); errConv == nil && vInt > 0 {
+			version = vInt
+		}
 	}
 
 	var wv model.WorkflowVersion
-	if err := s.db.Where("workflow_id = ? AND version = ?", id, version).Order("created_at DESC").First(&wv).Error; err != nil {
-		return nil, errors.New("versão do workflow não encontrada")
+	// 1. Tenta buscar a versão exata requisitada
+	err = s.db.Where("workflow_id = ? AND version = ?", id, version).Order("created_at DESC").First(&wv).Error
+	if err != nil {
+		// Fallback 1: se for rascunho ainda sem linha dedicada, tenta carregar da versão ativa publicada
+		if workflow.ActiveVersion > 0 {
+			err = s.db.Where("workflow_id = ? AND version = ?", id, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error
+		}
+		// Fallback 2: busca a versão mais recente existente no histórico
+		if err != nil {
+			err = s.db.Where("workflow_id = ?", id).Order("version DESC").First(&wv).Error
+		}
+		if err != nil {
+			return nil, errors.New("versão do workflow não encontrada")
+		}
 	}
 
 	var snapshot model.WorkflowSnapshot
@@ -348,6 +364,16 @@ func (s *WorkflowService) Publish(id, workspaceID string, targetVersion int) (*m
 		workflow.ActiveVersion = workflow.DraftVersion
 		workflow.DraftVersion = workflow.DraftVersion + 1
 		publishedSnapshotBytes = draftWv.Snapshot
+
+		// Cria a nova versão de rascunho baseada no snapshot publicado
+		newDraftWv := model.WorkflowVersion{
+			WorkflowID: workflow.ID,
+			Version:    workflow.DraftVersion,
+			AuthorID:   draftWv.AuthorID,
+			Message:    fmt.Sprintf("Rascunho (Baseado na Versão Publicada %d)", workflow.ActiveVersion),
+			Snapshot:   draftWv.Snapshot,
+		}
+		_ = s.db.Create(&newDraftWv).Error
 	}
 
 	if err := s.db.Save(&workflow).Error; err != nil {
@@ -364,6 +390,7 @@ func (s *WorkflowService) Publish(id, workspaceID string, targetVersion int) (*m
 	}
 
 	s.CacheWorkflowSnapshot(workflow.ID, workflow.ActiveVersion, publishedSnapshotBytes)
+	s.CacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, publishedSnapshotBytes)
 	s.CacheWebhookConfig(workflow.ID, workflow, publishedSnapshotBytes)
 	s.SyncWorkflowScheduler(workflow, publishedSnapshotBytes)
 
@@ -400,7 +427,8 @@ func (s *WorkflowService) ListVersions(workflowID, workspaceID string) ([]model.
 	}
 
 	var versions []model.WorkflowVersion
-	if err := s.db.Where("workflow_id = ?", workflowID).Order("version DESC").Find(&versions).Error; err != nil {
+	if err := s.db.Select("id, workflow_id, version, author_id, message, created_at").
+		Where("workflow_id = ?", workflowID).Order("version DESC").Find(&versions).Error; err != nil {
 		return nil, err
 	}
 	return versions, nil

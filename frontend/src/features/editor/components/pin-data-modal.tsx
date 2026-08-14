@@ -59,7 +59,7 @@ export function PinDataModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl h-[70vh] flex flex-col bg-background z-[100]">
+      <DialogContent className="max-w-3xl h-[70vh] flex flex-col bg-background z-100">
         <DialogHeader>
           <div className="flex items-center gap-2">
             <DialogTitle>Pin Data do Node {nodeId}</DialogTitle>
@@ -74,7 +74,7 @@ export function PinDataModal({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-grow flex flex-col min-h-0 border rounded-md overflow-hidden relative">
+        <div className="grow flex flex-col min-h-0 border rounded-md overflow-hidden relative">
           <Editor
             height="100%"
             language="json"
@@ -88,7 +88,7 @@ export function PinDataModal({
             }}
           />
           {error && (
-            <div className="absolute bottom-0 left-0 right-0 bg-destructive/90 text-destructive-foreground p-2 text-xs z-[10]">
+            <div className="absolute bottom-0 left-0 right-0 bg-destructive/90 text-destructive-foreground p-2 text-xs z-10">
               {error}
             </div>
           )}

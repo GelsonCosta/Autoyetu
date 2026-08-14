@@ -144,7 +144,7 @@ export const ExecutionNodeDialog = ({
         )}
 
         {/* Center Column: Settings */}
-        <main className="flex-grow flex flex-col bg-background min-w-0">
+        <main className="grow flex flex-col bg-background min-w-0">
           <header className="px-6 py-4 border-b border-border flex items-center justify-between bg-muted/10">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded bg-primary/20 flex items-center justify-center text-primary">
@@ -228,7 +228,7 @@ export const ExecutionNodeDialog = ({
 
           <Tabs
             defaultValue="parameters"
-            className="flex-grow flex flex-col overflow-hidden"
+            className="grow flex flex-col overflow-hidden"
           >
             <nav className="flex px-6 border-b border-border bg-muted/10">
               <TabsList
@@ -249,14 +249,14 @@ export const ExecutionNodeDialog = ({
                 </TabsTrigger>
               </TabsList>
             </nav>
-            <div className="flex-grow overflow-y-auto p-5 relative">
+            <div className="grow overflow-y-auto p-5 relative">
               <TabsContent
                 value="parameters"
                 className="h-full m-0 border-0 outline-none"
               >
                 <div className="flex flex-col h-full">
                   {children}
-                  <div className=" h-12 w-full flex-shrink-0" />
+                  <div className=" h-12 w-full shrink-0" />
                 </div>
               </TabsContent>
               <TabsContent

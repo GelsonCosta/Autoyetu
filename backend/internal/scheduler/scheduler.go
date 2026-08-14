@@ -204,6 +204,69 @@ func (s *Scheduler) ListSchedules() []model.ScheduledWorkflow {
 	return scheduled
 }
 
+// ScheduleListResult contém os agendamentos paginados com metadados de paginação.
+type ScheduleListResult struct {
+	Schedules  []model.ScheduledWorkflow
+	Total      int64
+	Page       int
+	Limit      int
+	TotalPages int64
+}
+
+// ListPaginated retorna agendamentos com paginação e preload do workflow,
+// filtrando por workspace (exceto admin global).
+func (s *Scheduler) ListPaginated(workspaceID, role string, page, limit int) ScheduleListResult {
+	if s.db == nil {
+		return ScheduleListResult{Schedules: []model.ScheduledWorkflow{}, Page: page, Limit: limit}
+	}
+
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 10
+	}
+	offset := (page - 1) * limit
+
+	isGlobalAdmin := role == "admin" && (workspaceID == "system" || workspaceID == "")
+
+	query := s.db.Preload("Workflow")
+	countQuery := s.db.Model(&model.ScheduledWorkflow{})
+
+	if !isGlobalAdmin {
+		query = query.
+			Joins("JOIN workflows ON workflows.id = scheduled_workflows.workflow_id").
+			Where("workflows.workspace_id = ?", workspaceID)
+		countQuery = countQuery.
+			Joins("JOIN workflows ON workflows.id = scheduled_workflows.workflow_id").
+			Where("workflows.workspace_id = ?", workspaceID)
+	}
+
+	var total int64
+	countQuery.Count(&total)
+
+	var schedules []model.ScheduledWorkflow
+	query.
+		Order("scheduled_workflows.created_at DESC").
+		Limit(limit).
+		Offset(offset).
+		Find(&schedules)
+
+	if schedules == nil {
+		schedules = []model.ScheduledWorkflow{}
+	}
+
+	totalPages := (total + int64(limit) - 1) / int64(limit)
+
+	return ScheduleListResult{
+		Schedules:  schedules,
+		Total:      total,
+		Page:       page,
+		Limit:      limit,
+		TotalPages: int64(totalPages),
+	}
+}
+
 // cleanupExpiredBlobs remove blobs temporários de execuções antigas com base na retenção configurada (padrão 24h)
 func (s *Scheduler) cleanupExpiredBlobs() {
 	if s.db == nil {

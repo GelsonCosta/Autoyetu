@@ -505,7 +505,7 @@ function ArrayTable({ rows }: { rows: Record<string, any>[] }) {
             >
               <td className="px-3 py-2 text-muted-foreground font-semibold">{i}</td>
               {allKeys.map((key) => (
-                <td key={key} className="px-3 py-2 text-foreground max-w-[250px] truncate">
+                <td key={key} className="px-3 py-2 text-foreground max-w-62.5 truncate">
                   <CellValue value={row[key]} />
                 </td>
               ))}

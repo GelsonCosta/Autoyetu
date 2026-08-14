@@ -385,7 +385,7 @@ export function NodeSettingsPanel({
           )}
           onValueChange={(val) => handleValuesChange({ version: Number(val) })}
         >
-          <SelectTrigger className="w-[160px] h-8 text-xs bg-background border-primary/30">
+          <SelectTrigger className="w-40 h-8 text-xs bg-background border-primary/30">
             <SelectValue placeholder="Selecione versão" />
           </SelectTrigger>
           <SelectContent>
@@ -599,7 +599,7 @@ function WebhookNodeHeader({ workflowId, path, onListen }: { workflowId?: string
   };
 
   return (
-    <div className="p-4 rounded-xl bg-gradient-to-br from-indigo-500/10 via-purple-500/5 to-transparent border border-indigo-500/20 relative overflow-hidden group mb-4">
+    <div className="p-4 rounded-xl bg-linear-to-br from-indigo-500/10 via-purple-500/5 to-transparent border border-indigo-500/20 relative overflow-hidden group mb-4">
       <div className="absolute -right-4 -top-4 w-24 h-24 bg-indigo-500/10 rounded-full blur-2xl group-hover:bg-indigo-500/20 transition-all duration-500" />
       <div className="relative z-10 space-y-4">
         
@@ -609,7 +609,7 @@ function WebhookNodeHeader({ workflowId, path, onListen }: { workflowId?: string
             <button
               type="button"
               onClick={() => setActiveTab("test")}
-              className={`text-xs font-bold uppercase tracking-wider pb-2 -mb-[9px] transition-all border-b-2 ${
+              className={`text-xs font-bold uppercase tracking-wider pb-2 -mb-2.25 transition-all border-b-2 ${
                 activeTab === "test" 
                   ? "text-indigo-600 dark:text-indigo-400 border-indigo-500" 
                   : "text-muted-foreground border-transparent hover:text-indigo-500"
@@ -620,7 +620,7 @@ function WebhookNodeHeader({ workflowId, path, onListen }: { workflowId?: string
             <button
               type="button"
               onClick={() => setActiveTab("prod")}
-              className={`text-xs font-bold uppercase tracking-wider pb-2 -mb-[9px] transition-all border-b-2 ${
+              className={`text-xs font-bold uppercase tracking-wider pb-2 -mb-2.25 transition-all border-b-2 ${
                 activeTab === "prod" 
                   ? "text-indigo-600 dark:text-indigo-400 border-indigo-500" 
                   : "text-muted-foreground border-transparent hover:text-indigo-500"

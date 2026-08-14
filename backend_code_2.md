@@ -1,6 +1,6 @@
 # Merged Backend Files
 
-Total files: 128
+Total files: 138
 
 ---
 
@@ -4002,6 +4002,7 @@ package handler
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gin-gonic/gin"
@@ -4053,8 +4054,22 @@ func (h *ScheduleHandler) DeleteSchedule(c *gin.Context) {
 }
 
 func (h *ScheduleHandler) ListSchedules(c *gin.Context) {
-	schedules := h.scheduler.ListSchedules()
-	c.JSON(http.StatusOK, gin.H{"schedules": schedules})
+	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
+	roleStr, _ := userRole.(string)
+
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+
+	result := h.scheduler.ListPaginated(workspaceID, roleStr, page, limit)
+
+	c.JSON(http.StatusOK, gin.H{
+		"schedules":  result.Schedules,
+		"page":       result.Page,
+		"limit":      result.Limit,
+		"total":      result.Total,
+		"totalPages": result.TotalPages,
+	})
 }
 ```
 
@@ -5238,7 +5253,7 @@ func (h *WorkflowHandler) ListVersions(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, versions)
+	c.JSON(http.StatusOK, gin.H{"versions": versions})
 }
 
 func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
@@ -5490,22 +5505,176 @@ func Register(r *node_definition.NodeRegistry) {
 
 ---
 
-## `backend/internal/integrations/google_gmail/register.go`
+## `backend/internal/integrations/google_gmail/attachments.go`
 
 ```go
 package google_gmail
 
-import "github.com/gelsoncosta/autoyetu/internal/node_definition"
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"mime"
+	"path/filepath"
 
-// Register registers all Google Gmail nodes in the registry
-func Register(r *node_definition.NodeRegistry) {
-	r.Register(SendEmailDescriptor, SendEmailExecutor)
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+	"github.com/google/uuid"
+)
+
+// ── 14. GET ATTACHMENT ─────────────────────────────────────────
+
+var GetAttachmentDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_GET_ATTACHMENT",
+	DisplayName:    "Get Attachment",
+	Description:    "Downloads an email attachment from Gmail and saves it to binary storage",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_attachments",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailAttachment"),
+		{
+			DisplayName: "Message ID",
+			Name:        "messageId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.messageId}}",
+			Description: "ID of the email containing the attachment.",
+		},
+		{
+			DisplayName: "Attachment ID",
+			Name:        "attachmentId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.attachmentId}}",
+			Description: "Specific attachment ID from the email payload.",
+		},
+		{
+			DisplayName: "Binary Property Name",
+			Name:        "propertyName",
+			Type:        "string",
+			Default:     "data",
+			Placeholder: "data",
+			Description: "Name of the binary property under $binary where the file will be saved.",
+		},
+		{
+			DisplayName: "File Name",
+			Name:        "fileName",
+			Type:        "string",
+			Placeholder: "document.pdf",
+			Description: "Optional custom filename for the downloaded attachment.",
+			Group:       "setting",
+		},
+	},
+}
+
+func GetAttachmentExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
+	attID, _ := template.Render(getString(params.Data, "attachmentId", ""), params.Context)
+	propName, _ := template.Render(getString(params.Data, "propertyName", "data"), params.Context)
+	fileName, _ := template.Render(getString(params.Data, "fileName", ""), params.Context)
+
+	if msgID == "" || attID == "" {
+		return nil, fmt.Errorf("messageId e attachmentId são obrigatórios")
+	}
+	if propName == "" {
+		propName = "data"
+	}
+	if fileName == "" {
+		fileName = fmt.Sprintf("attachment_%s.bin", attID[:min(8, len(attID))])
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "GET", fmt.Sprintf("/messages/%s/attachments/%s", msgID, attID), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var attResp map[string]any
+	if err := json.Unmarshal(respBytes, &attResp); err != nil {
+		return nil, fmt.Errorf("falha ao interpretar resposta do anexo: %w", err)
+	}
+
+	dataBase64, _ := attResp["data"].(string)
+	if dataBase64 == "" {
+		return nil, fmt.Errorf("anexo retornado vazio ou sem campo 'data'")
+	}
+
+	// Gmail uses base64url encoding
+	decodedBytes, err := base64.URLEncoding.DecodeString(dataBase64)
+	if err != nil {
+		decodedBytes, err = base64.StdEncoding.DecodeString(dataBase64)
+		if err != nil {
+			return nil, fmt.Errorf("falha ao decodificar base64 do anexo: %w", err)
+		}
+	}
+
+	// Save to Storage Adapter
+	adapter := storage.GetDefaultAdapter()
+	if adapter == nil {
+		return nil, fmt.Errorf("storage adapter não inicializado no backend")
+	}
+
+	fileID := uuid.New().String()
+	storagePath, size, err := adapter.Write(ctx, params.Meta.ExecutionID, fileID, bytes.NewReader(decodedBytes))
+	if err != nil {
+		return nil, fmt.Errorf("falha ao salvar anexo no storage: %w", err)
+	}
+
+	mimeType := mime.TypeByExtension(filepath.Ext(fileName))
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
+	binObj := storage.NewBinaryObject(fileName, mimeType, size, adapter.Name(), storagePath, params.Meta.ExecutionID)
+
+	// Inject into $binary map
+	binMap := make(map[string]any)
+	if existingBin, ok := params.Context["$binary"].(map[string]any); ok {
+		for k, v := range existingBin {
+			binMap[k] = v
+		}
+	}
+	binMap[propName] = binObj
+
+	varName := getString(params.Data, "variableName", "gmailAttachment")
+	return orchestrator.WorkflowContext{
+		"$binary": binMap,
+		varName: map[string]any{
+			"fileName": fileName,
+			"mimeType": mimeType,
+			"fileSize": len(decodedBytes),
+			"saved":    true,
+		},
+	}, nil
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 ```
 
 ---
 
-## `backend/internal/integrations/google_gmail/send_email.go`
+## `backend/internal/integrations/google_gmail/client.go`
 
 ```go
 package google_gmail
@@ -5516,157 +5685,74 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
+	"net/url"
+	"path/filepath"
+	"strings"
 	"time"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
+	json "github.com/goccy/go-json"
 )
 
-// SendEmailDescriptor defines UI and properties for Gmail Send Email action
-var SendEmailDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_SEND_EMAIL",
-	DisplayName:    "Send Email",
-	Description:    "Sends an email via Google Gmail API",
-	Icon:           "/logos/gmail.svg",
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_actions",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		{
-			DisplayName: "Variable Name",
-			Name:        "variableName",
-			Type:        "string",
-			Default:     "gmail",
-			Placeholder: "e.g. gmail",
-			Description: "Reference the email sending response in subsequent nodes: {{gmail.status}}",
-		},
-		{
-			DisplayName: "To",
-			Name:        "to",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "recipient@example.com",
-			Description: "Email address of the recipient. Accepts comma-separated values or {{variable}}.",
-		},
-		{
-			DisplayName: "Subject",
-			Name:        "subject",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "Email Subject",
-		},
-		{
-			DisplayName: "Body",
-			Name:        "body",
-			Type:        "string",
-			TypeOptions: map[string]any{"rows": 6},
-			Required:    true,
-			Placeholder: "Hello, this is an automated email from Autoyetu!",
-		},
-	},
-}
+const (
+	gmailAPIBaseURL = "https://gmail.googleapis.com/gmail/v1/users/me"
+	gmailIcon       = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg"
+)
 
 var gmailHTTPClient = &http.Client{
-	Timeout: 30 * time.Second,
+	Timeout: 45 * time.Second,
 }
 
-// SendEmailExecutor handles the execution of sending emails via Gmail
-func SendEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	data := params.Data
-
-	toRaw, _ := data["to"].(string)
-	subjectRaw, _ := data["subject"].(string)
-	bodyRaw, _ := data["body"].(string)
-
-	if toRaw == "" {
-		return nil, fmt.Errorf("o campo 'To' é obrigatório")
-	}
-
-	to, err := template.Render(toRaw, params.Context)
-	if err != nil {
-		return nil, fmt.Errorf("falha ao processar destinatário: %w", err)
-	}
-
-	subject, err := template.Render(subjectRaw, params.Context)
-	if err != nil {
-		return nil, fmt.Errorf("falha ao processar assunto: %w", err)
-	}
-
-	body, err := template.Render(bodyRaw, params.Context)
-	if err != nil {
-		return nil, fmt.Errorf("falha ao processar corpo do email: %w", err)
-	}
-
-	token := getOAuthAccessToken(params)
-	if token == "" {
-		return nil, fmt.Errorf("credencial OAuth do Google não configurada ou sem token de acesso")
-	}
-
-	// Cria mensagem MIME RFC 2822
-	mimeMsg := fmt.Sprintf("To: %s\r\nSubject: %s\r\nContent-Type: text/html; charset=\"UTF-8\"\r\n\r\n%s", to, subject, body)
-	rawEncoded := base64.URLEncoding.EncodeToString([]byte(mimeMsg))
-
-	reqBody, _ := json.Marshal(map[string]string{
-		"raw": rawEncoded,
-	})
-
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", bytes.NewReader(reqBody))
-	if err != nil {
-		return nil, fmt.Errorf("falha ao preparar requisição Gmail: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := gmailHTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("chamada à API do Gmail falhou: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBytes, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("erro da API do Gmail (%d): %s", resp.StatusCode, string(respBytes))
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	return orchestrator.WorkflowContext{
-		"__activePorts": []string{"main"},
-		"status":        "sent",
-		"to":            to,
-		"subject":       subject,
-		"response":      result,
-	}, nil
+// CredentialProperty is the standard Google Account selector property
+var CredentialProperty = node_definition.NodeProperty{
+	DisplayName: "Google Account",
+	Name:        "credentialId",
+	Type:        "credential",
+	Required:    true,
+	Description: "Select your connected Google OAuth2 account.",
 }
 
-func getOAuthAccessToken(params orchestrator.ExecutorParams) string {
+// VariableNameProperty creates a standard Variable Name property
+func VariableNameProperty(defaultName string) node_definition.NodeProperty {
+	return node_definition.NodeProperty{
+		DisplayName: "Variable Name",
+		Name:        "variableName",
+		Type:        "string",
+		Default:     defaultName,
+		Placeholder: fmt.Sprintf("e.g. %s", defaultName),
+		Description: fmt.Sprintf("Reference this node's output in subsequent nodes: {{%s.data}}", defaultName),
+	}
+}
+
+// getOAuthAccessToken retrieves and decrypts the OAuth2 token from the database
+func getOAuthAccessToken(params orchestrator.ExecutorParams) (string, error) {
 	credID, ok := params.Data["credentialId"].(string)
-	if !ok || credID == "" || params.DB == nil {
-		return ""
+	if !ok || credID == "" {
+		return "", fmt.Errorf("nenhuma credencial do Google selecionada (credentialId obrigatório)")
+	}
+	if params.DB == nil {
+		return "", fmt.Errorf("conexão com o banco de dados indisponível no executor")
 	}
 
 	var cred model.Credential
 	if err := params.DB.Unscoped().Where("id = ? AND workspace_id = ?", credID, params.WorkspaceID).First(&cred).Error; err != nil {
-		return ""
+		return "", fmt.Errorf("credencial '%s' não encontrada no workspace atual: %w", credID, err)
 	}
 
 	if cred.AccessToken != nil && *cred.AccessToken != "" {
 		decrypted, err := encryption.Decrypt(*cred.AccessToken)
 		if err == nil {
-			return decrypted
+			return decrypted, nil
 		}
-		return *cred.AccessToken
+		return *cred.AccessToken, nil
 	}
 
 	if cred.Value != "" {
@@ -5675,15 +5761,3176 @@ func getOAuthAccessToken(params orchestrator.ExecutorParams) string {
 			var credData map[string]any
 			if err := json.Unmarshal([]byte(decrypted), &credData); err == nil {
 				if tok, ok := credData["accessToken"].(string); ok && tok != "" {
-					return tok
+					return tok, nil
 				}
 				if tok, ok := credData["token"].(string); ok && tok != "" {
-					return tok
+					return tok, nil
 				}
 			}
 		}
 	}
-	return ""
+
+	return "", fmt.Errorf("a credencial selecionada não possui um token de acesso OAuth2 válido")
+}
+
+// gmailRequest performs an authenticated HTTP request to the Gmail REST API
+func gmailRequest(ctx context.Context, token, method, path string, queryParams url.Values, bodyPayload any) ([]byte, int, error) {
+	fullURL := gmailAPIBaseURL + path
+	if len(queryParams) > 0 {
+		fullURL += "?" + queryParams.Encode()
+	}
+
+	var bodyReader io.Reader
+	if bodyPayload != nil {
+		switch v := bodyPayload.(type) {
+		case []byte:
+			bodyReader = bytes.NewReader(v)
+		case string:
+			bodyReader = strings.NewReader(v)
+		default:
+			jsonBytes, err := json.Marshal(v)
+			if err != nil {
+				return nil, 0, fmt.Errorf("falha ao serializar payload JSON: %w", err)
+			}
+			bodyReader = bytes.NewReader(jsonBytes)
+		}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
+	if err != nil {
+		return nil, 0, fmt.Errorf("falha ao criar requisição para API do Gmail: %w", err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+token)
+	if bodyPayload != nil {
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	}
+
+	resp, err := gmailHTTPClient.Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("chamada à API do Gmail falhou: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("falha ao ler resposta da API do Gmail: %w", err)
+	}
+
+	if resp.StatusCode >= 400 {
+		return respBytes, resp.StatusCode, fmt.Errorf("erro da API do Gmail (%d): %s", resp.StatusCode, string(respBytes))
+	}
+
+	return respBytes, resp.StatusCode, nil
+}
+
+// MIME Email Builder options
+type EmailMessageOptions struct {
+	From        string
+	To          string
+	Cc          string
+	Bcc         string
+	Subject     string
+	Body        string
+	IsHTML      bool
+	ThreadID    string
+	InReplyTo   string
+	References  string
+	Attachments []string // Property names under $binary to attach
+	WfContext   orchestrator.WorkflowContext
+}
+
+// buildMimeMessage formats an RFC 2822 email message and returns Base64URL encoded string
+func buildMimeMessage(ctx context.Context, opts EmailMessageOptions) (string, error) {
+	var buf bytes.Buffer
+
+	// Headers
+	if opts.From != "" {
+		buf.WriteString(fmt.Sprintf("From: %s\r\n", opts.From))
+	}
+	buf.WriteString(fmt.Sprintf("To: %s\r\n", opts.To))
+	if opts.Cc != "" {
+		buf.WriteString(fmt.Sprintf("Cc: %s\r\n", opts.Cc))
+	}
+	if opts.Bcc != "" {
+		buf.WriteString(fmt.Sprintf("Bcc: %s\r\n", opts.Bcc))
+	}
+	buf.WriteString(fmt.Sprintf("Subject: %s\r\n", opts.Subject))
+	if opts.InReplyTo != "" {
+		buf.WriteString(fmt.Sprintf("In-Reply-To: %s\r\n", opts.InReplyTo))
+	}
+	if opts.References != "" {
+		buf.WriteString(fmt.Sprintf("References: %s\r\n", opts.References))
+	}
+	buf.WriteString("MIME-Version: 1.0\r\n")
+
+	// Collect attachments from $binary in workflow context
+	var binaryAttachments []storage.BinaryObject
+	if len(opts.Attachments) > 0 && opts.WfContext != nil {
+		for _, propName := range opts.Attachments {
+			propName = strings.TrimSpace(propName)
+			if propName == "" {
+				continue
+			}
+			binObj, found := getBinaryObject(opts.WfContext, propName)
+			if found && binObj.StoragePath != "" {
+				binaryAttachments = append(binaryAttachments, binObj)
+			}
+		}
+	}
+
+	contentType := "text/plain; charset=\"UTF-8\""
+	if opts.IsHTML {
+		contentType = "text/html; charset=\"UTF-8\""
+	}
+
+	if len(binaryAttachments) == 0 {
+		// Simple message without attachments
+		buf.WriteString(fmt.Sprintf("Content-Type: %s\r\n\r\n", contentType))
+		buf.WriteString(opts.Body)
+	} else {
+		// Multipart message with attachments
+		mpWriter := multipart.NewWriter(&buf)
+		buf.WriteString(fmt.Sprintf("Content-Type: multipart/mixed; boundary=%s\r\n\r\n", mpWriter.Boundary()))
+
+		// Text/HTML body part
+		bodyHeader := make(textproto.MIMEHeader)
+		bodyHeader.Set("Content-Type", contentType)
+		bodyHeader.Set("Content-Transfer-Encoding", "7bit")
+		part, err := mpWriter.CreatePart(bodyHeader)
+		if err != nil {
+			return "", fmt.Errorf("falha ao criar parte do corpo MIME: %w", err)
+		}
+		_, _ = part.Write([]byte(opts.Body))
+
+		// Attachment parts
+		adapter := storage.GetDefaultAdapter()
+		for _, binObj := range binaryAttachments {
+			mimeType := binObj.MimeType
+			if mimeType == "" {
+				ext := filepath.Ext(binObj.FileName)
+				mimeType = mime.TypeByExtension(ext)
+				if mimeType == "" {
+					mimeType = "application/octet-stream"
+				}
+			}
+
+			attHeader := make(textproto.MIMEHeader)
+			attHeader.Set("Content-Type", fmt.Sprintf("%s; name=\"%s\"", mimeType, binObj.FileName))
+			attHeader.Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", binObj.FileName))
+			attHeader.Set("Content-Transfer-Encoding", "base64")
+
+			attPart, err := mpWriter.CreatePart(attHeader)
+			if err != nil {
+				continue
+			}
+
+			if adapter != nil {
+				stream, err := adapter.Read(ctx, binObj.StoragePath)
+				if err == nil {
+					fileBytes, _ := io.ReadAll(stream)
+					stream.Close()
+					enc := base64.StdEncoding.EncodeToString(fileBytes)
+					// Split base64 into 76-char lines
+					for i := 0; i < len(enc); i += 76 {
+						end := i + 76
+						if end > len(enc) {
+							end = len(enc)
+						}
+						_, _ = attPart.Write([]byte(enc[i:end] + "\r\n"))
+					}
+				}
+			}
+		}
+		_ = mpWriter.Close()
+	}
+
+	return base64.URLEncoding.EncodeToString(buf.Bytes()), nil
+}
+
+func getBinaryObject(wfCtx orchestrator.WorkflowContext, propName string) (storage.BinaryObject, bool) {
+	if wfCtx == nil {
+		return storage.BinaryObject{}, false
+	}
+	binRaw, ok := wfCtx["$binary"]
+	if !ok || binRaw == nil {
+		return storage.BinaryObject{}, false
+	}
+
+	var binMap map[string]any
+	switch v := binRaw.(type) {
+	case map[string]any:
+		binMap = v
+	case map[string]storage.BinaryObject:
+		if obj, exists := v[propName]; exists {
+			return obj, true
+		}
+		return storage.BinaryObject{}, false
+	default:
+		return storage.BinaryObject{}, false
+	}
+
+	targetRaw, exists := binMap[propName]
+	if !exists || targetRaw == nil {
+		return storage.BinaryObject{}, false
+	}
+
+	if directObj, ok := targetRaw.(storage.BinaryObject); ok {
+		return directObj, true
+	}
+
+	jsonBytes, err := json.Marshal(targetRaw)
+	if err != nil {
+		return storage.BinaryObject{}, false
+	}
+
+	var parsed storage.BinaryObject
+	if err := json.Unmarshal(jsonBytes, &parsed); err != nil {
+		return storage.BinaryObject{}, false
+	}
+
+	return parsed, true
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gmail/drafts.go`
+
+```go
+package google_gmail
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// ── 10. CREATE DRAFT ───────────────────────────────────────────
+
+var CreateDraftDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_CREATE_DRAFT",
+	DisplayName:    "Create Draft",
+	Description:    "Creates a new email draft in Gmail without sending it",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_drafts",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailDraft"),
+		{
+			DisplayName: "To",
+			Name:        "to",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "recipient@example.com",
+		},
+		{
+			DisplayName: "Subject",
+			Name:        "subject",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "Draft Subject",
+		},
+		{
+			DisplayName: "Email Type",
+			Name:        "emailType",
+			Type:        "options",
+			Default:     "html",
+			Options: []node_definition.OptionValue{
+				{Name: "HTML", Value: "html"},
+				{Name: "Plain Text", Value: "text"},
+			},
+		},
+		{
+			DisplayName: "Message",
+			Name:        "message",
+			Type:        "string",
+			TypeOptions: map[string]any{"rows": 6},
+			Required:    true,
+			Placeholder: "<p>Hello, this is a draft created by <b>Autoyetu</b>!</p>",
+		},
+		{
+			DisplayName: "CC",
+			Name:        "cc",
+			Type:        "string",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "BCC",
+			Name:        "bcc",
+			Type:        "string",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Thread ID",
+			Name:        "threadId",
+			Type:        "string",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Attachments ($binary properties)",
+			Name:        "attachments",
+			Type:        "string",
+			Group:       "setting",
+		},
+	},
+}
+
+func CreateDraftExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	to, _ := template.Render(getString(params.Data, "to", ""), params.Context)
+	subject, _ := template.Render(getString(params.Data, "subject", ""), params.Context)
+	msgBody, _ := template.Render(getString(params.Data, "message", ""), params.Context)
+	cc, _ := template.Render(getString(params.Data, "cc", ""), params.Context)
+	bcc, _ := template.Render(getString(params.Data, "bcc", ""), params.Context)
+	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
+	emailType := getString(params.Data, "emailType", "html")
+
+	var attachments []string
+	if rawAtt := getString(params.Data, "attachments", ""); rawAtt != "" {
+		for _, part := range strings.Split(rawAtt, ",") {
+			p := strings.TrimSpace(part)
+			if p != "" {
+				attachments = append(attachments, p)
+			}
+		}
+	}
+
+	rawBase64, err := buildMimeMessage(ctx, EmailMessageOptions{
+		To:          to,
+		Cc:          cc,
+		Bcc:         bcc,
+		Subject:     subject,
+		Body:        msgBody,
+		IsHTML:      emailType == "html",
+		ThreadID:    threadID,
+		Attachments: attachments,
+		WfContext:   params.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	msgPayload := map[string]any{"raw": rawBase64}
+	if threadID != "" {
+		msgPayload["threadId"] = threadID
+	}
+
+	draftPayload := map[string]any{
+		"message": msgPayload,
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/drafts", nil, draftPayload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailDraft")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 11. GET DRAFT ──────────────────────────────────────────────
+
+var GetDraftDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_GET_DRAFT",
+	DisplayName:    "Get Draft",
+	Description:    "Retrieves full details of a specific email draft by ID",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_drafts",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailDraft"),
+		{
+			DisplayName: "Draft ID",
+			Name:        "draftId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.id}}",
+		},
+		{
+			DisplayName: "Format",
+			Name:        "format",
+			Type:        "options",
+			Default:     "full",
+			Options: []node_definition.OptionValue{
+				{Name: "Full", Value: "full"},
+				{Name: "Metadata", Value: "metadata"},
+				{Name: "Minimal", Value: "minimal"},
+				{Name: "Raw", Value: "raw"},
+			},
+		},
+	},
+}
+
+func GetDraftExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	draftID, _ := template.Render(getString(params.Data, "draftId", ""), params.Context)
+	if draftID == "" {
+		return nil, fmt.Errorf("draftId é obrigatório")
+	}
+
+	format := getString(params.Data, "format", "full")
+	q := url.Values{"format": []string{format}}
+
+	respBytes, _, err := gmailRequest(ctx, token, "GET", "/drafts/"+draftID, q, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailDraft")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 12. GET MANY DRAFTS ────────────────────────────────────────
+
+var GetManyDraftsDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_GET_MANY_DRAFTS",
+	DisplayName:    "Get Many Drafts",
+	Description:    "Lists saved email drafts in the Gmail account",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_drafts",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailDrafts"),
+		{
+			DisplayName: "Limit",
+			Name:        "limit",
+			Type:        "number",
+			Default:     float64(10),
+		},
+		{
+			DisplayName: "Include Spam and Trash",
+			Name:        "includeSpamTrash",
+			Type:        "boolean",
+			Default:     false,
+			Group:       "setting",
+		},
+	},
+}
+
+func GetManyDraftsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	limit := int(getFloat(params.Data, "limit", 10))
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	q := url.Values{
+		"maxResults": []string{strconv.Itoa(limit)},
+	}
+	if getBool(params.Data, "includeSpamTrash", false) {
+		q.Set("includeSpamTrash", "true")
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "GET", "/drafts", q, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	drafts, _ := result["drafts"].([]any)
+	varName := getString(params.Data, "variableName", "gmailDrafts")
+
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"drafts":             drafts,
+			"resultSizeEstimate": result["resultSizeEstimate"],
+			"nextPageToken":      result["nextPageToken"],
+		},
+	}, nil
+}
+
+// ── 13. DELETE DRAFT ───────────────────────────────────────────
+
+var DeleteDraftDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_DELETE_DRAFT",
+	DisplayName:    "Delete Draft",
+	Description:    "Permanently deletes an email draft by ID",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_drafts",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailDeleteDraft"),
+		{
+			DisplayName: "Draft ID",
+			Name:        "draftId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.id}}",
+		},
+	},
+}
+
+func DeleteDraftExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	draftID, _ := template.Render(getString(params.Data, "draftId", ""), params.Context)
+	if draftID == "" {
+		return nil, fmt.Errorf("draftId é obrigatório")
+	}
+
+	_, _, err = gmailRequest(ctx, token, "DELETE", "/drafts/"+draftID, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	varName := getString(params.Data, "variableName", "gmailDeleteDraft")
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"deleted": true,
+			"draftId": draftID,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gmail/gmail_test.go`
+
+```go
+package google_gmail
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
+)
+
+func TestGmailNodesRegistration(t *testing.T) {
+	registry := node_definition.NewNodeRegistry()
+	Register(registry)
+
+	expectedNodeTypes := []string{
+		// 1 Trigger
+		"GMAIL_TRIGGER",
+
+		// 9 Message Actions
+		"GMAIL_SEND_EMAIL",
+		"GMAIL_REPLY_EMAIL",
+		"GMAIL_GET_MESSAGE",
+		"GMAIL_GET_MANY_MESSAGES",
+		"GMAIL_DELETE_MESSAGE",
+		"GMAIL_MARK_AS_READ",
+		"GMAIL_MARK_AS_UNREAD",
+		"GMAIL_ADD_LABEL_MESSAGE",
+		"GMAIL_REMOVE_LABEL_MESSAGE",
+
+		// 4 Draft Actions
+		"GMAIL_CREATE_DRAFT",
+		"GMAIL_GET_DRAFT",
+		"GMAIL_GET_MANY_DRAFTS",
+		"GMAIL_DELETE_DRAFT",
+
+		// 1 Attachment Action
+		"GMAIL_GET_ATTACHMENT",
+
+		// 5 Label Actions
+		"GMAIL_CREATE_LABEL",
+		"GMAIL_GET_LABEL",
+		"GMAIL_GET_MANY_LABELS",
+		"GMAIL_UPDATE_LABEL",
+		"GMAIL_DELETE_LABEL",
+
+		// 7 Thread Actions
+		"GMAIL_GET_THREAD",
+		"GMAIL_GET_MANY_THREADS",
+		"GMAIL_DELETE_THREAD",
+		"GMAIL_ADD_LABEL_THREAD",
+		"GMAIL_REMOVE_LABEL_THREAD",
+		"GMAIL_TRASH_THREAD",
+		"GMAIL_UNTRASH_THREAD",
+	}
+
+	if len(expectedNodeTypes) != 27 {
+		t.Fatalf("expected exactly 27 Gmail nodes (1 trigger + 26 actions), got %d in test list", len(expectedNodeTypes))
+	}
+
+	for _, nodeType := range expectedNodeTypes {
+		desc, ok := registry.GetDescriptor(nodeType)
+		if !ok {
+			t.Errorf("expected descriptor for node type %q to be registered", nodeType)
+			continue
+		}
+
+		// Ensure every descriptor has an icon, displayName, and group
+		if desc.DisplayName == "" {
+			t.Errorf("node %q missing DisplayName", nodeType)
+		}
+		if desc.Icon == "" {
+			t.Errorf("node %q missing Icon", nodeType)
+		}
+		if desc.GroupID == "" {
+			t.Errorf("node %q missing GroupID", nodeType)
+		}
+
+		// Ensure every Gmail node has the Google Account credential property
+		hasCredProp := false
+		for _, prop := range desc.Properties {
+			if prop.Name == "credentialId" && prop.Type == "credential" {
+				hasCredProp = true
+				break
+			}
+		}
+		if !hasCredProp {
+			t.Errorf("node %q missing credentialId property of type 'credential'", nodeType)
+		}
+
+		// Ensure executor is registered
+		exec, ok := registry.GetExecutor(nodeType)
+		if !ok || exec == nil {
+			t.Errorf("node %q missing Executor function", nodeType)
+		}
+	}
+}
+
+func TestGmailHierarchyTree(t *testing.T) {
+	registry := node_definition.NewNodeRegistry()
+	Register(registry)
+
+	tree := registry.GetHierarchyTree()
+	if len(tree.RootCategories) == 0 {
+		t.Fatalf("expected non-empty hierarchy tree")
+	}
+
+	// Verify app_trigger has google_gmail_trigger
+	foundAppTrigger := false
+	foundActionGmail := false
+
+	for _, rc := range tree.RootCategories {
+		if rc.ID == "app_trigger" {
+			for _, integ := range rc.Integrations {
+				if integ.ID == "google_gmail_trigger" {
+					foundAppTrigger = true
+					if len(integ.Groups) == 0 || len(integ.Groups[0].Nodes) == 0 {
+						t.Errorf("expected nodes inside google_gmail_trigger group")
+					}
+				}
+			}
+		}
+		if rc.ID == "action" {
+			for _, integ := range rc.Integrations {
+				if integ.ID == "google_gmail" {
+					foundActionGmail = true
+					// Should have 5 groups: Message, Draft, Attachment, Label, Thread
+					if len(integ.Groups) < 5 {
+						t.Errorf("expected at least 5 action groups in google_gmail, got %d", len(integ.Groups))
+					}
+				}
+			}
+		}
+	}
+
+	if !foundAppTrigger {
+		t.Errorf("google_gmail_trigger not found in app_trigger root category")
+	}
+	if !foundActionGmail {
+		t.Errorf("google_gmail not found in action root category")
+	}
+}
+
+func TestBuildMimeMessage(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Text Message without attachments
+	encoded, err := buildMimeMessage(ctx, EmailMessageOptions{
+		To:      "test@example.com",
+		Subject: "Hello Autoyetu",
+		Body:    "This is a test plain text email.",
+		IsHTML:  false,
+	})
+	if err != nil {
+		t.Fatalf("buildMimeMessage failed: %v", err)
+	}
+	if encoded == "" {
+		t.Fatalf("expected non-empty base64 string")
+	}
+
+	// 2. HTML Message with attachment from $binary
+	wfCtx := orchestrator.WorkflowContext{
+		"$binary": map[string]any{
+			"relatorio": storage.BinaryObject{
+				ID:          "bin_test_1",
+				FileName:    "relatorio.pdf",
+				MimeType:    "application/pdf",
+				StoragePath: "test/relatorio.pdf",
+				FileSize:    1024,
+			},
+		},
+	}
+
+	encodedHTML, err := buildMimeMessage(ctx, EmailMessageOptions{
+		To:          "client@example.com",
+		Subject:     "Seu Relatório",
+		Body:        "<h1>Relatório Disponível</h1><p>Segue em anexo.</p>",
+		IsHTML:      true,
+		Attachments: []string{"relatorio"},
+		WfContext:   wfCtx,
+	})
+	if err != nil {
+		t.Fatalf("buildMimeMessage with attachment failed: %v", err)
+	}
+	if encodedHTML == "" {
+		t.Fatalf("expected non-empty base64 string")
+	}
+}
+
+func TestGmailExecutorsMissingCredential(t *testing.T) {
+	ctx := context.Background()
+
+	// Running SendEmail without credentialId should return a clear validation error
+	params := orchestrator.ExecutorParams{
+		Data: map[string]any{
+			"to":      "test@example.com",
+			"subject": "Test",
+			"message": "Body",
+		},
+	}
+
+	_, err := SendEmailExecutor(ctx, params)
+	if err == nil || !strings.Contains(err.Error(), "credentialId obrigatório") {
+		t.Errorf("expected credentialId validation error, got: %v", err)
+	}
+}
+
+func TestParseGmailMessageDetail(t *testing.T) {
+	sampleMsg := map[string]any{
+		"id":       "msg_12345",
+		"threadId": "th_67890",
+		"snippet":  "Hello, this is a test email snippet",
+		"labelIds": []any{"INBOX", "UNREAD"},
+		"payload": map[string]any{
+			"headers": []any{
+				map[string]any{"name": "Subject", "value": "Fatura do Mês"},
+				map[string]any{"name": "From", "value": "financeiro@empresa.com"},
+				map[string]any{"name": "To", "value": "cliente@teste.com"},
+				map[string]any{"name": "Date", "value": "Fri, 14 Aug 2026 15:00:00 +0000"},
+			},
+		},
+	}
+
+	parsed := parseGmailMessageDetail(sampleMsg)
+	if parsed.Subject != "Fatura do Mês" {
+		t.Errorf("expected subject 'Fatura do Mês', got %q", parsed.Subject)
+	}
+	if parsed.From != "financeiro@empresa.com" {
+		t.Errorf("expected from 'financeiro@empresa.com', got %q", parsed.From)
+	}
+	if parsed.ThreadID != "th_67890" {
+		t.Errorf("expected threadId 'th_67890', got %q", parsed.ThreadID)
+	}
+	if len(parsed.Labels) != 2 || parsed.Labels[0] != "INBOX" {
+		t.Errorf("expected 2 labels with INBOX, got %v", parsed.Labels)
+	}
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gmail/labels.go`
+
+```go
+package google_gmail
+
+import (
+	"context"
+	"fmt"
+
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// ── 15. CREATE LABEL ───────────────────────────────────────────
+
+var CreateLabelDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_CREATE_LABEL",
+	DisplayName:    "Create Label",
+	Description:    "Creates a new label / folder in the Gmail account",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_labels",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailLabel"),
+		{
+			DisplayName: "Name",
+			Name:        "name",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "Invoices 2026",
+		},
+		{
+			DisplayName: "Label List Visibility",
+			Name:        "labelListVisibility",
+			Type:        "options",
+			Default:     "labelShow",
+			Options: []node_definition.OptionValue{
+				{Name: "Show", Value: "labelShow"},
+				{Name: "Show if Unread", Value: "labelShowIfUnread"},
+				{Name: "Hide", Value: "labelHide"},
+			},
+			Group: "setting",
+		},
+		{
+			DisplayName: "Message List Visibility",
+			Name:        "messageListVisibility",
+			Type:        "options",
+			Default:     "show",
+			Options: []node_definition.OptionValue{
+				{Name: "Show", Value: "show"},
+				{Name: "Hide", Value: "hide"},
+			},
+			Group: "setting",
+		},
+		{
+			DisplayName: "Background Color (Hex)",
+			Name:        "backgroundColor",
+			Type:        "string",
+			Placeholder: "#16a765",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Text Color (Hex)",
+			Name:        "textColor",
+			Type:        "string",
+			Placeholder: "#ffffff",
+			Group:       "setting",
+		},
+	},
+}
+
+func CreateLabelExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	name, _ := template.Render(getString(params.Data, "name", ""), params.Context)
+	if name == "" {
+		return nil, fmt.Errorf("name do label é obrigatório")
+	}
+
+	payload := map[string]any{
+		"name":                  name,
+		"labelListVisibility":   getString(params.Data, "labelListVisibility", "labelShow"),
+		"messageListVisibility": getString(params.Data, "messageListVisibility", "show"),
+	}
+
+	bgColor := getString(params.Data, "backgroundColor", "")
+	textColor := getString(params.Data, "textColor", "")
+	if bgColor != "" || textColor != "" {
+		payload["color"] = map[string]string{
+			"backgroundColor": bgColor,
+			"textColor":       textColor,
+		}
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/labels", nil, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailLabel")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 16. GET LABEL ──────────────────────────────────────────────
+
+var GetLabelDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_GET_LABEL",
+	DisplayName:    "Get Label",
+	Description:    "Retrieves details of a specific Gmail label by ID",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_labels",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailLabel"),
+		{
+			DisplayName: "Label ID",
+			Name:        "labelId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "INBOX or Label_123",
+		},
+	},
+}
+
+func GetLabelExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	labelID, _ := template.Render(getString(params.Data, "labelId", ""), params.Context)
+	if labelID == "" {
+		return nil, fmt.Errorf("labelId é obrigatório")
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "GET", "/labels/"+labelID, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailLabel")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 17. GET MANY LABELS ────────────────────────────────────────
+
+var GetManyLabelsDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_GET_MANY_LABELS",
+	DisplayName:    "Get Many Labels",
+	Description:    "Lists all system and user labels in the Gmail account",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_labels",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailLabels"),
+	},
+}
+
+func GetManyLabelsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "GET", "/labels", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	labels, _ := result["labels"].([]any)
+	varName := getString(params.Data, "variableName", "gmailLabels")
+
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"labels": labels,
+			"count":  len(labels),
+		},
+	}, nil
+}
+
+// ── 18. UPDATE LABEL ───────────────────────────────────────────
+
+var UpdateLabelDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_UPDATE_LABEL",
+	DisplayName:    "Update Label",
+	Description:    "Updates the name, visibility, or colors of an existing label",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_labels",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailLabel"),
+		{
+			DisplayName: "Label ID",
+			Name:        "labelId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "Label_123",
+		},
+		{
+			DisplayName: "New Name",
+			Name:        "name",
+			Type:        "string",
+			Placeholder: "New Label Name",
+		},
+		{
+			DisplayName: "Label List Visibility",
+			Name:        "labelListVisibility",
+			Type:        "options",
+			Default:     "labelShow",
+			Options: []node_definition.OptionValue{
+				{Name: "Show", Value: "labelShow"},
+				{Name: "Show if Unread", Value: "labelShowIfUnread"},
+				{Name: "Hide", Value: "labelHide"},
+			},
+			Group: "setting",
+		},
+		{
+			DisplayName: "Message List Visibility",
+			Name:        "messageListVisibility",
+			Type:        "options",
+			Default:     "show",
+			Options: []node_definition.OptionValue{
+				{Name: "Show", Value: "show"},
+				{Name: "Hide", Value: "hide"},
+			},
+			Group: "setting",
+		},
+	},
+}
+
+func UpdateLabelExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	labelID, _ := template.Render(getString(params.Data, "labelId", ""), params.Context)
+	name, _ := template.Render(getString(params.Data, "name", ""), params.Context)
+	if labelID == "" {
+		return nil, fmt.Errorf("labelId é obrigatório")
+	}
+
+	payload := map[string]any{
+		"id":                    labelID,
+		"labelListVisibility":   getString(params.Data, "labelListVisibility", "labelShow"),
+		"messageListVisibility": getString(params.Data, "messageListVisibility", "show"),
+	}
+	if name != "" {
+		payload["name"] = name
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "PATCH", "/labels/"+labelID, nil, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailLabel")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 19. DELETE LABEL ───────────────────────────────────────────
+
+var DeleteLabelDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_DELETE_LABEL",
+	DisplayName:    "Delete Label",
+	Description:    "Permanently deletes a user label from Gmail",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_labels",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailDeleteLabel"),
+		{
+			DisplayName: "Label ID",
+			Name:        "labelId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "Label_123",
+		},
+	},
+}
+
+func DeleteLabelExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	labelID, _ := template.Render(getString(params.Data, "labelId", ""), params.Context)
+	if labelID == "" {
+		return nil, fmt.Errorf("labelId é obrigatório")
+	}
+
+	_, _, err = gmailRequest(ctx, token, "DELETE", "/labels/"+labelID, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	varName := getString(params.Data, "variableName", "gmailDeleteLabel")
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"deleted": true,
+			"labelId": labelID,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gmail/messages.go`
+
+```go
+package google_gmail
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// ── 1. SEND EMAIL ──────────────────────────────────────────────
+
+var SendEmailDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_SEND_EMAIL",
+	DisplayName:    "Send Email",
+	Description:    "Sends a new email message via Google Gmail API",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_messages",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailSend"),
+		{
+			DisplayName: "To",
+			Name:        "to",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "recipient@example.com",
+			Description: "Email address of the recipient. Accepts comma-separated emails or {{expressions}}.",
+		},
+		{
+			DisplayName: "Subject",
+			Name:        "subject",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "Important notification",
+		},
+		{
+			DisplayName: "Email Type",
+			Name:        "emailType",
+			Type:        "options",
+			Default:     "html",
+			Options: []node_definition.OptionValue{
+				{Name: "HTML", Value: "html"},
+				{Name: "Plain Text", Value: "text"},
+			},
+		},
+		{
+			DisplayName: "Message",
+			Name:        "message",
+			Type:        "string",
+			TypeOptions: map[string]any{"rows": 6},
+			Required:    true,
+			Placeholder: "<p>Hello, this is an automated message from <b>Autoyetu</b>!</p>",
+		},
+		{
+			DisplayName: "CC",
+			Name:        "cc",
+			Type:        "string",
+			Placeholder: "colleague@example.com",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "BCC",
+			Name:        "bcc",
+			Type:        "string",
+			Placeholder: "archive@example.com",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Send As (Alias)",
+			Name:        "sendAs",
+			Type:        "string",
+			Placeholder: "support@mycompany.com",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Thread ID",
+			Name:        "threadId",
+			Type:        "string",
+			Placeholder: "18a123...",
+			Description: "Associate the message with an existing conversation thread.",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Attachments ($binary properties)",
+			Name:        "attachments",
+			Type:        "string",
+			Placeholder: "data, invoice, attachment_1",
+			Description: "Comma-separated names of binary items in $binary to attach to the email.",
+			Group:       "setting",
+		},
+	},
+}
+
+func SendEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	to, _ := template.Render(getString(params.Data, "to", ""), params.Context)
+	subject, _ := template.Render(getString(params.Data, "subject", ""), params.Context)
+	msgBody, _ := template.Render(getString(params.Data, "message", ""), params.Context)
+	if msgBody == "" {
+		msgBody, _ = template.Render(getString(params.Data, "body", ""), params.Context)
+	}
+	cc, _ := template.Render(getString(params.Data, "cc", ""), params.Context)
+	bcc, _ := template.Render(getString(params.Data, "bcc", ""), params.Context)
+	sendAs, _ := template.Render(getString(params.Data, "sendAs", ""), params.Context)
+	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
+	emailType := getString(params.Data, "emailType", "html")
+
+	var attachments []string
+	if rawAtt := getString(params.Data, "attachments", ""); rawAtt != "" {
+		for _, part := range strings.Split(rawAtt, ",") {
+			p := strings.TrimSpace(part)
+			if p != "" {
+				attachments = append(attachments, p)
+			}
+		}
+	}
+
+	rawBase64, err := buildMimeMessage(ctx, EmailMessageOptions{
+		From:        sendAs,
+		To:          to,
+		Cc:          cc,
+		Bcc:         bcc,
+		Subject:     subject,
+		Body:        msgBody,
+		IsHTML:      emailType == "html",
+		ThreadID:    threadID,
+		Attachments: attachments,
+		WfContext:   params.Context,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("falha ao formatar mensagem de email: %w", err)
+	}
+
+	payload := map[string]any{"raw": rawBase64}
+	if threadID != "" {
+		payload["threadId"] = threadID
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/send", nil, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailSend")
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"status":   "sent",
+			"id":       result["id"],
+			"threadId": result["threadId"],
+			"to":       to,
+			"subject":  subject,
+			"raw":      result,
+		},
+	}, nil
+}
+
+// ── 2. REPLY TO EMAIL ──────────────────────────────────────────
+
+var ReplyEmailDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_REPLY_EMAIL",
+	DisplayName:    "Reply to Email",
+	Description:    "Replies to an existing email message while maintaining the conversation thread",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_messages",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailReply"),
+		{
+			DisplayName: "Message ID",
+			Name:        "messageId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.id}}",
+			Description: "The ID of the email message to reply to.",
+		},
+		{
+			DisplayName: "Thread ID",
+			Name:        "threadId",
+			Type:        "string",
+			Placeholder: "{{$json.threadId}}",
+			Description: "Optional conversation Thread ID.",
+		},
+		{
+			DisplayName: "Email Type",
+			Name:        "emailType",
+			Type:        "options",
+			Default:     "html",
+			Options: []node_definition.OptionValue{
+				{Name: "HTML", Value: "html"},
+				{Name: "Plain Text", Value: "text"},
+			},
+		},
+		{
+			DisplayName: "Message",
+			Name:        "message",
+			Type:        "string",
+			TypeOptions: map[string]any{"rows": 6},
+			Required:    true,
+			Placeholder: "<p>Thank you for your email! Here is our reply...</p>",
+		},
+		{
+			DisplayName: "CC",
+			Name:        "cc",
+			Type:        "string",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "BCC",
+			Name:        "bcc",
+			Type:        "string",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Attachments ($binary properties)",
+			Name:        "attachments",
+			Type:        "string",
+			Group:       "setting",
+		},
+	},
+}
+
+func ReplyEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
+	if msgID == "" {
+		return nil, fmt.Errorf("messageId é obrigatório para responder ao e-mail")
+	}
+
+	// Fetch original message to get subject, sender, and thread
+	origBytes, _, err := gmailRequest(ctx, token, "GET", "/messages/"+msgID+"?format=metadata", nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("falha ao obter mensagem original: %w", err)
+	}
+
+	var origMsg map[string]any
+	_ = json.Unmarshal(origBytes, &origMsg)
+
+	origThreadID, _ := origMsg["threadId"].(string)
+	origTo := ""
+	origSubject := ""
+	origMsgIDHeader := ""
+
+	if payload, ok := origMsg["payload"].(map[string]any); ok {
+		if headers, ok := payload["headers"].([]any); ok {
+			for _, h := range headers {
+				if hm, ok := h.(map[string]any); ok {
+					name, _ := hm["name"].(string)
+					val, _ := hm["value"].(string)
+					if strings.EqualFold(name, "From") {
+						origTo = val
+					} else if strings.EqualFold(name, "Subject") {
+						origSubject = val
+					} else if strings.EqualFold(name, "Message-ID") {
+						origMsgIDHeader = val
+					}
+				}
+			}
+		}
+	}
+
+	replySubject := origSubject
+	if !strings.HasPrefix(strings.ToLower(replySubject), "re:") {
+		replySubject = "Re: " + replySubject
+	}
+
+	replyBody, _ := template.Render(getString(params.Data, "message", ""), params.Context)
+	cc, _ := template.Render(getString(params.Data, "cc", ""), params.Context)
+	bcc, _ := template.Render(getString(params.Data, "bcc", ""), params.Context)
+	emailType := getString(params.Data, "emailType", "html")
+
+	rawBase64, err := buildMimeMessage(ctx, EmailMessageOptions{
+		To:          origTo,
+		Cc:          cc,
+		Bcc:         bcc,
+		Subject:     replySubject,
+		Body:        replyBody,
+		IsHTML:      emailType == "html",
+		InReplyTo:   origMsgIDHeader,
+		References:  origMsgIDHeader,
+		WfContext:   params.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	sendPayload := map[string]any{
+		"raw":      rawBase64,
+		"threadId": origThreadID,
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/send", nil, sendPayload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailReply")
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"status":   "replied",
+			"id":       result["id"],
+			"threadId": result["threadId"],
+			"to":       origTo,
+			"subject":  replySubject,
+		},
+	}, nil
+}
+
+// ── 3. GET MESSAGE ─────────────────────────────────────────────
+
+var GetMessageDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_GET_MESSAGE",
+	DisplayName:    "Get Message",
+	Description:    "Retrieves full details of a specific email message by ID",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_messages",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailMessage"),
+		{
+			DisplayName: "Message ID",
+			Name:        "messageId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.id}}",
+		},
+		{
+			DisplayName: "Format",
+			Name:        "format",
+			Type:        "options",
+			Default:     "full",
+			Options: []node_definition.OptionValue{
+				{Name: "Full (All data)", Value: "full"},
+				{Name: "Metadata (Headers only)", Value: "metadata"},
+				{Name: "Minimal (IDs and labels)", Value: "minimal"},
+				{Name: "Raw (RFC 2822 base64)", Value: "raw"},
+			},
+		},
+	},
+}
+
+func GetMessageExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
+	if msgID == "" {
+		return nil, fmt.Errorf("messageId é obrigatório")
+	}
+
+	format := getString(params.Data, "format", "full")
+	q := url.Values{"format": []string{format}}
+
+	respBytes, _, err := gmailRequest(ctx, token, "GET", "/messages/"+msgID, q, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailMessage")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 4. GET MANY MESSAGES ───────────────────────────────────────
+
+var GetManyMessagesDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_GET_MANY_MESSAGES",
+	DisplayName:    "Get Many Messages",
+	Description:    "Searches and lists email messages matching specific criteria",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_messages",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailMessages"),
+		{
+			DisplayName: "Search Query",
+			Name:        "searchQuery",
+			Type:        "string",
+			Placeholder: "is:unread from:orders@store.com",
+			Description: "Standard Gmail search query (e.g. from:user@test.com subject:invoice).",
+		},
+		{
+			DisplayName: "Limit",
+			Name:        "limit",
+			Type:        "number",
+			Default:     float64(10),
+			Description: "Max number of messages to return.",
+		},
+		{
+			DisplayName: "Include Spam and Trash",
+			Name:        "includeSpamTrash",
+			Type:        "boolean",
+			Default:     false,
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Label IDs",
+			Name:        "labelIds",
+			Type:        "string",
+			Placeholder: "INBOX, UNREAD",
+			Group:       "setting",
+		},
+	},
+}
+
+func GetManyMessagesExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	searchQuery, _ := template.Render(getString(params.Data, "searchQuery", ""), params.Context)
+	limit := int(getFloat(params.Data, "limit", 10))
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	q := url.Values{
+		"maxResults": []string{strconv.Itoa(limit)},
+	}
+	if searchQuery != "" {
+		q.Set("q", searchQuery)
+	}
+	if getBool(params.Data, "includeSpamTrash", false) {
+		q.Set("includeSpamTrash", "true")
+	}
+	if labelIds := getString(params.Data, "labelIds", ""); labelIds != "" {
+		for _, lid := range strings.Split(labelIds, ",") {
+			lid = strings.TrimSpace(lid)
+			if lid != "" {
+				q.Add("labelIds", lid)
+			}
+		}
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "GET", "/messages", q, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	messages, _ := result["messages"].([]any)
+	varName := getString(params.Data, "variableName", "gmailMessages")
+
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"messages":           messages,
+			"resultSizeEstimate": result["resultSizeEstimate"],
+			"nextPageToken":      result["nextPageToken"],
+		},
+	}, nil
+}
+
+// ── 5. DELETE MESSAGE ──────────────────────────────────────────
+
+var DeleteMessageDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_DELETE_MESSAGE",
+	DisplayName:    "Delete Message",
+	Description:    "Permanently deletes an email message from Gmail",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_messages",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailDelete"),
+		{
+			DisplayName: "Message ID",
+			Name:        "messageId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.id}}",
+		},
+	},
+}
+
+func DeleteMessageExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
+	if msgID == "" {
+		return nil, fmt.Errorf("messageId é obrigatório")
+	}
+
+	_, _, err = gmailRequest(ctx, token, "DELETE", "/messages/"+msgID, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	varName := getString(params.Data, "variableName", "gmailDelete")
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"deleted":   true,
+			"messageId": msgID,
+		},
+	}, nil
+}
+
+// ── 6. MARK AS READ ────────────────────────────────────────────
+
+var MarkAsReadDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_MARK_AS_READ",
+	DisplayName:    "Mark as Read",
+	Description:    "Marks an unread email message as read",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_messages",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailMarkRead"),
+		{
+			DisplayName: "Message ID",
+			Name:        "messageId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.id}}",
+		},
+	},
+}
+
+func MarkAsReadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
+	if msgID == "" {
+		return nil, fmt.Errorf("messageId é obrigatório")
+	}
+
+	payload := map[string]any{
+		"removeLabelIds": []string{"UNREAD"},
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/"+msgID+"/modify", nil, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailMarkRead")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 7. MARK AS UNREAD ──────────────────────────────────────────
+
+var MarkAsUnreadDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_MARK_AS_UNREAD",
+	DisplayName:    "Mark as Unread",
+	Description:    "Marks a read email message as unread",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_messages",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailMarkUnread"),
+		{
+			DisplayName: "Message ID",
+			Name:        "messageId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.id}}",
+		},
+	},
+}
+
+func MarkAsUnreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
+	if msgID == "" {
+		return nil, fmt.Errorf("messageId é obrigatório")
+	}
+
+	payload := map[string]any{
+		"addLabelIds": []string{"UNREAD"},
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/"+msgID+"/modify", nil, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailMarkUnread")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 8. ADD LABEL TO MESSAGE ────────────────────────────────────
+
+var AddLabelMessageDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_ADD_LABEL_MESSAGE",
+	DisplayName:    "Add Label to Message",
+	Description:    "Adds one or more labels/tags to a Gmail message",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_messages",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailAddLabel"),
+		{
+			DisplayName: "Message ID",
+			Name:        "messageId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.id}}",
+		},
+		{
+			DisplayName: "Label IDs",
+			Name:        "labelIds",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "STARRED, IMPORTANT, Label_123",
+			Description: "Comma-separated label IDs to attach to the message.",
+		},
+	},
+}
+
+func AddLabelMessageExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
+	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
+	if msgID == "" || labelIdsRaw == "" {
+		return nil, fmt.Errorf("messageId e labelIds são obrigatórios")
+	}
+
+	var labelList []string
+	for _, l := range strings.Split(labelIdsRaw, ",") {
+		l = strings.TrimSpace(l)
+		if l != "" {
+			labelList = append(labelList, l)
+		}
+	}
+
+	payload := map[string]any{
+		"addLabelIds": labelList,
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/"+msgID+"/modify", nil, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailAddLabel")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 9. REMOVE LABEL FROM MESSAGE ───────────────────────────────
+
+var RemoveLabelMessageDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_REMOVE_LABEL_MESSAGE",
+	DisplayName:    "Remove Label from Message",
+	Description:    "Removes one or more labels/tags from a Gmail message",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_messages",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailRemoveLabel"),
+		{
+			DisplayName: "Message ID",
+			Name:        "messageId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.id}}",
+		},
+		{
+			DisplayName: "Label IDs",
+			Name:        "labelIds",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "SPAM, TRASH, Label_123",
+			Description: "Comma-separated label IDs to remove from the message.",
+		},
+	},
+}
+
+func RemoveLabelMessageExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
+	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
+	if msgID == "" || labelIdsRaw == "" {
+		return nil, fmt.Errorf("messageId e labelIds são obrigatórios")
+	}
+
+	var labelList []string
+	for _, l := range strings.Split(labelIdsRaw, ",") {
+		l = strings.TrimSpace(l)
+		if l != "" {
+			labelList = append(labelList, l)
+		}
+	}
+
+	payload := map[string]any{
+		"removeLabelIds": labelList,
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/"+msgID+"/modify", nil, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailRemoveLabel")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── Helpers ────────────────────────────────────────────────────
+
+func getString(data map[string]any, key, def string) string {
+	if v, ok := data[key].(string); ok {
+		return v
+	}
+	return def
+}
+
+func getFloat(data map[string]any, key string, def float64) float64 {
+	if v, ok := data[key].(float64); ok {
+		return v
+	}
+	if v, ok := data[key].(int); ok {
+		return float64(v)
+	}
+	return def
+}
+
+func getBool(data map[string]any, key string, def bool) bool {
+	if v, ok := data[key].(bool); ok {
+		return v
+	}
+	return def
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gmail/register.go`
+
+```go
+package google_gmail
+
+import "github.com/gelsoncosta/autoyetu/internal/node_definition"
+
+// Register registers all 26 Google Gmail actions and 1 trigger in the central NodeRegistry
+func Register(r *node_definition.NodeRegistry) {
+	// ── Trigger (App Triggers -> Google Gmail) ───────────────────
+	r.Register(GmailTriggerDescriptor, GmailTriggerExecutor)
+
+	// ── Message Actions (9) ──────────────────────────────────────
+	r.Register(SendEmailDescriptor, SendEmailExecutor)
+	r.Register(ReplyEmailDescriptor, ReplyEmailExecutor)
+	r.Register(GetMessageDescriptor, GetMessageExecutor)
+	r.Register(GetManyMessagesDescriptor, GetManyMessagesExecutor)
+	r.Register(DeleteMessageDescriptor, DeleteMessageExecutor)
+	r.Register(MarkAsReadDescriptor, MarkAsReadExecutor)
+	r.Register(MarkAsUnreadDescriptor, MarkAsUnreadExecutor)
+	r.Register(AddLabelMessageDescriptor, AddLabelMessageExecutor)
+	r.Register(RemoveLabelMessageDescriptor, RemoveLabelMessageExecutor)
+
+	// ── Draft Actions (4) ────────────────────────────────────────
+	r.Register(CreateDraftDescriptor, CreateDraftExecutor)
+	r.Register(GetDraftDescriptor, GetDraftExecutor)
+	r.Register(GetManyDraftsDescriptor, GetManyDraftsExecutor)
+	r.Register(DeleteDraftDescriptor, DeleteDraftExecutor)
+
+	// ── Attachment Actions (1) ───────────────────────────────────
+	r.Register(GetAttachmentDescriptor, GetAttachmentExecutor)
+
+	// ── Label Actions (5) ────────────────────────────────────────
+	r.Register(CreateLabelDescriptor, CreateLabelExecutor)
+	r.Register(GetLabelDescriptor, GetLabelExecutor)
+	r.Register(GetManyLabelsDescriptor, GetManyLabelsExecutor)
+	r.Register(UpdateLabelDescriptor, UpdateLabelExecutor)
+	r.Register(DeleteLabelDescriptor, DeleteLabelExecutor)
+
+	// ── Thread Actions (7) ───────────────────────────────────────
+	r.Register(GetThreadDescriptor, GetThreadExecutor)
+	r.Register(GetManyThreadsDescriptor, GetManyThreadsExecutor)
+	r.Register(DeleteThreadDescriptor, DeleteThreadExecutor)
+	r.Register(AddLabelThreadDescriptor, AddLabelThreadExecutor)
+	r.Register(RemoveLabelThreadDescriptor, RemoveLabelThreadExecutor)
+	r.Register(TrashThreadDescriptor, TrashThreadExecutor)
+	r.Register(UntrashThreadDescriptor, UntrashThreadExecutor)
+}
+
+// SetIcon updates the icon URL for all Gmail node descriptors at runtime
+func SetIcon(icon string) {
+	if icon == "" {
+		return
+	}
+	GmailTriggerDescriptor.Icon = icon
+	SendEmailDescriptor.Icon = icon
+	ReplyEmailDescriptor.Icon = icon
+	GetMessageDescriptor.Icon = icon
+	GetManyMessagesDescriptor.Icon = icon
+	DeleteMessageDescriptor.Icon = icon
+	MarkAsReadDescriptor.Icon = icon
+	MarkAsUnreadDescriptor.Icon = icon
+	AddLabelMessageDescriptor.Icon = icon
+	RemoveLabelMessageDescriptor.Icon = icon
+	CreateDraftDescriptor.Icon = icon
+	GetDraftDescriptor.Icon = icon
+	GetManyDraftsDescriptor.Icon = icon
+	DeleteDraftDescriptor.Icon = icon
+	GetAttachmentDescriptor.Icon = icon
+	CreateLabelDescriptor.Icon = icon
+	GetLabelDescriptor.Icon = icon
+	GetManyLabelsDescriptor.Icon = icon
+	UpdateLabelDescriptor.Icon = icon
+	DeleteLabelDescriptor.Icon = icon
+	GetThreadDescriptor.Icon = icon
+	GetManyThreadsDescriptor.Icon = icon
+	DeleteThreadDescriptor.Icon = icon
+	AddLabelThreadDescriptor.Icon = icon
+	RemoveLabelThreadDescriptor.Icon = icon
+	TrashThreadDescriptor.Icon = icon
+	UntrashThreadDescriptor.Icon = icon
+}
+
+// RegisterWithIcon sets the custom icon and registers all Gmail nodes in NodeRegistry
+func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
+	if icon != "" {
+		SetIcon(icon)
+	}
+	Register(r)
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gmail/send_email.go`
+
+```go
+package google_gmail
+
+// Note: SendEmail action is defined in messages.go along with the other Message resource actions.
+```
+
+---
+
+## `backend/internal/integrations/google_gmail/threads.go`
+
+```go
+package google_gmail
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// ── 20. GET THREAD ─────────────────────────────────────────────
+
+var GetThreadDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_GET_THREAD",
+	DisplayName:    "Get Thread",
+	Description:    "Retrieves full conversation thread with all its messages by ID",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_threads",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailThread"),
+		{
+			DisplayName: "Thread ID",
+			Name:        "threadId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.threadId}}",
+		},
+		{
+			DisplayName: "Format",
+			Name:        "format",
+			Type:        "options",
+			Default:     "full",
+			Options: []node_definition.OptionValue{
+				{Name: "Full", Value: "full"},
+				{Name: "Metadata", Value: "metadata"},
+				{Name: "Minimal", Value: "minimal"},
+			},
+		},
+	},
+}
+
+func GetThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
+	if threadID == "" {
+		return nil, fmt.Errorf("threadId é obrigatório")
+	}
+
+	format := getString(params.Data, "format", "full")
+	q := url.Values{"format": []string{format}}
+
+	respBytes, _, err := gmailRequest(ctx, token, "GET", "/threads/"+threadID, q, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailThread")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 21. GET MANY THREADS ───────────────────────────────────────
+
+var GetManyThreadsDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_GET_MANY_THREADS",
+	DisplayName:    "Get Many Threads",
+	Description:    "Searches and lists email conversation threads",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_threads",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailThreads"),
+		{
+			DisplayName: "Search Query",
+			Name:        "searchQuery",
+			Type:        "string",
+			Placeholder: "is:unread from:support",
+			Description: "Gmail search query (e.g. from:user@test.com).",
+		},
+		{
+			DisplayName: "Limit",
+			Name:        "limit",
+			Type:        "number",
+			Default:     float64(10),
+		},
+		{
+			DisplayName: "Include Spam and Trash",
+			Name:        "includeSpamTrash",
+			Type:        "boolean",
+			Default:     false,
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Label IDs",
+			Name:        "labelIds",
+			Type:        "string",
+			Placeholder: "INBOX, IMPORTANT",
+			Group:       "setting",
+		},
+	},
+}
+
+func GetManyThreadsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	searchQuery, _ := template.Render(getString(params.Data, "searchQuery", ""), params.Context)
+	limit := int(getFloat(params.Data, "limit", 10))
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	q := url.Values{
+		"maxResults": []string{strconv.Itoa(limit)},
+	}
+	if searchQuery != "" {
+		q.Set("q", searchQuery)
+	}
+	if getBool(params.Data, "includeSpamTrash", false) {
+		q.Set("includeSpamTrash", "true")
+	}
+	if labelIds := getString(params.Data, "labelIds", ""); labelIds != "" {
+		for _, lid := range strings.Split(labelIds, ",") {
+			lid = strings.TrimSpace(lid)
+			if lid != "" {
+				q.Add("labelIds", lid)
+			}
+		}
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "GET", "/threads", q, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	threads, _ := result["threads"].([]any)
+	varName := getString(params.Data, "variableName", "gmailThreads")
+
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"threads":            threads,
+			"resultSizeEstimate": result["resultSizeEstimate"],
+			"nextPageToken":      result["nextPageToken"],
+		},
+	}, nil
+}
+
+// ── 22. DELETE THREAD ──────────────────────────────────────────
+
+var DeleteThreadDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_DELETE_THREAD",
+	DisplayName:    "Delete Thread",
+	Description:    "Permanently deletes an entire conversation thread from Gmail",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_threads",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailDeleteThread"),
+		{
+			DisplayName: "Thread ID",
+			Name:        "threadId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.threadId}}",
+		},
+	},
+}
+
+func DeleteThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
+	if threadID == "" {
+		return nil, fmt.Errorf("threadId é obrigatório")
+	}
+
+	_, _, err = gmailRequest(ctx, token, "DELETE", "/threads/"+threadID, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	varName := getString(params.Data, "variableName", "gmailDeleteThread")
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"deleted":  true,
+			"threadId": threadID,
+		},
+	}, nil
+}
+
+// ── 23. ADD LABEL TO THREAD ────────────────────────────────────
+
+var AddLabelThreadDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_ADD_LABEL_THREAD",
+	DisplayName:    "Add Label to Thread",
+	Description:    "Adds one or more labels to all messages in a thread",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_threads",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailAddLabelThread"),
+		{
+			DisplayName: "Thread ID",
+			Name:        "threadId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.threadId}}",
+		},
+		{
+			DisplayName: "Label IDs",
+			Name:        "labelIds",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "STARRED, IMPORTANT, Label_123",
+		},
+	},
+}
+
+func AddLabelThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
+	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
+	if threadID == "" || labelIdsRaw == "" {
+		return nil, fmt.Errorf("threadId e labelIds são obrigatórios")
+	}
+
+	var labelList []string
+	for _, l := range strings.Split(labelIdsRaw, ",") {
+		l = strings.TrimSpace(l)
+		if l != "" {
+			labelList = append(labelList, l)
+		}
+	}
+
+	payload := map[string]any{
+		"addLabelIds": labelList,
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/threads/"+threadID+"/modify", nil, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailAddLabelThread")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 24. REMOVE LABEL FROM THREAD ───────────────────────────────
+
+var RemoveLabelThreadDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_REMOVE_LABEL_THREAD",
+	DisplayName:    "Remove Label from Thread",
+	Description:    "Removes one or more labels from all messages in a thread",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_threads",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailRemoveLabelThread"),
+		{
+			DisplayName: "Thread ID",
+			Name:        "threadId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.threadId}}",
+		},
+		{
+			DisplayName: "Label IDs",
+			Name:        "labelIds",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "UNREAD, SPAM, Label_123",
+		},
+	},
+}
+
+func RemoveLabelThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
+	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
+	if threadID == "" || labelIdsRaw == "" {
+		return nil, fmt.Errorf("threadId e labelIds são obrigatórios")
+	}
+
+	var labelList []string
+	for _, l := range strings.Split(labelIdsRaw, ",") {
+		l = strings.TrimSpace(l)
+		if l != "" {
+			labelList = append(labelList, l)
+		}
+	}
+
+	payload := map[string]any{
+		"removeLabelIds": labelList,
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/threads/"+threadID+"/modify", nil, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailRemoveLabelThread")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 25. TRASH THREAD ───────────────────────────────────────────
+
+var TrashThreadDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_TRASH_THREAD",
+	DisplayName:    "Trash Thread",
+	Description:    "Moves an entire conversation thread to the Trash",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_threads",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailTrashThread"),
+		{
+			DisplayName: "Thread ID",
+			Name:        "threadId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.threadId}}",
+		},
+	},
+}
+
+func TrashThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
+	if threadID == "" {
+		return nil, fmt.Errorf("threadId é obrigatório")
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/threads/"+threadID+"/trash", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailTrashThread")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+
+// ── 26. UNTRASH THREAD ─────────────────────────────────────────
+
+var UntrashThreadDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_UNTRASH_THREAD",
+	DisplayName:    "Restore Thread from Trash",
+	Description:    "Restores a conversation thread from the Trash",
+	Icon:           gmailIcon,
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_threads",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailUntrashThread"),
+		{
+			DisplayName: "Thread ID",
+			Name:        "threadId",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "{{$json.threadId}}",
+		},
+	},
+}
+
+func UntrashThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
+	if threadID == "" {
+		return nil, fmt.Errorf("threadId é obrigatório")
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "POST", "/threads/"+threadID+"/untrash", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	varName := getString(params.Data, "variableName", "gmailUntrashThread")
+	return orchestrator.WorkflowContext{
+		varName: result,
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gmail/trigger.go`
+
+```go
+package google_gmail
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"mime"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"time"
+
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+	"github.com/google/uuid"
+)
+
+// ── GMAIL TRIGGER ──────────────────────────────────────────────
+
+var GmailTriggerDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_TRIGGER",
+	DisplayName:    "Gmail Trigger",
+	Description:    "Triggers the workflow when new matching emails are received in Gmail",
+	Icon:           gmailIcon,
+	Category:       "trigger",
+	RootCategoryID: "app_trigger",
+	IntegrationID:  "google_gmail_trigger",
+	GroupID:        "gmail_triggers",
+	Version:        1,
+	IsTrigger:      true,
+	TriggerType:    "polling",
+	Inputs:         []node_definition.PortDef{},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		CredentialProperty,
+		VariableNameProperty("gmailTrigger"),
+		{
+			DisplayName: "Poll Interval",
+			Name:        "pollInterval",
+			Type:        "options",
+			Default:     "1m",
+			Description: "How often Autoyetu checks for new incoming emails.",
+			Options: []node_definition.OptionValue{
+				{Name: "Every minute", Value: "1m"},
+				{Name: "Every 5 minutes", Value: "5m"},
+				{Name: "Every 15 minutes", Value: "15m"},
+				{Name: "Every hour", Value: "1h"},
+			},
+		},
+		{
+			DisplayName: "Search Query",
+			Name:        "searchQuery",
+			Type:        "string",
+			Placeholder: "from:boss@example.com subject:urgent",
+			Description: "Standard Gmail search query to filter incoming messages.",
+		},
+		{
+			DisplayName: "Read Status",
+			Name:        "readStatus",
+			Type:        "options",
+			Default:     "unread",
+			Options: []node_definition.OptionValue{
+				{Name: "Unread Only", Value: "unread"},
+				{Name: "Read Only", Value: "read"},
+				{Name: "Both (All Messages)", Value: "both"},
+			},
+		},
+		{
+			DisplayName: "Label IDs",
+			Name:        "labelIds",
+			Type:        "string",
+			Placeholder: "INBOX",
+			Description: "Comma-separated list of label IDs to filter messages.",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Include Spam and Trash",
+			Name:        "includeSpamTrash",
+			Type:        "boolean",
+			Default:     false,
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Download Attachments",
+			Name:        "downloadAttachments",
+			Type:        "boolean",
+			Default:     false,
+			Description: "Automatically download and store attachments in $binary.",
+			Group:       "setting",
+		},
+		{
+			DisplayName: "Attachment Prefix",
+			Name:        "attachmentPrefix",
+			Type:        "string",
+			Default:     "attachment_",
+			Description: "Prefix for binary property names under $binary.",
+			DisplayOptions: &node_definition.DisplayRule{
+				Show: map[string][]any{"downloadAttachments": {true}},
+			},
+			Group: "setting",
+		},
+	},
+}
+
+func GmailTriggerExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	token, err := getOAuthAccessToken(params)
+	if err != nil {
+		return nil, err
+	}
+
+	searchQuery, _ := template.Render(getString(params.Data, "searchQuery", ""), params.Context)
+	readStatus := getString(params.Data, "readStatus", "unread")
+	includeSpamTrash := getBool(params.Data, "includeSpamTrash", false)
+	labelIdsRaw := getString(params.Data, "labelIds", "")
+	downloadAttachments := getBool(params.Data, "downloadAttachments", false)
+	attachmentPrefix := getString(params.Data, "attachmentPrefix", "attachment_")
+	varName := getString(params.Data, "variableName", "gmailTrigger")
+
+	qTerms := []string{}
+	if searchQuery != "" {
+		qTerms = append(qTerms, searchQuery)
+	}
+	if readStatus == "unread" {
+		qTerms = append(qTerms, "is:unread")
+	} else if readStatus == "read" {
+		qTerms = append(qTerms, "is:read")
+	}
+
+	q := url.Values{
+		"maxResults": []string{"20"},
+	}
+	if len(qTerms) > 0 {
+		q.Set("q", strings.Join(qTerms, " "))
+	}
+	if includeSpamTrash {
+		q.Set("includeSpamTrash", "true")
+	}
+	if labelIdsRaw != "" {
+		for _, lid := range strings.Split(labelIdsRaw, ",") {
+			lid = strings.TrimSpace(lid)
+			if lid != "" {
+				q.Add("labelIds", lid)
+			}
+		}
+	}
+
+	respBytes, _, err := gmailRequest(ctx, token, "GET", "/messages", q, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var listResult struct {
+		Messages []struct {
+			ID       string `json:"id"`
+			ThreadID string `json:"threadId"`
+		} `json:"messages"`
+		ResultSizeEstimate int `json:"resultSizeEstimate"`
+	}
+	_ = json.Unmarshal(respBytes, &listResult)
+
+	// Is this a manual "Test Node" execution in the editor UI?
+	isTestExecution := params.Meta.IsTest || params.WorkflowID == ""
+
+	// Redis deduplication state key for this workflow trigger node
+	pollStateKey := fmt.Sprintf("wf:poll_gmail:%s:%s", params.WorkflowID, params.NodeID)
+
+	var seenMap map[string]bool
+	if redis.Client != nil && !isTestExecution {
+		seenList, err := redis.Client.SMembers(ctx, pollStateKey).Result()
+		if err == nil && len(seenList) > 0 {
+			seenMap = make(map[string]bool, len(seenList))
+			for _, sid := range seenList {
+				seenMap[sid] = true
+			}
+		}
+	}
+
+	// Filter only unseen / new messages
+	var newMessages []struct {
+		ID       string `json:"id"`
+		ThreadID string `json:"threadId"`
+	}
+
+	for _, msg := range listResult.Messages {
+		if seenMap == nil || !seenMap[msg.ID] {
+			newMessages = append(newMessages, msg)
+		}
+	}
+
+	// If no new messages were received:
+	// In production polling mode, return empty activePorts to prevent downstream node activation!
+	if len(newMessages) == 0 {
+		if !isTestExecution {
+			return orchestrator.WorkflowContext{
+				"__activePorts": []string{}, // Do not activate downstream nodes!
+				"__no_items":    true,
+				varName: map[string]any{
+					"count":    0,
+					"messages": []any{},
+				},
+			}, nil
+		}
+
+		// In test mode with 0 emails, return sample empty payload
+		if len(listResult.Messages) == 0 {
+			return orchestrator.WorkflowContext{
+				varName: map[string]any{
+					"count":    0,
+					"messages": []any{},
+				},
+			}, nil
+		}
+		// If test mode and no new unseen messages, pick the latest available message for preview
+		newMessages = listResult.Messages[:1]
+	}
+
+	// Fetch detail of the newest message
+	targetMsgID := newMessages[0].ID
+	detailBytes, _, err := gmailRequest(ctx, token, "GET", "/messages/"+targetMsgID+"?format=full", nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("falha ao obter detalhes da mensagem %s: %w", targetMsgID, err)
+	}
+
+	var msgDetail map[string]any
+	_ = json.Unmarshal(detailBytes, &msgDetail)
+
+	parsedEmail := parseGmailMessageDetail(msgDetail)
+
+	// Download attachments if requested
+	binMap := make(map[string]any)
+	if downloadAttachments {
+		adapter := storage.GetDefaultAdapter()
+		if adapter != nil {
+			downloadGmailAttachments(ctx, token, targetMsgID, msgDetail, adapter, params.Meta.ExecutionID, attachmentPrefix, binMap)
+		}
+	}
+
+	// Mark newly processed message IDs as seen in Redis
+	if redis.Client != nil && !isTestExecution && len(newMessages) > 0 {
+		var idsToAdd []any
+		for _, nm := range newMessages {
+			idsToAdd = append(idsToAdd, nm.ID)
+		}
+		_ = redis.Client.SAdd(ctx, pollStateKey, idsToAdd...).Err()
+		_ = redis.Client.Expire(ctx, pollStateKey, 14*24*time.Hour).Err()
+	}
+
+	resultContext := orchestrator.WorkflowContext{
+		"__activePorts": []string{"main"},
+		varName: map[string]any{
+			"id":            targetMsgID,
+			"threadId":      parsedEmail.ThreadID,
+			"subject":       parsedEmail.Subject,
+			"from":          parsedEmail.From,
+			"to":            parsedEmail.To,
+			"cc":            parsedEmail.Cc,
+			"date":          parsedEmail.Date,
+			"snippet":       parsedEmail.Snippet,
+			"bodyText":      parsedEmail.BodyText,
+			"bodyHtml":      parsedEmail.BodyHTML,
+			"labels":        parsedEmail.Labels,
+			"newCount":      len(newMessages),
+			"messages":      newMessages,
+			"latestMessage": msgDetail,
+		},
+	}
+
+	if len(binMap) > 0 {
+		resultContext["$binary"] = binMap
+	}
+
+	return resultContext, nil
+}
+
+type parsedGmailData struct {
+	ThreadID string
+	Subject  string
+	From     string
+	To       string
+	Cc       string
+	Date     string
+	Snippet  string
+	BodyText string
+	BodyHTML string
+	Labels   []string
+}
+
+func parseGmailMessageDetail(msg map[string]any) parsedGmailData {
+	data := parsedGmailData{}
+
+	if tid, ok := msg["threadId"].(string); ok {
+		data.ThreadID = tid
+	}
+	if snip, ok := msg["snippet"].(string); ok {
+		data.Snippet = snip
+	}
+	if lbls, ok := msg["labelIds"].([]any); ok {
+		for _, l := range lbls {
+			if s, ok := l.(string); ok {
+				data.Labels = append(data.Labels, s)
+			}
+		}
+	}
+
+	payload, _ := msg["payload"].(map[string]any)
+	if payload == nil {
+		return data
+	}
+
+	if headers, ok := payload["headers"].([]any); ok {
+		for _, hAny := range headers {
+			h, ok := hAny.(map[string]any)
+			if !ok {
+				continue
+			}
+			name := strings.ToLower(fmt.Sprintf("%v", h["name"]))
+			val := fmt.Sprintf("%v", h["value"])
+			switch name {
+			case "subject":
+				data.Subject = val
+			case "from":
+				data.From = val
+			case "to":
+				data.To = val
+			case "cc":
+				data.Cc = val
+			case "date":
+				data.Date = val
+			}
+		}
+	}
+
+	extractGmailBody(payload, &data)
+	return data
+}
+
+func extractGmailBody(payload map[string]any, out *parsedGmailData) {
+	mimeType, _ := payload["mimeType"].(string)
+
+	if body, ok := payload["body"].(map[string]any); ok {
+		if rawData, ok := body["data"].(string); ok && rawData != "" {
+			decoded, err := base64.URLEncoding.DecodeString(rawData)
+			if err == nil {
+				if strings.HasPrefix(mimeType, "text/html") {
+					out.BodyHTML = string(decoded)
+				} else if strings.HasPrefix(mimeType, "text/plain") {
+					out.BodyText = string(decoded)
+				}
+			}
+		}
+	}
+
+	if parts, ok := payload["parts"].([]any); ok {
+		for _, partAny := range parts {
+			if part, ok := partAny.(map[string]any); ok {
+				extractGmailBody(part, out)
+			}
+		}
+	}
+}
+
+func downloadGmailAttachments(ctx context.Context, token, msgID string, msgDetail map[string]any, adapter storage.StorageAdapter, execID, prefix string, binMap map[string]any) {
+	payload, _ := msgDetail["payload"].(map[string]any)
+	if payload == nil {
+		return
+	}
+
+	parts, _ := payload["parts"].([]any)
+	attachIdx := 0
+
+	for _, partAny := range parts {
+		part, ok := partAny.(map[string]any)
+		if !ok {
+			continue
+		}
+
+		fileName, _ := part["filename"].(string)
+		if fileName == "" {
+			continue
+		}
+
+		body, _ := part["body"].(map[string]any)
+		if body == nil {
+			continue
+		}
+
+		attachmentID, _ := body["attachmentId"].(string)
+		if attachmentID == "" {
+			continue
+		}
+
+		// Fetch attachment data from Gmail API
+		respBytes, _, err := gmailRequest(ctx, token, "GET", fmt.Sprintf("/messages/%s/attachments/%s", msgID, attachmentID), nil, nil)
+		if err != nil {
+			continue
+		}
+
+		var attachResp struct {
+			Data string `json:"data"`
+			Size int    `json:"size"`
+		}
+		_ = json.Unmarshal(respBytes, &attachResp)
+
+		decodedBytes, err := base64.URLEncoding.DecodeString(attachResp.Data)
+		if err != nil {
+			continue
+		}
+
+		fileID := uuid.New().String()
+		storagePath, size, err := adapter.Write(ctx, execID, fileID, bytes.NewReader(decodedBytes))
+		if err != nil {
+			continue
+		}
+
+		mimeType := mime.TypeByExtension(filepath.Ext(fileName))
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+
+		binObj := storage.NewBinaryObject(fileName, mimeType, size, adapter.Name(), storagePath, execID)
+		propKey := fmt.Sprintf("%s%d", prefix, attachIdx)
+		if attachIdx == 0 {
+			propKey = "attachment_0"
+		}
+		binMap[propKey] = binObj
+		attachIdx++
+	}
+}
+```
+
+---
+
+## `backend/internal/integrations/icons.go`
+
+```go
+package integrations
+
+// IntegrationIcons defines the centralized struct containing icons for all integrations in Autoyetu.
+// Whenever an icon URL or SVG path needs to be updated, editing it here updates both the
+// integration catalog (Root Categories / App Triggers / Actions) and all individual node descriptors.
+type IntegrationIcons struct {
+	GoogleGmail string
+	OpenAI      string
+	Slack       string
+	GitHub      string
+	PostgreSQL  string
+	Webhook     string
+	HTTP        string
+}
+
+// Icons is the global centralized repository of integration icons.
+var Icons = IntegrationIcons{
+	GoogleGmail: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg",
+	OpenAI:      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg",
+	Slack:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/slack/default.svg",
+	GitHub:      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/github/default.svg",
+	PostgreSQL:  "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/postgresql/default.svg",
+	Webhook:     "webhook",
+	HTTP:        "globe",
+}
+```
+
+---
+
+## `backend/internal/integrations/icons_test.go`
+
+```go
+package integrations
+
+import (
+	"testing"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+func TestIntegrationIconsCentralRegistry(t *testing.T) {
+	if Icons.GoogleGmail == "" {
+		t.Fatalf("Icons.GoogleGmail must not be empty")
+	}
+	if Icons.OpenAI == "" {
+		t.Fatalf("Icons.OpenAI must not be empty")
+	}
+
+	registry := node_definition.NewNodeRegistry()
+	RegisterAll(registry)
+
+	// Verify catalog icons were synchronized from Icons struct
+	if integ, ok := node_definition.IntegrationsCatalog["google_gmail"]; !ok || integ.Icon != Icons.GoogleGmail {
+		t.Errorf("expected catalog icon for google_gmail to match Icons.GoogleGmail (%s), got %s", Icons.GoogleGmail, integ.Icon)
+	}
+	if integ, ok := node_definition.IntegrationsCatalog["google_gmail_trigger"]; !ok || integ.Icon != Icons.GoogleGmail {
+		t.Errorf("expected catalog icon for google_gmail_trigger to match Icons.GoogleGmail (%s), got %s", Icons.GoogleGmail, integ.Icon)
+	}
+
+	// Verify node descriptor icons were synchronized from Icons struct
+	desc, ok := registry.GetDescriptor("GMAIL_SEND_EMAIL")
+	if !ok || desc.Icon != Icons.GoogleGmail {
+		t.Errorf("expected GMAIL_SEND_EMAIL icon to match Icons.GoogleGmail, got %s", desc.Icon)
+	}
+	descTrigger, ok := registry.GetDescriptor("GMAIL_TRIGGER")
+	if !ok || descTrigger.Icon != Icons.GoogleGmail {
+		t.Errorf("expected GMAIL_TRIGGER icon to match Icons.GoogleGmail, got %s", descTrigger.Icon)
+	}
 }
 ```
 
@@ -5700,13 +8947,19 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 )
 
-// RegisterAll registers all built-in native integration packages into the registry
+// RegisterAll registers all built-in native integration packages into the central NodeRegistry.
+// All integration icons are synchronized from the centralized Icons struct.
 func RegisterAll(r *node_definition.NodeRegistry) {
-	// 1. Core platform nodes (Triggers, Logic, Sandbox, Data Transform)
+	// 1. Sync global integration catalog icons from the central Icons struct
+	node_definition.SetIntegrationIcon("google_gmail", Icons.GoogleGmail)
+	node_definition.SetIntegrationIcon("google_gmail_trigger", Icons.GoogleGmail)
+	node_definition.SetIntegrationIcon("openai", Icons.OpenAI)
+
+	// 2. Core platform nodes (Triggers, Logic, Sandbox, Data Transform)
 	core.Register(r)
 
-	// 2. App Integrations
-	google_gmail.Register(r)
+	// 3. App Integrations (propagating centralized icon from Icons)
+	google_gmail.RegisterWithIcon(r, Icons.GoogleGmail)
 }
 ```
 
@@ -6354,14 +9607,19 @@ package model
 import "time"
 
 type ScheduledWorkflow struct {
-	ID         string     `json:"id" gorm:"primaryKey"`
+	ID         string     `json:"id" gorm:"type:uuid;primaryKey"`
 	WorkflowID string     `json:"workflow_id" gorm:"type:uuid;not null"`
 	CronExpr   string     `json:"cron_expr" gorm:"size:100;not null"`
 	Enabled    bool       `json:"enabled" gorm:"default:true"`
 	LastRun    *time.Time `json:"last_run,omitempty"`
 	NextRun    *time.Time `json:"next_run,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
+
+	// Associação para preload do workflow
+	Workflow *Workflow `json:"workflow,omitempty" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
 }
+
+
 ```
 
 ---
@@ -8081,6 +11339,9 @@ var IntegrationsCatalog = map[string]Integration{
 	"schedule":        {ID: "schedule", RootCategoryID: "triggers", DisplayName: "Schedule", Icon: "clock", Color: "#F59E0B", Order: 1},
 	"polling":         {ID: "polling", RootCategoryID: "triggers", DisplayName: "Polling", Icon: "refresh-cw", Color: "#F59E0B", Order: 2},
 
+	// App Triggers
+	"google_gmail_trigger": {ID: "google_gmail_trigger", RootCategoryID: "app_trigger", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 0},
+
 	// Core
 	"http_request":     {ID: "http_request", RootCategoryID: "core", DisplayName: "HTTP Request", Icon: "globe", Color: "#3B82F6", Order: 0},
 	"manual":           {ID: "manual", RootCategoryID: "core", DisplayName: "Manual Trigger", Icon: "mouse-pointer", Color: "#6B7280", Order: 1},
@@ -8089,7 +11350,7 @@ var IntegrationsCatalog = map[string]Integration{
 
 	// Actions (Integrações de IA, APIs, etc)
 	"google_gmail": {
-		ID: "google_gmail", RootCategoryID: "action", DisplayName: "Google Gmail", Icon: "/logos/gmail.svg", Color: "#EA4335", Order: 9,
+		ID: "google_gmail", RootCategoryID: "action", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 9,
 	},
 	"openai": {
 		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 11, IsComingSoon: true,
@@ -8106,8 +11367,16 @@ var IntegrationsCatalog = map[string]Integration{
 
 // === CATÁLOGO NÍVEL 2 (Action Groups) ===
 var ActionGroupsCatalog = map[string]ActionGroup{
-	// Gmail Groups
-	"gmail_actions": {ID: "gmail_actions", IntegrationID: "google_gmail", DisplayName: "Actions", Icon: "mail", Order: 0},
+	// Gmail Trigger Group (em App Triggers)
+	"gmail_triggers": {ID: "gmail_triggers", IntegrationID: "google_gmail_trigger", DisplayName: "Gmail Trigger", Icon: "zap", Order: 0},
+
+	// Gmail Action Groups por Recurso (Message, Draft, Attachment, Label, Thread)
+	"gmail_messages":    {ID: "gmail_messages", IntegrationID: "google_gmail", DisplayName: "Message", Icon: "mail", Order: 0},
+	"gmail_drafts":      {ID: "gmail_drafts", IntegrationID: "google_gmail", DisplayName: "Draft", Icon: "file-text", Order: 1},
+	"gmail_attachments": {ID: "gmail_attachments", IntegrationID: "google_gmail", DisplayName: "Attachment", Icon: "paperclip", Order: 2},
+	"gmail_labels":      {ID: "gmail_labels", IntegrationID: "google_gmail", DisplayName: "Label", Icon: "tag", Order: 3},
+	"gmail_threads":     {ID: "gmail_threads", IntegrationID: "google_gmail", DisplayName: "Thread", Icon: "message-square", Order: 4},
+	"gmail_actions":     {ID: "gmail_actions", IntegrationID: "google_gmail", DisplayName: "Actions", Icon: "mail", Order: 5},
 
 	// Core / Flow Groups
 	"http_requests":  {ID: "http_requests", IntegrationID: "http_request", DisplayName: "Requests", Icon: "globe", Order: 0},
@@ -8123,6 +11392,17 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 
 	// Human Review Groups
 	"approval_actions": {ID: "approval_actions", IntegrationID: "approvals", DisplayName: "Actions", Icon: "user-check", Order: 0},
+}
+
+// SetIntegrationIcon dynamically updates the icon for an integration in the catalog.
+func SetIntegrationIcon(integrationID, icon string) {
+	if icon == "" {
+		return
+	}
+	if integ, ok := IntegrationsCatalog[integrationID]; ok {
+		integ.Icon = icon
+		IntegrationsCatalog[integrationID] = integ
+	}
 }
 ```
 
@@ -9323,6 +12603,8 @@ type ExecutionMeta struct {
 	ResumeApproved   bool
 	ChildExecutionID string
 	CallStack        []string
+	IsTest           bool
+	Mode             string
 }
 
 type ExecutorParams struct {
@@ -10056,6 +13338,8 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 		ResumeApproved:   state.currentExec.ResumeApproved,
 		ChildExecutionID: "",
 		CallStack:        callStack,
+		IsTest:           state.options.IsTest,
+		Mode:             state.options.Mode,
 	}
 	if state.currentExec.ChildExecutionID != nil && *state.currentExec.ChildExecutionID != "" {
 		meta.ChildExecutionID = *state.currentExec.ChildExecutionID
@@ -10513,6 +13797,8 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 				duration, newContext, "")
 		} else if shouldStopHere {
 			e.finalizeLog(logEntry, "success", "info", "Execução parada aqui (modo "+state.options.Mode+")", duration, newContext, "")
+		} else if len(activePorts) == 0 {
+			e.finalizeLog(logEntry, "success", "info", "Nenhum novo item encontrado (polling concluído sem novos eventos)", duration, newContext, "")
 		} else {
 			e.finalizeLog(logEntry, "success", "success", "Node executado", duration, newContext, "")
 		}
@@ -17928,6 +21214,69 @@ func (s *Scheduler) ListSchedules() []model.ScheduledWorkflow {
 	return scheduled
 }
 
+// ScheduleListResult contém os agendamentos paginados com metadados de paginação.
+type ScheduleListResult struct {
+	Schedules  []model.ScheduledWorkflow
+	Total      int64
+	Page       int
+	Limit      int
+	TotalPages int64
+}
+
+// ListPaginated retorna agendamentos com paginação e preload do workflow,
+// filtrando por workspace (exceto admin global).
+func (s *Scheduler) ListPaginated(workspaceID, role string, page, limit int) ScheduleListResult {
+	if s.db == nil {
+		return ScheduleListResult{Schedules: []model.ScheduledWorkflow{}, Page: page, Limit: limit}
+	}
+
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 10
+	}
+	offset := (page - 1) * limit
+
+	isGlobalAdmin := role == "admin" && (workspaceID == "system" || workspaceID == "")
+
+	query := s.db.Preload("Workflow")
+	countQuery := s.db.Model(&model.ScheduledWorkflow{})
+
+	if !isGlobalAdmin {
+		query = query.
+			Joins("JOIN workflows ON workflows.id = scheduled_workflows.workflow_id").
+			Where("workflows.workspace_id = ?", workspaceID)
+		countQuery = countQuery.
+			Joins("JOIN workflows ON workflows.id = scheduled_workflows.workflow_id").
+			Where("workflows.workspace_id = ?", workspaceID)
+	}
+
+	var total int64
+	countQuery.Count(&total)
+
+	var schedules []model.ScheduledWorkflow
+	query.
+		Order("scheduled_workflows.created_at DESC").
+		Limit(limit).
+		Offset(offset).
+		Find(&schedules)
+
+	if schedules == nil {
+		schedules = []model.ScheduledWorkflow{}
+	}
+
+	totalPages := (total + int64(limit) - 1) / int64(limit)
+
+	return ScheduleListResult{
+		Schedules:  schedules,
+		Total:      total,
+		Page:       page,
+		Limit:      limit,
+		TotalPages: int64(totalPages),
+	}
+}
+
 // cleanupExpiredBlobs remove blobs temporários de execuções antigas com base na retenção configurada (padrão 24h)
 func (s *Scheduler) cleanupExpiredBlobs() {
 	if s.db == nil {
@@ -18904,11 +22253,27 @@ func (s *WorkflowService) Get(id string, workspaceID string, userRole string, ve
 	version := workflow.DraftVersion
 	if versionParam == "active" && workflow.ActiveVersion > 0 {
 		version = workflow.ActiveVersion
+	} else if versionParam != "" && versionParam != "draft" {
+		if vInt, errConv := strconv.Atoi(versionParam); errConv == nil && vInt > 0 {
+			version = vInt
+		}
 	}
 
 	var wv model.WorkflowVersion
-	if err := s.db.Where("workflow_id = ? AND version = ?", id, version).Order("created_at DESC").First(&wv).Error; err != nil {
-		return nil, errors.New("versão do workflow não encontrada")
+	// 1. Tenta buscar a versão exata requisitada
+	err = s.db.Where("workflow_id = ? AND version = ?", id, version).Order("created_at DESC").First(&wv).Error
+	if err != nil {
+		// Fallback 1: se for rascunho ainda sem linha dedicada, tenta carregar da versão ativa publicada
+		if workflow.ActiveVersion > 0 {
+			err = s.db.Where("workflow_id = ? AND version = ?", id, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error
+		}
+		// Fallback 2: busca a versão mais recente existente no histórico
+		if err != nil {
+			err = s.db.Where("workflow_id = ?", id).Order("version DESC").First(&wv).Error
+		}
+		if err != nil {
+			return nil, errors.New("versão do workflow não encontrada")
+		}
 	}
 
 	var snapshot model.WorkflowSnapshot
@@ -19037,6 +22402,16 @@ func (s *WorkflowService) Publish(id, workspaceID string, targetVersion int) (*m
 		workflow.ActiveVersion = workflow.DraftVersion
 		workflow.DraftVersion = workflow.DraftVersion + 1
 		publishedSnapshotBytes = draftWv.Snapshot
+
+		// Cria a nova versão de rascunho baseada no snapshot publicado
+		newDraftWv := model.WorkflowVersion{
+			WorkflowID: workflow.ID,
+			Version:    workflow.DraftVersion,
+			AuthorID:   draftWv.AuthorID,
+			Message:    fmt.Sprintf("Rascunho (Baseado na Versão Publicada %d)", workflow.ActiveVersion),
+			Snapshot:   draftWv.Snapshot,
+		}
+		_ = s.db.Create(&newDraftWv).Error
 	}
 
 	if err := s.db.Save(&workflow).Error; err != nil {
@@ -19053,6 +22428,7 @@ func (s *WorkflowService) Publish(id, workspaceID string, targetVersion int) (*m
 	}
 
 	s.CacheWorkflowSnapshot(workflow.ID, workflow.ActiveVersion, publishedSnapshotBytes)
+	s.CacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, publishedSnapshotBytes)
 	s.CacheWebhookConfig(workflow.ID, workflow, publishedSnapshotBytes)
 	s.SyncWorkflowScheduler(workflow, publishedSnapshotBytes)
 
@@ -19089,7 +22465,8 @@ func (s *WorkflowService) ListVersions(workflowID, workspaceID string) ([]model.
 	}
 
 	var versions []model.WorkflowVersion
-	if err := s.db.Where("workflow_id = ?", workflowID).Order("version DESC").Find(&versions).Error; err != nil {
+	if err := s.db.Select("id, workflow_id, version, author_id, message, created_at").
+		Where("workflow_id = ?", workflowID).Order("version DESC").Find(&versions).Error; err != nil {
 		return nil, err
 	}
 	return versions, nil

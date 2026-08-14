@@ -33,6 +33,9 @@ var IntegrationsCatalog = map[string]Integration{
 	"schedule":        {ID: "schedule", RootCategoryID: "triggers", DisplayName: "Schedule", Icon: "clock", Color: "#F59E0B", Order: 1},
 	"polling":         {ID: "polling", RootCategoryID: "triggers", DisplayName: "Polling", Icon: "refresh-cw", Color: "#F59E0B", Order: 2},
 
+	// App Triggers
+	"google_gmail_trigger": {ID: "google_gmail_trigger", RootCategoryID: "app_trigger", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 0},
+
 	// Core
 	"http_request":     {ID: "http_request", RootCategoryID: "core", DisplayName: "HTTP Request", Icon: "globe", Color: "#3B82F6", Order: 0},
 	"manual":           {ID: "manual", RootCategoryID: "core", DisplayName: "Manual Trigger", Icon: "mouse-pointer", Color: "#6B7280", Order: 1},
@@ -41,7 +44,7 @@ var IntegrationsCatalog = map[string]Integration{
 
 	// Actions (Integrações de IA, APIs, etc)
 	"google_gmail": {
-		ID: "google_gmail", RootCategoryID: "action", DisplayName: "Google Gmail", Icon: "/logos/gmail.svg", Color: "#EA4335", Order: 9,
+		ID: "google_gmail", RootCategoryID: "action", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 9,
 	},
 	"openai": {
 		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 11, IsComingSoon: true,
@@ -58,8 +61,16 @@ var IntegrationsCatalog = map[string]Integration{
 
 // === CATÁLOGO NÍVEL 2 (Action Groups) ===
 var ActionGroupsCatalog = map[string]ActionGroup{
-	// Gmail Groups
-	"gmail_actions": {ID: "gmail_actions", IntegrationID: "google_gmail", DisplayName: "Actions", Icon: "mail", Order: 0},
+	// Gmail Trigger Group (em App Triggers)
+	"gmail_triggers": {ID: "gmail_triggers", IntegrationID: "google_gmail_trigger", DisplayName: "Gmail Trigger", Icon: "zap", Order: 0},
+
+	// Gmail Action Groups por Recurso (Message, Draft, Attachment, Label, Thread)
+	"gmail_messages":    {ID: "gmail_messages", IntegrationID: "google_gmail", DisplayName: "Message", Icon: "mail", Order: 0},
+	"gmail_drafts":      {ID: "gmail_drafts", IntegrationID: "google_gmail", DisplayName: "Draft", Icon: "file-text", Order: 1},
+	"gmail_attachments": {ID: "gmail_attachments", IntegrationID: "google_gmail", DisplayName: "Attachment", Icon: "paperclip", Order: 2},
+	"gmail_labels":      {ID: "gmail_labels", IntegrationID: "google_gmail", DisplayName: "Label", Icon: "tag", Order: 3},
+	"gmail_threads":     {ID: "gmail_threads", IntegrationID: "google_gmail", DisplayName: "Thread", Icon: "message-square", Order: 4},
+	"gmail_actions":     {ID: "gmail_actions", IntegrationID: "google_gmail", DisplayName: "Actions", Icon: "mail", Order: 5},
 
 	// Core / Flow Groups
 	"http_requests":  {ID: "http_requests", IntegrationID: "http_request", DisplayName: "Requests", Icon: "globe", Order: 0},
@@ -75,4 +86,15 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 
 	// Human Review Groups
 	"approval_actions": {ID: "approval_actions", IntegrationID: "approvals", DisplayName: "Actions", Icon: "user-check", Order: 0},
+}
+
+// SetIntegrationIcon dynamically updates the icon for an integration in the catalog.
+func SetIntegrationIcon(integrationID, icon string) {
+	if icon == "" {
+		return
+	}
+	if integ, ok := IntegrationsCatalog[integrationID]; ok {
+		integ.Icon = icon
+		IntegrationsCatalog[integrationID] = integ
+	}
 }

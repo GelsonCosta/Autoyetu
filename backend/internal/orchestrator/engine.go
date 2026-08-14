@@ -37,6 +37,8 @@ type ExecutionMeta struct {
 	ResumeApproved   bool
 	ChildExecutionID string
 	CallStack        []string
+	IsTest           bool
+	Mode             string
 }
 
 type ExecutorParams struct {
@@ -770,6 +772,8 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 		ResumeApproved:   state.currentExec.ResumeApproved,
 		ChildExecutionID: "",
 		CallStack:        callStack,
+		IsTest:           state.options.IsTest,
+		Mode:             state.options.Mode,
 	}
 	if state.currentExec.ChildExecutionID != nil && *state.currentExec.ChildExecutionID != "" {
 		meta.ChildExecutionID = *state.currentExec.ChildExecutionID
@@ -1227,6 +1231,8 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 				duration, newContext, "")
 		} else if shouldStopHere {
 			e.finalizeLog(logEntry, "success", "info", "Execução parada aqui (modo "+state.options.Mode+")", duration, newContext, "")
+		} else if len(activePorts) == 0 {
+			e.finalizeLog(logEntry, "success", "info", "Nenhum novo item encontrado (polling concluído sem novos eventos)", duration, newContext, "")
 		} else {
 			e.finalizeLog(logEntry, "success", "success", "Node executado", duration, newContext, "")
 		}

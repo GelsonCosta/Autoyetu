@@ -42,7 +42,7 @@ import SmartEdge from "./smart-edge";
 
 export const EditorLoading = () => {
   return (
-    <div className="flex flex-col items-center justify-center h-full min-h-[300px] w-full gap-2 text-muted-foreground">
+    <div className="flex flex-col items-center justify-center h-full min-h-75 w-full gap-2 text-muted-foreground">
       <Loader2Icon className="w-6 h-6 animate-spin" />
       <p className="text-sm">Loading editor...</p>
     </div>
@@ -51,7 +51,7 @@ export const EditorLoading = () => {
 
 export const EditorError = () => {
   return (
-    <div className="flex flex-col items-center justify-center h-full min-h-[300px] w-full gap-2 text-destructive">
+    <div className="flex flex-col items-center justify-center h-full min-h-75 w-full gap-2 text-destructive">
       <AlertCircleIcon className="w-6 h-6" />
       <p className="text-sm font-medium">Error loading editor</p>
     </div>
