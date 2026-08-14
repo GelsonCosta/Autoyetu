@@ -14,25 +14,26 @@ import (
 
 func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	execID := params.Meta.ExecutionID
+	if execID == "" {
+		execID = getStr(params.Context, "__executionId", "")
+	}
 	log.Printf("[RESPOND_TO_WEBHOOK] execID=%q redis=%v", execID, redis.Client != nil)
 	if execID == "" {
-		return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: execution ID not found in Meta")
+		return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: execution ID not found in context or Meta")
 	}
 
+	respondWith := getStr(params.Data, "respondWith", "firstItem")
 	statusCode := int(getFloat(params.Data, "statusCode", 200))
-	// Rejeitar 1xx (informational) e out-of-range: não têm corpo em HTTP
 	if statusCode < 200 || statusCode > 599 {
 		statusCode = 200
 	}
 
-	body := getStr(params.Data, "body", `{ "message": "Success" }`)
-	renderedBody, err := template.Render(body, params.Context)
-	if err != nil {
-		log.Printf("[RESPOND_TO_WEBHOOK] erro ao renderizar body: %v", err)
+	var responseData = map[string]any{
+		"statusCode":   statusCode,
+		"responseType": "text",
 	}
-	log.Printf("[RESPOND_TO_WEBHOOK] statusCode=%d body=%q", statusCode, renderedBody)
 
-	// Process Headers
+	// 1. Process custom response headers
 	var headers []map[string]string
 	if rawHeaders, ok := params.Data["headers"].([]any); ok {
 		for _, h := range rawHeaders {
@@ -50,13 +51,73 @@ func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorP
 		}
 	}
 
-	responseData := map[string]any{
-		"statusCode": statusCode,
-		"body":       renderedBody,
-		"headers":    headers,
+	// 2. Build Response Payload based on respondWith mode
+	switch respondWith {
+	case "firstItem":
+		var bodyObj any
+		if len(params.InputItems) > 0 {
+			bodyObj = params.InputItems[0]
+		} else {
+			bodyObj = params.Context
+		}
+		jsonBytes, err := json.Marshal(bodyObj)
+		if err != nil {
+			responseData["body"] = fmt.Sprintf(`{"error": "failed to serialize item: %s"}`, err.Error())
+		} else {
+			responseData["body"] = string(jsonBytes)
+			responseData["contentType"] = "application/json; charset=utf-8"
+		}
+
+	case "allItems":
+		jsonBytes, err := json.Marshal(params.InputItems)
+		if err != nil {
+			responseData["body"] = fmt.Sprintf(`{"error": "failed to serialize items: %s"}`, err.Error())
+		} else {
+			responseData["body"] = string(jsonBytes)
+			responseData["contentType"] = "application/json; charset=utf-8"
+		}
+
+	case "binary":
+		propName := getStr(params.Data, "binaryPropertyName", "data")
+		binObj, found := getBinaryObjectFromContext(params.Context, propName)
+		if !found || binObj.StoragePath == "" {
+			return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: binary file $binary.%s not found in workflow context", propName)
+		}
+
+		responseData["responseType"] = "binary"
+		responseData["storagePath"] = binObj.StoragePath
+		responseData["mimeType"] = binObj.MimeType
+		responseData["fileName"] = binObj.FileName
+		responseData["fileSize"] = binObj.FileSize
+
+	case "redirect":
+		rawRedirectUrl := getStr(params.Data, "redirectUrl", "")
+		renderedUrl, _ := template.Render(rawRedirectUrl, params.Context)
+		if statusCode == 200 {
+			statusCode = 302
+			responseData["statusCode"] = 302
+		}
+		responseData["responseType"] = "redirect"
+		responseData["redirectUrl"] = renderedUrl
+		headers = append(headers, map[string]string{
+			"name":  "Location",
+			"value": renderedUrl,
+		})
+
+	case "custom":
+		fallthrough
+	default:
+		body := getStr(params.Data, "body", `{ "message": "Success" }`)
+		renderedBody, err := template.Render(body, params.Context)
+		if err != nil {
+			log.Printf("[RESPOND_TO_WEBHOOK] erro ao renderizar body: %v", err)
+		}
+		responseData["body"] = renderedBody
 	}
 
-	// Publica no canal do Redis à espera que o HTTP Handler escute
+	responseData["headers"] = headers
+
+	// 3. Publica a resposta no Redis para o Webhook Handler
 	if redis.Client != nil {
 		data, _ := json.Marshal(responseData)
 		channel := fmt.Sprintf("webhook:response:%s", execID)
@@ -66,8 +127,10 @@ func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorP
 		log.Printf("[RESPOND_TO_WEBHOOK] AVISO: redis.Client é nil, não foi possível publicar resposta!")
 	}
 
-	// Para o fluxo de execução do workflow (não há portas de saída)
-	return orchestrator.WorkflowContext{
-		"__activePorts": []string{},
-	}, nil
+	// 4. Retorna o contexto intacto com a porta de saída padrão ativada
+	// Isso permite que o workflow continue executando tarefas em background!
+	if params.Context == nil {
+		return make(orchestrator.WorkflowContext), nil
+	}
+	return params.Context, nil
 }

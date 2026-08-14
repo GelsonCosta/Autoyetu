@@ -14,6 +14,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/service"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -132,6 +133,12 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		IsFreshJob:     true,
 	}
 
+	isStreaming := activeSettings.RespondMode == "streaming"
+	if isStreaming && redis.Client != nil {
+		h.streamSSEResponse(c, execution.ID, job)
+		return
+	}
+
 	waitForResponse := (activeSettings.RespondMode == "respondNode" && wfCfg.HasRespondNode) || activeSettings.RespondMode == "lastNode"
 
 	if waitForResponse && redis.Client != nil {
@@ -160,32 +167,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 				return
 			}
 
-			statusCode := activeSettings.ResponseCode
-			if sc, ok := respData["statusCode"].(float64); ok && sc > 0 {
-				statusCode = int(sc)
-			}
-			if statusCode < 200 || statusCode > 599 {
-				statusCode = 200
-			}
-			bodyStr, _ := respData["body"].(string)
-
-			contentType := "application/json; charset=utf-8"
-			if hdrs, ok := respData["headers"].([]any); ok {
-				for _, hVal := range hdrs {
-					if hm, ok := hVal.(map[string]any); ok {
-						k, _ := hm["name"].(string)
-						v, _ := hm["value"].(string)
-						if k != "" {
-							c.Header(k, v)
-							if strings.EqualFold(k, "Content-Type") {
-								contentType = v
-							}
-						}
-					}
-				}
-			}
-
-			c.Data(statusCode, contentType, []byte(bodyStr))
+			h.dispatchWebhookResponse(c, respData, activeSettings.ResponseCode)
 			return
 
 		case <-syncCtx.Done():
@@ -322,6 +304,12 @@ func (h *WebhookHandler) TriggerTest(c *gin.Context) {
 		},
 	}
 
+	isStreaming := activeSettings.RespondMode == "streaming"
+	if isStreaming && redis.Client != nil {
+		h.streamSSEResponse(c, execution.ID, job)
+		return
+	}
+
 	waitForResponse := (activeSettings.RespondMode == "respondNode" && hasRespondNode) || activeSettings.RespondMode == "lastNode"
 
 	if waitForResponse && redis.Client != nil {
@@ -350,32 +338,7 @@ func (h *WebhookHandler) TriggerTest(c *gin.Context) {
 				return
 			}
 
-			statusCode := activeSettings.ResponseCode
-			if sc, ok := respData["statusCode"].(float64); ok && sc > 0 {
-				statusCode = int(sc)
-			}
-			if statusCode < 200 || statusCode > 599 {
-				statusCode = 200
-			}
-			bodyStr, _ := respData["body"].(string)
-
-			contentType := "application/json; charset=utf-8"
-			if hdrs, ok := respData["headers"].([]any); ok {
-				for _, hVal := range hdrs {
-					if hm, ok := hVal.(map[string]any); ok {
-						k, _ := hm["name"].(string)
-						v, _ := hm["value"].(string)
-						if k != "" {
-							c.Header(k, v)
-							if strings.EqualFold(k, "Content-Type") {
-								contentType = v
-							}
-						}
-					}
-				}
-			}
-
-			c.Data(statusCode, contentType, []byte(bodyStr))
+			h.dispatchWebhookResponse(c, respData, activeSettings.ResponseCode)
 			return
 
 		case <-syncCtx.Done():
@@ -494,4 +457,160 @@ func parseBody(body []byte, contentType string) any {
 	}
 
 	return string(body)
+}
+
+func (h *WebhookHandler) streamSSEResponse(c *gin.Context, executionID string, job orchestrator.Job) {
+	c.Writer.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	c.Writer.Header().Set("Cache-Control", "no-cache, no-transform")
+	c.Writer.Header().Set("Connection", "keep-alive")
+	c.Writer.Header().Set("X-Accel-Buffering", "no")
+	c.Writer.WriteHeader(http.StatusOK)
+	c.Writer.Flush()
+
+	streamCtx, streamCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer streamCancel()
+
+	channel := fmt.Sprintf("execution:stream:%s", executionID)
+	pubsub := redis.Client.Subscribe(streamCtx, channel)
+	defer pubsub.Close()
+
+	if _, err := pubsub.Receive(streamCtx); err != nil {
+		fmt.Fprintf(c.Writer, "event: error\ndata: {\"error\": \"falha ao subscrever stream de eventos\"}\n\n")
+		c.Writer.Flush()
+		return
+	}
+
+	job.ExecOptions.Streaming = true
+	if !h.webhookService.SubmitWebhookJob(job) {
+		fmt.Fprintf(c.Writer, "event: error\ndata: {\"error\": \"sistema ocupado, fila Redis cheia ou indisponível\"}\n\n")
+		c.Writer.Flush()
+		return
+	}
+
+	flusher, _ := c.Writer.(http.Flusher)
+
+	for {
+		select {
+		case msg, ok := <-pubsub.Channel():
+			if !ok {
+				return
+			}
+			var chunk orchestrator.StreamChunk
+			if err := json.Unmarshal([]byte(msg.Payload), &chunk); err == nil {
+				fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", chunk.Type, msg.Payload)
+				if flusher != nil {
+					flusher.Flush()
+				}
+				if chunk.Type == orchestrator.ChunkTypeDone {
+					return
+				}
+			} else {
+				fmt.Fprintf(c.Writer, "event: message\ndata: %s\n\n", msg.Payload)
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+		case <-streamCtx.Done():
+			fmt.Fprintf(c.Writer, "event: error\ndata: {\"error\": \"stream execution timed out\"}\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return
+		case <-c.Request.Context().Done():
+			// Client disconnected early
+			return
+		}
+	}
+}
+
+func (h *WebhookHandler) dispatchWebhookResponse(c *gin.Context, respData map[string]any, defaultStatusCode int) {
+	statusCode := defaultStatusCode
+	if sc, ok := respData["statusCode"].(float64); ok && sc > 0 {
+		statusCode = int(sc)
+	}
+	if statusCode < 200 || statusCode > 599 {
+		statusCode = 200
+	}
+
+	respType, _ := respData["responseType"].(string)
+
+	// 1. Binary Stream Response
+	if respType == "binary" {
+		storagePath, _ := respData["storagePath"].(string)
+		mimeType, _ := respData["mimeType"].(string)
+		fileName, _ := respData["fileName"].(string)
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+
+		c.Header("Content-Type", mimeType)
+		if fileName != "" {
+			c.Header("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, fileName))
+		}
+
+		// Apply custom headers
+		if hdrs, ok := respData["headers"].([]any); ok {
+			for _, hVal := range hdrs {
+				if hm, ok := hVal.(map[string]any); ok {
+					k, _ := hm["name"].(string)
+					v, _ := hm["value"].(string)
+					if k != "" {
+						c.Header(k, v)
+					}
+				}
+			}
+		}
+
+		adapter := storage.GetDefaultAdapter()
+		if adapter != nil {
+			if localPath, ok := adapter.GetFilePath(storagePath); ok {
+				c.Status(statusCode)
+				http.ServeFile(c.Writer, c.Request, localPath)
+				return
+			}
+			stream, err := adapter.Read(c.Request.Context(), storagePath)
+			if err == nil {
+				defer stream.Close()
+				buf := make([]byte, 64*1024)
+				c.Status(statusCode)
+				_, _ = io.CopyBuffer(c.Writer, stream, buf)
+				return
+			}
+		}
+		c.JSON(http.StatusNotFound, gin.H{"error": "binary file not found in storage"})
+		return
+	}
+
+	// 2. Redirect Response
+	if respType == "redirect" {
+		redirectUrl, _ := respData["redirectUrl"].(string)
+		if redirectUrl != "" {
+			c.Redirect(statusCode, redirectUrl)
+			return
+		}
+	}
+
+	// 3. Standard Text / JSON Response
+	bodyStr, _ := respData["body"].(string)
+	contentType := "application/json; charset=utf-8"
+	if ct, ok := respData["contentType"].(string); ok && ct != "" {
+		contentType = ct
+	}
+
+	if hdrs, ok := respData["headers"].([]any); ok {
+		for _, hVal := range hdrs {
+			if hm, ok := hVal.(map[string]any); ok {
+				k, _ := hm["name"].(string)
+				v, _ := hm["value"].(string)
+				if k != "" {
+					c.Header(k, v)
+					if strings.EqualFold(k, "Content-Type") {
+						contentType = v
+					}
+				}
+			}
+		}
+	}
+
+	c.Data(statusCode, contentType, []byte(bodyStr))
 }

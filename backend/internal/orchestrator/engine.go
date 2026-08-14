@@ -49,6 +49,7 @@ type ExecutorParams struct {
 	Context        WorkflowContext
 	WorkflowID     string
 	SSEHub         *realtime.Hub
+	StreamEmitter  StreamEmitter
 	DB             *gorm.DB
 	CircuitBreaker *CircuitBreakerManager
 	Meta           ExecutionMeta // Metadados isolados
@@ -64,6 +65,7 @@ type ExecutionOptions struct {
 	Version          int                        `json:"version,omitempty"`
 	IsFreshJob       bool                       `json:"is_fresh_job,omitempty"`
 	StartNodeID      string                     `json:"start_node_id,omitempty"`
+	Streaming        bool                       `json:"streaming,omitempty"`
 }
 
 // ParsePinnedData converts any arbitrary JSON value (object, array of objects, JSON string)
@@ -154,6 +156,7 @@ type executionCtx struct {
 	currentExec    model.Execution
 	tracer         trace.Tracer
 	sseHub         *realtime.Hub
+	streamEmitter  StreamEmitter
 	idempotencyMgr *IdempotencyManager
 
 	nodes         []NodeData
@@ -522,6 +525,11 @@ func (e *Engine) ExecuteWithOptions(
 		}
 	}
 
+	var streamEmitter StreamEmitter
+	if execID != "" {
+		streamEmitter = NewRedisStreamEmitter(execID, userID, sseHub)
+	}
+
 	state := &executionCtx{
 		e:              e,
 		ctx:            ctx,
@@ -533,6 +541,7 @@ func (e *Engine) ExecuteWithOptions(
 		currentExec:    currentExec,
 		tracer:         tracer,
 		sseHub:         sseHub,
+		streamEmitter:  streamEmitter,
 		idempotencyMgr: e.idempotencyMgr,
 		nodes:          nodes,
 		connections:    connections,
@@ -851,6 +860,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 			Context:        execContext,
 			WorkflowID:     state.workflowID,
 			SSEHub:         state.sseHub,
+			StreamEmitter:  state.streamEmitter,
 			DB:             e.db,
 			CircuitBreaker: e.cb,
 			Meta:           meta,

@@ -212,6 +212,7 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 				{Name: "Immediately", Value: "immediately"},
 				{Name: "When Last Node Finishes", Value: "lastNode"},
 				{Name: "Using 'Respond to Webhook' Node", Value: "respondNode"},
+				{Name: "Streaming (Server-Sent Events / LLM Tokens)", Value: "streaming"},
 			},
 		},
 		{

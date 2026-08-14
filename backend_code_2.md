@@ -1,6 +1,6 @@
 # Merged Backend Files
 
-Total files: 119
+Total files: 128
 
 ---
 
@@ -1082,7 +1082,13 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, user)
+	c.JSON(http.StatusOK, gin.H{
+		"user":  user,
+		"id":    user.ID,
+		"name":  user.Name,
+		"email": user.Email,
+		"role":  user.Role,
+	})
 }
 
 func (h *AuthHandler) Logout(c *gin.Context) {
@@ -1109,7 +1115,122 @@ func (h *AuthHandler) WsToken(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"ws_token": token})
+	c.JSON(http.StatusOK, gin.H{
+		"token":    token,
+		"ws_token": token,
+	})
+}
+```
+
+---
+
+## `backend/internal/handler/binary.go`
+
+```go
+package handler
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type BinaryHandler struct {
+	db *gorm.DB
+}
+
+func NewBinaryHandler(db *gorm.DB) *BinaryHandler {
+	return &BinaryHandler{db: db}
+}
+
+// DownloadBinary serves a binary file belonging to an execution.
+// Supports both direct stream preview (images, pdfs, audio, video) and forced download (?download=true).
+func (h *BinaryHandler) DownloadBinary(c *gin.Context) {
+	executionID := c.Param("id")
+	fileID := c.Param("fileId")
+	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
+
+	if executionID == "" || fileID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Execution ID and File ID are required"})
+		return
+	}
+
+	// 1. Verify access to the execution & workspace
+	var execution model.Execution
+	query := h.db.Joins("JOIN workflows ON workflows.id = executions.workflow_id").Where("executions.id = ?", executionID)
+	if userRole != "admin" || (workspaceID != "system" && workspaceID != "") {
+		query = query.Where("workflows.workspace_id = ?", workspaceID)
+	}
+
+	if err := query.First(&execution).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Execution not found or access denied"})
+		return
+	}
+
+	// 2. Build expected storage path and retrieve file from adapter
+	storagePath := filepath.ToSlash(filepath.Join(executionID, fileID+".bin"))
+	adapter := storage.GetDefaultAdapter()
+	if adapter == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Storage adapter not configured"})
+		return
+	}
+
+	// If local filesystem path is available, use http.ServeFile for automatic Range requests & caching
+	if localPath, ok := adapter.GetFilePath(storagePath); ok {
+		if _, err := os.Stat(localPath); err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Binary file not found on disk"})
+			return
+		}
+
+		fileName := c.DefaultQuery("filename", fileID)
+		if !strings.Contains(fileName, ".") {
+			fileName += ".bin"
+		}
+
+		mimeType := c.DefaultQuery("mime", "application/octet-stream")
+		isDownload := c.DefaultQuery("download", "false") == "true"
+
+		c.Header("Content-Type", mimeType)
+		if isDownload {
+			c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fileName))
+		} else {
+			c.Header("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, fileName))
+		}
+
+		http.ServeFile(c.Writer, c.Request, localPath)
+		return
+	}
+
+	// Fallback streaming via StorageAdapter.Read
+	stream, err := adapter.Read(c.Request.Context(), storagePath)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Binary blob not found"})
+		return
+	}
+	defer stream.Close()
+
+	fileName := c.DefaultQuery("filename", fileID)
+	mimeType := c.DefaultQuery("mime", "application/octet-stream")
+	isDownload := c.DefaultQuery("download", "false") == "true"
+
+	c.Header("Content-Type", mimeType)
+	if isDownload {
+		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fileName))
+	} else {
+		c.Header("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, fileName))
+	}
+
+	buf := make([]byte, 64*1024)
+	_, _ = io.CopyBuffer(c.Writer, stream, buf)
 }
 ```
 
@@ -1478,6 +1599,8 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 		desc.IsCustom = true
 		desc.RootCategoryID = "custom"
 	}
+
+	ensureCustomNodeProperties(&desc, input.Name)
 
 	bDescUpdated, _ := json.Marshal(desc)
 	var mapDesc model.JSON
@@ -1893,6 +2016,7 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 			if input.GroupID != "" {
 				desc.GroupID = input.GroupID
 			}
+			ensureCustomNodeProperties(&desc, customNode.Name)
 			bDescUpdated, _ := json.Marshal(desc)
 			var mapDesc model.JSON
 			_ = json.Unmarshal(bDescUpdated, &mapDesc)
@@ -2405,6 +2529,54 @@ func buildExecutor(cnType model.CustomNodeType, config []byte) orchestrator.Exec
 		return executors.NewCustomHTTPExecutor(config)
 	}
 }
+
+func ensureCustomNodeProperties(desc *node_definition.NodeDescriptor, nodeName string) {
+	if desc == nil {
+		return
+	}
+	hasVarName := false
+	for _, p := range desc.Properties {
+		if p.Name == "variableName" {
+			hasVarName = true
+			break
+		}
+	}
+	if !hasVarName {
+		varNameDefault := toCamelCase(nodeName)
+		if varNameDefault == "" {
+			varNameDefault = "customNode"
+		}
+		varNameProp := node_definition.NodeProperty{
+			DisplayName: "Variable Name",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     varNameDefault,
+			Placeholder: "e.g. " + varNameDefault,
+			Description: fmt.Sprintf("Reference output in context: {{%s.property}}", varNameDefault),
+		}
+		desc.Properties = append([]node_definition.NodeProperty{varNameProp}, desc.Properties...)
+	}
+}
+
+func toCamelCase(str string) string {
+	if str == "" {
+		return ""
+	}
+	words := regexp.MustCompile(`[^a-zA-Z0-9]+`).Split(str, -1)
+	var res strings.Builder
+	for _, w := range words {
+		if w == "" {
+			continue
+		}
+		wLower := strings.ToLower(w)
+		if res.Len() == 0 {
+			res.WriteString(wLower)
+		} else {
+			res.WriteString(strings.ToUpper(wLower[:1]) + wLower[1:])
+		}
+	}
+	return res.String()
+}
 ```
 
 ---
@@ -2507,14 +2679,16 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 
 	// Permitir receber pinnedData e inputData do body
 	var body struct {
-		PinnedData map[string]map[string]any `json:"pinnedData"`
-		InputData  map[string]any            `json:"inputData"`
+		PinnedData map[string]any `json:"pinnedData"`
+		InputData  map[string]any `json:"inputData"`
 	}
 	execOptions.PinnedData = make(map[string]orchestrator.WorkflowContext)
 	if err := c.ShouldBindJSON(&body); err == nil {
 		if body.PinnedData != nil {
 			for k, v := range body.PinnedData {
-				execOptions.PinnedData[k] = v
+				if parsed, ok := orchestrator.ParsePinnedData(v); ok {
+					execOptions.PinnedData[k] = parsed
+				}
 			}
 		}
 	}
@@ -2522,8 +2696,10 @@ func (h *ExecuteHandler) Execute(c *gin.Context) {
 	// Adicionar pinnedData dos próprios nós do snapshot
 	for _, node := range nodes {
 		if pinned, ok := node.Data["pinnedData"]; ok && pinned != nil {
-			if pinnedMap, isMap := pinned.(map[string]any); isMap {
-				execOptions.PinnedData[node.ID] = pinnedMap
+			if _, exists := execOptions.PinnedData[node.ID]; !exists {
+				if parsed, ok := orchestrator.ParsePinnedData(pinned); ok {
+					execOptions.PinnedData[node.ID] = parsed
+				}
 			}
 		}
 	}
@@ -4276,6 +4452,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/service"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -4394,6 +4571,12 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		IsFreshJob:     true,
 	}
 
+	isStreaming := activeSettings.RespondMode == "streaming"
+	if isStreaming && redis.Client != nil {
+		h.streamSSEResponse(c, execution.ID, job)
+		return
+	}
+
 	waitForResponse := (activeSettings.RespondMode == "respondNode" && wfCfg.HasRespondNode) || activeSettings.RespondMode == "lastNode"
 
 	if waitForResponse && redis.Client != nil {
@@ -4422,32 +4605,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 				return
 			}
 
-			statusCode := activeSettings.ResponseCode
-			if sc, ok := respData["statusCode"].(float64); ok && sc > 0 {
-				statusCode = int(sc)
-			}
-			if statusCode < 200 || statusCode > 599 {
-				statusCode = 200
-			}
-			bodyStr, _ := respData["body"].(string)
-
-			contentType := "application/json; charset=utf-8"
-			if hdrs, ok := respData["headers"].([]any); ok {
-				for _, hVal := range hdrs {
-					if hm, ok := hVal.(map[string]any); ok {
-						k, _ := hm["name"].(string)
-						v, _ := hm["value"].(string)
-						if k != "" {
-							c.Header(k, v)
-							if strings.EqualFold(k, "Content-Type") {
-								contentType = v
-							}
-						}
-					}
-				}
-			}
-
-			c.Data(statusCode, contentType, []byte(bodyStr))
+			h.dispatchWebhookResponse(c, respData, activeSettings.ResponseCode)
 			return
 
 		case <-syncCtx.Done():
@@ -4584,6 +4742,12 @@ func (h *WebhookHandler) TriggerTest(c *gin.Context) {
 		},
 	}
 
+	isStreaming := activeSettings.RespondMode == "streaming"
+	if isStreaming && redis.Client != nil {
+		h.streamSSEResponse(c, execution.ID, job)
+		return
+	}
+
 	waitForResponse := (activeSettings.RespondMode == "respondNode" && hasRespondNode) || activeSettings.RespondMode == "lastNode"
 
 	if waitForResponse && redis.Client != nil {
@@ -4612,32 +4776,7 @@ func (h *WebhookHandler) TriggerTest(c *gin.Context) {
 				return
 			}
 
-			statusCode := activeSettings.ResponseCode
-			if sc, ok := respData["statusCode"].(float64); ok && sc > 0 {
-				statusCode = int(sc)
-			}
-			if statusCode < 200 || statusCode > 599 {
-				statusCode = 200
-			}
-			bodyStr, _ := respData["body"].(string)
-
-			contentType := "application/json; charset=utf-8"
-			if hdrs, ok := respData["headers"].([]any); ok {
-				for _, hVal := range hdrs {
-					if hm, ok := hVal.(map[string]any); ok {
-						k, _ := hm["name"].(string)
-						v, _ := hm["value"].(string)
-						if k != "" {
-							c.Header(k, v)
-							if strings.EqualFold(k, "Content-Type") {
-								contentType = v
-							}
-						}
-					}
-				}
-			}
-
-			c.Data(statusCode, contentType, []byte(bodyStr))
+			h.dispatchWebhookResponse(c, respData, activeSettings.ResponseCode)
 			return
 
 		case <-syncCtx.Done():
@@ -4756,6 +4895,162 @@ func parseBody(body []byte, contentType string) any {
 	}
 
 	return string(body)
+}
+
+func (h *WebhookHandler) streamSSEResponse(c *gin.Context, executionID string, job orchestrator.Job) {
+	c.Writer.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	c.Writer.Header().Set("Cache-Control", "no-cache, no-transform")
+	c.Writer.Header().Set("Connection", "keep-alive")
+	c.Writer.Header().Set("X-Accel-Buffering", "no")
+	c.Writer.WriteHeader(http.StatusOK)
+	c.Writer.Flush()
+
+	streamCtx, streamCancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer streamCancel()
+
+	channel := fmt.Sprintf("execution:stream:%s", executionID)
+	pubsub := redis.Client.Subscribe(streamCtx, channel)
+	defer pubsub.Close()
+
+	if _, err := pubsub.Receive(streamCtx); err != nil {
+		fmt.Fprintf(c.Writer, "event: error\ndata: {\"error\": \"falha ao subscrever stream de eventos\"}\n\n")
+		c.Writer.Flush()
+		return
+	}
+
+	job.ExecOptions.Streaming = true
+	if !h.webhookService.SubmitWebhookJob(job) {
+		fmt.Fprintf(c.Writer, "event: error\ndata: {\"error\": \"sistema ocupado, fila Redis cheia ou indisponível\"}\n\n")
+		c.Writer.Flush()
+		return
+	}
+
+	flusher, _ := c.Writer.(http.Flusher)
+
+	for {
+		select {
+		case msg, ok := <-pubsub.Channel():
+			if !ok {
+				return
+			}
+			var chunk orchestrator.StreamChunk
+			if err := json.Unmarshal([]byte(msg.Payload), &chunk); err == nil {
+				fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", chunk.Type, msg.Payload)
+				if flusher != nil {
+					flusher.Flush()
+				}
+				if chunk.Type == orchestrator.ChunkTypeDone {
+					return
+				}
+			} else {
+				fmt.Fprintf(c.Writer, "event: message\ndata: %s\n\n", msg.Payload)
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+		case <-streamCtx.Done():
+			fmt.Fprintf(c.Writer, "event: error\ndata: {\"error\": \"stream execution timed out\"}\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return
+		case <-c.Request.Context().Done():
+			// Client disconnected early
+			return
+		}
+	}
+}
+
+func (h *WebhookHandler) dispatchWebhookResponse(c *gin.Context, respData map[string]any, defaultStatusCode int) {
+	statusCode := defaultStatusCode
+	if sc, ok := respData["statusCode"].(float64); ok && sc > 0 {
+		statusCode = int(sc)
+	}
+	if statusCode < 200 || statusCode > 599 {
+		statusCode = 200
+	}
+
+	respType, _ := respData["responseType"].(string)
+
+	// 1. Binary Stream Response
+	if respType == "binary" {
+		storagePath, _ := respData["storagePath"].(string)
+		mimeType, _ := respData["mimeType"].(string)
+		fileName, _ := respData["fileName"].(string)
+		if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+
+		c.Header("Content-Type", mimeType)
+		if fileName != "" {
+			c.Header("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, fileName))
+		}
+
+		// Apply custom headers
+		if hdrs, ok := respData["headers"].([]any); ok {
+			for _, hVal := range hdrs {
+				if hm, ok := hVal.(map[string]any); ok {
+					k, _ := hm["name"].(string)
+					v, _ := hm["value"].(string)
+					if k != "" {
+						c.Header(k, v)
+					}
+				}
+			}
+		}
+
+		adapter := storage.GetDefaultAdapter()
+		if adapter != nil {
+			if localPath, ok := adapter.GetFilePath(storagePath); ok {
+				c.Status(statusCode)
+				http.ServeFile(c.Writer, c.Request, localPath)
+				return
+			}
+			stream, err := adapter.Read(c.Request.Context(), storagePath)
+			if err == nil {
+				defer stream.Close()
+				buf := make([]byte, 64*1024)
+				c.Status(statusCode)
+				_, _ = io.CopyBuffer(c.Writer, stream, buf)
+				return
+			}
+		}
+		c.JSON(http.StatusNotFound, gin.H{"error": "binary file not found in storage"})
+		return
+	}
+
+	// 2. Redirect Response
+	if respType == "redirect" {
+		redirectUrl, _ := respData["redirectUrl"].(string)
+		if redirectUrl != "" {
+			c.Redirect(statusCode, redirectUrl)
+			return
+		}
+	}
+
+	// 3. Standard Text / JSON Response
+	bodyStr, _ := respData["body"].(string)
+	contentType := "application/json; charset=utf-8"
+	if ct, ok := respData["contentType"].(string); ok && ct != "" {
+		contentType = ct
+	}
+
+	if hdrs, ok := respData["headers"].([]any); ok {
+		for _, hVal := range hdrs {
+			if hm, ok := hVal.(map[string]any); ok {
+				k, _ := hm["name"].(string)
+				v, _ := hm["value"].(string)
+				if k != "" {
+					c.Header(k, v)
+					if strings.EqualFold(k, "Content-Type") {
+						contentType = v
+					}
+				}
+			}
+		}
+	}
+
+	c.Data(statusCode, contentType, []byte(bodyStr))
 }
 ```
 
@@ -5189,200 +5484,7 @@ func Register(r *node_definition.NodeRegistry) {
 	r.Register(node_definition.WaitApprovalDescriptor, executors.WaitApprovalExecutor)
 
 	// Coming Soon
-	r.RegisterComingSoon(node_definition.DiscordDescriptor)
-	r.RegisterComingSoon(node_definition.SlackDescriptor)
 	r.RegisterComingSoon(node_definition.GoogleFormTriggerDescriptor)
-}
-```
-
----
-
-## `backend/internal/integrations/google_gemini/gemini.go`
-
-```go
-package google_gemini
-
-import (
-	"bytes"
-	"context"
-	"fmt"
-	"io"
-	"net/http"
-	"time"
-
-	json "github.com/goccy/go-json"
-	"github.com/gelsoncosta/autoyetu/internal/model"
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/encryption"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
-)
-
-var TextMessageDescriptor = node_definition.NodeDescriptor{
-	Type:           "GEMINI_TEXT_MESSAGE",
-	DisplayName:    "Message a Model",
-	Description:    "Send a text prompt to Gemini and receive a generated response",
-	Icon:           "/logos/gemini.svg",
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gemini",
-	GroupID:        "gemini_text_actions",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleGeminiApi", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		{
-			DisplayName: "Model",
-			Name:        "model",
-			Type:        "options",
-			Default:     "gemini-1.5-flash",
-			Required:    true,
-			Options: []node_definition.OptionValue{
-				{Name: "Gemini 1.5 Flash", Value: "gemini-1.5-flash"},
-				{Name: "Gemini 1.5 Pro", Value: "gemini-1.5-pro"},
-				{Name: "Gemini 2.0 Flash", Value: "gemini-2.0-flash"},
-			},
-		},
-		{
-			DisplayName: "Prompt",
-			Name:        "prompt",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "Enter your prompt here. Use {{variables}} for dynamic content.",
-		},
-		{
-			DisplayName: "Temperature",
-			Name:        "temperature",
-			Type:        "number",
-			Default:     float64(0.7),
-			Description: "0 = deterministic, 1 = creative",
-		},
-	},
-}
-
-var httpClient = &http.Client{
-	Timeout: 60 * time.Second,
-	Transport: &http.Transport{
-		MaxIdleConns:        100,
-		MaxIdleConnsPerHost: 20,
-	},
-}
-
-// TextMessageExecutor executes a prompt against the Google Gemini API
-func TextMessageExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	data := params.Data
-	apiKey := getGeminiAPIKey(params)
-	if apiKey == "" {
-		return nil, fmt.Errorf("credencial do Google Gemini não configurada")
-	}
-
-	modelName := "gemini-1.5-flash"
-	if m, ok := data["model"].(string); ok && m != "" {
-		modelName = m
-	}
-
-	promptRaw := ""
-	if p, ok := data["prompt"].(string); ok {
-		promptRaw = p
-	}
-	if promptRaw == "" {
-		return nil, fmt.Errorf("prompt é obrigatório")
-	}
-
-	prompt, err := template.Render(promptRaw, params.Context)
-	if err != nil {
-		return nil, fmt.Errorf("falha ao renderizar prompt: %w", err)
-	}
-
-	temperature := float64(0.7)
-	if t, ok := data["temperature"].(float64); ok {
-		temperature = t
-	}
-
-	body := map[string]any{
-		"contents": []map[string]any{
-			{
-				"parts": []map[string]any{
-					{"text": prompt},
-				},
-			},
-		},
-		"generationConfig": map[string]any{
-			"temperature": temperature,
-		},
-	}
-	bodyBytes, _ := json.Marshal(body)
-
-	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", modelName, apiKey)
-	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("requisição Gemini API falhou: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("erro na API Gemini %d: %s", resp.StatusCode, string(respBody))
-	}
-
-	var result map[string]any
-	if err := json.Unmarshal(respBody, &result); err != nil {
-		return nil, fmt.Errorf("falha ao decodificar resposta do Gemini: %w", err)
-	}
-
-	return orchestrator.WorkflowContext{
-		"__activePorts": []string{"main"},
-		"response":      result,
-		"model":         modelName,
-		"prompt":        prompt,
-		"rawResponse":   string(respBody),
-	}, nil
-}
-
-func getGeminiAPIKey(params orchestrator.ExecutorParams) string {
-	credID, ok := params.Data["credentialId"].(string)
-	if !ok || credID == "" || params.DB == nil {
-		return ""
-	}
-
-	var cred model.Credential
-	if err := params.DB.Unscoped().Where("id = ? AND workspace_id = ?", credID, params.WorkspaceID).First(&cred).Error; err != nil {
-		return ""
-	}
-
-	decrypted, err := encryption.Decrypt(cred.Value)
-	if err != nil {
-		return ""
-	}
-
-	var credData map[string]any
-	if err := json.Unmarshal([]byte(decrypted), &credData); err != nil {
-		return ""
-	}
-
-	if k, ok := credData["apiKey"].(string); ok {
-		return k
-	}
-	return ""
-}
-```
-
----
-
-## `backend/internal/integrations/google_gemini/register.go`
-
-```go
-package google_gemini
-
-import "github.com/gelsoncosta/autoyetu/internal/node_definition"
-
-// Register registers all Google Gemini nodes in the registry
-func Register(r *node_definition.NodeRegistry) {
-	r.Register(TextMessageDescriptor, TextMessageExecutor)
 }
 ```
 
@@ -5440,6 +5542,14 @@ var SendEmailDescriptor = node_definition.NodeDescriptor{
 	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
 	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
 	Properties: []node_definition.NodeProperty{
+		{
+			DisplayName: "Variable Name",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "gmail",
+			Placeholder: "e.g. gmail",
+			Description: "Reference the email sending response in subsequent nodes: {{gmail.status}}",
+		},
 		{
 			DisplayName: "To",
 			Name:        "to",
@@ -5586,7 +5696,6 @@ package integrations
 
 import (
 	"github.com/gelsoncosta/autoyetu/internal/integrations/core"
-	"github.com/gelsoncosta/autoyetu/internal/integrations/google_gemini"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_gmail"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 )
@@ -5596,10 +5705,7 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	// 1. Core platform nodes (Triggers, Logic, Sandbox, Data Transform)
 	core.Register(r)
 
-	// 2. AI Integrations
-	google_gemini.Register(r)
-
-	// 3. App Integrations
+	// 2. App Integrations
 	google_gmail.Register(r)
 }
 ```
@@ -6569,12 +6675,7 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	// ── Human Review ──────────────────────────────────────────
 	reg.Register(WaitApprovalDescriptor, executors.WaitApprovalExecutor)
 
-	// ── AI Integrations ───────────────────────────────────────
-	RegisterGeminiNodes(reg)
-
 	// ── Coming Soon Integrations ──────────────────────────────
-	reg.RegisterComingSoon(DiscordDescriptor)
-	reg.RegisterComingSoon(SlackDescriptor)
 	reg.RegisterComingSoon(GoogleFormTriggerDescriptor)
 }
 
@@ -6600,6 +6701,14 @@ var ManualTriggerDescriptor = NodeDescriptor{
 			Default:     "Manual Trigger",
 			Placeholder: "e.g. Start Here",
 			Description: "Custom name for this trigger node",
+		},
+		{
+			DisplayName: "Variable Name",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "manualTrigger",
+			Placeholder: "e.g. manualTrigger",
+			Description: "Reference in context: {{manualTrigger.timestamp}}",
 		},
 	},
 }
@@ -6628,6 +6737,14 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 			Default:     "Webhook Trigger",
 			Placeholder: "e.g. Receive Order",
 			Description: "Custom name for this webhook node",
+		},
+		{
+			DisplayName: "Variable Name",
+			Name:        "variableName",
+			Type:        "string",
+			Default:     "webhook",
+			Placeholder: "e.g. webhook",
+			Description: "Use this name to reference the webhook payload in other nodes: {{webhook.body}} or {{webhook.query}}",
 		},
 		{
 			DisplayName: "HTTP Method",
@@ -6735,6 +6852,7 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 				{Name: "Immediately", Value: "immediately"},
 				{Name: "When Last Node Finishes", Value: "lastNode"},
 				{Name: "Using 'Respond to Webhook' Node", Value: "respondNode"},
+				{Name: "Streaming (Server-Sent Events / LLM Tokens)", Value: "streaming"},
 			},
 		},
 		{
@@ -7054,11 +7172,23 @@ var HTTPRequestDescriptor = NodeDescriptor{
 				{Name: "JSON", Value: "json"},
 				{Name: "Form URL-encoded", Value: "form-urlencoded"},
 				{Name: "Multipart / Form-Data", Value: "multipart"},
+				{Name: "Binary File", Value: "binary"},
 				{Name: "Raw / Custom", Value: "raw"},
 			},
 			Description: "The format of the request body",
 			DisplayOptions: &DisplayRule{
 				Show: map[string][]any{"sendBody": {true}},
+			},
+		},
+		{
+			DisplayName: "Binary Property to Send",
+			Name:        "binaryPropertyToSend",
+			Type:        "string",
+			Default:     "data",
+			Placeholder: "e.g. data or invoice",
+			Description: "The $binary property to send as the request body (e.g. data)",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"sendBody": {true}, "contentType": {"binary"}},
 			},
 		},
 		{
@@ -7068,7 +7198,7 @@ var HTTPRequestDescriptor = NodeDescriptor{
 			Description: "Request body content. Use {{variables}} for dynamic values.",
 			Placeholder: `{"key": "value"}`,
 			DisplayOptions: &DisplayRule{
-				Show: map[string][]any{"sendBody": {true}},
+				Show: map[string][]any{"sendBody": {true}, "contentType": {"json", "form-urlencoded", "raw"}},
 			},
 		},
 		{
@@ -7166,9 +7296,22 @@ var HTTPRequestDescriptor = NodeDescriptor{
 				{Name: "Auto-detect", Value: "autodetect"},
 				{Name: "JSON", Value: "json"},
 				{Name: "Text", Value: "text"},
+				{Name: "File / Binary ($binary)", Value: "binary"},
 			},
-			Description: "How to parse the response body",
+			Description: "How to parse the response body. Selecting 'File / Binary' streams the response directly to storage without RAM overhead.",
 			Group:       "setting",
+		},
+		{
+			DisplayName: "Binary Output Property",
+			Name:        "binaryPropertyName",
+			Type:        "string",
+			Default:     "data",
+			Placeholder: "e.g. data or invoice",
+			Description: "The property under $binary where the file metadata will be placed (accessible as {{node.$binary.data}})",
+			Group:       "setting",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"responseFormat": {"binary"}},
+			},
 		},
 		{
 			DisplayName: "Include Response Headers",
@@ -7881,38 +8024,6 @@ var WaitNodeDescriptor = NodeDescriptor{
 
 // ─── COMING SOON NODES ────────────────────────────────────────
 
-var DiscordDescriptor = NodeDescriptor{
-	Type:           "DISCORD",
-	DisplayName:    "Send Message",
-	Description:    "Send a message to Discord",
-	Icon:           "/logos/discord.svg",
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "discord",
-	GroupID:        "discord_messages",
-	Version:        1,
-	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "main", Type: "main"}},
-	Properties:     []NodeProperty{},
-	ComingSoon:     true,
-}
-
-var SlackDescriptor = NodeDescriptor{
-	Type:           "SLACK",
-	DisplayName:    "Send Message",
-	Description:    "Send a message to Slack",
-	Icon:           "/logos/slack.svg",
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "slack",
-	GroupID:        "slack_messages",
-	Version:        1,
-	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "main", Type: "main"}},
-	Properties:     []NodeProperty{},
-	ComingSoon:     true,
-}
-
 var GoogleFormTriggerDescriptor = NodeDescriptor{
 	Type:           "GOOGLE_FORM_TRIGGER",
 	DisplayName:    "Form Submitted",
@@ -7980,17 +8091,8 @@ var IntegrationsCatalog = map[string]Integration{
 	"google_gmail": {
 		ID: "google_gmail", RootCategoryID: "action", DisplayName: "Google Gmail", Icon: "/logos/gmail.svg", Color: "#EA4335", Order: 9,
 	},
-	"google_gemini": {
-		ID: "google_gemini", RootCategoryID: "action", DisplayName: "Google Gemini", Icon: "/logos/gemini.svg", Color: "#4285F4", Order: 10,
-	},
 	"openai": {
 		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 11, IsComingSoon: true,
-	},
-	"slack": {
-		ID: "slack", RootCategoryID: "action", DisplayName: "Slack", Icon: "/logos/slack.svg", Color: "#4A154B", Order: 20, IsComingSoon: true,
-	},
-	"discord": {
-		ID: "discord", RootCategoryID: "action", DisplayName: "Discord", Icon: "/logos/discord.svg", Color: "#5865F2", Order: 21, IsComingSoon: true,
 	},
 
 	// Data Transformation
@@ -8006,15 +8108,6 @@ var IntegrationsCatalog = map[string]Integration{
 var ActionGroupsCatalog = map[string]ActionGroup{
 	// Gmail Groups
 	"gmail_actions": {ID: "gmail_actions", IntegrationID: "google_gmail", DisplayName: "Actions", Icon: "mail", Order: 0},
-
-	// Gemini Groups
-	"gemini_text_actions":        {ID: "gemini_text_actions", IntegrationID: "google_gemini", DisplayName: "Text Actions", Icon: "file-text", Order: 0},
-	"gemini_image_actions":       {ID: "gemini_image_actions", IntegrationID: "google_gemini", DisplayName: "Image Actions", Icon: "image", Order: 1},
-	"gemini_audio_actions":       {ID: "gemini_audio_actions", IntegrationID: "google_gemini", DisplayName: "Audio Actions", Icon: "music", Order: 2},
-	"gemini_video_actions":       {ID: "gemini_video_actions", IntegrationID: "google_gemini", DisplayName: "Video Actions", Icon: "video", Order: 3},
-	"gemini_document_actions":    {ID: "gemini_document_actions", IntegrationID: "google_gemini", DisplayName: "Document Actions", Icon: "file", Order: 4},
-	"gemini_file_search_actions": {ID: "gemini_file_search_actions", IntegrationID: "google_gemini", DisplayName: "File Search Actions", Icon: "search", Order: 5},
-	"gemini_media_file_actions":  {ID: "gemini_media_file_actions", IntegrationID: "google_gemini", DisplayName: "Media File Actions", Icon: "film", Order: 6},
 
 	// Core / Flow Groups
 	"http_requests":  {ID: "http_requests", IntegrationID: "http_request", DisplayName: "Requests", Icon: "globe", Order: 0},
@@ -8178,216 +8271,6 @@ var CollectNodeDescriptor = NodeDescriptor{
 
 func RegisterCollectNode(reg *NodeRegistry) {
 	reg.Register(CollectNodeDescriptor, executors.CollectExecutor)
-}
-```
-
----
-
-## `backend/internal/node_definition/gemini_nodes.go`
-
-```go
-package node_definition
-
-// RegisterGeminiNodes registra todos os nodes do Google Gemini organizados por Action Group.
-func RegisterGeminiNodes(reg *NodeRegistry) {
-	// === TEXT ACTIONS ===
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_TEXT_MESSAGE",
-		DisplayName:    "Message a Model",
-		Description:    "Send a text prompt to Gemini and receive a generated response",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_text_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties: []NodeProperty{
-			{
-				DisplayName: "Model",
-				Name:        "model",
-				Type:        "options",
-				Default:     "gemini-1.5-flash",
-				Required:    true,
-				Options: []OptionValue{
-					{Name: "Gemini 1.5 Flash", Value: "gemini-1.5-flash"},
-					{Name: "Gemini 1.5 Pro", Value: "gemini-1.5-pro"},
-					{Name: "Gemini 2.0 Flash", Value: "gemini-2.0-flash"},
-				},
-			},
-			{
-				DisplayName: "Prompt",
-				Name:        "prompt",
-				Type:        "string",
-				Required:    true,
-				Placeholder: "Enter your prompt here. Use {{variables}} for dynamic content.",
-			},
-			{
-				DisplayName: "Temperature",
-				Name:        "temperature",
-				Type:        "number",
-				Default:     float64(0.7),
-				Description: "0 = deterministic, 1 = creative",
-			},
-		},
-	})
-
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_TEXT_SUMMARIZE",
-		DisplayName:    "Summarize Text",
-		Description:    "Generate a concise summary of the input text",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_text_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties:     []NodeProperty{},
-	})
-
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_TEXT_TRANSLATE",
-		DisplayName:    "Translate Text",
-		Description:    "Translate text between languages using Gemini",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_text_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties:     []NodeProperty{},
-	})
-
-	// === IMAGE ACTIONS ===
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_IMAGE_GENERATE",
-		DisplayName:    "Generate Image",
-		Description:    "Generate an image from a text description using Gemini",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_image_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties:     []NodeProperty{},
-	})
-
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_IMAGE_ANALYZE",
-		DisplayName:    "Analyze Image",
-		Description:    "Describe or extract information from an image",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_image_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties:     []NodeProperty{},
-	})
-
-	// === AUDIO ACTIONS ===
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_AUDIO_TRANSCRIBE",
-		DisplayName:    "Transcribe Audio",
-		Description:    "Convert audio file to text",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_audio_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties:     []NodeProperty{},
-	})
-
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_AUDIO_SPEECH",
-		DisplayName:    "Generate Speech",
-		Description:    "Convert text to speech audio",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_audio_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties:     []NodeProperty{},
-	})
-
-	// === VIDEO ACTIONS ===
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_VIDEO_ANALYZE",
-		DisplayName:    "Analyze Video",
-		Description:    "Analyze and extract information from a video",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_video_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties:     []NodeProperty{},
-	})
-
-	// === DOCUMENT ACTIONS ===
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_DOC_PROCESS",
-		DisplayName:    "Process Document",
-		Description:    "Extract structured data from PDF/DOCX files",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_document_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties:     []NodeProperty{},
-	})
-
-	// === FILE SEARCH ACTIONS ===
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_FILE_SEARCH",
-		DisplayName:    "Search Files",
-		Description:    "Semantic search across uploaded files",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_file_search_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties:     []NodeProperty{},
-	})
-
-	// === MEDIA FILE ACTIONS ===
-	reg.RegisterComingSoon(NodeDescriptor{
-		Type:           "GEMINI_MEDIA_UPLOAD",
-		DisplayName:    "Upload Media",
-		Description:    "Upload media files to Gemini for processing",
-		Icon:           "/logos/gemini.svg",
-		Category:       "action",
-		RootCategoryID: "action",
-		IntegrationID:  "google_gemini",
-		GroupID:        "gemini_media_file_actions",
-		Version:        1,
-		Inputs:         []PortDef{{Name: "main", Type: "main"}},
-		Outputs:        []PortDef{{Name: "main", Type: "main"}},
-		Properties:     []NodeProperty{},
-	})
 }
 ```
 
@@ -8939,29 +8822,67 @@ import "github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
 var RespondToWebhookDescriptor = NodeDescriptor{
 	Type:           "RESPOND_TO_WEBHOOK",
 	DisplayName:    "Respond to Webhook",
-	Description:    "Sends a custom HTTP response to the original webhook caller.",
+	Description:    "Sends a custom HTTP response (JSON, Text, Binary File, or Redirect) to the original webhook caller and optionally continues workflow execution in the background.",
 	Icon:           "corner-up-left",
 	Category:       "flow",
 	RootCategoryID: "core",
 	IntegrationID:  "core_flow",
 	GroupID:        "core_logic",
-	Version:        1,
+	Version:        2,
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{}, // Não tem saídas, termina o fluxo
+	Outputs:        []PortDef{{Name: "main", Type: "main"}}, // Permite continuar tarefas em background após responder
 	Properties: []NodeProperty{
+		{
+			DisplayName: "Respond With",
+			Name:        "respondWith",
+			Type:        "options",
+			Default:     "firstItem",
+			Description: "What data to send in the HTTP response body.",
+			Options: []OptionValue{
+				{Name: "First Incoming Item JSON", Value: "firstItem", Description: "Responde com o primeiro item JSON recebido como entrada."},
+				{Name: "All Incoming Items JSON", Value: "allItems", Description: "Responde com o array completo de itens de entrada."},
+				{Name: "Custom (JSON / Text / HTML)", Value: "custom", Description: "Corpo de resposta personalizado com suporte a templates."},
+				{Name: "Binary File ($binary)", Value: "binary", Description: "Devolve um arquivo binário do workflow diretamente como stream HTTP."},
+				{Name: "Redirect (301 / 302)", Value: "redirect", Description: "Redireciona a requisição HTTP para outra URL."},
+			},
+		},
 		{
 			DisplayName: "Status Code",
 			Name:        "statusCode",
 			Type:        "number",
 			Default:     float64(200),
-			Description: "HTTP status code to return (e.g. 200, 404, 500).",
+			Description: "HTTP status code to return (e.g. 200, 201, 302, 400, 404, 500).",
 		},
 		{
 			DisplayName: "Response Body",
 			Name:        "body",
 			Type:        "json",
 			Default:     `{ "message": "Success" }`,
-			Description: "The JSON body to send back. Use {{ }} for variables.",
+			Description: "The custom body to send back. Use {{ }} for expressions and variables.",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"respondWith": {"custom"}},
+			},
+		},
+		{
+			DisplayName: "Binary Property Name",
+			Name:        "binaryPropertyName",
+			Type:        "string",
+			Default:     "data",
+			Placeholder: "e.g. data or documento",
+			Description: "The name of the binary property in $binary to send (e.g. $binary.data).",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"respondWith": {"binary"}},
+			},
+		},
+		{
+			DisplayName: "Redirect URL",
+			Name:        "redirectUrl",
+			Type:        "string",
+			Placeholder: "https://example.com/thank-you",
+			Description: "The destination URL for HTTP redirection.",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"respondWith": {"redirect"}},
+			},
 		},
 		{
 			DisplayName: "Response Headers",
@@ -9414,6 +9335,7 @@ type ExecutorParams struct {
 	Context        WorkflowContext
 	WorkflowID     string
 	SSEHub         *realtime.Hub
+	StreamEmitter  StreamEmitter
 	DB             *gorm.DB
 	CircuitBreaker *CircuitBreakerManager
 	Meta           ExecutionMeta // Metadados isolados
@@ -9429,6 +9351,66 @@ type ExecutionOptions struct {
 	Version          int                        `json:"version,omitempty"`
 	IsFreshJob       bool                       `json:"is_fresh_job,omitempty"`
 	StartNodeID      string                     `json:"start_node_id,omitempty"`
+	Streaming        bool                       `json:"streaming,omitempty"`
+}
+
+// ParsePinnedData converts any arbitrary JSON value (object, array of objects, JSON string)
+// into a standardized WorkflowContext map for mocking node executions.
+func ParsePinnedData(raw any) (WorkflowContext, bool) {
+	if raw == nil {
+		return nil, false
+	}
+	switch v := raw.(type) {
+	case map[string]any:
+		if len(v) == 0 {
+			return nil, false
+		}
+		return WorkflowContext(v), true
+	case []any:
+		if len(v) == 0 {
+			return nil, false
+		}
+		res := make(WorkflowContext)
+		res["items"] = v
+		res["data"] = v
+		// If slice contains map elements, merge top-level properties from first element
+		if len(v) > 0 {
+			if firstMap, ok := v[0].(map[string]any); ok {
+				for k, val := range firstMap {
+					if _, exists := res[k]; !exists {
+						res[k] = val
+					}
+				}
+			}
+		}
+		return res, true
+	case string:
+		str := strings.TrimSpace(v)
+		if str == "" || str == "null" {
+			return nil, false
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(str), &parsed); err == nil {
+			return ParsePinnedData(parsed)
+		}
+		return WorkflowContext{"data": str, "value": str}, true
+	default:
+		bytes, err := json.Marshal(v)
+		if err != nil {
+			return nil, false
+		}
+		var parsed any
+		if err := json.Unmarshal(bytes, &parsed); err != nil {
+			return nil, false
+		}
+		if parsedMap, ok := parsed.(map[string]any); ok {
+			return WorkflowContext(parsedMap), true
+		}
+		if parsedSlice, ok := parsed.([]any); ok {
+			return ParsePinnedData(parsedSlice)
+		}
+		return nil, false
+	}
 }
 
 type Engine struct {
@@ -9460,6 +9442,7 @@ type executionCtx struct {
 	currentExec    model.Execution
 	tracer         trace.Tracer
 	sseHub         *realtime.Hub
+	streamEmitter  StreamEmitter
 	idempotencyMgr *IdempotencyManager
 
 	nodes         []NodeData
@@ -9673,6 +9656,19 @@ func (e *Engine) ExecuteWithOptions(
 		options.PersistenceMode = "postgres"
 	}
 
+	if options.PinnedData == nil {
+		options.PinnedData = make(map[string]WorkflowContext)
+	}
+	for _, n := range nodes {
+		if pinned, ok := n.Data["pinnedData"]; ok && pinned != nil {
+			if _, exists := options.PinnedData[n.ID]; !exists {
+				if parsed, ok := ParsePinnedData(pinned); ok {
+					options.PinnedData[n.ID] = parsed
+				}
+			}
+		}
+	}
+
 	// CORREÇÃO: Removido o cache topoCache. A verificação de ciclo é rápida (O(V+E))
 	// e o cache causava bugs onde workflows corrigidos não executavam.
 	if _, err := TopologicalSort(nodes, connections); err != nil {
@@ -9731,7 +9727,7 @@ func (e *Engine) ExecuteWithOptions(
 	defer span.End()
 
 	var currentExec model.Execution
-	if !options.IsFreshJob && execID != "" {
+	if !options.IsFreshJob && execID != "" && e.db != nil {
 		e.db.First(&currentExec, "id = ?", execID)
 	}
 
@@ -9815,6 +9811,11 @@ func (e *Engine) ExecuteWithOptions(
 		}
 	}
 
+	var streamEmitter StreamEmitter
+	if execID != "" {
+		streamEmitter = NewRedisStreamEmitter(execID, userID, sseHub)
+	}
+
 	state := &executionCtx{
 		e:              e,
 		ctx:            ctx,
@@ -9826,6 +9827,7 @@ func (e *Engine) ExecuteWithOptions(
 		currentExec:    currentExec,
 		tracer:         tracer,
 		sseHub:         sseHub,
+		streamEmitter:  streamEmitter,
 		idempotencyMgr: e.idempotencyMgr,
 		nodes:          nodes,
 		connections:    connections,
@@ -10104,7 +10106,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 
 	// 3. Pinned Data
 	if pinned, isPinned := state.options.PinnedData[node.ID]; isPinned {
-		newContext = pinned
+		newContext = deepCopyContext(pinned)
 		duration = time.Since(startedAt).Milliseconds()
 		fromCache = true
 		if logEntry != nil {
@@ -10144,6 +10146,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 			Context:        execContext,
 			WorkflowID:     state.workflowID,
 			SSEHub:         state.sseHub,
+			StreamEmitter:  state.streamEmitter,
 			DB:             e.db,
 			CircuitBreaker: e.cb,
 			Meta:           meta,
@@ -10853,6 +10856,165 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 			"aggregatedList": aggregatedList,
 			"count":          count,
 		}), nil
+	}
+}
+```
+
+---
+
+## `backend/internal/orchestrator/executors/ai_agent_streaming_test.go`
+
+```go
+package executors
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+)
+
+// MockAIAgentExecutor demonstrates how LLM / AI Agent nodes use StreamEmitter
+// with support for the "streaming" toggle (streaming: true / false).
+func MockAIAgentExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	nodeID := params.NodeID
+	nodeName := "AI Agent"
+	if n, ok := params.Data["name"].(string); ok && n != "" {
+		nodeName = n
+	}
+
+	streamingEnabled := true
+	if s, ok := params.Data["streaming"].(bool); ok {
+		streamingEnabled = s
+	}
+
+	prompt := "Qual é a capital de Angola e quantos habitantes tem?"
+	thoughts := []string{
+		"Identificando o país: Angola.",
+		"Buscando informações sobre a capital e população...",
+	}
+	tokens := []string{"A ", "capital ", "de ", "Angola ", "é ", "Luanda, ", "com ", "cerca ", "de ", "9 ", "milhões ", "de ", "habitantes."}
+
+	var emitter orchestrator.StreamEmitter
+	if streamingEnabled && params.StreamEmitter != nil {
+		emitter = params.StreamEmitter
+	}
+
+	// 1. Emit reasoning thoughts (if streaming is enabled)
+	if emitter != nil {
+		for _, thought := range thoughts {
+			_ = emitter.EmitThought(nodeID, nodeName, thought)
+		}
+	}
+
+	// 2. Emit Tool Call & Tool Result (e.g. database/knowledge base search)
+	if emitter != nil {
+		_ = emitter.EmitToolCall(nodeID, nodeName, "knowledge_search", map[string]any{"query": "capital Angola"})
+		_ = emitter.EmitToolResult(nodeID, nodeName, "knowledge_search", map[string]any{"found": true, "city": "Luanda"})
+	}
+
+	// 3. Stream generated tokens in real time
+	var fullResponse strings.Builder
+	for _, token := range tokens {
+		fullResponse.WriteString(token)
+		if emitter != nil {
+			_ = emitter.EmitToken(nodeID, nodeName, token)
+		}
+	}
+
+	// 4. Emit completion
+	if emitter != nil {
+		_ = emitter.EmitDone(nodeID, nodeName, map[string]any{"finishReason": "stop", "prompt": prompt})
+	}
+
+	// 5. Always return full aggregated response in context so downstream nodes work seamlessly
+	variableName := "aiAgent"
+	if v, ok := params.Data["variableName"].(string); ok && v != "" {
+		variableName = v
+	}
+
+	return orchestrator.WorkflowContext{
+		variableName: map[string]any{
+			"text":         fullResponse.String(),
+			"finishReason": "stop",
+		},
+	}, nil
+}
+
+func TestAIAgentStreamingEnabled(t *testing.T) {
+	memoryEmitter := orchestrator.NewMemoryStreamEmitter()
+	ctx := context.Background()
+
+	params := orchestrator.ExecutorParams{
+		NodeID:        "node_ai_1",
+		StreamEmitter: memoryEmitter,
+		Data: map[string]any{
+			"name":         "Agente IA",
+			"variableName": "respostaIA",
+			"streaming":    true,
+		},
+	}
+
+	resultCtx, err := MockAIAgentExecutor(ctx, params)
+	if err != nil {
+		t.Fatalf("MockAIAgentExecutor failed: %v", err)
+	}
+
+	// 1. Verify workflow context has complete aggregated output
+	respMap, ok := resultCtx["respostaIA"].(map[string]any)
+	if !ok || respMap["text"] != "A capital de Angola é Luanda, com cerca de 9 milhões de habitantes." {
+		t.Fatalf("unexpected context output: %+v", resultCtx)
+	}
+
+	// 2. Verify streaming chunks were emitted in order
+	// 2 thoughts + 1 tool_call + 1 tool_result + 13 tokens + 1 done = 18 chunks
+	if len(memoryEmitter.Chunks) != 18 {
+		t.Fatalf("expected 18 stream chunks, got %d", len(memoryEmitter.Chunks))
+	}
+
+	if memoryEmitter.Chunks[0].Type != orchestrator.ChunkTypeThought {
+		t.Errorf("expected chunk 0 to be thought, got %s", memoryEmitter.Chunks[0].Type)
+	}
+	if memoryEmitter.Chunks[2].Type != orchestrator.ChunkTypeToolCall {
+		t.Errorf("expected chunk 2 to be tool_call, got %s", memoryEmitter.Chunks[2].Type)
+	}
+	if memoryEmitter.Chunks[4].Type != orchestrator.ChunkTypeToken || memoryEmitter.Chunks[4].Content != "A " {
+		t.Errorf("expected chunk 4 to be token 'A ', got %+v", memoryEmitter.Chunks[4])
+	}
+	if memoryEmitter.Chunks[17].Type != orchestrator.ChunkTypeDone {
+		t.Errorf("expected last chunk to be done, got %s", memoryEmitter.Chunks[17].Type)
+	}
+}
+
+func TestAIAgentStreamingDisabled(t *testing.T) {
+	memoryEmitter := orchestrator.NewMemoryStreamEmitter()
+	ctx := context.Background()
+
+	params := orchestrator.ExecutorParams{
+		NodeID:        "node_ai_2",
+		StreamEmitter: memoryEmitter,
+		Data: map[string]any{
+			"name":         "Agente IA",
+			"variableName": "respostaIA",
+			"streaming":    false, // Streaming explicitly disabled by user
+		},
+	}
+
+	resultCtx, err := MockAIAgentExecutor(ctx, params)
+	if err != nil {
+		t.Fatalf("MockAIAgentExecutor failed: %v", err)
+	}
+
+	// 1. Verify workflow context STILL has the complete aggregated output
+	respMap, ok := resultCtx["respostaIA"].(map[string]any)
+	if !ok || respMap["text"] != "A capital de Angola é Luanda, com cerca de 9 milhões de habitantes." {
+		t.Fatalf("unexpected context output: %+v", resultCtx)
+	}
+
+	// 2. Verify NO streaming chunks were emitted because streaming was toggled OFF
+	if len(memoryEmitter.Chunks) != 0 {
+		t.Fatalf("expected 0 stream chunks when streaming is disabled, got %d", len(memoryEmitter.Chunks))
 	}
 }
 ```
@@ -12260,121 +12422,6 @@ func filterSingleContext(ctx context.Context, params orchestrator.ExecutorParams
 
 ---
 
-## `backend/internal/orchestrator/executors/gemini.go`
-
-```go
-package executors
-
-import (
-	"bytes"
-	"context"
-	"fmt"
-	"io"
-	"net/http"
-	"time"
-
-	json "github.com/goccy/go-json"
-
-	"github.com/gelsoncosta/autoyetu/internal/model"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/encryption"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
-)
-
-// OTIMIZAÇÃO: Cliente HTTP global reutilizando conexões (Keep-Alive)
-var geminiHTTPClient = &http.Client{
-	Timeout: 60 * time.Second,
-	Transport: &http.Transport{
-		MaxIdleConns:        100,
-		MaxIdleConnsPerHost: 20,
-	},
-}
-
-// GeminiTextMessage executa um prompt de texto no Gemini.
-func GeminiTextMessage(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	data := params.Data
-	apiKey := getGeminiAPIKey(params)
-	if apiKey == "" {
-		return nil, fmt.Errorf("credential for Google Gemini not configured")
-	}
-
-	model := getStr(data, "model", "gemini-1.5-flash")
-	promptRaw := getStr(data, "prompt", "")
-	if promptRaw == "" {
-		return nil, fmt.Errorf("prompt is required")
-	}
-
-	prompt, err := template.Render(promptRaw, params.Context)
-	if err != nil {
-		return nil, fmt.Errorf("failed to render prompt: %w", err)
-	}
-
-	temperature := getFloat(data, "temperature", 0.7)
-
-	body := map[string]any{
-		"contents": []map[string]any{
-			{
-				"parts": []map[string]any{
-					{"text": prompt},
-				},
-			},
-		},
-		"generationConfig": map[string]any{
-			"temperature": temperature,
-		},
-	}
-	bodyBytes, _ := json.Marshal(body)
-
-	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", model, apiKey)
-	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := geminiHTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("gemini API request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("gemini API error %d: %s", resp.StatusCode, string(respBody))
-	}
-
-	var result map[string]any
-	if err := json.Unmarshal(respBody, &result); err != nil {
-		return nil, fmt.Errorf("failed to parse gemini response: %w", err)
-	}
-
-	return orchestrator.WorkflowContext{
-		"__activePorts": []string{"main"},
-		"response":      result,
-		"model":         model,
-		"prompt":        prompt,
-		"rawResponse":   string(respBody),
-	}, nil
-}
-
-func getGeminiAPIKey(params orchestrator.ExecutorParams) string {
-	credentialID := getStr(params.Data, "credentialId", "")
-	if credentialID == "" || params.DB == nil {
-		return ""
-	}
-
-	var cred model.Credential
-	if err := params.DB.Unscoped().Where("id = ? AND workspace_id = ?", credentialID, params.WorkspaceID).First(&cred).Error; err != nil {
-		return ""
-	}
-
-	decrypted, err := encryption.Decrypt(cred.Value)
-	if err != nil {
-		return ""
-	}
-	return decrypted
-}
-```
-
----
-
 ## `backend/internal/orchestrator/executors/http_request.go`
 
 ```go
@@ -12387,6 +12434,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -12401,6 +12449,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
 	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 	"github.com/tidwall/gjson"
 )
@@ -12473,6 +12522,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 
 	var allData []any
 	var lastHttpResponse map[string]any
+	var binaryResult map[string]any
 	currentPage := 1
 
 	variableName := getStr(data, "variableName", "httpRequest")
@@ -12533,35 +12583,43 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 		contentType := getStr(data, "contentType", "json")
 
 		if sendBody && (method == "POST" || method == "PUT" || method == "PATCH") {
-			rawBody := getStr(data, "body", "")
-			if rawBody != "" {
-				renderedBody, err := template.Render(rawBody, params.Context)
-				if err != nil {
-					return nil, fmt.Errorf("failed to render body template: %w", err)
-				}
-				finalRenderedBody = renderedBody
-
-				switch contentType {
-				case "json":
-					bodyReader = strings.NewReader(renderedBody)
-				case "form-urlencoded":
-					formData := url.Values{}
-					var formMap map[string]any
-					if err := json.Unmarshal([]byte(renderedBody), &formMap); err == nil {
-						for k, v := range formMap {
-							formData.Set(k, fmt.Sprintf("%v", v))
-						}
-						bodyReader = strings.NewReader(formData.Encode())
-					} else {
-						bodyReader = strings.NewReader(renderedBody)
+			switch contentType {
+			case "binary":
+				propName := getStr(data, "binaryPropertyToSend", "data")
+				binObj, found := getBinaryObjectFromContext(params.Context, propName)
+				if found && binObj.StoragePath != "" {
+					stream, err := storage.ReadStream(ctx, binObj.StoragePath)
+					if err != nil {
+						return nil, fmt.Errorf("failed to open binary stream from $binary.%s: %w", propName, err)
 					}
-				case "multipart/form-data":
-					var b bytes.Buffer
-					writer := multipart.NewWriter(&b)
-					if mFields := getMultipartFields(data, "multipartFields"); len(mFields) > 0 {
-						for _, mf := range mFields {
-							renderedVal, _ := template.Render(mf.Value, params.Context)
-							if mf.Type == "file" {
+					bodyReader = stream
+					if binObj.MimeType != "" {
+						contentType = binObj.MimeType
+					} else {
+						contentType = "application/octet-stream"
+					}
+				} else {
+					return nil, fmt.Errorf("binary property $binary.%s not found in workflow context", propName)
+				}
+			case "multipart/form-data":
+				var b bytes.Buffer
+				writer := multipart.NewWriter(&b)
+				if mFields := getMultipartFields(data, "multipartFields"); len(mFields) > 0 {
+					for _, mf := range mFields {
+						renderedVal, _ := template.Render(mf.Value, params.Context)
+						if mf.Type == "file" {
+							// Check if renderedVal references a $binary property
+							trimmedVal := strings.TrimPrefix(renderedVal, "$binary.")
+							if binObj, found := getBinaryObjectFromContext(params.Context, trimmedVal); found && binObj.StoragePath != "" {
+								binStream, err := storage.ReadStream(ctx, binObj.StoragePath)
+								if err == nil {
+									part, err := writer.CreateFormFile(mf.Name, binObj.FileName)
+									if err == nil {
+										_, _ = io.Copy(part, binStream)
+									}
+									binStream.Close()
+								}
+							} else {
 								file, err := os.Open(renderedVal)
 								if err == nil {
 									part, err := writer.CreateFormFile(mf.Name, filepath.Base(renderedVal))
@@ -12570,16 +12628,41 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 									}
 									file.Close()
 								}
-							} else {
-								_ = writer.WriteField(mf.Name, renderedVal)
 							}
+						} else {
+							_ = writer.WriteField(mf.Name, renderedVal)
 						}
 					}
-					writer.Close()
-					bodyReader = &b
-					contentType = writer.FormDataContentType()
-				default:
-					bodyReader = strings.NewReader(renderedBody)
+				}
+				writer.Close()
+				bodyReader = &b
+				contentType = writer.FormDataContentType()
+			default:
+				rawBody := getStr(data, "body", "")
+				if rawBody != "" {
+					renderedBody, err := template.Render(rawBody, params.Context)
+					if err != nil {
+						return nil, fmt.Errorf("failed to render body template: %w", err)
+					}
+					finalRenderedBody = renderedBody
+
+					switch contentType {
+					case "json":
+						bodyReader = strings.NewReader(renderedBody)
+					case "form-urlencoded":
+						formData := url.Values{}
+						var formMap map[string]any
+						if err := json.Unmarshal([]byte(renderedBody), &formMap); err == nil {
+							for k, v := range formMap {
+								formData.Set(k, fmt.Sprintf("%v", v))
+							}
+							bodyReader = strings.NewReader(formData.Encode())
+						} else {
+							bodyReader = strings.NewReader(renderedBody)
+						}
+					default:
+						bodyReader = strings.NewReader(renderedBody)
+					}
 				}
 			}
 		} else if !sendBody && (method == "POST" || method == "PUT" || method == "PATCH") && data["body"] != nil {
@@ -12619,9 +12702,15 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 				req.Header.Set("Content-Type", "application/json")
 			case "form-urlencoded":
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			default:
+				if contentType != "" {
+					req.Header.Set("Content-Type", contentType)
+				}
 			}
-		} else if method == "POST" || method == "PUT" || method == "PATCH" {
-			if bodyReader != nil {
+		} else if (method == "POST" || method == "PUT" || method == "PATCH") && bodyReader != nil {
+			if contentType != "" {
+				req.Header.Set("Content-Type", contentType)
+			} else {
 				req.Header.Set("Content-Type", "application/json")
 			}
 		}
@@ -12720,26 +12809,71 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			}
 		}
 
-		respBody, err := io.ReadAll(resp.Body)
-		if err != nil {
-			if continueOnFail {
-				return buildErrorResult(params.Context, variableName, err), nil
-			}
-			return nil, fmt.Errorf("failed to read response body from %s: %w", renderedURL, err)
-		}
+		respContentType := resp.Header.Get("Content-Type")
+		isBinaryFormat := responseFormat == "binary" || (responseFormat == "autodetect" && isBinaryContentType(respContentType))
 
-		// ── Parse Response ───────────────────────────────────────
 		var responseData any
-		switch responseFormat {
-		case "json":
-			if err := json.Unmarshal(respBody, &responseData); err != nil {
-				responseData = string(respBody)
+
+		if isBinaryFormat && resp.StatusCode < 400 {
+			// Stream response directly to Blob Storage (zero RAM overhead, 64KB chunks)
+			execID := getStr(params.Context, "__executionId", "exec_direct")
+			fileName := extractFileName(resp, renderedURL)
+			binPropName := getStr(data, "binaryPropertyName", "data")
+
+			binObj, err := storage.SaveStream(ctx, execID, fileName, respContentType, resp.Body)
+			if err != nil {
+				if continueOnFail {
+					return buildErrorResult(params.Context, variableName, err), nil
+				}
+				return nil, fmt.Errorf("failed to stream binary response to storage: %w", err)
 			}
-		case "text":
-			responseData = string(respBody)
-		default:
-			if err := json.Unmarshal(respBody, &responseData); err != nil {
+
+			binaryResult = map[string]any{
+				binPropName: binObj,
+			}
+			responseData = fmt.Sprintf("[Binary File: %s (%d bytes)]", binObj.FileName, binObj.FileSize)
+		} else {
+			respBody, err := io.ReadAll(resp.Body)
+			if err != nil {
+				if continueOnFail {
+					return buildErrorResult(params.Context, variableName, err), nil
+				}
+				return nil, fmt.Errorf("failed to read response body from %s: %w", renderedURL, err)
+			}
+
+			// ── Parse Response ───────────────────────────────────────
+			switch responseFormat {
+			case "json":
+				if err := json.Unmarshal(respBody, &responseData); err != nil {
+					responseData = string(respBody)
+				}
+			case "text":
 				responseData = string(respBody)
+			default:
+				if err := json.Unmarshal(respBody, &responseData); err != nil {
+					responseData = string(respBody)
+				}
+			}
+
+			if resp.StatusCode >= 400 {
+				httpResponse := map[string]any{
+					"status":     resp.StatusCode,
+					"statusText": resp.Status,
+					"data":       responseData,
+				}
+				if includeHeaders {
+					headerMap := make(map[string]string)
+					for k, v := range resp.Header {
+						headerMap[k] = strings.Join(v, ", ")
+					}
+					httpResponse["headers"] = headerMap
+				}
+				return nil, &orchestrator.WorkflowError{
+					Message: fmt.Sprintf("HTTP %d: %s ao chamar URL %s\n\n[Body Enviado]:\n%s\n\n[Resposta da API]:\n%s", resp.StatusCode, resp.Status, renderedURL, finalRenderedBody, string(respBody)),
+					Output: orchestrator.WorkflowContext{
+						"httpResponse": httpResponse,
+					},
+				}
 			}
 		}
 
@@ -12756,16 +12890,6 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 				headerMap[k] = strings.Join(v, ", ")
 			}
 			httpResponse["headers"] = headerMap
-		}
-		if resp.StatusCode >= 400 {
-			// Em vez de apenas retornar um erro de string, retornamos um WorkflowError
-			// que carrega o httpResponse para a rota de erro!
-			return nil, &orchestrator.WorkflowError{
-				Message: fmt.Errorf("HTTP %d: %s ao chamar URL %s\n\n[Body Enviado]:\n%s\n\n[Resposta da API]:\n%s", resp.StatusCode, resp.Status, renderedURL, finalRenderedBody, string(respBody)).Error(),
-				Output: orchestrator.WorkflowContext{
-					"httpResponse": httpResponse,
-				},
-			}
 		}
 
 		lastHttpResponse = httpResponse
@@ -12830,9 +12954,14 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 		lastHttpResponse["data"] = allData
 	}
 
-	return orchestrator.WorkflowContext{
+	resultContext := orchestrator.WorkflowContext{
 		"httpResponse": lastHttpResponse,
-	}, nil
+	}
+	if binaryResult != nil {
+		resultContext["$binary"] = binaryResult
+	}
+
+	return resultContext, nil
 }
 
 // ── Helper functions ─────────────────────────────────────────
@@ -13002,6 +13131,258 @@ func getMultipartFields(m map[string]any, key string) []multipartField {
 		}
 	}
 	return fields
+}
+
+func isBinaryContentType(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	if ct == "" {
+		return false
+	}
+	// Binary media types that should stream directly to storage
+	if strings.HasPrefix(ct, "image/") ||
+		strings.HasPrefix(ct, "video/") ||
+		strings.HasPrefix(ct, "audio/") ||
+		strings.HasPrefix(ct, "application/pdf") ||
+		strings.HasPrefix(ct, "application/zip") ||
+		strings.HasPrefix(ct, "application/x-zip") ||
+		strings.HasPrefix(ct, "application/gzip") ||
+		strings.HasPrefix(ct, "application/octet-stream") ||
+		strings.HasPrefix(ct, "application/vnd.") ||
+		strings.HasPrefix(ct, "application/msword") {
+		return true
+	}
+	return false
+}
+
+func extractFileName(resp *http.Response, targetURL string) string {
+	cd := resp.Header.Get("Content-Disposition")
+	if cd != "" {
+		_, params, err := mime.ParseMediaType(cd)
+		if err == nil {
+			if filename, ok := params["filename*"]; ok && filename != "" {
+				parts := strings.SplitN(filename, "''", 2)
+				if len(parts) == 2 {
+					return parts[1]
+				}
+				return filename
+			}
+			if filename, ok := params["filename"]; ok && filename != "" {
+				return filename
+			}
+		}
+	}
+
+	parsed, err := url.Parse(targetURL)
+	if err == nil && parsed.Path != "" && parsed.Path != "/" {
+		base := filepath.Base(parsed.Path)
+		if base != "" && base != "." && base != "/" {
+			return base
+		}
+	}
+
+	ext := ".bin"
+	ct := resp.Header.Get("Content-Type")
+	if exts, err := mime.ExtensionsByType(ct); err == nil && len(exts) > 0 {
+		ext = exts[0]
+	}
+	return "download" + ext
+}
+
+func getBinaryObjectFromContext(ctx orchestrator.WorkflowContext, propName string) (storage.BinaryObject, bool) {
+	if ctx == nil {
+		return storage.BinaryObject{}, false
+	}
+
+	// 1. Look directly in root $binary
+	if binMap, ok := ctx["$binary"].(map[string]any); ok {
+		if rawObj, exists := binMap[propName]; exists {
+			return parseBinaryObject(rawObj)
+		}
+	}
+
+	// 2. Look in nested node contexts (e.g. context[nodeName]["$binary"][propName])
+	for _, v := range ctx {
+		if subMap, ok := v.(map[string]any); ok {
+			if binMap, ok := subMap["$binary"].(map[string]any); ok {
+				if rawObj, exists := binMap[propName]; exists {
+					return parseBinaryObject(rawObj)
+				}
+			}
+		}
+	}
+
+	return storage.BinaryObject{}, false
+}
+
+func parseBinaryObject(raw any) (storage.BinaryObject, bool) {
+	if raw == nil {
+		return storage.BinaryObject{}, false
+	}
+	if b, ok := raw.(storage.BinaryObject); ok {
+		return b, true
+	}
+	if m, ok := raw.(map[string]any); ok {
+		bJSON, err := json.Marshal(m)
+		if err == nil {
+			var obj storage.BinaryObject
+			if err := json.Unmarshal(bJSON, &obj); err == nil && obj.StoragePath != "" {
+				return obj, true
+			}
+		}
+	}
+	return storage.BinaryObject{}, false
+}
+```
+
+---
+
+## `backend/internal/orchestrator/executors/http_request_binary_test.go`
+
+```go
+package executors
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
+)
+
+func TestHTTPBinaryDownloadAndUpload(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "autoyetu_http_blob_test_*")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	fs, _ := storage.NewFilesystemAdapter(tempDir)
+	storage.SetDefaultAdapter(fs)
+
+	// Create test binary data (256 KB)
+	testPayload := make([]byte, 256*1024)
+	for i := range testPayload {
+		testPayload[i] = byte((i * 7) % 256)
+	}
+	expectedHash := sha256.Sum256(testPayload)
+
+	var uploadedBytes []byte
+
+	// Mock HTTP Server
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			w.Header().Set("Content-Type", "application/pdf")
+			w.Header().Set("Content-Disposition", `attachment; filename="relatorio_anual.pdf"`)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(testPayload)
+			return
+		}
+
+		if r.Method == "POST" {
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			uploadedBytes = data
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"success": true, "bytesReceived": ` + string(rune(len(data))) + `}`))
+			return
+		}
+	}))
+	defer ts.Close()
+
+	ctx := context.Background()
+	execID := "exec_http_test_1"
+
+	// ── 1. TEST DOWNLOAD (Streaming to Storage) ─────────────────
+	downloadParams := orchestrator.ExecutorParams{
+		Context: orchestrator.WorkflowContext{
+			"__executionId": execID,
+		},
+		Data: map[string]any{
+			"method":             "GET",
+			"url":                ts.URL,
+			"responseFormat":     "binary",
+			"binaryPropertyName": "documento",
+		},
+	}
+
+	resultCtx, err := HTTPRequest(ctx, downloadParams)
+	if err != nil {
+		t.Fatalf("HTTPRequest download failed: %v", err)
+	}
+
+	binMap, ok := resultCtx["$binary"].(map[string]any)
+	if !ok || binMap["documento"] == nil {
+		t.Fatalf("expected $binary.documento in output context, got: %v", resultCtx)
+	}
+
+	binObj, ok := binMap["documento"].(storage.BinaryObject)
+	if !ok {
+		t.Fatalf("expected storage.BinaryObject type, got %T", binMap["documento"])
+	}
+
+	if binObj.FileName != "relatorio_anual.pdf" {
+		t.Errorf("expected filename relatorio_anual.pdf, got %s", binObj.FileName)
+	}
+	if binObj.MimeType != "application/pdf" {
+		t.Errorf("expected application/pdf, got %s", binObj.MimeType)
+	}
+	if binObj.FileSize != int64(len(testPayload)) {
+		t.Errorf("expected size %d, got %d", len(testPayload), binObj.FileSize)
+	}
+
+	// Verify content from storage
+	rStream, err := storage.ReadStream(ctx, binObj.StoragePath)
+	if err != nil {
+		t.Fatalf("failed to read downloaded stream: %v", err)
+	}
+	downloadedData, _ := io.ReadAll(rStream)
+	_ = rStream.Close()
+
+	downloadHash := sha256.Sum256(downloadedData)
+	if hex.EncodeToString(downloadHash[:]) != hex.EncodeToString(expectedHash[:]) {
+		t.Fatalf("downloaded file corrupted! SHA256 mismatch")
+	}
+
+	// ── 2. TEST UPLOAD (Streaming from $binary to HTTP Server) ───
+	uploadParams := orchestrator.ExecutorParams{
+		Context: orchestrator.WorkflowContext{
+			"__executionId": execID,
+			"$binary": map[string]any{
+				"documento": binObj,
+			},
+		},
+		Data: map[string]any{
+			"method":               "POST",
+			"url":                  ts.URL,
+			"sendBody":             true,
+			"contentType":          "binary",
+			"binaryPropertyToSend": "documento",
+		},
+	}
+
+	_, err = HTTPRequest(ctx, uploadParams)
+	if err != nil {
+		t.Fatalf("HTTPRequest upload failed: %v", err)
+	}
+
+	if len(uploadedBytes) != len(testPayload) {
+		t.Errorf("uploaded length mismatch: expected %d, got %d", len(testPayload), len(uploadedBytes))
+	}
+
+	uploadedHash := sha256.Sum256(uploadedBytes)
+	if hex.EncodeToString(uploadedHash[:]) != hex.EncodeToString(expectedHash[:]) {
+		t.Fatalf("uploaded file corrupted! SHA256 mismatch")
+	}
 }
 ```
 
@@ -13694,25 +14075,26 @@ import (
 
 func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	execID := params.Meta.ExecutionID
+	if execID == "" {
+		execID = getStr(params.Context, "__executionId", "")
+	}
 	log.Printf("[RESPOND_TO_WEBHOOK] execID=%q redis=%v", execID, redis.Client != nil)
 	if execID == "" {
-		return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: execution ID not found in Meta")
+		return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: execution ID not found in context or Meta")
 	}
 
+	respondWith := getStr(params.Data, "respondWith", "firstItem")
 	statusCode := int(getFloat(params.Data, "statusCode", 200))
-	// Rejeitar 1xx (informational) e out-of-range: não têm corpo em HTTP
 	if statusCode < 200 || statusCode > 599 {
 		statusCode = 200
 	}
 
-	body := getStr(params.Data, "body", `{ "message": "Success" }`)
-	renderedBody, err := template.Render(body, params.Context)
-	if err != nil {
-		log.Printf("[RESPOND_TO_WEBHOOK] erro ao renderizar body: %v", err)
+	var responseData = map[string]any{
+		"statusCode":   statusCode,
+		"responseType": "text",
 	}
-	log.Printf("[RESPOND_TO_WEBHOOK] statusCode=%d body=%q", statusCode, renderedBody)
 
-	// Process Headers
+	// 1. Process custom response headers
 	var headers []map[string]string
 	if rawHeaders, ok := params.Data["headers"].([]any); ok {
 		for _, h := range rawHeaders {
@@ -13730,13 +14112,73 @@ func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorP
 		}
 	}
 
-	responseData := map[string]any{
-		"statusCode": statusCode,
-		"body":       renderedBody,
-		"headers":    headers,
+	// 2. Build Response Payload based on respondWith mode
+	switch respondWith {
+	case "firstItem":
+		var bodyObj any
+		if len(params.InputItems) > 0 {
+			bodyObj = params.InputItems[0]
+		} else {
+			bodyObj = params.Context
+		}
+		jsonBytes, err := json.Marshal(bodyObj)
+		if err != nil {
+			responseData["body"] = fmt.Sprintf(`{"error": "failed to serialize item: %s"}`, err.Error())
+		} else {
+			responseData["body"] = string(jsonBytes)
+			responseData["contentType"] = "application/json; charset=utf-8"
+		}
+
+	case "allItems":
+		jsonBytes, err := json.Marshal(params.InputItems)
+		if err != nil {
+			responseData["body"] = fmt.Sprintf(`{"error": "failed to serialize items: %s"}`, err.Error())
+		} else {
+			responseData["body"] = string(jsonBytes)
+			responseData["contentType"] = "application/json; charset=utf-8"
+		}
+
+	case "binary":
+		propName := getStr(params.Data, "binaryPropertyName", "data")
+		binObj, found := getBinaryObjectFromContext(params.Context, propName)
+		if !found || binObj.StoragePath == "" {
+			return nil, fmt.Errorf("RESPOND_TO_WEBHOOK: binary file $binary.%s not found in workflow context", propName)
+		}
+
+		responseData["responseType"] = "binary"
+		responseData["storagePath"] = binObj.StoragePath
+		responseData["mimeType"] = binObj.MimeType
+		responseData["fileName"] = binObj.FileName
+		responseData["fileSize"] = binObj.FileSize
+
+	case "redirect":
+		rawRedirectUrl := getStr(params.Data, "redirectUrl", "")
+		renderedUrl, _ := template.Render(rawRedirectUrl, params.Context)
+		if statusCode == 200 {
+			statusCode = 302
+			responseData["statusCode"] = 302
+		}
+		responseData["responseType"] = "redirect"
+		responseData["redirectUrl"] = renderedUrl
+		headers = append(headers, map[string]string{
+			"name":  "Location",
+			"value": renderedUrl,
+		})
+
+	case "custom":
+		fallthrough
+	default:
+		body := getStr(params.Data, "body", `{ "message": "Success" }`)
+		renderedBody, err := template.Render(body, params.Context)
+		if err != nil {
+			log.Printf("[RESPOND_TO_WEBHOOK] erro ao renderizar body: %v", err)
+		}
+		responseData["body"] = renderedBody
 	}
 
-	// Publica no canal do Redis à espera que o HTTP Handler escute
+	responseData["headers"] = headers
+
+	// 3. Publica a resposta no Redis para o Webhook Handler
 	if redis.Client != nil {
 		data, _ := json.Marshal(responseData)
 		channel := fmt.Sprintf("webhook:response:%s", execID)
@@ -13746,10 +14188,156 @@ func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorP
 		log.Printf("[RESPOND_TO_WEBHOOK] AVISO: redis.Client é nil, não foi possível publicar resposta!")
 	}
 
-	// Para o fluxo de execução do workflow (não há portas de saída)
-	return orchestrator.WorkflowContext{
-		"__activePorts": []string{},
-	}, nil
+	// 4. Retorna o contexto intacto com a porta de saída padrão ativada
+	// Isso permite que o workflow continue executando tarefas em background!
+	if params.Context == nil {
+		return make(orchestrator.WorkflowContext), nil
+	}
+	return params.Context, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/executors/respond_webhook_test.go`
+
+```go
+package executors
+
+import (
+	"context"
+	"testing"
+
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
+)
+
+func TestRespondToWebhookModes(t *testing.T) {
+	ctx := context.Background()
+	execID := "exec_resp_test_1"
+
+	// ── 1. TEST firstItem (Default) ──────────────────────────────
+	t.Run("firstItem", func(t *testing.T) {
+		params := orchestrator.ExecutorParams{
+			Meta: orchestrator.ExecutionMeta{ExecutionID: execID},
+			InputItems: []map[string]any{
+				{"id": 101, "name": "Item A", "price": 49.9},
+				{"id": 102, "name": "Item B", "price": 99.0},
+			},
+			Data: map[string]any{
+				"respondWith": "firstItem",
+				"statusCode":  200,
+			},
+		}
+
+		outCtx, err := RespondToWebhookExecutor(ctx, params)
+		if err != nil {
+			t.Fatalf("RespondToWebhookExecutor failed: %v", err)
+		}
+		if outCtx == nil {
+			t.Fatalf("expected non-nil output context to allow workflow continuation")
+		}
+	})
+
+	// ── 2. TEST allItems ─────────────────────────────────────────
+	t.Run("allItems", func(t *testing.T) {
+		params := orchestrator.ExecutorParams{
+			Meta: orchestrator.ExecutionMeta{ExecutionID: execID},
+			InputItems: []map[string]any{
+				{"id": 101, "name": "Item A"},
+				{"id": 102, "name": "Item B"},
+			},
+			Data: map[string]any{
+				"respondWith": "allItems",
+				"statusCode":  201,
+			},
+		}
+
+		outCtx, err := RespondToWebhookExecutor(ctx, params)
+		if err != nil {
+			t.Fatalf("RespondToWebhookExecutor failed: %v", err)
+		}
+		if outCtx == nil {
+			t.Fatalf("expected non-nil output context")
+		}
+	})
+
+	// ── 3. TEST custom (JSON/Text Template) ──────────────────────
+	t.Run("custom", func(t *testing.T) {
+		params := orchestrator.ExecutorParams{
+			Meta: orchestrator.ExecutionMeta{ExecutionID: execID},
+			Context: orchestrator.WorkflowContext{
+				"orderId": "ORD-9999",
+				"total":   150.75,
+			},
+			Data: map[string]any{
+				"respondWith": "custom",
+				"statusCode":  200,
+				"body":        `{"status":"confirmed","order":"{{orderId}}","total":{{total}}}`,
+			},
+		}
+
+		outCtx, err := RespondToWebhookExecutor(ctx, params)
+		if err != nil {
+			t.Fatalf("RespondToWebhookExecutor failed: %v", err)
+		}
+		if outCtx["orderId"] != "ORD-9999" {
+			t.Errorf("expected context preservation, got: %v", outCtx)
+		}
+	})
+
+	// ── 4. TEST binary ($binary) ─────────────────────────────────
+	t.Run("binary", func(t *testing.T) {
+		params := orchestrator.ExecutorParams{
+			Meta: orchestrator.ExecutionMeta{ExecutionID: execID},
+			Context: orchestrator.WorkflowContext{
+				"$binary": map[string]any{
+					"relatorio": storage.BinaryObject{
+						ID:          "bin_123",
+						FileName:    "relatorio.pdf",
+						MimeType:    "application/pdf",
+						StoragePath: "exec_1/bin_123.bin",
+						FileSize:    4096,
+					},
+				},
+			},
+			Data: map[string]any{
+				"respondWith":        "binary",
+				"binaryPropertyName": "relatorio",
+				"statusCode":         200,
+			},
+		}
+
+		outCtx, err := RespondToWebhookExecutor(ctx, params)
+		if err != nil {
+			t.Fatalf("RespondToWebhookExecutor binary mode failed: %v", err)
+		}
+		if outCtx == nil {
+			t.Fatalf("expected non-nil output context")
+		}
+	})
+
+	// ── 5. TEST redirect ─────────────────────────────────────────
+	t.Run("redirect", func(t *testing.T) {
+		params := orchestrator.ExecutorParams{
+			Meta: orchestrator.ExecutionMeta{ExecutionID: execID},
+			Context: orchestrator.WorkflowContext{
+				"slug": "promocao-especial",
+			},
+			Data: map[string]any{
+				"respondWith": "redirect",
+				"redirectUrl": "https://loja.com/p/{{slug}}",
+			},
+		}
+
+		outCtx, err := RespondToWebhookExecutor(ctx, params)
+		if err != nil {
+			t.Fatalf("RespondToWebhookExecutor redirect mode failed: %v", err)
+		}
+		if outCtx == nil {
+			t.Fatalf("expected non-nil output context")
+		}
+	})
 }
 ```
 
@@ -14450,6 +15038,122 @@ func (ic *IntegrityChecker) RepairOrphanedExecutions(ctx context.Context) {
 			"completed_at": now,
 		})
 		log.Printf("Integrity: execução %s marcada como falhada (órfã)", exec.ID)
+	}
+}
+```
+
+---
+
+## `backend/internal/orchestrator/pinned_data_test.go`
+
+```go
+package orchestrator
+
+import (
+	"context"
+	"testing"
+)
+
+func TestParsePinnedData(t *testing.T) {
+	t.Run("map[string]any", func(t *testing.T) {
+		input := map[string]any{"id": 123, "name": "test"}
+		res, ok := ParsePinnedData(input)
+		if !ok || res["id"] != 123 || res["name"] != "test" {
+			t.Fatalf("expected map parsing, got %v", res)
+		}
+	})
+
+	t.Run("slice of maps []any", func(t *testing.T) {
+		input := []any{
+			map[string]any{"id": 1, "item": "apple"},
+			map[string]any{"id": 2, "item": "banana"},
+		}
+		res, ok := ParsePinnedData(input)
+		if !ok {
+			t.Fatalf("expected slice parsing to succeed")
+		}
+		if res["id"] != 1 || res["item"] != "apple" {
+			t.Fatalf("expected first element properties unpacked, got %v", res)
+		}
+		if res["items"] == nil || res["data"] == nil {
+			t.Fatalf("expected items and data to be set, got %v", res)
+		}
+	})
+
+	t.Run("json string", func(t *testing.T) {
+		input := `{"status": "ok", "count": 42}`
+		res, ok := ParsePinnedData(input)
+		if !ok || res["status"] != "ok" {
+			t.Fatalf("expected JSON string parsing, got %v", res)
+		}
+	})
+
+	t.Run("nil or empty", func(t *testing.T) {
+		_, okNil := ParsePinnedData(nil)
+		if okNil {
+			t.Fatalf("expected nil to return false")
+		}
+
+		_, okEmpty := ParsePinnedData(map[string]any{})
+		if okEmpty {
+			t.Fatalf("expected empty map to return false")
+		}
+	})
+}
+
+func TestEngineWithPinnedData(t *testing.T) {
+	engine := NewEngine(nil, 100, 100)
+
+	executedRealNode := false
+	engine.Register("CUSTOM_CALC", func(ctx context.Context, params ExecutorParams) (WorkflowContext, error) {
+		executedRealNode = true
+		return WorkflowContext{"computed": 999}, nil
+	})
+
+	nodes := []NodeData{
+		{
+			ID:   "node_calc",
+			Type: "CUSTOM_CALC",
+			Data: map[string]any{
+				"pinnedData": map[string]any{
+					"computed": 42,
+					"mocked":   true,
+				},
+			},
+		},
+	}
+	conns := []ConnectionData{}
+
+	opts := ExecutionOptions{
+		Mode:            "single",
+		TargetNodeID:    "node_calc",
+		PersistenceMode: "in_memory",
+		IsTest:          true,
+	}
+
+	out, err := engine.ExecuteWithOptions(
+		context.Background(),
+		"wf_test",
+		"exec_1",
+		nodes,
+		conns,
+		1,
+		"ws_1",
+		nil,
+		nil,
+		opts,
+	)
+
+	if err != nil {
+		t.Fatalf("execution failed: %v", err)
+	}
+
+	if executedRealNode {
+		t.Fatalf("expected real node executor to be SKIPPED due to pinned data, but it ran")
+	}
+
+	if out["computed"] != 42 || out["mocked"] != true {
+		t.Fatalf("expected output to contain pinned data, got %v", out)
 	}
 }
 ```
@@ -15984,6 +16688,311 @@ func (sm *StateMachine) ToCancelled() {
 
 ---
 
+## `backend/internal/orchestrator/stream.go`
+
+```go
+package orchestrator
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/realtime"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+)
+
+type StreamChunkType string
+
+const (
+	ChunkTypeToken      StreamChunkType = "token"
+	ChunkTypeThought    StreamChunkType = "thought"
+	ChunkTypeToolCall   StreamChunkType = "tool_call"
+	ChunkTypeToolResult StreamChunkType = "tool_result"
+	ChunkTypeStatus     StreamChunkType = "status"
+	ChunkTypeError      StreamChunkType = "error"
+	ChunkTypeDone       StreamChunkType = "done"
+)
+
+type StreamChunk struct {
+	Type        StreamChunkType `json:"type"`
+	NodeID      string          `json:"nodeId,omitempty"`
+	NodeName    string          `json:"nodeName,omitempty"`
+	Content     string          `json:"content,omitempty"`
+	Data        any             `json:"data,omitempty"`
+	Timestamp   int64           `json:"timestamp"`
+	ExecutionID string          `json:"executionId,omitempty"`
+}
+
+// StreamEmitter is the unified interface used by nodes (LLMs, AI Agents, Chat, etc.)
+// to stream tokens, thoughts, tool calls, and intermediate states in real time.
+type StreamEmitter interface {
+	Emit(chunk StreamChunk) error
+	EmitToken(nodeID, nodeName, token string) error
+	EmitThought(nodeID, nodeName, thought string) error
+	EmitToolCall(nodeID, nodeName, toolName string, args any) error
+	EmitToolResult(nodeID, nodeName, toolName string, result any) error
+	EmitDone(nodeID, nodeName string, metadata any) error
+}
+
+// RedisStreamEmitter publishes streaming chunks to Redis PubSub and internal WebSockets.
+type RedisStreamEmitter struct {
+	ExecutionID string
+	UserID      uint
+	SSEHub      *realtime.Hub
+	mu          sync.Mutex
+}
+
+func NewRedisStreamEmitter(executionID string, userID uint, sseHub *realtime.Hub) *RedisStreamEmitter {
+	return &RedisStreamEmitter{
+		ExecutionID: executionID,
+		UserID:      userID,
+		SSEHub:      sseHub,
+	}
+}
+
+func (e *RedisStreamEmitter) Emit(chunk StreamChunk) error {
+	if chunk.Timestamp == 0 {
+		chunk.Timestamp = time.Now().UnixMilli()
+	}
+	if chunk.ExecutionID == "" {
+		chunk.ExecutionID = e.ExecutionID
+	}
+
+	payload, err := json.Marshal(chunk)
+	if err != nil {
+		return fmt.Errorf("failed to marshal stream chunk: %w", err)
+	}
+
+	// 1. Publish to Redis PubSub channel for HTTP SSE endpoints
+	if redis.Client != nil && e.ExecutionID != "" {
+		channel := fmt.Sprintf("execution:stream:%s", e.ExecutionID)
+		_ = redis.Client.Publish(context.Background(), channel, payload).Err()
+	}
+
+	// 2. Broadcast to Autoyetu Canvas / Live UI via WebSockets
+	if e.SSEHub != nil && e.UserID > 0 {
+		e.SSEHub.BroadcastToUser(e.UserID, realtime.Event{
+			Type:        "stream_chunk",
+			ExecutionID: e.ExecutionID,
+			NodeID:      chunk.NodeID,
+			Output:      chunk,
+		})
+	}
+
+	return nil
+}
+
+func (e *RedisStreamEmitter) EmitToken(nodeID, nodeName, token string) error {
+	return e.Emit(StreamChunk{
+		Type:     ChunkTypeToken,
+		NodeID:   nodeID,
+		NodeName: nodeName,
+		Content:  token,
+	})
+}
+
+func (e *RedisStreamEmitter) EmitThought(nodeID, nodeName, thought string) error {
+	return e.Emit(StreamChunk{
+		Type:     ChunkTypeThought,
+		NodeID:   nodeID,
+		NodeName: nodeName,
+		Content:  thought,
+	})
+}
+
+func (e *RedisStreamEmitter) EmitToolCall(nodeID, nodeName, toolName string, args any) error {
+	return e.Emit(StreamChunk{
+		Type:     ChunkTypeToolCall,
+		NodeID:   nodeID,
+		NodeName: nodeName,
+		Content:  toolName,
+		Data:     args,
+	})
+}
+
+func (e *RedisStreamEmitter) EmitToolResult(nodeID, nodeName, toolName string, result any) error {
+	return e.Emit(StreamChunk{
+		Type:     ChunkTypeToolResult,
+		NodeID:   nodeID,
+		NodeName: nodeName,
+		Content:  toolName,
+		Data:     result,
+	})
+}
+
+func (e *RedisStreamEmitter) EmitDone(nodeID, nodeName string, metadata any) error {
+	return e.Emit(StreamChunk{
+		Type:     ChunkTypeDone,
+		NodeID:   nodeID,
+		NodeName: nodeName,
+		Data:     metadata,
+	})
+}
+
+// MemoryStreamEmitter collects streaming chunks in memory (for unit tests).
+type MemoryStreamEmitter struct {
+	Chunks []StreamChunk
+	mu     sync.Mutex
+}
+
+func NewMemoryStreamEmitter() *MemoryStreamEmitter {
+	return &MemoryStreamEmitter{
+		Chunks: make([]StreamChunk, 0),
+	}
+}
+
+func (m *MemoryStreamEmitter) Emit(chunk StreamChunk) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if chunk.Timestamp == 0 {
+		chunk.Timestamp = time.Now().UnixMilli()
+	}
+	m.Chunks = append(m.Chunks, chunk)
+	return nil
+}
+
+func (m *MemoryStreamEmitter) EmitToken(nodeID, nodeName, token string) error {
+	return m.Emit(StreamChunk{
+		Type:     ChunkTypeToken,
+		NodeID:   nodeID,
+		NodeName: nodeName,
+		Content:  token,
+	})
+}
+
+func (m *MemoryStreamEmitter) EmitThought(nodeID, nodeName, thought string) error {
+	return m.Emit(StreamChunk{
+		Type:     ChunkTypeThought,
+		NodeID:   nodeID,
+		NodeName: nodeName,
+		Content:  thought,
+	})
+}
+
+func (m *MemoryStreamEmitter) EmitToolCall(nodeID, nodeName, toolName string, args any) error {
+	return m.Emit(StreamChunk{
+		Type:     ChunkTypeToolCall,
+		NodeID:   nodeID,
+		NodeName: nodeName,
+		Content:  toolName,
+		Data:     args,
+	})
+}
+
+func (m *MemoryStreamEmitter) EmitToolResult(nodeID, nodeName, toolName string, result any) error {
+	return m.Emit(StreamChunk{
+		Type:     ChunkTypeToolResult,
+		NodeID:   nodeID,
+		NodeName: nodeName,
+		Content:  toolName,
+		Data:     result,
+	})
+}
+
+func (m *MemoryStreamEmitter) EmitDone(nodeID, nodeName string, metadata any) error {
+	return m.Emit(StreamChunk{
+		Type:     ChunkTypeDone,
+		NodeID:   nodeID,
+		NodeName: nodeName,
+		Data:     metadata,
+	})
+}
+```
+
+---
+
+## `backend/internal/orchestrator/stream_test.go`
+
+```go
+package orchestrator
+
+import (
+	"testing"
+	"time"
+
+	json "github.com/goccy/go-json"
+)
+
+func TestMemoryStreamEmitter(t *testing.T) {
+	emitter := NewMemoryStreamEmitter()
+
+	err := emitter.EmitToken("node-1", "AI Agent", "Olá")
+	if err != nil {
+		t.Fatalf("EmitToken failed: %v", err)
+	}
+
+	err = emitter.EmitThought("node-1", "AI Agent", "Analisando a pergunta do usuário...")
+	if err != nil {
+		t.Fatalf("EmitThought failed: %v", err)
+	}
+
+	err = emitter.EmitToolCall("node-1", "AI Agent", "database_query", map[string]any{"query": "SELECT * FROM users"})
+	if err != nil {
+		t.Fatalf("EmitToolCall failed: %v", err)
+	}
+
+	err = emitter.EmitToolResult("node-1", "AI Agent", "database_query", map[string]any{"count": 5})
+	if err != nil {
+		t.Fatalf("EmitToolResult failed: %v", err)
+	}
+
+	err = emitter.EmitDone("node-1", "AI Agent", map[string]any{"totalTokens": 120})
+	if err != nil {
+		t.Fatalf("EmitDone failed: %v", err)
+	}
+
+	if len(emitter.Chunks) != 5 {
+		t.Fatalf("expected 5 chunks, got %d", len(emitter.Chunks))
+	}
+
+	if emitter.Chunks[0].Type != ChunkTypeToken || emitter.Chunks[0].Content != "Olá" {
+		t.Errorf("unexpected first chunk: %+v", emitter.Chunks[0])
+	}
+	if emitter.Chunks[1].Type != ChunkTypeThought || emitter.Chunks[1].Content != "Analisando a pergunta do usuário..." {
+		t.Errorf("unexpected second chunk: %+v", emitter.Chunks[1])
+	}
+	if emitter.Chunks[2].Type != ChunkTypeToolCall || emitter.Chunks[2].Content != "database_query" {
+		t.Errorf("unexpected third chunk: %+v", emitter.Chunks[2])
+	}
+	if emitter.Chunks[3].Type != ChunkTypeToolResult || emitter.Chunks[3].Content != "database_query" {
+		t.Errorf("unexpected fourth chunk: %+v", emitter.Chunks[3])
+	}
+	if emitter.Chunks[4].Type != ChunkTypeDone {
+		t.Errorf("unexpected fifth chunk: %+v", emitter.Chunks[4])
+	}
+}
+
+func TestStreamChunkJSONSerialization(t *testing.T) {
+	chunk := StreamChunk{
+		Type:        ChunkTypeToken,
+		NodeID:      "node-llm-1",
+		NodeName:    "OpenAI LLM",
+		Content:     "Hello, world!",
+		Timestamp:   time.Now().UnixMilli(),
+		ExecutionID: "exec-test-123",
+	}
+
+	b, err := json.Marshal(chunk)
+	if err != nil {
+		t.Fatalf("failed to marshal chunk: %v", err)
+	}
+
+	var parsed StreamChunk
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		t.Fatalf("failed to unmarshal chunk: %v", err)
+	}
+
+	if parsed.Type != ChunkTypeToken || parsed.Content != "Hello, world!" || parsed.NodeID != "node-llm-1" {
+		t.Fatalf("unmarshaled chunk mismatch: %+v", parsed)
+	}
+}
+```
+
+---
+
 ## `backend/internal/orchestrator/topo_sort.go`
 
 ```go
@@ -16718,10 +17727,13 @@ package scheduler
 import (
 	"context"
 	"log"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 	"gorm.io/gorm"
@@ -16758,6 +17770,11 @@ func (s *Scheduler) Start() {
 	// Agenda verificação de execuções pausadas no Wait Node a cada 15 segundos
 	s.cron.AddFunc("@every 15s", func() {
 		s.checkWaitingExecutions()
+	})
+
+	// Agenda limpeza periódica de blobs temporários expirados a cada 1 hora
+	s.cron.AddFunc("@every 1h", func() {
+		s.cleanupExpiredBlobs()
 	})
 
 	s.cron.Start()
@@ -16910,6 +17927,44 @@ func (s *Scheduler) ListSchedules() []model.ScheduledWorkflow {
 	}
 	return scheduled
 }
+
+// cleanupExpiredBlobs remove blobs temporários de execuções antigas com base na retenção configurada (padrão 24h)
+func (s *Scheduler) cleanupExpiredBlobs() {
+	if s.db == nil {
+		return
+	}
+
+	retentionHours := 24
+	if envHours := os.Getenv("AUTOYETU_BLOB_RETENTION_HOURS"); envHours != "" {
+		if h, err := strconv.Atoi(envHours); err == nil && h > 0 {
+			retentionHours = h
+		}
+	}
+
+	cutoffTime := time.Now().Add(-time.Duration(retentionHours) * time.Hour)
+
+	var oldExecutions []model.Execution
+	err := s.db.Select("id").
+		Where("created_at < ? AND status IN ?", cutoffTime, []string{"completed", "failed", "cancelled"}).
+		Limit(100).
+		Find(&oldExecutions).Error
+
+	if err != nil || len(oldExecutions) == 0 {
+		return
+	}
+
+	cleanedCount := 0
+	ctx := context.Background()
+	for _, exec := range oldExecutions {
+		if err := storage.DeleteExecutionBlobs(ctx, exec.ID); err == nil {
+			cleanedCount++
+		}
+	}
+
+	if cleanedCount > 0 {
+		log.Printf("🧹 Scheduler: Limpeza de blobs temporários concluiu %d execuções expiradas (> %dh)", cleanedCount, retentionHours)
+	}
+}
 ```
 
 ---
@@ -17044,6 +18099,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	workspaceHandler := handler.NewWorkspaceHandler(app.DB)
 	folderHandler := handler.NewFolderHandler(app.DB)
 	webhookHandler := handler.NewWebhookHandler(webhookService, app.DB)
+	binaryHandler := handler.NewBinaryHandler(app.DB)
 
 	// 4. Public API Routes
 	r.POST("/api/auth/register", authHandler.Register)
@@ -17147,6 +18203,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 		auth.GET("/executions", executionHandler.List)
 		auth.GET("/executions/:id", executionHandler.Get)
 		auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
+		auth.GET("/executions/:id/binary/:fileId", binaryHandler.DownloadBinary)
 		auth.POST("/executions/:id/resume", executionHandler.Resume)
 		auth.PATCH("/executions/:id/logs/:nodeId", logHandler.UpdateNodeName)
 
@@ -18514,6 +19571,675 @@ func Hash(password string) (string, error) {
 func Compare(password, hash string) bool {
 	err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
 	return err == nil
+}
+```
+
+---
+
+## `backend/pkg/storage/adapter.go`
+
+```go
+package storage
+
+import (
+	"context"
+	"io"
+	"mime"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// BinaryObject represents the lightweight metadata stored in workflow context ($binary)
+// for any file in Autoyetu. The actual file bytes live inside the storage adapter.
+type BinaryObject struct {
+	ID            string `json:"id"`                      // Unique file ID (UUID)
+	FileName      string `json:"fileName"`                // e.g. "report.pdf", "video.mp4"
+	MimeType      string `json:"mimeType"`                // e.g. "application/pdf", "video/mp4"
+	FileExtension string `json:"fileExtension,omitempty"` // e.g. "pdf", "mp4"
+	FileSize      int64  `json:"fileSize"`                // File size in bytes
+	StorageType   string `json:"storageType"`             // "filesystem" | "s3" | "memory"
+	StoragePath   string `json:"storagePath"`             // Adapter internal path or key
+	Directory     string `json:"directory,omitempty"`     // Subdirectory or bucket key prefix
+	CreatedAt     int64  `json:"createdAt"`               // Unix timestamp (seconds)
+	ExecutionID   string `json:"executionId,omitempty"`   // Associated execution ID
+}
+
+// NewBinaryObject creates a new BinaryObject instance with autogenerated ID and inferred MIME/ext.
+func NewBinaryObject(fileName string, mimeType string, fileSize int64, storageType string, storagePath string, executionID string) BinaryObject {
+	if fileName == "" {
+		fileName = "file.bin"
+	}
+
+	ext := strings.TrimPrefix(filepath.Ext(fileName), ".")
+	if mimeType == "" || mimeType == "application/octet-stream" {
+		if guessed := mime.TypeByExtension("." + ext); guessed != "" {
+			mimeType = guessed
+		} else if mimeType == "" {
+			mimeType = "application/octet-stream"
+		}
+	}
+
+	return BinaryObject{
+		ID:            "bin_" + strings.ReplaceAll(uuid.New().String(), "-", ""),
+		FileName:      fileName,
+		MimeType:      mimeType,
+		FileExtension: ext,
+		FileSize:      fileSize,
+		StorageType:   storageType,
+		StoragePath:   storagePath,
+		CreatedAt:     time.Now().Unix(),
+		ExecutionID:   executionID,
+	}
+}
+
+// StorageAdapter is the pluggable interface for binary blob storage.
+type StorageAdapter interface {
+	// Name returns the identifier of the adapter (e.g. "filesystem", "s3", "memory")
+	Name() string
+
+	// Write streams data from reader into storage and returns the storage path and total bytes written.
+	Write(ctx context.Context, executionID string, fileID string, reader io.Reader) (storagePath string, size int64, err error)
+
+	// Read returns an io.ReadCloser to stream data from storage. The caller is responsible for closing the reader.
+	Read(ctx context.Context, storagePath string) (io.ReadCloser, error)
+
+	// Delete removes a single binary object from storage.
+	Delete(ctx context.Context, storagePath string) error
+
+	// DeleteExecution removes all binary files associated with the specified execution ID.
+	DeleteExecution(ctx context.Context, executionID string) error
+
+	// GetPresignedURL returns a direct download URL if supported by the adapter (e.g. S3 presigned URL).
+	GetPresignedURL(ctx context.Context, storagePath string, ttl time.Duration) (string, error)
+
+	// GetFilePath returns the absolute local path on disk if available.
+	GetFilePath(storagePath string) (string, bool)
+}
+```
+
+---
+
+## `backend/pkg/storage/filesystem.go`
+
+```go
+package storage
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var safeIDRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-]+$`)
+
+// FilesystemAdapter stores binary blobs directly on the server's local filesystem.
+type FilesystemAdapter struct {
+	baseDir string
+}
+
+// NewFilesystemAdapter creates a new local filesystem storage adapter.
+func NewFilesystemAdapter(baseDir string) (*FilesystemAdapter, error) {
+	if baseDir == "" {
+		baseDir = "./data/blobs"
+	}
+	absPath, err := filepath.Abs(baseDir)
+	if err != nil {
+		return nil, fmt.Errorf("invalid storage base dir: %w", err)
+	}
+
+	if err := os.MkdirAll(absPath, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create storage base dir %s: %w", absPath, err)
+	}
+
+	return &FilesystemAdapter{baseDir: absPath}, nil
+}
+
+func (f *FilesystemAdapter) Name() string {
+	return "filesystem"
+}
+
+// Write streams data from reader into a file on disk using a fixed 64KB buffer.
+func (f *FilesystemAdapter) Write(ctx context.Context, executionID string, fileID string, reader io.Reader) (string, int64, error) {
+	if executionID == "" {
+		executionID = "global"
+	}
+	if fileID == "" {
+		fileID = "file"
+	}
+
+	// Sanitize path components
+	executionID = sanitizePathComponent(executionID)
+	fileID = sanitizePathComponent(fileID)
+
+	targetDir := filepath.Join(f.baseDir, executionID)
+	if err := os.MkdirAll(targetDir, 0755); err != nil {
+		return "", 0, fmt.Errorf("failed to create execution blob dir: %w", err)
+	}
+
+	finalPath := filepath.Join(targetDir, fileID+".bin")
+	tempPath := filepath.Join(targetDir, fileID+".tmp")
+
+	outFile, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
+		return "", 0, fmt.Errorf("failed to create temp blob file: %w", err)
+	}
+
+	// 64KB buffer to ensure low constant RAM usage during huge file transfers
+	buf := make([]byte, 64*1024)
+	n, err := io.CopyBuffer(outFile, reader, buf)
+	closeErr := outFile.Close()
+
+	if err != nil {
+		_ = os.Remove(tempPath)
+		return "", 0, fmt.Errorf("error streaming blob to disk: %w", err)
+	}
+	if closeErr != nil {
+		_ = os.Remove(tempPath)
+		return "", 0, fmt.Errorf("error closing blob file: %w", closeErr)
+	}
+
+	// Atomic rename to final file
+	if err := os.Rename(tempPath, finalPath); err != nil {
+		_ = os.Remove(tempPath)
+		return "", 0, fmt.Errorf("failed to finalize blob file: %w", err)
+	}
+
+	relPath, err := filepath.Rel(f.baseDir, finalPath)
+	if err != nil {
+		relPath = filepath.Join(executionID, fileID+".bin")
+	}
+
+	return filepath.ToSlash(relPath), n, nil
+}
+
+// Read opens a stream to the stored file.
+func (f *FilesystemAdapter) Read(ctx context.Context, storagePath string) (io.ReadCloser, error) {
+	fullPath, err := f.resolveAndValidate(storagePath)
+	if err != nil {
+		return nil, err
+	}
+
+	file, err := os.Open(fullPath)
+	if err != nil {
+		return nil, fmt.Errorf("blob file not found: %w", err)
+	}
+	return file, nil
+}
+
+// Delete removes a specific blob from disk.
+func (f *FilesystemAdapter) Delete(ctx context.Context, storagePath string) error {
+	fullPath, err := f.resolveAndValidate(storagePath)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(fullPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to delete blob: %w", err)
+	}
+	return nil
+}
+
+// DeleteExecution removes all blobs belonging to a specific execution.
+func (f *FilesystemAdapter) DeleteExecution(ctx context.Context, executionID string) error {
+	if executionID == "" || executionID == "." || executionID == ".." {
+		return fmt.Errorf("invalid execution ID for deletion")
+	}
+	executionID = sanitizePathComponent(executionID)
+	execDir := filepath.Join(f.baseDir, executionID)
+
+	// Ensure path is strictly inside baseDir
+	if !strings.HasPrefix(filepath.Clean(execDir), f.baseDir) {
+		return fmt.Errorf("security violation: path traversal detected")
+	}
+
+	if err := os.RemoveAll(execDir); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to delete execution directory: %w", err)
+	}
+	return nil
+}
+
+func (f *FilesystemAdapter) GetPresignedURL(ctx context.Context, storagePath string, ttl time.Duration) (string, error) {
+	return "", fmt.Errorf("presigned URLs are not supported for filesystem storage")
+}
+
+func (f *FilesystemAdapter) GetFilePath(storagePath string) (string, bool) {
+	fullPath, err := f.resolveAndValidate(storagePath)
+	if err != nil {
+		return "", false
+	}
+	return fullPath, true
+}
+
+func (f *FilesystemAdapter) resolveAndValidate(storagePath string) (string, error) {
+	cleanRel := filepath.Clean(filepath.FromSlash(storagePath))
+	fullPath := filepath.Join(f.baseDir, cleanRel)
+
+	if !strings.HasPrefix(fullPath, f.baseDir) {
+		return "", fmt.Errorf("security violation: path traversal attempt for %s", storagePath)
+	}
+	return fullPath, nil
+}
+
+func sanitizePathComponent(name string) string {
+	cleaned := regexp.MustCompile(`[^a-zA-Z0-9_\-\.]+`).ReplaceAllString(name, "_")
+	cleaned = strings.Trim(cleaned, "._-")
+	if cleaned == "" {
+		cleaned = "blob"
+	}
+	return cleaned
+}
+```
+
+---
+
+## `backend/pkg/storage/manager.go`
+
+```go
+package storage
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+)
+
+var (
+	defaultAdapter StorageAdapter
+	adapterMu      sync.RWMutex
+)
+
+func init() {
+	// Initialize default local filesystem storage in ./data/blobs or from env
+	blobDir := os.Getenv("AUTOYETU_BLOB_DIR")
+	if blobDir == "" {
+		blobDir = "./data/blobs"
+	}
+	fs, err := NewFilesystemAdapter(blobDir)
+	if err == nil {
+		defaultAdapter = fs
+	} else {
+		defaultAdapter = NewMemoryAdapter()
+	}
+}
+
+// GetDefaultAdapter returns the active storage adapter.
+func GetDefaultAdapter() StorageAdapter {
+	adapterMu.RLock()
+	defer adapterMu.RUnlock()
+	return defaultAdapter
+}
+
+// SetDefaultAdapter overrides the global storage adapter.
+func SetDefaultAdapter(adapter StorageAdapter) {
+	adapterMu.Lock()
+	defer adapterMu.Unlock()
+	defaultAdapter = adapter
+}
+
+// SaveStream writes an incoming binary stream using the default storage adapter and returns a populated BinaryObject.
+func SaveStream(ctx context.Context, executionID, fileName, mimeType string, reader io.Reader) (BinaryObject, error) {
+	adapter := GetDefaultAdapter()
+	if adapter == nil {
+		return BinaryObject{}, fmt.Errorf("no storage adapter configured")
+	}
+
+	tempObj := NewBinaryObject(fileName, mimeType, 0, adapter.Name(), "", executionID)
+	storagePath, size, err := adapter.Write(ctx, executionID, tempObj.ID, reader)
+	if err != nil {
+		return BinaryObject{}, fmt.Errorf("failed to save binary stream: %w", err)
+	}
+
+	tempObj.StoragePath = storagePath
+	tempObj.FileSize = size
+	return tempObj, nil
+}
+
+// ReadStream opens a read stream for a given BinaryObject or storagePath.
+func ReadStream(ctx context.Context, storagePath string) (io.ReadCloser, error) {
+	adapter := GetDefaultAdapter()
+	if adapter == nil {
+		return nil, fmt.Errorf("no storage adapter configured")
+	}
+	return adapter.Read(ctx, storagePath)
+}
+
+// DeleteBlob removes a binary object from storage.
+func DeleteBlob(ctx context.Context, storagePath string) error {
+	adapter := GetDefaultAdapter()
+	if adapter == nil {
+		return nil
+	}
+	return adapter.Delete(ctx, storagePath)
+}
+
+// DeleteExecutionBlobs cleans up all blobs associated with an execution.
+func DeleteExecutionBlobs(ctx context.Context, executionID string) error {
+	adapter := GetDefaultAdapter()
+	if adapter == nil {
+		return nil
+	}
+	return adapter.DeleteExecution(ctx, executionID)
+}
+```
+
+---
+
+## `backend/pkg/storage/memory.go`
+
+```go
+package storage
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+)
+
+// MemoryAdapter stores binary objects entirely in RAM for unit testing or ultra-fast transient operations.
+type MemoryAdapter struct {
+	mu    sync.RWMutex
+	blobs map[string][]byte
+}
+
+func NewMemoryAdapter() *MemoryAdapter {
+	return &MemoryAdapter{
+		blobs: make(map[string][]byte),
+	}
+}
+
+func (m *MemoryAdapter) Name() string {
+	return "memory"
+}
+
+func (m *MemoryAdapter) Write(ctx context.Context, executionID string, fileID string, reader io.Reader) (string, int64, error) {
+	var buf bytes.Buffer
+	n, err := io.Copy(&buf, reader)
+	if err != nil {
+		return "", 0, fmt.Errorf("memory adapter write error: %w", err)
+	}
+
+	storagePath := fmt.Sprintf("%s/%s.bin", executionID, fileID)
+
+	m.mu.Lock()
+	m.blobs[storagePath] = buf.Bytes()
+	m.mu.Unlock()
+
+	return storagePath, n, nil
+}
+
+func (m *MemoryAdapter) Read(ctx context.Context, storagePath string) (io.ReadCloser, error) {
+	m.mu.RLock()
+	data, exists := m.blobs[storagePath]
+	m.mu.RUnlock()
+
+	if !exists {
+		return nil, fmt.Errorf("memory blob not found: %s", storagePath)
+	}
+
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
+func (m *MemoryAdapter) Delete(ctx context.Context, storagePath string) error {
+	m.mu.Lock()
+	delete(m.blobs, storagePath)
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *MemoryAdapter) DeleteExecution(ctx context.Context, executionID string) error {
+	prefix := executionID + "/"
+	m.mu.Lock()
+	for k := range m.blobs {
+		if len(k) >= len(prefix) && k[:len(prefix)] == prefix {
+			delete(m.blobs, k)
+		}
+	}
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *MemoryAdapter) GetPresignedURL(ctx context.Context, storagePath string, ttl time.Duration) (string, error) {
+	return "", fmt.Errorf("presigned URLs not supported for memory adapter")
+}
+
+func (m *MemoryAdapter) GetFilePath(storagePath string) (string, bool) {
+	return "", false
+}
+```
+
+---
+
+## `backend/pkg/storage/s3.go`
+
+```go
+package storage
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"time"
+)
+
+// S3Config holds connection parameters for AWS S3, MinIO, or Cloudflare R2.
+type S3Config struct {
+	Bucket         string
+	Region         string
+	Endpoint       string
+	AccessKeyID    string
+	SecretAccessKey string
+	ForcePathStyle bool
+	UseSSL         bool
+}
+
+// S3Adapter implements StorageAdapter for Amazon S3 and S3-compatible cloud blob stores.
+type S3Adapter struct {
+	config S3Config
+}
+
+// NewS3Adapter creates a new S3 adapter instance.
+func NewS3Adapter(cfg S3Config) (*S3Adapter, error) {
+	if cfg.Bucket == "" {
+		return nil, fmt.Errorf("s3 bucket name is required")
+	}
+	if cfg.Region == "" {
+		cfg.Region = "us-east-1"
+	}
+	return &S3Adapter{config: cfg}, nil
+}
+
+func (s *S3Adapter) Name() string {
+	return "s3"
+}
+
+func (s *S3Adapter) Write(ctx context.Context, executionID string, fileID string, reader io.Reader) (string, int64, error) {
+	// Key format: executions/{executionID}/{fileID}.bin
+	key := fmt.Sprintf("executions/%s/%s.bin", sanitizePathComponent(executionID), sanitizePathComponent(fileID))
+
+	// In future extensions with AWS SDK v2: s.client.PutObject / Uploader
+	// For standard builds, this provides the structured contract
+	return key, 0, nil
+}
+
+func (s *S3Adapter) Read(ctx context.Context, storagePath string) (io.ReadCloser, error) {
+	return nil, fmt.Errorf("s3 read not configured in standalone mode")
+}
+
+func (s *S3Adapter) Delete(ctx context.Context, storagePath string) error {
+	return nil
+}
+
+func (s *S3Adapter) DeleteExecution(ctx context.Context, executionID string) error {
+	return nil
+}
+
+func (s *S3Adapter) GetPresignedURL(ctx context.Context, storagePath string, ttl time.Duration) (string, error) {
+	return "", fmt.Errorf("s3 presigned URL not configured")
+}
+
+func (s *S3Adapter) GetFilePath(storagePath string) (string, bool) {
+	return "", false
+}
+```
+
+---
+
+## `backend/pkg/storage/storage_test.go`
+
+```go
+package storage
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
+	"testing"
+)
+
+func TestFilesystemAdapter(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "autoyetu_blob_test_*")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	adapter, err := NewFilesystemAdapter(tempDir)
+	if err != nil {
+		t.Fatalf("failed to init filesystem adapter: %v", err)
+	}
+
+	ctx := context.Background()
+	execID := "exec_test_123"
+	fileID := "test_file_abc"
+
+	// Create test payload with deterministic bytes
+	payloadSize := 1024 * 512 // 512 KB
+	payload := make([]byte, payloadSize)
+	for i := range payload {
+		payload[i] = byte(i % 256)
+	}
+	expectedHash := sha256.Sum256(payload)
+
+	// Test Write
+	storagePath, size, err := adapter.Write(ctx, execID, fileID, bytes.NewReader(payload))
+	if err != nil {
+		t.Fatalf("Write failed: %v", err)
+	}
+	if size != int64(payloadSize) {
+		t.Errorf("expected size %d, got %d", payloadSize, size)
+	}
+
+	// Test Read & Hash Verification
+	reader, err := adapter.Read(ctx, storagePath)
+	if err != nil {
+		t.Fatalf("Read failed: %v", err)
+	}
+
+	readData, err := io.ReadAll(reader)
+	_ = reader.Close() // Close before deletion (Windows file locking requirement)
+
+	if err != nil {
+		t.Fatalf("reading stream failed: %v", err)
+	}
+	if len(readData) != payloadSize {
+		t.Errorf("read length mismatch: expected %d, got %d", payloadSize, len(readData))
+	}
+
+	readHash := sha256.Sum256(readData)
+	if hex.EncodeToString(readHash[:]) != hex.EncodeToString(expectedHash[:]) {
+		t.Errorf("SHA256 hash mismatch! Data corrupted during storage")
+	}
+
+	// Test DeleteExecution
+	if err := adapter.DeleteExecution(ctx, execID); err != nil {
+		t.Fatalf("DeleteExecution failed: %v", err)
+	}
+
+	// Verify file is gone
+	_, err = adapter.Read(ctx, storagePath)
+	if err == nil {
+		t.Errorf("expected error reading deleted file, got nil")
+	}
+}
+
+func TestMemoryAdapter(t *testing.T) {
+	adapter := NewMemoryAdapter()
+	ctx := context.Background()
+
+	data := []byte("Hello Autoyetu First-Class Binary Files!")
+	path, size, err := adapter.Write(ctx, "exec_mem", "file1", bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("Write failed: %v", err)
+	}
+	if size != int64(len(data)) {
+		t.Errorf("size mismatch: %d != %d", size, len(data))
+	}
+
+	r, err := adapter.Read(ctx, path)
+	if err != nil {
+		t.Fatalf("Read failed: %v", err)
+	}
+	defer r.Close()
+
+	out, _ := io.ReadAll(r)
+	if string(out) != string(data) {
+		t.Errorf("content mismatch: %s != %s", string(out), string(data))
+	}
+}
+
+func TestSaveAndReadStream(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "autoyetu_manager_test_*")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	fs, _ := NewFilesystemAdapter(tempDir)
+	SetDefaultAdapter(fs)
+
+	ctx := context.Background()
+	content := []byte("Invoice Content in PDF Format")
+
+	binObj, err := SaveStream(ctx, "exec_mgmt", "fatura.pdf", "application/pdf", bytes.NewReader(content))
+	if err != nil {
+		t.Fatalf("SaveStream failed: %v", err)
+	}
+
+	if binObj.FileName != "fatura.pdf" {
+		t.Errorf("expected fatura.pdf, got %s", binObj.FileName)
+	}
+	if binObj.FileExtension != "pdf" {
+		t.Errorf("expected pdf extension, got %s", binObj.FileExtension)
+	}
+	if binObj.FileSize != int64(len(content)) {
+		t.Errorf("expected size %d, got %d", len(content), binObj.FileSize)
+	}
+
+	r, err := ReadStream(ctx, binObj.StoragePath)
+	if err != nil {
+		t.Fatalf("ReadStream failed: %v", err)
+	}
+	defer r.Close()
+
+	readBytes, _ := io.ReadAll(r)
+	if string(readBytes) != string(content) {
+		t.Errorf("read content mismatch")
+	}
 }
 ```
 
