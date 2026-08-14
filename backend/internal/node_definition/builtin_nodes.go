@@ -35,12 +35,7 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	// ── Human Review ──────────────────────────────────────────
 	reg.Register(WaitApprovalDescriptor, executors.WaitApprovalExecutor)
 
-	// ── AI Integrations ───────────────────────────────────────
-	RegisterGeminiNodes(reg)
-
 	// ── Coming Soon Integrations ──────────────────────────────
-	reg.RegisterComingSoon(DiscordDescriptor)
-	reg.RegisterComingSoon(SlackDescriptor)
 	reg.RegisterComingSoon(GoogleFormTriggerDescriptor)
 }
 
@@ -1346,38 +1341,6 @@ var WaitNodeDescriptor = NodeDescriptor{
 }
 
 // ─── COMING SOON NODES ────────────────────────────────────────
-
-var DiscordDescriptor = NodeDescriptor{
-	Type:           "DISCORD",
-	DisplayName:    "Send Message",
-	Description:    "Send a message to Discord",
-	Icon:           "/logos/discord.svg",
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "discord",
-	GroupID:        "discord_messages",
-	Version:        1,
-	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "main", Type: "main"}},
-	Properties:     []NodeProperty{},
-	ComingSoon:     true,
-}
-
-var SlackDescriptor = NodeDescriptor{
-	Type:           "SLACK",
-	DisplayName:    "Send Message",
-	Description:    "Send a message to Slack",
-	Icon:           "/logos/slack.svg",
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "slack",
-	GroupID:        "slack_messages",
-	Version:        1,
-	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "main", Type: "main"}},
-	Properties:     []NodeProperty{},
-	ComingSoon:     true,
-}
 
 var GoogleFormTriggerDescriptor = NodeDescriptor{
 	Type:           "GOOGLE_FORM_TRIGGER",

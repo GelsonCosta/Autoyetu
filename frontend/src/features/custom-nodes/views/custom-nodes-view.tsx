@@ -1,7 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { useCustomNodes, useDeleteCustomNode, useUpdateCustomNode } from "@/features/custom-nodes/hooks/use-custom-nodes";
+import {
+  useCustomNodes,
+  useDeleteCustomNode,
+  useUpdateCustomNode,
+} from "@/features/custom-nodes/hooks/use-custom-nodes";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import {
@@ -57,16 +61,63 @@ interface FolderBreadcrumb {
 
 type NodeFilter = "all" | "action" | "trigger";
 
-const NODE_TYPE_META: Record<string, { label: string; icon: React.ElementType; color: string; bg: string; border: string }> = {
-  HTTP: { label: "HTTP", icon: GlobeIcon, color: "text-blue-500", bg: "bg-blue-500/10", border: "border-blue-500/20" },
-  CODE: { label: "JS", icon: Code2, color: "text-yellow-500", bg: "bg-yellow-500/10", border: "border-yellow-500/20" },
-  EXPR: { label: "Go Expr", icon: BrainIcon, color: "text-purple-500", bg: "bg-purple-500/10", border: "border-purple-500/20" },
-  WEBHOOK: { label: "Webhook", icon: WebhookIcon, color: "text-emerald-500", bg: "bg-emerald-500/10", border: "border-emerald-500/20" },
-  POLLING: { label: "Polling", icon: ClockIcon, color: "text-orange-500", bg: "bg-orange-500/10", border: "border-orange-500/20" },
+const NODE_TYPE_META: Record<
+  string,
+  {
+    label: string;
+    icon: React.ElementType;
+    color: string;
+    bg: string;
+    border: string;
+  }
+> = {
+  HTTP: {
+    label: "HTTP",
+    icon: GlobeIcon,
+    color: "text-blue-500",
+    bg: "bg-blue-500/10",
+    border: "border-blue-500/20",
+  },
+  CODE: {
+    label: "JS",
+    icon: Code2,
+    color: "text-yellow-500",
+    bg: "bg-yellow-500/10",
+    border: "border-yellow-500/20",
+  },
+  EXPR: {
+    label: "Go Expr",
+    icon: BrainIcon,
+    color: "text-purple-500",
+    bg: "bg-purple-500/10",
+    border: "border-purple-500/20",
+  },
+  WEBHOOK: {
+    label: "Webhook",
+    icon: WebhookIcon,
+    color: "text-emerald-500",
+    bg: "bg-emerald-500/10",
+    border: "border-emerald-500/20",
+  },
+  POLLING: {
+    label: "Polling",
+    icon: ClockIcon,
+    color: "text-orange-500",
+    bg: "bg-orange-500/10",
+    border: "border-orange-500/20",
+  },
 };
 
 function getNodeTypeMeta(type: string) {
-  return NODE_TYPE_META[type] ?? { label: type, icon: Code2, color: "text-muted-foreground", bg: "bg-muted", border: "border-border" };
+  return (
+    NODE_TYPE_META[type] ?? {
+      label: type,
+      icon: Code2,
+      color: "text-muted-foreground",
+      bg: "bg-muted",
+      border: "border-border",
+    }
+  );
 }
 
 function isTriggerNode(node: CustomNode) {
@@ -82,7 +133,8 @@ function isTriggerNode(node: CustomNode) {
 export function CustomNodesView() {
   const { data: currentUser } = useQuery({
     queryKey: ["auth-me"],
-    queryFn: () => clientFetchApi("/auth/me").then((res: any) => res?.user || res),
+    queryFn: () =>
+      clientFetchApi("/auth/me").then((res: any) => res?.user || res),
     staleTime: 300000,
   });
   const isAdmin = currentUser?.role === "admin";
@@ -127,20 +179,23 @@ export function CustomNodesView() {
   const folders: FolderType[] = Array.isArray(foldersRes?.folders)
     ? foldersRes.folders
     : Array.isArray(foldersRes)
-    ? foldersRes
-    : [];
+      ? foldersRes
+      : [];
 
   const { data: allFoldersRes } = useQuery({
     queryKey: ["folders", "CUSTOM_NODE", "all"],
-    queryFn: async () => await clientFetchApi("/folders?type=CUSTOM_NODE&all=true"),
+    queryFn: async () =>
+      await clientFetchApi("/folders?type=CUSTOM_NODE&all=true"),
     enabled: !!nodeToMove,
   });
 
-  const allDestinationFolders: FolderType[] = Array.isArray(allFoldersRes?.folders)
+  const allDestinationFolders: FolderType[] = Array.isArray(
+    allFoldersRes?.folders,
+  )
     ? allFoldersRes.folders
     : Array.isArray(allFoldersRes)
-    ? allFoldersRes
-    : [];
+      ? allFoldersRes
+      : [];
 
   const deleteMutation = useDeleteCustomNode();
   const updateMutation = useUpdateCustomNode();
@@ -149,7 +204,9 @@ export function CustomNodesView() {
     const matchesSearch =
       !searchQuery ||
       node.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      node.descriptor?.description?.toLowerCase().includes(searchQuery.toLowerCase());
+      node.descriptor?.description
+        ?.toLowerCase()
+        .includes(searchQuery.toLowerCase());
 
     const matchesFilter =
       activeFilter === "all" ||
@@ -161,7 +218,9 @@ export function CustomNodesView() {
 
   const triggerCount = customNodes.filter(isTriggerNode).length;
   const actionCount = customNodes.filter((n) => !isTriggerNode(n)).length;
-  const publishedCount = customNodes.filter((n) => (n.active_version ?? 0) > 0).length;
+  const publishedCount = customNodes.filter(
+    (n) => (n.active_version ?? 0) > 0,
+  ).length;
 
   const handleNavigateToFolder = (folder: FolderType) => {
     setCurrentFolderId(folder.id);
@@ -234,17 +293,37 @@ export function CustomNodesView() {
                 </span>
                 {pageTitle}
               </h1>
-              <p className="text-xs text-muted-foreground max-w-lg">{pageDescription}</p>
+              <p className="text-xs text-muted-foreground max-w-lg">
+                {pageDescription}
+              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Button variant="outline" size="sm" onClick={() => setShowExportDialog(true)} className="gap-1.5 text-xs h-8">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowExportDialog(true)}
+                className="gap-1.5 text-xs h-8"
+              >
                 <Download className="size-3.5" /> Exportar
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setShowImportDialog(true)} className="gap-1.5 text-xs h-8">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowImportDialog(true)}
+                className="gap-1.5 text-xs h-8"
+              >
                 <Upload className="size-3.5" /> Importar
               </Button>
-              <Button variant="outline" size="sm" onClick={() => { setFolderToEdit(null); setShowFolderDialog(true); }} className="gap-1.5 text-xs h-8">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setFolderToEdit(null);
+                  setShowFolderDialog(true);
+                }}
+                className="gap-1.5 text-xs h-8"
+              >
                 <FolderPlus className="size-3.5 text-amber-500" /> Nova Pasta
               </Button>
               <Link to="/custom-nodes/new">
@@ -260,22 +339,36 @@ export function CustomNodesView() {
             <div className="flex items-center gap-4 mt-4 pt-4 border-t flex-wrap">
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <Layers2 className="size-3.5 text-primary" />
-                <span><strong className="text-foreground">{customNodes.length}</strong> nós</span>
+                <span>
+                  <strong className="text-foreground">
+                    {customNodes.length}
+                  </strong>{" "}
+                  nós
+                </span>
               </div>
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <CheckCircle2 className="size-3.5 text-emerald-500" />
-                <span><strong className="text-foreground">{publishedCount}</strong> publicados</span>
+                <span>
+                  <strong className="text-foreground">{publishedCount}</strong>{" "}
+                  publicados
+                </span>
               </div>
               {triggerCount > 0 && (
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <ZapIcon className="size-3.5 text-amber-500" />
-                  <span><strong className="text-foreground">{triggerCount}</strong> triggers</span>
+                  <span>
+                    <strong className="text-foreground">{triggerCount}</strong>{" "}
+                    triggers
+                  </span>
                 </div>
               )}
               {actionCount > 0 && (
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Code2 className="size-3.5 text-blue-500" />
-                  <span><strong className="text-foreground">{actionCount}</strong> actions</span>
+                  <span>
+                    <strong className="text-foreground">{actionCount}</strong>{" "}
+                    actions
+                  </span>
                 </div>
               )}
             </div>
@@ -286,16 +379,22 @@ export function CustomNodesView() {
       {/* ── Main Content ── */}
       <div className="flex-1 overflow-y-auto">
         <div className="p-5 max-w-7xl mx-auto w-full space-y-5">
-
           {/* Breadcrumb */}
           <div className="flex items-center gap-0.5 text-xs text-muted-foreground overflow-x-auto">
             {breadcrumbs.map((crumb, idx) => (
-              <div key={crumb.id || "root"} className="flex items-center gap-0.5 shrink-0">
-                {idx > 0 && <ChevronRight className="size-3 text-muted-foreground/40 mx-0.5" />}
+              <div
+                key={crumb.id || "root"}
+                className="flex items-center gap-0.5 shrink-0"
+              >
+                {idx > 0 && (
+                  <ChevronRight className="size-3 text-muted-foreground/40 mx-0.5" />
+                )}
                 <button
                   onClick={() => handleNavigateBreadcrumb(idx)}
                   className={`hover:text-foreground transition-colors flex items-center gap-1 font-medium px-1.5 py-0.5 rounded hover:bg-muted/60 ${
-                    idx === breadcrumbs.length - 1 ? "text-foreground font-semibold" : ""
+                    idx === breadcrumbs.length - 1
+                      ? "text-foreground font-semibold"
+                      : ""
                   }`}
                 >
                   {idx === 0 && <Home className="size-3 text-primary" />}
@@ -318,11 +417,23 @@ export function CustomNodesView() {
                 />
               </div>
               <div className="flex items-center gap-0.5 bg-muted/50 border rounded-lg p-0.5">
-                {([
-                  { id: "all" as NodeFilter, label: "Todos", count: customNodes.length },
-                  { id: "action" as NodeFilter, label: "Actions", count: actionCount },
-                  { id: "trigger" as NodeFilter, label: "Triggers", count: triggerCount },
-                ]).map(({ id, label, count }) => (
+                {[
+                  {
+                    id: "all" as NodeFilter,
+                    label: "Todos",
+                    count: customNodes.length,
+                  },
+                  {
+                    id: "action" as NodeFilter,
+                    label: "Actions",
+                    count: actionCount,
+                  },
+                  {
+                    id: "trigger" as NodeFilter,
+                    label: "Triggers",
+                    count: triggerCount,
+                  },
+                ].map(({ id, label, count }) => (
                   <button
                     key={id}
                     onClick={() => setActiveFilter(id)}
@@ -333,9 +444,13 @@ export function CustomNodesView() {
                     }`}
                   >
                     {label}
-                    <span className={`text-[10px] px-1.5 rounded-full font-bold ${
-                      activeFilter === id ? "bg-primary/10 text-primary" : "bg-muted/80 text-muted-foreground"
-                    }`}>
+                    <span
+                      className={`text-[10px] px-1.5 rounded-full font-bold ${
+                        activeFilter === id
+                          ? "bg-primary/10 text-primary"
+                          : "bg-muted/80 text-muted-foreground"
+                      }`}
+                    >
                       {count}
                     </span>
                   </button>
@@ -348,7 +463,10 @@ export function CustomNodesView() {
           {isLoadingNodes || isLoadingFolders ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {[...Array(6)].map((_, i) => (
-                <div key={i} className="h-32 rounded-xl border bg-muted/30 animate-pulse" />
+                <div
+                  key={i}
+                  className="h-32 rounded-xl border bg-muted/30 animate-pulse"
+                />
               ))}
             </div>
           ) : folders.length === 0 && filteredNodes.length === 0 ? (
@@ -357,12 +475,19 @@ export function CustomNodesView() {
                 <>
                   <Search className="size-10 text-muted-foreground/40" />
                   <div>
-                    <h3 className="font-semibold text-sm">Nenhum nó encontrado</h3>
+                    <h3 className="font-semibold text-sm">
+                      Nenhum nó encontrado
+                    </h3>
                     <p className="text-xs text-muted-foreground mt-1">
                       Sem resultados para "<strong>{searchQuery}</strong>".
                     </p>
                   </div>
-                  <Button variant="outline" size="sm" onClick={() => setSearchQuery("")} className="text-xs h-8">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSearchQuery("")}
+                    className="text-xs h-8"
+                  >
                     Limpar pesquisa
                   </Button>
                 </>
@@ -382,10 +507,21 @@ export function CustomNodesView() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2 pt-2">
-                    <Button variant="outline" size="sm" onClick={() => setShowFolderDialog(true)} className="gap-1.5 text-xs h-8">
-                      <FolderPlus className="size-3.5 text-amber-500" /> Nova Pasta
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowFolderDialog(true)}
+                      className="gap-1.5 text-xs h-8"
+                    >
+                      <FolderPlus className="size-3.5 text-amber-500" /> Nova
+                      Pasta
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => setShowImportDialog(true)} className="gap-1.5 text-xs h-8">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowImportDialog(true)}
+                      className="gap-1.5 text-xs h-8"
+                    >
                       <Upload className="size-3.5" /> Importar
                     </Button>
                     <Link to="/custom-nodes/new">
@@ -424,13 +560,20 @@ export function CustomNodesView() {
                         <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
                           <button
                             className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
-                            onClick={(e) => { e.stopPropagation(); setFolderToEdit(folder); setShowFolderDialog(true); }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFolderToEdit(folder);
+                              setShowFolderDialog(true);
+                            }}
                           >
                             <Edit2 className="size-3" />
                           </button>
                           <button
                             className="p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
-                            onClick={(e) => { e.stopPropagation(); setFolderToDelete(folder); }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFolderToDelete(folder);
+                            }}
                           >
                             <Trash2 className="size-3" />
                           </button>
@@ -446,7 +589,8 @@ export function CustomNodesView() {
                 <div className="space-y-2.5">
                   <h2 className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
                     <Code2 className="size-3.5 text-primary" />
-                    {isAdmin ? "Nós Nativos" : "Custom Nodes"} ({filteredNodes.length})
+                    {isAdmin ? "Nós Nativos" : "Custom Nodes"} (
+                    {filteredNodes.length})
                   </h2>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredNodes.map((node) => {
@@ -460,12 +604,16 @@ export function CustomNodesView() {
                           className="group border rounded-xl bg-card flex flex-col hover:border-primary/30 hover:shadow-sm transition-all overflow-hidden"
                         >
                           <div className="p-4 flex items-start gap-3 flex-1">
-                            <div className={`size-9 rounded-lg border flex items-center justify-center shrink-0 ${meta.bg} ${meta.border}`}>
+                            <div
+                              className={`size-9 rounded-lg border flex items-center justify-center shrink-0 ${meta.bg} ${meta.border}`}
+                            >
                               <Icon className={`size-4 ${meta.color}`} />
                             </div>
                             <div className="flex-1 min-w-0 space-y-1">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-sm font-semibold truncate">{node.name}</span>
+                                <span className="text-sm font-semibold truncate">
+                                  {node.name}
+                                </span>
                                 {isTrigger && (
                                   <Badge className="text-[9px] px-1.5 py-0 bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 font-bold uppercase">
                                     Trigger
@@ -473,20 +621,24 @@ export function CustomNodesView() {
                                 )}
                               </div>
                               <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed">
-                                {node.descriptor?.description || "Sem descrição."}
+                                {node.descriptor?.description ||
+                                  "Sem descrição."}
                               </p>
                             </div>
                           </div>
 
                           <div className="px-4 pb-3 flex items-center justify-between border-t border-border/50 pt-3">
                             <div className="flex items-center gap-2">
-                              <Badge variant="outline" className={`text-[9px] px-1.5 py-0 font-mono ${meta.color} ${meta.border} ${meta.bg}`}>
+                              <Badge
+                                variant="outline"
+                                className={`text-[9px] px-1.5 py-0 font-mono ${meta.color} ${meta.border} ${meta.bg}`}
+                              >
                                 {meta.label}
                               </Badge>
                               {isPublished ? (
                                 <div className="flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400">
-                                  <CheckCircle2 className="size-3" />
-                                  v{node.active_version}
+                                  <CheckCircle2 className="size-3" />v
+                                  {node.active_version}
                                 </div>
                               ) : (
                                 <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
@@ -514,8 +666,15 @@ export function CustomNodesView() {
                               >
                                 <Trash2 className="size-3.5" />
                               </Button>
-                              <Link to="/custom-nodes/$id" params={{ id: node.id }}>
-                                <Button variant="outline" size="sm" className="h-7 text-xs px-3">
+                              <Link
+                                to="/custom-nodes/$id"
+                                params={{ id: node.id }}
+                              >
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 text-xs px-3"
+                                >
                                   Editar
                                 </Button>
                               </Link>
@@ -552,44 +711,65 @@ export function CustomNodesView() {
         type="CUSTOM_NODE"
       />
 
-      <AlertDialog open={!!nodeToDelete} onOpenChange={(open) => !open && setNodeToDelete(null)}>
+      <AlertDialog
+        open={!!nodeToDelete}
+        onOpenChange={(open) => !open && setNodeToDelete(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{isAdmin ? "Eliminar Nó Nativo?" : "Eliminar Nó Personalizado?"}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {isAdmin ? "Eliminar Nó Nativo?" : "Eliminar Nó Personalizado?"}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Tem a certeza que deseja eliminar o nó <strong>"{nodeToDelete?.name}"</strong>?
-              <br /><br />
-              Os workflows que já usam este nó continuarão a funcionar, mas ele deixará de estar disponível no catálogo.
+              Tem a certeza que deseja eliminar o nó{" "}
+              <strong>"{nodeToDelete?.name}"</strong>?
+              <br />
+              <br />
+              Os workflows que já usam este nó continuarão a funcionar, mas ele
+              deixará de estar disponível no catálogo.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDeleteConfirm} className="bg-destructive hover:bg-destructive/90 text-destructive-foreground">
+            <AlertDialogAction
+              onClick={handleDeleteConfirm}
+              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+            >
               Eliminar Nó
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={!!folderToDelete} onOpenChange={(open) => !open && setFolderToDelete(null)}>
+      <AlertDialog
+        open={!!folderToDelete}
+        onOpenChange={(open) => !open && setFolderToDelete(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Eliminar Pasta?</AlertDialogTitle>
             <AlertDialogDescription>
-              Tem a certeza que deseja eliminar a pasta <strong>"{folderToDelete?.name}"</strong>?
+              Tem a certeza que deseja eliminar a pasta{" "}
+              <strong>"{folderToDelete?.name}"</strong>?
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDeleteFolderConfirm} className="bg-destructive hover:bg-destructive/90 text-destructive-foreground">
+            <AlertDialogAction
+              onClick={handleDeleteFolderConfirm}
+              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+            >
               Eliminar Pasta
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={!!nodeToMove} onOpenChange={(open) => !open && setNodeToMove(null)}>
-        <AlertDialogContent className="sm:max-w-[400px]">
+      <AlertDialog
+        open={!!nodeToMove}
+        onOpenChange={(open) => !open && setNodeToMove(null)}
+      >
+        <AlertDialogContent className="sm:max-w-100">
           <AlertDialogHeader>
             <AlertDialogTitle>Mover Nó de Pasta</AlertDialogTitle>
             <AlertDialogDescription>
@@ -597,12 +777,23 @@ export function CustomNodesView() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="py-3 space-y-2 max-h-60 overflow-y-auto">
-            <Button variant="outline" onClick={() => handleMoveNodeConfirm(null)} className="w-full justify-start gap-2 text-xs h-9">
-              <Home className="size-3.5 text-primary" /> Diretório Raiz (Sem pasta)
+            <Button
+              variant="outline"
+              onClick={() => handleMoveNodeConfirm(null)}
+              className="w-full justify-start gap-2 text-xs h-9"
+            >
+              <Home className="size-3.5 text-primary" /> Diretório Raiz (Sem
+              pasta)
             </Button>
             {allDestinationFolders.map((f) => (
-              <Button key={f.id} variant="outline" onClick={() => handleMoveNodeConfirm(f.id)} className="w-full justify-start gap-2 text-xs h-9">
-                <Folder className="size-3.5 text-amber-500 fill-amber-500/20" /> {f.name}
+              <Button
+                key={f.id}
+                variant="outline"
+                onClick={() => handleMoveNodeConfirm(f.id)}
+                className="w-full justify-start gap-2 text-xs h-9"
+              >
+                <Folder className="size-3.5 text-amber-500 fill-amber-500/20" />{" "}
+                {f.name}
               </Button>
             ))}
           </div>

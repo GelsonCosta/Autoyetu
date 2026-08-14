@@ -30,3 +30,7 @@ O Problema: Aqui mora o perigo. Se obrigar o usuário a escrever {{ items[0].age
 A Melhor Solução: Dar liberdade total ao usuário. Se ele escrever {{ items[0].age }} == 25, nós removemos as chaves silenciosamente e passamos a expressão pura (items[0].age == 25) para o expr-lang avaliar contra o contexto nativo.
 
 persistNodeIO continua incondicional — grava IO completo de todo nó, em toda execução, mesmo indo para o buffer assíncrono agora (o que já reduz bastante a pressão de escrita). Se o volume de NodeIOData continuar a crescer rápido, ainda vale tornar isso opt-in por execução (save_io flag), mas isto é otimização, não bug — pode esperar.
+
+###########################################################################
+
+Arquivos Gigantes (+100MB / Vídeos): No futuro, podemos implementar um armazenamento de blobs temporário em disco/S3 (similar à chave $binary do n8n) para que arquivos gigantescos não sobrecarreguem a memória do Redis durante o trânsito do workflow.

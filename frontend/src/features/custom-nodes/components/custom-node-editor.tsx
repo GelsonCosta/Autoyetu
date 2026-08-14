@@ -123,14 +123,16 @@ const DEFAULT_WEBHOOK_PROPERTIES: NodeProperty[] = [
     name: "webhookPath",
     type: "string",
     placeholder: "e.g. telegram-webhook or my-endpoint",
-    description: "Custom path for this webhook URL. If empty, the system uses the default URL.",
+    description:
+      "Custom path for this webhook URL. If empty, the system uses the default URL.",
   },
   {
     displayName: "Authentication",
     name: "authentication",
     type: "options",
     default: "none",
-    description: "Require authentication for any service calling your webhook URL.",
+    description:
+      "Require authentication for any service calling your webhook URL.",
     options: [
       { name: "None", value: "none" },
       { name: "Basic Auth", value: "basicAuth" },
@@ -157,7 +159,8 @@ const DEFAULT_WEBHOOK_PROPERTIES: NodeProperty[] = [
     name: "headerAuthName",
     type: "string",
     default: "X-API-Key",
-    placeholder: "e.g. X-API-Key, Authorization, or X-Telegram-Bot-Api-Secret-Token",
+    placeholder:
+      "e.g. X-API-Key, Authorization, or X-Telegram-Bot-Api-Secret-Token",
     displayOptions: { show: { authentication: ["headerAuth"] } },
   },
   {
@@ -206,7 +209,8 @@ const DEFAULT_WEBHOOK_PROPERTIES: NodeProperty[] = [
     name: "requireSignature",
     type: "boolean",
     default: false,
-    description: "If true, requests must include the X-Autoyetu-Signature header matching the workflow's Webhook Secret.",
+    description:
+      "If true, requests must include the X-Autoyetu-Signature header matching the workflow's Webhook Secret.",
   },
 ];
 
@@ -234,7 +238,8 @@ const DEFAULT_POLLING_PROPERTIES: NodeProperty[] = [
     name: "cron",
     type: "string",
     default: "*/5 * * * *",
-    description: "Intervalo de agendamento (ex: */5 * * * * para cada 5 minutos).",
+    description:
+      "Intervalo de agendamento (ex: */5 * * * * para cada 5 minutos).",
     required: true,
   },
   {
@@ -242,14 +247,16 @@ const DEFAULT_POLLING_PROPERTIES: NodeProperty[] = [
     name: "itemsPath",
     type: "string",
     placeholder: "data ou items",
-    description: "Caminho no JSON da resposta onde está o array de dados novos.",
+    description:
+      "Caminho no JSON da resposta onde está o array de dados novos.",
   },
   {
     displayName: "Chave Única do Item (ID Path)",
     name: "idPath",
     type: "string",
     placeholder: "id ou uuid",
-    description: "Campo identificador único para deduplicação automática no Redis.",
+    description:
+      "Campo identificador único para deduplicação automática no Redis.",
   },
 ];
 
@@ -335,13 +342,14 @@ export const CustomNodeEditor = ({
   });
   const isAdmin = currentUser?.role === "admin";
 
-  const isTriggerType = (t: CustomNodeType) => t === "WEBHOOK" || t === "POLLING";
+  const isTriggerType = (t: CustomNodeType) =>
+    t === "WEBHOOK" || t === "POLLING";
 
   const [rootCategory, setRootCategory] = useState<"action" | "app_trigger">(
     (initialData?.descriptor?.rootCategoryId as any) === "app_trigger" ||
-    initialData?.type === "WEBHOOK" ||
-    initialData?.type === "POLLING" ||
-    initialData?.descriptor?.isTrigger
+      initialData?.type === "WEBHOOK" ||
+      initialData?.type === "POLLING" ||
+      initialData?.descriptor?.isTrigger
       ? "app_trigger"
       : "action",
   );
@@ -365,9 +373,10 @@ export const CustomNodeEditor = ({
   const handleTypeChange = (newType: CustomNodeType) => {
     setType(newType);
     if (newType === "WEBHOOK") {
-      const props = (!descriptorObj.properties || descriptorObj.properties.length === 0)
-        ? DEFAULT_WEBHOOK_PROPERTIES
-        : descriptorObj.properties;
+      const props =
+        !descriptorObj.properties || descriptorObj.properties.length === 0
+          ? DEFAULT_WEBHOOK_PROPERTIES
+          : descriptorObj.properties;
       handleUpdateDescriptorObj({
         category: "trigger",
         isTrigger: true,
@@ -380,13 +389,15 @@ export const CustomNodeEditor = ({
       setRootCategory("app_trigger");
       const wh = JSON.stringify(
         { method: "POST", path: "", headers: {}, respond_immediately: false },
-        null, 2
+        null,
+        2,
       );
       setConfigJson(wh);
     } else if (newType === "POLLING") {
-      const props = (!descriptorObj.properties || descriptorObj.properties.length === 0)
-        ? DEFAULT_POLLING_PROPERTIES
-        : descriptorObj.properties;
+      const props =
+        !descriptorObj.properties || descriptorObj.properties.length === 0
+          ? DEFAULT_POLLING_PROPERTIES
+          : descriptorObj.properties;
       handleUpdateDescriptorObj({
         category: "trigger",
         isTrigger: true,
@@ -398,8 +409,14 @@ export const CustomNodeEditor = ({
       });
       setRootCategory("app_trigger");
       const poll = JSON.stringify(
-        { url: "https://api.example.com/data", method: "GET", headers: {}, cron: "*/5 * * * *" },
-        null, 2
+        {
+          url: "https://api.example.com/data",
+          method: "GET",
+          headers: {},
+          cron: "*/5 * * * *",
+        },
+        null,
+        2,
       );
       setConfigJson(poll);
     } else {
@@ -449,13 +466,20 @@ export const CustomNodeEditor = ({
       if (type === "WEBHOOK") {
         return JSON.stringify(
           { method: "POST", path: "", headers: {}, respond_immediately: false },
-          null, 2
+          null,
+          2,
         );
       }
       if (type === "POLLING") {
         return JSON.stringify(
-          { url: "https://api.example.com/data", method: "GET", headers: {}, cron: "*/5 * * * *" },
-          null, 2
+          {
+            url: "https://api.example.com/data",
+            method: "GET",
+            headers: {},
+            cron: "*/5 * * * *",
+          },
+          null,
+          2,
         );
       }
       return JSON.stringify(
@@ -697,13 +721,15 @@ export const CustomNodeEditor = ({
       parsedDescriptor.triggerType = "webhook";
       parsedDescriptor.category = "trigger";
       parsedDescriptor.inputs = [];
-      if (!parsedDescriptor.outputs?.length) parsedDescriptor.outputs = [{ name: "main", type: "main" }];
+      if (!parsedDescriptor.outputs?.length)
+        parsedDescriptor.outputs = [{ name: "main", type: "main" }];
     } else if (type === "POLLING") {
       parsedDescriptor.isTrigger = true;
       parsedDescriptor.triggerType = "polling";
       parsedDescriptor.category = "trigger";
       parsedDescriptor.inputs = [];
-      if (!parsedDescriptor.outputs?.length) parsedDescriptor.outputs = [{ name: "main", type: "main" }];
+      if (!parsedDescriptor.outputs?.length)
+        parsedDescriptor.outputs = [{ name: "main", type: "main" }];
     } else {
       parsedDescriptor.isTrigger = false;
       parsedDescriptor.triggerType = undefined;
@@ -887,8 +913,12 @@ export const CustomNodeEditor = ({
                       <SelectValue placeholder="Selecione a Categoria Raiz" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="action">Action (Ação Não-Gatilho)</SelectItem>
-                      <SelectItem value="app_trigger">App Trigger (Gatilho de Aplicação / Webhook / Polling)</SelectItem>
+                      <SelectItem value="action">
+                        Action (Ação Não-Gatilho)
+                      </SelectItem>
+                      <SelectItem value="app_trigger">
+                        App Trigger (Gatilho de Aplicação / Webhook / Polling)
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                   <p className="text-[10px] text-muted-foreground">
@@ -974,102 +1004,128 @@ export const CustomNodeEditor = ({
 
               {/* Execution Engine Selector */}
               <div className="space-y-2 pt-1">
-                <Label className="text-xs font-medium">Tipo de Execução Backend</Label>
+                <Label className="text-xs font-medium">
+                  Tipo de Execução Backend
+                </Label>
                 <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
-                  {([
-                    {
-                      id: "HTTP" as CustomNodeType,
-                      label: "HTTP Request",
-                      icon: GlobeIcon,
-                      color: "text-blue-500",
-                      bg: "bg-blue-500/10",
-                      ring: "ring-blue-500/30",
-                      desc: "Chama APIs REST com template de parâmetros.",
-                    },
-                    {
-                      id: "CODE" as CustomNodeType,
-                      label: "Código JavaScript",
-                      icon: Code2Icon,
-                      color: "text-yellow-500",
-                      bg: "bg-yellow-500/10",
-                      ring: "ring-yellow-500/30",
-                      desc: "Sandbox QuickJS com $json, $credentials e $http.",
-                      badge: "JS",
-                    },
-                    {
-                      id: "EXPR" as CustomNodeType,
-                      label: "Expressão Go",
-                      icon: BrainIcon,
-                      color: "text-purple-500",
-                      bg: "bg-purple-500/10",
-                      ring: "ring-purple-500/30",
-                      desc: "Script de expressão compilada em Go em memória.",
-                    },
-                    ...(isAdmin ? [
+                  {(
+                    [
                       {
-                        id: "WEBHOOK" as CustomNodeType,
-                        label: "Trigger Webhook",
-                        icon: WebhookIcon,
-                        color: "text-emerald-500",
-                        bg: "bg-emerald-500/10",
-                        ring: "ring-emerald-500/30",
-                        desc: "Inicia um workflow via chamada HTTP externa.",
-                        badge: "TRIGGER",
+                        id: "HTTP" as CustomNodeType,
+                        label: "HTTP Request",
+                        icon: GlobeIcon,
+                        color: "text-blue-500",
+                        bg: "bg-blue-500/10",
+                        ring: "ring-blue-500/30",
+                        desc: "Chama APIs REST com template de parâmetros.",
                       },
                       {
-                        id: "POLLING" as CustomNodeType,
-                        label: "Trigger Polling",
-                        icon: ClockIcon,
-                        color: "text-orange-500",
-                        bg: "bg-orange-500/10",
-                        ring: "ring-orange-500/30",
-                        desc: "Executa automaticamente em intervalos cron.",
-                        badge: "TRIGGER",
+                        id: "CODE" as CustomNodeType,
+                        label: "Código JavaScript",
+                        icon: Code2Icon,
+                        color: "text-yellow-500",
+                        bg: "bg-yellow-500/10",
+                        ring: "ring-yellow-500/30",
+                        desc: "Sandbox QuickJS com $json, $credentials e $http.",
+                        badge: "JS",
                       },
-                    ] : []),
-                  ] as Array<{
-                    id: CustomNodeType;
-                    label: string;
-                    icon: React.ElementType;
-                    color: string;
-                    bg: string;
-                    ring: string;
-                    desc: string;
-                    badge?: string;
-                  }>).map(({ id, label, icon: Icon, color, bg, ring, desc, badge }) => (
-                    <div
-                      key={id}
-                      className={`border rounded-xl p-3 cursor-pointer transition-all flex flex-col gap-1.5 group ${
-                        type === id
-                          ? `${bg} border-transparent ring-1 ${ring}`
-                          : "hover:bg-muted/40 bg-card"
-                      }`}
-                      onClick={() => handleTypeChange(id)}
-                    >
-                      <div className="flex items-center justify-between">
-                        <Icon className={`size-4 ${type === id ? color : "text-muted-foreground group-hover:" + color}`} />
-                        {badge && (
-                          <Badge variant="secondary" className="text-[8px] px-1 py-0 uppercase font-bold">
-                            {badge}
-                          </Badge>
-                        )}
+                      {
+                        id: "EXPR" as CustomNodeType,
+                        label: "Expressão Go",
+                        icon: BrainIcon,
+                        color: "text-purple-500",
+                        bg: "bg-purple-500/10",
+                        ring: "ring-purple-500/30",
+                        desc: "Script de expressão compilada em Go em memória.",
+                      },
+                      ...(isAdmin
+                        ? [
+                            {
+                              id: "WEBHOOK" as CustomNodeType,
+                              label: "Trigger Webhook",
+                              icon: WebhookIcon,
+                              color: "text-emerald-500",
+                              bg: "bg-emerald-500/10",
+                              ring: "ring-emerald-500/30",
+                              desc: "Inicia um workflow via chamada HTTP externa.",
+                              badge: "TRIGGER",
+                            },
+                            {
+                              id: "POLLING" as CustomNodeType,
+                              label: "Trigger Polling",
+                              icon: ClockIcon,
+                              color: "text-orange-500",
+                              bg: "bg-orange-500/10",
+                              ring: "ring-orange-500/30",
+                              desc: "Executa automaticamente em intervalos cron.",
+                              badge: "TRIGGER",
+                            },
+                          ]
+                        : []),
+                    ] as Array<{
+                      id: CustomNodeType;
+                      label: string;
+                      icon: React.ElementType;
+                      color: string;
+                      bg: string;
+                      ring: string;
+                      desc: string;
+                      badge?: string;
+                    }>
+                  ).map(
+                    ({
+                      id,
+                      label,
+                      icon: Icon,
+                      color,
+                      bg,
+                      ring,
+                      desc,
+                      badge,
+                    }) => (
+                      <div
+                        key={id}
+                        className={`border rounded-xl p-3 cursor-pointer transition-all flex flex-col gap-1.5 group ${
+                          type === id
+                            ? `${bg} border-transparent ring-1 ${ring}`
+                            : "hover:bg-muted/40 bg-card"
+                        }`}
+                        onClick={() => handleTypeChange(id)}
+                      >
+                        <div className="flex items-center justify-between">
+                          <Icon
+                            className={`size-4 ${type === id ? color : "text-muted-foreground group-hover:" + color}`}
+                          />
+                          {badge && (
+                            <Badge
+                              variant="secondary"
+                              className="text-[8px] px-1 py-0 uppercase font-bold"
+                            >
+                              {badge}
+                            </Badge>
+                          )}
+                        </div>
+                        <div
+                          className={`font-semibold text-xs ${type === id ? "text-foreground" : "text-muted-foreground"}`}
+                        >
+                          {label}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground leading-tight">
+                          {desc}
+                        </div>
                       </div>
-                      <div className={`font-semibold text-xs ${type === id ? "text-foreground" : "text-muted-foreground"}`}>
-                        {label}
-                      </div>
-                      <div className="text-[10px] text-muted-foreground leading-tight">
-                        {desc}
-                      </div>
-                    </div>
-                  ))}
+                    ),
+                  )}
                 </div>
                 {isTriggerType(type) && (
                   <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-700 dark:text-amber-400">
                     <ZapIcon className="size-3.5 mt-0.5 shrink-0" />
                     <span>
                       Este nó será registado como <strong>Trigger</strong>.
-                      {type === "WEBHOOK" && " O utilizador configurará o path do webhook e método HTTP na propriedade do nó no canvas."}
-                      {type === "POLLING" && " Configura a URL de polling e o intervalo cron em 'Execution Config'."}
+                      {type === "WEBHOOK" &&
+                        " O utilizador configurará o path do webhook e método HTTP na propriedade do nó no canvas."}
+                      {type === "POLLING" &&
+                        " Configura a URL de polling e o intervalo cron em 'Execution Config'."}
                     </span>
                   </div>
                 )}
@@ -1145,7 +1201,7 @@ export const CustomNodeEditor = ({
                     className={
                       maximizedEditor === "descriptor"
                         ? "h-full w-full"
-                        : "h-[420px] overflow-hidden"
+                        : "h-105 overflow-hidden"
                     }
                   >
                     <Editor
@@ -1390,7 +1446,7 @@ export const CustomNodeEditor = ({
                     className={
                       maximizedEditor === "config"
                         ? "h-full w-full"
-                        : "h-[420px] overflow-hidden"
+                        : "h-105 overflow-hidden"
                     }
                   >
                     <Editor

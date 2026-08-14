@@ -40,17 +40,11 @@ var IntegrationsCatalog = map[string]Integration{
 	"core_subroutines": {ID: "core_subroutines", RootCategoryID: "core", DisplayName: "Core Subroutines", Icon: "workflow", Color: "#3B82F6", Order: 3},
 
 	// Actions (Integrações de IA, APIs, etc)
-	"google_gemini": {
-		ID: "google_gemini", RootCategoryID: "action", DisplayName: "Google Gemini", Icon: "/logos/gemini.svg", Color: "#4285F4", Order: 10,
+	"google_gmail": {
+		ID: "google_gmail", RootCategoryID: "action", DisplayName: "Google Gmail", Icon: "/logos/gmail.svg", Color: "#EA4335", Order: 9,
 	},
 	"openai": {
 		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 11, IsComingSoon: true,
-	},
-	"slack": {
-		ID: "slack", RootCategoryID: "action", DisplayName: "Slack", Icon: "/logos/slack.svg", Color: "#4A154B", Order: 20, IsComingSoon: true,
-	},
-	"discord": {
-		ID: "discord", RootCategoryID: "action", DisplayName: "Discord", Icon: "/logos/discord.svg", Color: "#5865F2", Order: 21, IsComingSoon: true,
 	},
 
 	// Data Transformation
@@ -64,14 +58,8 @@ var IntegrationsCatalog = map[string]Integration{
 
 // === CATÁLOGO NÍVEL 2 (Action Groups) ===
 var ActionGroupsCatalog = map[string]ActionGroup{
-	// Gemini Groups
-	"gemini_text_actions":        {ID: "gemini_text_actions", IntegrationID: "google_gemini", DisplayName: "Text Actions", Icon: "file-text", Order: 0},
-	"gemini_image_actions":       {ID: "gemini_image_actions", IntegrationID: "google_gemini", DisplayName: "Image Actions", Icon: "image", Order: 1},
-	"gemini_audio_actions":       {ID: "gemini_audio_actions", IntegrationID: "google_gemini", DisplayName: "Audio Actions", Icon: "music", Order: 2},
-	"gemini_video_actions":       {ID: "gemini_video_actions", IntegrationID: "google_gemini", DisplayName: "Video Actions", Icon: "video", Order: 3},
-	"gemini_document_actions":    {ID: "gemini_document_actions", IntegrationID: "google_gemini", DisplayName: "Document Actions", Icon: "file", Order: 4},
-	"gemini_file_search_actions": {ID: "gemini_file_search_actions", IntegrationID: "google_gemini", DisplayName: "File Search Actions", Icon: "search", Order: 5},
-	"gemini_media_file_actions":  {ID: "gemini_media_file_actions", IntegrationID: "google_gemini", DisplayName: "Media File Actions", Icon: "film", Order: 6},
+	// Gmail Groups
+	"gmail_actions": {ID: "gmail_actions", IntegrationID: "google_gmail", DisplayName: "Actions", Icon: "mail", Order: 0},
 
 	// Core / Flow Groups
 	"http_requests":  {ID: "http_requests", IntegrationID: "http_request", DisplayName: "Requests", Icon: "globe", Order: 0},

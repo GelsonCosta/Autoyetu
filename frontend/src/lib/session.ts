@@ -11,7 +11,7 @@ export interface SessionPayload {
 export async function checkAuth(): Promise<any> {
   try {
     const data = await fetchApi('/auth/me');
-    return data.user;
+    return data?.user || data;
   } catch (error) {
     return null;
   }

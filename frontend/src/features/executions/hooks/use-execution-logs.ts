@@ -34,7 +34,7 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
     let token = "";
     try {
       const res = await fetchApi("/auth/ws-token");
-      token = res.token;
+      token = res?.token || res?.ws_token;
     } catch {
       return;
     }

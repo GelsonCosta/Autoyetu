@@ -1,6 +1,6 @@
 # Merged Backend Files
 
-Total files: 105
+Total files: 119
 
 ---
 
@@ -10,40 +10,18 @@ Total files: 105
 package main
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
 	"log"
-	"net/http"
-	"regexp"
-	"strings"
-	"time"
 
+	"github.com/gelsoncosta/autoyetu/internal/app"
 	"github.com/gelsoncosta/autoyetu/internal/config"
-	"github.com/gelsoncosta/autoyetu/internal/handler"
 	"github.com/gelsoncosta/autoyetu/internal/logger"
-	"github.com/gelsoncosta/autoyetu/internal/middleware"
-	"github.com/gelsoncosta/autoyetu/internal/model"
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/sandbox"
-	"github.com/gelsoncosta/autoyetu/internal/realtime"
-	"github.com/gelsoncosta/autoyetu/internal/redis"
-	"github.com/gelsoncosta/autoyetu/internal/scheduler"
-	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/internal/server"
 	"github.com/gelsoncosta/autoyetu/pkg/tracing"
-	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	gormLogger "gorm.io/gorm/logger" // Novo import necessário
 )
 
 func main() {
 	cfg := config.Load()
 
-	// Inicializa OpenTelemetry Tracing
 	tp := tracing.Init()
 	defer func() {
 		if tp != nil {
@@ -52,365 +30,19 @@ func main() {
 	}()
 
 	logger.Setup(logger.LogLevelInfo)
-	log.Printf("Autoyetu API iniciando na porta %s", cfg.Port)
+	log.Printf("Autoyetu API iniciando na porta %s...", cfg.Port)
 
-	// Configuração otimizada do GORM
-	gormCfg := &gorm.Config{
-		Logger:      gormLogger.Default.LogMode(gormLogger.Silent), // Desativa logs de SQL no terminal (essencial em prod)
-		PrepareStmt: cfg.DBPrepareStmt,                             // Reutiliza prepared statements (boost massivo de performance)
-	}
-
-	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), gormCfg)
+	components, cleanup, err := app.Bootstrap(cfg, false)
 	if err != nil {
-		log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
+		log.Fatalf("Erro fatal ao inicializar aplicação: %v", err)
 	}
+	defer cleanup()
 
-	// Extrai o sql.DB genérico para configurar o pool de conexões
-	sqlDB, err := db.DB()
-	if err != nil {
-		log.Fatalf("Falha ao obter a instância sql.DB do GORM: %v", err)
-	}
-
-	// Aplica as configurações do pool de conexões
-	sqlDB.SetMaxOpenConns(cfg.DBMaxOpenConns)                                     // Máximo de conexões simultâneas abertas no banco
-	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)                                     // Máximo de conexões inativas mantidas vivas no pool
-	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour) // Renova conexões velhas para evitar resets do DB
-
-	log.Printf("Pool do Postgres configurado: MaxOpen=%d, MaxIdle=%d, Lifetime=%dh",
-		cfg.DBMaxOpenConns, cfg.DBMaxIdleConns, cfg.DBConnMaxLifetimeHrs)
-	// AutoMigrate com os novos modelos de Workspace e Folder
-	err = db.AutoMigrate(
-		&model.User{},
-		&model.Workspace{},
-		&model.WorkspaceMember{},
-		&model.Folder{},
-		&model.Workflow{},
-		&model.WorkflowVersion{},
-		&model.Credential{},
-		&model.OAuthApp{},
-		&model.Execution{},
-		&model.ExecutionLog{},
-		&model.ScheduledWorkflow{},
-		&model.NodeIOData{},
-		&model.CustomNode{},
-		&model.CustomNodeVersion{},
-		&orchestrator.StepResult{},
-	)
-	if err != nil {
-		log.Fatalf("Falha ao executar AutoMigrate: %v", err)
-	}
-	log.Println("Migrações de banco de dados concluídas com sucesso")
-
-	dropOldConstraints(db)
-
-	if err := encryption.Init(cfg.EncryptionKey); err != nil {
-		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
-	}
-
-	if err := redis.Init(cfg.RedisURL, cfg.RedisPoolSize); err != nil {
-		log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
-	}
-
-	// Inicializa o Sandbox QuickJS (necessário para testes/execuções síncronas do Node CODE via API)
-	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig(cfg.SandboxPoolSize))
-	defer executors.ShutdownCodeSandboxPool()
-
-	wsHub := realtime.NewHub()
-	go wsHub.Run()
-
-	nodeRegistry := node_definition.NewNodeRegistry()
-	node_definition.RegisterBuiltinNodes(nodeRegistry)
-
-	// Sanitize any existing DB custom nodes that accidentally usurped built-in system node types (e.g., 'CODE') or lack NATIVE_ prefix
-	var conflictingNodes []model.CustomNode
-	if err := db.Where("(is_native = ? AND (type NOT LIKE 'NATIVE_%' OR descriptor->>'type' NOT LIKE 'NATIVE_%')) OR type IN (?) OR descriptor->>'type' IN (?)", true, []string{"CODE", "HTTP", "HTTP_REQUEST", "IF", "SWITCH", "GEMINI", "MANUAL_TRIGGER", "WEBHOOK"}, []string{"CODE", "HTTP", "HTTP_REQUEST", "IF", "SWITCH", "GEMINI", "MANUAL_TRIGGER", "WEBHOOK"}).Find(&conflictingNodes).Error; err == nil {
-		for _, cn := range conflictingNodes {
-			slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(cn.Name, "_"))
-			if slug == "" {
-				slug = "NODE"
-			}
-			shortID := cn.ID
-			if len(shortID) >= 8 {
-				shortID = shortID[:8]
-			}
-			newType := fmt.Sprintf("NATIVE_%s_%s", slug, shortID)
-			if !cn.IsNative {
-				newType = fmt.Sprintf("CUSTOM_%s_%s", slug, shortID)
-			}
-			var descMap map[string]any
-			if b, err := json.Marshal(cn.Descriptor); err == nil {
-				_ = json.Unmarshal(b, &descMap)
-				descMap["type"] = newType
-				bNew, _ := json.Marshal(descMap)
-				_ = json.Unmarshal(bNew, &cn.Descriptor)
-			}
-			db.Model(&model.CustomNode{}).Where("id = ?", cn.ID).Updates(map[string]any{
-				"type":       newType,
-				"descriptor": cn.Descriptor,
-			})
-			log.Printf("[Sanitize] Renomeado tipo do custom/native node '%s' (ID: %s) de '%s' para '%s' para liberar nó nativo.", cn.Name, cn.ID, cn.Type, newType)
-		}
-	}
-
-	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
-	engine.SetCustomExecutorFactory(func(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
-		sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
-		sConfig := string(config)
-		if sType == "CODE" || strings.Contains(sType, "CODE") || strings.Contains(sConfig, `"code"`) {
-			return executors.NewCustomCodeExecutor(config)
-		} else if sType == "EXPR" || strings.Contains(sType, "EXPR") {
-			return executors.NewExprTransformExecutor(config)
-		}
-		return executors.NewCustomHTTPExecutor(config)
-	})
-
-	for nodeType, execFn := range nodeRegistry.AllExecutors() {
-		engine.Register(nodeType, execFn)
-	}
-
-	// INICIA O LOGGER ASSÍNCRONO NA API TAMBÉM!
-	// Necessário porque a API executa o motor diretamente para testes síncronos e webhooks
-	engine.GetAsyncLogger().Start()
-	defer engine.GetAsyncLogger().Stop()
-
-	// WorkerPool agora recebe db, engine e wsHub para poder consumir do Redis e executar
-	pool := orchestrator.NewWorkerPool(0, nil, nil, wsHub)
-
-	sched := scheduler.NewScheduler(db, func(ctx context.Context, workflowID string) error {
-		var wf model.Workflow
-		if err := db.First(&wf, "id = ?", workflowID).Error; err != nil {
-			return err
-		}
-
-		execution := model.Execution{
-			ID:         uuid.New().String(),
-			WorkflowID: workflowID,
-			UserID:     wf.CreatedByUserID,
-			Status:     "QUEUED",
-			StartedAt:  time.Now(),
-		}
-		if err := db.Create(&execution).Error; err != nil {
-			return err
-		}
-
-		if !pool.Submit(orchestrator.Job{
-			ExecutionID: execution.ID,
-			WorkflowID:  workflowID,
-			UserID:      wf.CreatedByUserID,
-			WorkspaceID: wf.WorkspaceID,
-			IsFreshJob:  true,
-		}) {
-			return fmt.Errorf("fila cheia ou redis indisponível")
-		}
-		return nil
-	})
-	sched.Start()
-	defer sched.Stop()
-
-	r := gin.Default()
-
-	r.Use(func(c *gin.Context) {
-		origin := c.Request.Header.Get("Origin")
-		if origin != "" {
-			c.Header("Access-Control-Allow-Origin", origin)
-		} else {
-			c.Header("Access-Control-Allow-Origin", "*")
-		}
-
-		c.Header("Access-Control-Allow-Credentials", "true")
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		// Adicionado X-Workspace-ID aos headers permitidos
-		c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Workspace-ID")
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
-			return
-		}
-		c.Next()
-	})
-
-	r.LoadHTMLGlob("templates/*.html")
-
-	r.GET("/", func(c *gin.Context) {
-		c.HTML(http.StatusOK, "home.html", gin.H{})
-	})
-
-	r.GET("/app", func(c *gin.Context) {
-		c.Redirect(http.StatusTemporaryRedirect, "http://localhost:3000/app/")
-	})
-	r.GET("/app/*filepath", func(c *gin.Context) {
-		c.Redirect(http.StatusTemporaryRedirect, "http://localhost:3000"+c.Request.RequestURI)
-	})
-
-	authHandler := handler.NewAuthHandler(db, cfg)
-	userHandler := handler.NewUserHandler(db)
-	workflowHandler := handler.NewWorkflowHandler(db, sched)
-	credentialHandler := handler.NewCredentialHandler(db)
-	executionHandler := handler.NewExecutionHandler(db, pool)
-	executeHandler := handler.NewExecuteHandler(db, engine, pool, wsHub)
-	scheduleHandler := handler.NewScheduleHandler(sched)
-	logHandler := handler.NewLogHandler(db)
-	metricsHandler := handler.NewMetricsHandler(db, pool)
-	nodeTypesHandler := handler.NewNodeTypesHandler(nodeRegistry, db)
-	suggestionsHandler := handler.NewTemplateSuggestionsHandler(db, nodeRegistry)
-	customNodeHandler := handler.NewCustomNodeHandler(db, nodeRegistry, engine)
-	oauthHandler := handler.NewOAuthHandler(db, wsHub)
-
-	// Novos Handlers
-	workspaceHandler := handler.NewWorkspaceHandler(db)
-	folderHandler := handler.NewFolderHandler(db)
-
-	r.POST("/api/auth/register", authHandler.Register)
-	r.POST("/api/auth/login", authHandler.Login)
-	r.POST("/api/auth/logout", authHandler.Logout)
-
-	webhookHandler := handler.NewWebhookHandler(db, engine, pool, wsHub)
-	r.Any("/api/webhooks/:workflowId", webhookHandler.Trigger)
-	r.Any("/api/webhooks/:workflowId/:webhookPath", webhookHandler.Trigger)
-	r.Any("/api/webhook-test/:workflowId", webhookHandler.TriggerTest)
-	r.Any("/api/webhook-test/:workflowId/:webhookPath", webhookHandler.TriggerTest)
-
-	r.GET("/api/ws", func(c *gin.Context) {
-		wsHub.HandleWebSocket(c, cfg.JWTSecret)
-	})
-
-	r.GET("/api/template-suggestions", suggestionsHandler.GetSuggestions)
-	r.GET("/api/oauth/callback", oauthHandler.Callback)
-
-	// Grupo Autenticado COM Workspace Resolver
-	auth := r.Group("/api")
-	auth.Use(middleware.AuthRequired(cfg.JWTSecret))
-	auth.Use(middleware.WorkspaceResolver(db))
-	{
-		auth.GET("/node-types", nodeTypesHandler.List)
-		auth.GET("/node-types/:type", nodeTypesHandler.Get)
-		auth.GET("/node-types/integrations", nodeTypesHandler.ListIntegrations)
-		auth.GET("/node-types/integrations/:integrationId/groups", nodeTypesHandler.ListGroups)
-
-		auth.GET("/auth/me", authHandler.Me)
-		auth.GET("/auth/ws-token", authHandler.WsToken)
-		adminUsers := auth.Group("/admin/users")
-		adminUsers.Use(middleware.AdminRequired())
-		{
-			adminUsers.POST("", userHandler.Create)
-			adminUsers.GET("", userHandler.List)
-			adminUsers.GET("/:id", userHandler.Get)
-			adminUsers.PUT("/:id", userHandler.Update)
-			adminUsers.DELETE("/:id", userHandler.Delete)
-		}
-
-		// Rotas de Workspaces e Folders
-		auth.GET("/workspaces", workspaceHandler.List)
-		auth.POST("/workspaces", workspaceHandler.Create)
-		auth.GET("/workspaces/:id/members", workspaceHandler.ListMembers)
-		auth.POST("/workspaces/:id/invite", workspaceHandler.Invite)
-		auth.PUT("/workspaces/:id/members/:userId", workspaceHandler.UpdateMemberRole)
-
-		auth.GET("/folders", folderHandler.List)
-		auth.POST("/folders", folderHandler.Create)
-		auth.PUT("/folders/:id", folderHandler.Update)
-		auth.DELETE("/folders/:id", folderHandler.Delete)
-
-		auth.POST("/workflows", workflowHandler.Create)
-		auth.GET("/workflows", workflowHandler.List)
-		auth.GET("/workflows/:id", workflowHandler.Get)
-		auth.PUT("/workflows/:id", workflowHandler.Update)
-		auth.DELETE("/workflows/:id", workflowHandler.Delete)
-		auth.POST("/workflows/:id/publish", workflowHandler.Publish)
-
-		// NOVAS ROTAS DE VERSIONAMENTO
-		auth.GET("/workflows/:id/versions", workflowHandler.ListVersions)
-		auth.POST("/workflows/:id/versions/:versionId/restore", workflowHandler.RestoreVersion)
-
-		execRateLimit := middleware.RateLimit(redis.Client, 100, time.Minute)
-
-		auth.POST("/workflows/:id/execute", execRateLimit, executeHandler.Execute)
-		auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
-		auth.POST("/webhooks/:workflowId/test", execRateLimit, webhookHandler.TestTrigger)
-
-		auth.POST("/credentials", credentialHandler.Create)
-		auth.GET("/credentials", credentialHandler.List)
-		auth.GET("/credentials/:id", credentialHandler.Get)
-		auth.PUT("/credentials/:id", credentialHandler.Update)
-		auth.DELETE("/credentials/:id", credentialHandler.Delete)
-		auth.POST("/credentials/:id/restore", credentialHandler.Restore)
-
-		auth.POST("/oauth-apps", oauthHandler.RegisterApp)
-		auth.GET("/oauth-apps", oauthHandler.ListApps)
-		auth.GET("/oauth-apps/:appId/connect", oauthHandler.Connect)
-		auth.PUT("/oauth-apps/:appId", oauthHandler.UpdateApp)
-		auth.DELETE("/oauth-apps/:appId", oauthHandler.DeleteApp)
-
-		auth.POST("/custom-nodes", customNodeHandler.Create)
-		auth.GET("/custom-nodes", customNodeHandler.List)
-		auth.GET("/custom-nodes/export", customNodeHandler.Export)
-		auth.POST("/custom-nodes/import", customNodeHandler.Import)
-		auth.GET("/custom-nodes/by-type/:type/published-versions", customNodeHandler.GetPublishedVersionDescriptors)
-		auth.GET("/custom-nodes/:id", customNodeHandler.Get)
-		auth.PUT("/custom-nodes/:id", customNodeHandler.Update)
-		auth.DELETE("/custom-nodes/:id", customNodeHandler.Delete)
-		auth.GET("/custom-nodes/:id/versions", customNodeHandler.ListVersions)
-		auth.POST("/custom-nodes/:id/publish", customNodeHandler.PublishVersion)
-		auth.POST("/custom-nodes/:id/versions/:version/restore", customNodeHandler.RestoreVersion)
-		auth.POST("/custom-nodes/:id/versions/:version/publish", customNodeHandler.SetPublishedVersion)
-
-		auth.GET("/executions", executionHandler.List)
-		auth.GET("/executions/:id", executionHandler.Get)
-		auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
-		auth.POST("/executions/:id/resume", executionHandler.Resume)
-		auth.PATCH("/executions/:id/logs/:nodeId", logHandler.UpdateNodeName)
-
-		auth.GET("/schedules", scheduleHandler.ListSchedules)
-		auth.DELETE("/schedules/:id", scheduleHandler.DeleteSchedule)
-
-		auth.GET("/metrics", metricsHandler.GetMetrics)
-	}
+	r := server.SetupRouter(components)
 
 	if err := r.Run(":" + cfg.Port); err != nil {
-		log.Fatalf("Erro ao iniciar servidor HTTP: %v", err)
+		log.Fatalf("Erro ao executar servidor HTTP: %v", err)
 	}
-}
-
-func dropOldConstraints(db *gorm.DB) {
-	constraints := []struct {
-		Table string
-		Name  string
-	}{
-		{"workflows", "fk_executions_workflow"},
-		{"nodes", "fk_nodes_workflow"},
-		{"connections", "fk_connections_workflow"},
-		{"credentials", "fk_credentials_user"},
-		{"execution_logs", "fk_execution_logs_execution"},
-		{"scheduled_workflows", "fk_scheduled_workflows_workflow"},
-	}
-
-	for _, c := range constraints {
-		sql := fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", c.Table, c.Name)
-		if err := db.Exec(sql).Error; err != nil {
-			log.Printf("Aviso: não foi possível dropar constraint %s: %v", c.Name, err)
-		} else {
-			log.Printf("Constraint %s removida (será recriada com CASCADE)", c.Name)
-		}
-	}
-
-	recreateConstraints := []struct {
-		SQL string
-	}{
-		{`ALTER TABLE executions ADD CONSTRAINT fk_executions_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
-		{`ALTER TABLE execution_logs ADD CONSTRAINT fk_execution_logs_execution FOREIGN KEY (execution_id) REFERENCES executions(id) ON DELETE CASCADE`},
-		{`ALTER TABLE nodes ADD CONSTRAINT fk_nodes_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
-		{`ALTER TABLE connections ADD CONSTRAINT fk_connections_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
-		{`ALTER TABLE credentials ADD CONSTRAINT fk_credentials_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`},
-		{`ALTER TABLE scheduled_workflows ADD CONSTRAINT fk_scheduled_workflows_workflow FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE`},
-		{`ALTER TABLE nodes ADD CONSTRAINT fk_nodes_credential FOREIGN KEY (credential_id) REFERENCES credentials(id) ON DELETE SET NULL`},
-	}
-
-	for _, c := range recreateConstraints {
-		if err := db.Exec(c.SQL).Error; err != nil {
-			log.Printf("Aviso: constraint já existe ou erro: %v", err)
-		}
-	}
-
-	log.Println("Constraints atualizadas com CASCADE")
 }
 ```
 
@@ -965,26 +597,19 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
 	json "github.com/goccy/go-json"
 
+	"github.com/gelsoncosta/autoyetu/internal/app"
 	"github.com/gelsoncosta/autoyetu/internal/config"
 	"github.com/gelsoncosta/autoyetu/internal/logger"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/sandbox"
-	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
-	"github.com/gelsoncosta/autoyetu/pkg/encryption"
 	"github.com/gelsoncosta/autoyetu/pkg/tracing"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	gormLogger "gorm.io/gorm/logger"
 )
 
 func main() {
@@ -1000,63 +625,13 @@ func main() {
 	logger.Setup(logger.LogLevelInfo)
 	log.Printf("Autoyetu Worker iniciando...")
 
-	// 1. Database Setup
-	gormCfg := &gorm.Config{
-		Logger:      gormLogger.Default.LogMode(gormLogger.Silent),
-		PrepareStmt: cfg.DBPrepareStmt,
-	}
-	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), gormCfg)
+	components, cleanup, err := app.Bootstrap(cfg, true)
 	if err != nil {
-		log.Fatalf("Falha ao conectar ao banco PostgreSQL: %v", err)
+		log.Fatalf("Erro fatal ao inicializar worker: %v", err)
 	}
-	sqlDB, _ := db.DB()
-	sqlDB.SetMaxOpenConns(cfg.DBMaxOpenConns)
-	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)
-	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour)
+	defer cleanup()
 
-	_ = db.AutoMigrate(&orchestrator.StepResult{})
-
-	if err := encryption.Init(cfg.EncryptionKey); err != nil {
-		log.Fatalf("Falha ao inicializar chave de encriptação: %v", err)
-	}
-	if err := redis.Init(cfg.RedisURL, cfg.RedisPoolSize); err != nil {
-		log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
-	}
-
-	// 2. Inicializa o Sandbox QuickJS
-	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig(cfg.SandboxPoolSize))
-	defer executors.ShutdownCodeSandboxPool()
-
-	// 3. WebSocket Hub (Apenas para publicar no Redis, não aceita conexões diretas)
-	wsHub := realtime.NewHub()
-	go wsHub.Run()
-
-	// 4. Node Registry
-	nodeRegistry := node_definition.NewNodeRegistry()
-	node_definition.RegisterBuiltinNodes(nodeRegistry)
-
-	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
-	engine.SetCustomExecutorFactory(func(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
-		sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
-		sConfig := string(config)
-		if sType == "CODE" || strings.Contains(sType, "CODE") || strings.Contains(sConfig, `"code"`) {
-			return executors.NewCustomCodeExecutor(config)
-		} else if sType == "EXPR" || strings.Contains(sType, "EXPR") {
-			return executors.NewExprTransformExecutor(config)
-		}
-		return executors.NewCustomHTTPExecutor(config)
-	})
-
-	// 5. Engine e AsyncLogger
-	for nodeType, execFn := range nodeRegistry.AllExecutors() {
-		engine.Register(nodeType, execFn)
-	}
-	engine.GetAsyncLogger().Start()
-	defer engine.GetAsyncLogger().Stop()
-
-	// =========================================================
-	// HOT-RELOAD: Ouve mudanças da API em tempo real via Redis
-	// =========================================================
+	// Hot-reload de nós customizados via Redis PubSub
 	go func() {
 		pubsub := redis.SubscribeCustomNodeUpdates(context.Background())
 		if pubsub == nil {
@@ -1083,37 +658,23 @@ func main() {
 				nodeType = string(event.CustomNode.Type)
 			}
 
-			if event.Action == "hard_delete" {
-				nodeRegistry.UnregisterCustom(nodeType)
-				engine.InvalidateCustomNode(nodeType)
-				log.Printf("[Hot-Reload] Custom node %s removido do Worker.", nodeType)
-			} else if event.Action == "soft_delete" {
-				nodeRegistry.UnregisterCustom(nodeType)
-				engine.InvalidateCustomNode(nodeType)
-				log.Printf("[Hot-Reload] Custom node %s arquivado no Worker.", nodeType)
-			} else {
-				nodeRegistry.UnregisterCustom(nodeType)
-				engine.InvalidateCustomNode(nodeType)
-				log.Printf("[Hot-Reload] Custom node %s invalidado no Worker (recarregamento dinâmico da BD).", desc.Type)
-			}
+			components.NodeRegistry.UnregisterCustom(nodeType)
+			components.Engine.InvalidateCustomNode(nodeType)
+			log.Printf("[Hot-Reload] Custom node %s atualizado no Worker.", nodeType)
 		}
 	}()
-	// =========================================================
 
-	// 6. Worker Pool (Aqui os workers reais começam a consumir a fila)
-	pool := orchestrator.NewWorkerPool(cfg.WorkerPoolSize, db, engine, wsHub)
-	pool.Start()
+	components.WorkerPool.Start()
 
-	// 7. Background Tasks (Devem rodar no Worker, não na API)
-	integrity := orchestrator.NewIntegrityChecker(db)
+	integrity := orchestrator.NewIntegrityChecker(components.DB)
 	integrity.RepairOrphanedExecutions(context.Background())
 
-	recovery := orchestrator.NewRecoveryAgent(db, engine, pool, wsHub)
+	recovery := orchestrator.NewRecoveryAgent(components.DB, components.Engine, components.WorkerPool, components.WsHub)
 	recovery.Start()
 	defer recovery.Stop()
 	recovery.RecoverStuckExecutions()
 
-	retention := orchestrator.NewRetentionService(db)
+	retention := orchestrator.NewRetentionService(components.DB)
 	retention.Start()
 	defer retention.Stop()
 
@@ -1122,20 +683,221 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	log.Println("Sinal de desligamento recebido. Aguardando execuções em andamento (máx 60s)...")
+	log.Println("Sinal de desligamento recebido. Aguardando término dos workers...")
 
 	done := make(chan struct{})
 	go func() {
-		pool.Stop()
+		components.WorkerPool.Stop()
 		close(done)
 	}()
 
 	select {
 	case <-done:
-		log.Println("Worker parado graciosamente. Todas as execuções concluídas.")
-	case <-time.After(60 * time.Second):
-		log.Println("Timeout de 60s atingido. Forçando encerramento do Worker (execuções em andamento podem ser interrompidas).")
+		log.Println("Worker parado graciosamente.")
+	case <-time.After(30 * time.Second):
+		log.Println("Timeout atingido. Encerramento forçado.")
 	}
+}
+```
+
+---
+
+## `backend/internal/app/app.go`
+
+```go
+package app
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/gelsoncosta/autoyetu/internal/config"
+	"github.com/gelsoncosta/autoyetu/internal/integrations"
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/sandbox"
+	"github.com/gelsoncosta/autoyetu/internal/realtime"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/internal/scheduler"
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	gormLogger "gorm.io/gorm/logger"
+)
+
+// Components holds all core infrastructure and application singletons
+type Components struct {
+	Config       *config.Config
+	DB           *gorm.DB
+	WsHub        *realtime.Hub
+	NodeRegistry *node_definition.NodeRegistry
+	Engine       *orchestrator.Engine
+	WorkerPool   *orchestrator.WorkerPool
+	Scheduler    *scheduler.Scheduler
+}
+
+// Bootstrap initializes the database, redis, sandboxes, engine, and registries
+func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
+	// 1. Database connection & pooling
+	gormCfg := &gorm.Config{
+		Logger:      gormLogger.Default.LogMode(gormLogger.Silent),
+		PrepareStmt: cfg.DBPrepareStmt,
+	}
+
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), gormCfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("falha ao conectar ao banco PostgreSQL: %w", err)
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, nil, fmt.Errorf("falha ao obter sql.DB do GORM: %w", err)
+	}
+
+	sqlDB.SetMaxOpenConns(cfg.DBMaxOpenConns)
+	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)
+	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeHrs) * time.Hour)
+
+	log.Printf("Pool do Postgres configurado: MaxOpen=%d, MaxIdle=%d, Lifetime=%dh",
+		cfg.DBMaxOpenConns, cfg.DBMaxIdleConns, cfg.DBConnMaxLifetimeHrs)
+
+	// 2. Migrations
+	err = db.AutoMigrate(
+		&model.User{},
+		&model.Workspace{},
+		&model.WorkspaceMember{},
+		&model.Folder{},
+		&model.Workflow{},
+		&model.WorkflowVersion{},
+		&model.Credential{},
+		&model.OAuthApp{},
+		&model.Execution{},
+		&model.ExecutionLog{},
+		&model.ScheduledWorkflow{},
+		&model.NodeIOData{},
+		&model.CustomNode{},
+		&model.CustomNodeVersion{},
+		&orchestrator.StepResult{},
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("falha ao executar AutoMigrate: %w", err)
+	}
+
+	// 3. Encryption & Redis
+	if err := encryption.Init(cfg.EncryptionKey); err != nil {
+		return nil, nil, fmt.Errorf("falha ao inicializar chave de encriptação: %w", err)
+	}
+
+	if err := redis.Init(cfg.RedisURL, cfg.RedisPoolSize); err != nil {
+		log.Printf("Aviso: Redis indisponível. Durabilidade cross-processo desativada.")
+	}
+
+	// 4. QuickJS Sandbox pool
+	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig(cfg.SandboxPoolSize))
+
+	// 5. Realtime Hub
+	wsHub := realtime.NewHub()
+	go wsHub.Run()
+
+	// 6. Node Registry & Native Integrations
+	nodeRegistry := node_definition.NewNodeRegistry()
+	integrations.RegisterAll(nodeRegistry)
+
+	// 7. Orchestrator Engine
+	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
+	engine.SetCustomExecutorFactory(func(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
+		sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
+		switch sType {
+		case "CODE":
+			return executors.NewCustomCodeExecutor(config)
+		case "EXPR":
+			return executors.NewExprTransformExecutor(config)
+		case "WEBHOOK":
+			return executors.NewCustomWebhookTriggerExecutor(config)
+		case "POLLING":
+			return executors.NewCustomPollingTriggerExecutor(config)
+		default:
+			return executors.NewCustomHTTPExecutor(config)
+		}
+	})
+
+	for nodeType, execFn := range nodeRegistry.AllExecutors() {
+		engine.Register(nodeType, execFn)
+	}
+
+	engine.GetAsyncLogger().Start()
+
+	// 8. Worker Pool
+	var pool *orchestrator.WorkerPool
+	if isWorker {
+		pool = orchestrator.NewWorkerPool(cfg.WorkerPoolSize, db, engine, wsHub)
+	} else {
+		pool = orchestrator.NewWorkerPool(0, nil, nil, wsHub)
+	}
+
+	// 9. Scheduler (only for API / primary instance)
+	var sched *scheduler.Scheduler
+	if !isWorker {
+		sched = scheduler.NewScheduler(db, func(ctx context.Context, workflowID string) error {
+			var wf model.Workflow
+			if err := db.First(&wf, "id = ?", workflowID).Error; err != nil {
+				return err
+			}
+
+			execution := model.Execution{
+				ID:         uuid.New().String(),
+				WorkflowID: workflowID,
+				UserID:     wf.CreatedByUserID,
+				Status:     "QUEUED",
+				StartedAt:  time.Now(),
+			}
+			if err := db.Create(&execution).Error; err != nil {
+				return err
+			}
+
+			if !pool.Submit(orchestrator.Job{
+				ExecutionID: execution.ID,
+				WorkflowID:  workflowID,
+				UserID:      wf.CreatedByUserID,
+				WorkspaceID: wf.WorkspaceID,
+				IsFreshJob:  true,
+			}) {
+				return fmt.Errorf("fila cheia ou redis indisponível")
+			}
+			return nil
+		})
+		sched.Start()
+	}
+
+	components := &Components{
+		Config:       cfg,
+		DB:           db,
+		WsHub:        wsHub,
+		NodeRegistry: nodeRegistry,
+		Engine:       engine,
+		WorkerPool:   pool,
+		Scheduler:    sched,
+	}
+
+	cleanup := func() {
+		log.Println("Encerrando componentes do Autoyetu...")
+		if sched != nil {
+			sched.Stop()
+		}
+		if pool != nil && isWorker {
+			pool.Stop()
+		}
+		engine.GetAsyncLogger().Stop()
+		executors.ShutdownCodeSandboxPool()
+	}
+
+	return components, cleanup, nil
 }
 ```
 
@@ -1239,22 +1001,18 @@ import (
 	"net/http"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
-	"github.com/gelsoncosta/autoyetu/internal/model"
-	"github.com/gelsoncosta/autoyetu/pkg/jwt"
-	"github.com/gelsoncosta/autoyetu/pkg/password"
+	"github.com/gelsoncosta/autoyetu/internal/service"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
 type AuthHandler struct {
-	db        *gorm.DB
-	jwtSecret string
+	authService *service.AuthService
 }
 
 func NewAuthHandler(db *gorm.DB, cfg *config.Config) *AuthHandler {
 	return &AuthHandler{
-		db:        db,
-		jwtSecret: cfg.JWTSecret,
+		authService: service.NewAuthService(db, cfg.JWTSecret),
 	}
 }
 
@@ -1276,27 +1034,17 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	hashedPassword, err := password.Hash(req.Password)
+	user, token, err := h.authService.Register(service.RegisterInput{
+		Name:     req.Name,
+		Email:    req.Email,
+		Password: req.Password,
+	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "erro ao processar password"})
-		return
-	}
-
-	user := model.User{
-		Name:         req.Name,
-		Email:        req.Email,
-		PasswordHash: hashedPassword,
-		Role:         "user",
-	}
-
-	if err := h.db.Create(&user).Error; err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "email já existe"})
-		return
-	}
-
-	token, err := jwt.GenerateToken(user.ID, user.Role, h.jwtSecret)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "erro ao gerar token"})
+		if err.Error() == "email já existe" {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -1311,20 +1059,9 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	var user model.User
-	if err := h.db.Where("email = ?", req.Email).First(&user).Error; err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "credenciais inválidas"})
-		return
-	}
-
-	if !password.Compare(req.Password, user.PasswordHash) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "credenciais inválidas"})
-		return
-	}
-
-	token, err := jwt.GenerateToken(user.ID, user.Role, h.jwtSecret)
+	user, token, err := h.authService.Login(req.Email, req.Password)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "erro ao gerar token"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -1338,26 +1075,41 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "não autorizado"})
 		return
 	}
-	var user model.User
-	if err := h.db.First(&user, userID).Error; err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "utilizador não encontrado"})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"user": user})
-}
 
-func (h *AuthHandler) WsToken(c *gin.Context) {
-	cookie, err := c.Cookie("token")
-	if err != nil || cookie == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "cookie não encontrado"})
+	user, err := h.authService.GetUserByID(userID.(uint))
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"token": cookie})
+
+	c.JSON(http.StatusOK, user)
 }
 
 func (h *AuthHandler) Logout(c *gin.Context) {
 	c.SetCookie("token", "", -1, "/", "", false, true)
-	c.JSON(http.StatusOK, gin.H{"message": "sucesso"})
+	c.JSON(http.StatusOK, gin.H{"message": "sessão terminada"})
+}
+
+func (h *AuthHandler) WsToken(c *gin.Context) {
+	userID, exists := c.Get("userID")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "não autorizado"})
+		return
+	}
+
+	userRole, _ := c.Get("userRole")
+	roleStr, _ := userRole.(string)
+	if roleStr == "" {
+		roleStr = "user"
+	}
+
+	token, err := h.authService.GenerateWsToken(userID.(uint), roleStr)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "erro ao gerar ws token"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"ws_token": token})
 }
 ```
 
@@ -1684,6 +1436,9 @@ func (h *CustomNodeHandler) Create(c *gin.Context) {
 
 	targetType := desc.Type
 	if isAdmin {
+		if desc.IsTrigger && !strings.Contains(targetType, "TRIGGER") {
+			targetType += "_TRIGGER"
+		}
 		if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" || h.registry.IsBuiltin(targetType) {
 			slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(input.Name, "_"))
 			if slug == "" {
@@ -2111,6 +1866,9 @@ func (h *CustomNodeHandler) Update(c *gin.Context) {
 						desc.Type = fmt.Sprintf("CUSTOM_%s_%s", slug, shortID)
 					}
 				}
+			}
+			if desc.IsTrigger && !strings.Contains(desc.Type, "TRIGGER") {
+				desc.Type += "_TRIGGER"
 			}
 			if customNode.IsNative {
 				if !strings.HasPrefix(desc.Type, "NATIVE_") && desc.Type != "" {
@@ -2631,15 +2389,21 @@ func (h *CustomNodeHandler) registerCustomNode(cn model.CustomNode) {
 	}
 }
 
+// Substitua a função buildExecutor por esta:
 func buildExecutor(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
 	sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
-	sConfig := string(config)
-	if sType == "CODE" || strings.Contains(sType, "CODE") || strings.Contains(sConfig, `"code"`) {
+	switch sType {
+	case "CODE":
 		return executors.NewCustomCodeExecutor(config)
-	} else if sType == "EXPR" || strings.Contains(sType, "EXPR") {
+	case "EXPR":
 		return executors.NewExprTransformExecutor(config)
+	case "WEBHOOK":
+		return executors.NewCustomWebhookTriggerExecutor(config)
+	case "POLLING":
+		return executors.NewCustomPollingTriggerExecutor(config)
+	default:
+		return executors.NewCustomHTTPExecutor(config)
 	}
-	return executors.NewCustomHTTPExecutor(config)
 }
 ```
 
@@ -4500,9 +4264,6 @@ package handler
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"log"
@@ -4511,124 +4272,47 @@ import (
 	"time"
 
 	json "github.com/goccy/go-json"
-
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 type WebhookHandler struct {
-	db     *gorm.DB
-	engine *orchestrator.Engine
-	pool   *orchestrator.WorkerPool
-	wsHub  *realtime.Hub
+	webhookService *service.WebhookService
+	db             *gorm.DB
 }
 
-func NewWebhookHandler(db *gorm.DB, engine *orchestrator.Engine, pool *orchestrator.WorkerPool, wsHub *realtime.Hub) *WebhookHandler {
+func NewWebhookHandler(webhookService *service.WebhookService, db *gorm.DB) *WebhookHandler {
 	return &WebhookHandler{
-		db:     db,
-		engine: engine,
-		pool:   pool,
-		wsHub:  wsHub,
+		webhookService: webhookService,
+		db:             db,
 	}
-}
-
-type WebhookConfig struct {
-	ActiveVersion    int               `json:"active_version"`
-	WebhookSecret    string            `json:"webhook_secret"`
-	RequireSignature bool              `json:"require_signature"`
-	HasRespondNode   bool              `json:"has_respond_node"`
-	UserID           uint              `json:"created_by_user_id"`
-	WorkspaceID      string            `json:"workspace_id"`
-	WebhookPaths     map[string]string `json:"webhook_paths,omitempty"`   // Mapeia webhookPath -> NodeID
-	WebhookMethods   map[string]string `json:"webhook_methods,omitempty"` // Mapeia NodeID -> HttpMethod
 }
 
 func (h *WebhookHandler) Trigger(c *gin.Context) {
 	workflowID := c.Param("workflowId")
-	webhookPath := c.Param("webhookPath") // Vazio se for a rota sem path
+	webhookPath := c.Param("webhookPath")
 
-	// OTIMIZAÇÃO: Tentar ler a config do webhook direto do Redis (0 idas ao Postgres)
-	var wfCfg WebhookConfig
-	redisKey := fmt.Sprintf("wf:webhookcfg:%s", workflowID)
-
-	if redis.Client != nil {
-		raw, err := redis.Client.Get(c.Request.Context(), redisKey).Bytes()
-		if err == nil && len(raw) > 0 {
-			if err := json.Unmarshal(raw, &wfCfg); err != nil {
-				log.Printf("Erro ao fazer unmarshal das configurações do workflow: %v", err)
-			}
+	wfCfg, err := h.webhookService.GetWebhookConfig(c.Request.Context(), workflowID)
+	if err != nil {
+		if strings.Contains(err.Error(), "não encontrado") {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
 		}
+		if strings.Contains(err.Error(), "não está publicado") {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
 
-	// Fallback: Se não estiver no Redis, lê do Postgres e aquece o cache
-	if wfCfg.ActiveVersion == 0 {
-		var workflow model.Workflow
-		if err := h.db.Where("id = ?", workflowID).First(&workflow).Error; err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-			return
-		}
-		if workflow.ActiveVersion == 0 {
-			c.JSON(http.StatusForbidden, gin.H{"error": "workflow não está publicado"})
-			return
-		}
-
-		var wv model.WorkflowVersion
-		if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
-			return
-		}
-
-		var snapshot model.WorkflowSnapshot
-		if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
-			log.Printf("Erro ao fazer unmarshal de snapshot do Webhook: %v", err)
-			return
-		}
-
-		requireSig, hasRespondNode := extractWebhookFlags(snapshot.Nodes)
-		paths, methods := extractWebhookPathsAndMethods(snapshot.Nodes)
-		wfCfg = WebhookConfig{
-			ActiveVersion:    workflow.ActiveVersion,
-			WebhookSecret:    workflow.WebhookSecret,
-			RequireSignature: requireSig,
-			HasRespondNode:   hasRespondNode,
-			UserID:           workflow.CreatedByUserID,
-			WorkspaceID:      workflow.WorkspaceID,
-			WebhookPaths:     paths,
-			WebhookMethods:   methods,
-		}
-
-		if redis.Client != nil {
-			b, _ := json.Marshal(wfCfg)
-			redis.Client.Set(c.Request.Context(), redisKey, b, 0)
-		}
-	}
-
-	// NOVO: Determinar o StartNodeID se webhookPath estiver definido
 	startNodeID := ""
 	if webhookPath != "" {
-		if len(wfCfg.WebhookPaths) == 0 {
-			// Se os paths não foram carregados (ex: cache antigo sem WebhookPaths), recarrega do DB
-			var wv model.WorkflowVersion
-			if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, wfCfg.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
-				return
-			}
-			var snapshot model.WorkflowSnapshot
-			if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
-				log.Printf("Erro ao fazer unmarshal de snapshot no check webhook: %v", err)
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "snapshot inválido"})
-				return
-			}
-			paths, methods := extractWebhookPathsAndMethods(snapshot.Nodes)
-			wfCfg.WebhookPaths = paths
-			wfCfg.WebhookMethods = methods
-		}
-
 		nodeID, found := wfCfg.WebhookPaths[webhookPath]
 		if !found {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste workflow."})
@@ -4645,39 +4329,34 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	}
 	defer c.Request.Body.Close()
 
-	// Validação de Método HTTP
-	var expectedMethod string
+	var activeSettings service.WebhookNodeSettings
 	if startNodeID != "" {
-		expectedMethod = wfCfg.WebhookMethods[startNodeID]
+		if s, ok := wfCfg.NodesSettings[startNodeID]; ok {
+			activeSettings = s
+		}
 	} else {
-		for _, m := range wfCfg.WebhookMethods {
-			expectedMethod = m
+		for _, s := range wfCfg.NodesSettings {
+			activeSettings = s
+			startNodeID = s.NodeID
 			break
 		}
 	}
 
+	expectedMethod := activeSettings.HTTPMethod
+	if expectedMethod == "" {
+		expectedMethod = "POST"
+	}
 	if expectedMethod != "ALL" && expectedMethod != "ANY" {
-		if strings.ToUpper(expectedMethod) != c.Request.Method {
-			c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "método HTTP não suportado por este webhook"})
+		if !strings.EqualFold(expectedMethod, c.Request.Method) {
+			c.JSON(http.StatusMethodNotAllowed, gin.H{"error": fmt.Sprintf("método HTTP '%s' não suportado por este webhook (esperado: %s)", c.Request.Method, expectedMethod)})
 			return
 		}
 	}
-	// Validação de Assinatura
-	if wfCfg.RequireSignature && wfCfg.WebhookSecret != "" {
-		sig := c.GetHeader("X-Autoyetu-Signature")
-		if sig == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "header X-Autoyetu-Signature em falta"})
-			return
-		}
 
-		mac := hmac.New(sha256.New, []byte(wfCfg.WebhookSecret))
-		mac.Write(body)
-		expectedSig := hex.EncodeToString(mac.Sum(nil))
-
-		if !hmac.Equal([]byte(sig), []byte(expectedSig)) {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "assinatura HMAC inválida"})
-			return
-		}
+	authUser, authPass, _ := c.Request.BasicAuth()
+	if err := h.webhookService.VerifyAuthentication(c.Request.Header, c.Request.Method, authUser, authPass, activeSettings, body, wfCfg.WebhookSecret); err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		return
 	}
 
 	execution := model.Execution{
@@ -4688,9 +4367,6 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		Status:     "QUEUED",
 		StartedAt:  time.Now(),
 	}
-
-	// Removido db.Create síncrono para evitar estrangulamento da DB em burst (2000+ RPS).
-	// O worker irá criar o registo quando começar a processar o job.
 
 	webhookData := map[string]any{
 		"webhook": map[string]any{
@@ -4704,7 +4380,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 	execOpts := orchestrator.ExecutionOptions{
 		PersistenceMode: "redis_only",
 		IsFreshJob:      true,
-		StartNodeID:     startNodeID, // Vazio se não veio path, ou o NodeID exato se veio
+		StartNodeID:     startNodeID,
 	}
 
 	job := orchestrator.Job{
@@ -4718,8 +4394,9 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		IsFreshJob:     true,
 	}
 
-	// === MODO SÍNCRONO (Respond to Webhook) ===
-	if wfCfg.HasRespondNode && redis.Client != nil {
+	waitForResponse := (activeSettings.RespondMode == "respondNode" && wfCfg.HasRespondNode) || activeSettings.RespondMode == "lastNode"
+
+	if waitForResponse && redis.Client != nil {
 		syncCtx, syncCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer syncCancel()
 
@@ -4732,8 +4409,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 			return
 		}
 
-		submitted := h.pool.Submit(job)
-		if !submitted {
+		if !h.webhookService.SubmitWebhookJob(job) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 			return
 		}
@@ -4746,10 +4422,12 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 				return
 			}
 
-			statusCode, _ := respData["statusCode"].(float64)
-			status := int(statusCode)
-			if status < 200 || status > 599 {
-				status = 200
+			statusCode := activeSettings.ResponseCode
+			if sc, ok := respData["statusCode"].(float64); ok && sc > 0 {
+				statusCode = int(sc)
+			}
+			if statusCode < 200 || statusCode > 599 {
+				statusCode = 200
 			}
 			bodyStr, _ := respData["body"].(string)
 
@@ -4769,7 +4447,7 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 				}
 			}
 
-			c.Data(status, contentType, []byte(bodyStr))
+			c.Data(statusCode, contentType, []byte(bodyStr))
 			return
 
 		case <-syncCtx.Done():
@@ -4778,15 +4456,22 @@ func (h *WebhookHandler) Trigger(c *gin.Context) {
 		}
 	}
 
-	// === MODO ASSÍNCRONO (Padrão) ===
-	submitted := h.pool.Submit(job)
-	if !submitted {
+	if !h.webhookService.SubmitWebhookJob(job) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"message":      "webhook recebido, execução iniciada",
+	respCode := activeSettings.ResponseCode
+	if respCode <= 0 {
+		respCode = http.StatusOK
+	}
+	respMsg := activeSettings.ResponseMessage
+	if respMsg == "" {
+		respMsg = "Workflow got started"
+	}
+
+	c.JSON(respCode, gin.H{
+		"message":      respMsg,
 		"execution_id": execution.ID,
 	})
 }
@@ -4801,7 +4486,6 @@ func (h *WebhookHandler) TriggerTest(c *gin.Context) {
 		return
 	}
 
-	// Lemos o Snapshot Draft (não publicado)
 	version := workflow.DraftVersion
 	var wv model.WorkflowVersion
 	if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Order("created_at DESC").First(&wv).Error; err != nil {
@@ -4824,10 +4508,10 @@ func (h *WebhookHandler) TriggerTest(c *gin.Context) {
 	}
 	defer c.Request.Body.Close()
 
-	// Encontra o NodeID a partir do path
+	paths, _, settings, _, hasRespondNode := h.webhookService.ExtractWebhookConfig(snapshot.Nodes)
+
 	startNodeID := ""
 	if webhookPath != "" {
-		paths, _ := extractWebhookPathsAndMethods(snapshot.Nodes)
 		nodeID, found := paths[webhookPath]
 		if !found {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste draft."})
@@ -4836,34 +4520,34 @@ func (h *WebhookHandler) TriggerTest(c *gin.Context) {
 		startNodeID = nodeID
 	}
 
-	// Validação de Método HTTP
-	var nodeConfig map[string]any
+	var activeSettings service.WebhookNodeSettings
 	if startNodeID != "" {
-		for _, n := range snapshot.Nodes {
-			if n.ID == startNodeID {
-				nodeConfig = n.Data
-				break
-			}
+		if s, ok := settings[startNodeID]; ok {
+			activeSettings = s
 		}
 	} else {
-		for _, n := range snapshot.Nodes {
-			if n.Type == "WEBHOOK_TRIGGER" {
-				nodeConfig = n.Data
-				startNodeID = n.ID
-				break
-			}
+		for _, s := range settings {
+			activeSettings = s
+			startNodeID = s.NodeID
+			break
 		}
 	}
 
-	if nodeConfig != nil {
-		configuredMethod, _ := nodeConfig["httpMethod"].(string)
-		if configuredMethod == "" {
-			configuredMethod = "POST"
-		}
-		if configuredMethod != "ALL" && configuredMethod != "ANY" && !strings.EqualFold(configuredMethod, c.Request.Method) {
-			c.JSON(http.StatusMethodNotAllowed, gin.H{"error": fmt.Sprintf("Método HTTP não permitido. Esperado: %s", configuredMethod)})
+	expectedMethod := activeSettings.HTTPMethod
+	if expectedMethod == "" {
+		expectedMethod = "POST"
+	}
+	if expectedMethod != "ALL" && expectedMethod != "ANY" {
+		if !strings.EqualFold(expectedMethod, c.Request.Method) {
+			c.JSON(http.StatusMethodNotAllowed, gin.H{"error": fmt.Sprintf("Método HTTP '%s' não permitido. Esperado: %s", c.Request.Method, expectedMethod)})
 			return
 		}
+	}
+
+	authUser, authPass, _ := c.Request.BasicAuth()
+	if err := h.webhookService.VerifyAuthentication(c.Request.Header, c.Request.Method, authUser, authPass, activeSettings, body, workflow.WebhookSecret); err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		return
 	}
 
 	execution := model.Execution{
@@ -4874,9 +4558,6 @@ func (h *WebhookHandler) TriggerTest(c *gin.Context) {
 		Status:     "QUEUED",
 		StartedAt:  time.Now(),
 	}
-
-	// Removido db.Create síncrono para evitar estrangulamento da DB em burst.
-	// O worker irá criar o registo de teste.
 
 	webhookData := map[string]any{
 		"__isTest": true,
@@ -4898,19 +4579,89 @@ func (h *WebhookHandler) TriggerTest(c *gin.Context) {
 		IsFreshJob:     true,
 		ExecOptions: orchestrator.ExecutionOptions{
 			StartNodeID:     startNodeID,
-			PersistenceMode: "redis_only", // Modo teste
-			IsTest:          true,         // NECESSÁRIO para SSE/WebSockets no frontend!
+			PersistenceMode: "redis_only",
+			IsTest:          true,
 		},
 	}
 
-	submitted := h.pool.Submit(job)
-	if !submitted {
+	waitForResponse := (activeSettings.RespondMode == "respondNode" && hasRespondNode) || activeSettings.RespondMode == "lastNode"
+
+	if waitForResponse && redis.Client != nil {
+		syncCtx, syncCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer syncCancel()
+
+		channel := fmt.Sprintf("webhook:response:%s", execution.ID)
+		pubsub := redis.Client.Subscribe(syncCtx, channel)
+		defer pubsub.Close()
+
+		if _, err := pubsub.Receive(syncCtx); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar subscrição Redis"})
+			return
+		}
+
+		if !h.webhookService.SubmitWebhookJob(job) {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
+			return
+		}
+
+		select {
+		case msg := <-pubsub.Channel():
+			var respData map[string]any
+			if err := json.Unmarshal([]byte(msg.Payload), &respData); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "resposta malformada do workflow"})
+				return
+			}
+
+			statusCode := activeSettings.ResponseCode
+			if sc, ok := respData["statusCode"].(float64); ok && sc > 0 {
+				statusCode = int(sc)
+			}
+			if statusCode < 200 || statusCode > 599 {
+				statusCode = 200
+			}
+			bodyStr, _ := respData["body"].(string)
+
+			contentType := "application/json; charset=utf-8"
+			if hdrs, ok := respData["headers"].([]any); ok {
+				for _, hVal := range hdrs {
+					if hm, ok := hVal.(map[string]any); ok {
+						k, _ := hm["name"].(string)
+						v, _ := hm["value"].(string)
+						if k != "" {
+							c.Header(k, v)
+							if strings.EqualFold(k, "Content-Type") {
+								contentType = v
+							}
+						}
+					}
+				}
+			}
+
+			c.Data(statusCode, contentType, []byte(bodyStr))
+			return
+
+		case <-syncCtx.Done():
+			c.JSON(http.StatusGatewayTimeout, gin.H{"error": "workflow execution timed out waiting for response"})
+			return
+		}
+	}
+
+	if !h.webhookService.SubmitWebhookJob(job) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"message":      "webhook de teste recebido, execução do rascunho iniciada",
+	respCode := activeSettings.ResponseCode
+	if respCode <= 0 {
+		respCode = http.StatusOK
+	}
+	respMsg := activeSettings.ResponseMessage
+	if respMsg == "" {
+		respMsg = "Workflow got started (test mode)"
+	}
+
+	c.JSON(respCode, gin.H{
+		"message":      respMsg,
 		"execution_id": execution.ID,
 	})
 }
@@ -4969,60 +4720,27 @@ func (h *WebhookHandler) TestTrigger(c *gin.Context) {
 			"path":    c.Request.URL.Path,
 		},
 	}
-	if h.pool != nil {
-		submitted := h.pool.Submit(orchestrator.Job{
-			ExecutionID:    execution.ID,
-			WorkflowID:     workflowID,
-			UserID:         userID,
-			WorkspaceID:    workspaceID,
-			Version:        version,
-			InitialContext: webhookData,
-			IsFreshJob:     true,
-			ExecOptions: orchestrator.ExecutionOptions{
-				PersistenceMode: "redis_only",
-				IsTest:          true,
-			},
-		})
-		if !submitted {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
-			return
-		}
-	} else {
-		var nodes []orchestrator.NodeData
-		var connections []orchestrator.ConnectionData
-		go func() {
-			_, err := h.engine.ExecuteWithOptions(context.Background(), workflowID, execution.ID, nodes, connections, userID, workspaceID, h.wsHub, webhookData, orchestrator.ExecutionOptions{})
-			if err != nil {
-				h.wsHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
-				return
-			}
-			h.wsHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "success"})
-		}()
+	if !h.webhookService.SubmitWebhookJob(orchestrator.Job{
+		ExecutionID:    execution.ID,
+		WorkflowID:     workflowID,
+		UserID:         userID,
+		WorkspaceID:    workspaceID,
+		Version:        version,
+		InitialContext: webhookData,
+		IsFreshJob:     true,
+		ExecOptions: orchestrator.ExecutionOptions{
+			PersistenceMode: "redis_only",
+			IsTest:          true,
+		},
+	}) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":      "webhook de teste recebido, execução do rascunho iniciada",
 		"execution_id": execution.ID,
 	})
-}
-
-// extractWebhookPathsAndMethods lê o snapshot e mapeia custom paths para Node IDs e Node IDs para HttpMethods
-func extractWebhookPathsAndMethods(nodes []model.Node) (map[string]string, map[string]string) {
-	paths := make(map[string]string)
-	methods := make(map[string]string)
-	for _, n := range nodes {
-		if n.Type == "WEBHOOK_TRIGGER" {
-			if pathStr, ok := n.Data["webhookPath"].(string); ok && pathStr != "" {
-				paths[pathStr] = n.ID
-			}
-			if methodStr, ok := n.Data["httpMethod"].(string); ok && methodStr != "" {
-				methods[n.ID] = methodStr
-			} else {
-				methods[n.ID] = "POST" // Default para coincidir com o Frontend
-			}
-		}
-	}
-	return paths, methods
 }
 
 func parseBody(body []byte, contentType string) any {
@@ -5049,103 +4767,23 @@ func parseBody(body []byte, contentType string) any {
 package handler
 
 import (
-	"context"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
-
-	json "github.com/goccy/go-json"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
-	"github.com/gelsoncosta/autoyetu/internal/redis"
-	"github.com/gelsoncosta/autoyetu/internal/scheduler"
+	"github.com/gelsoncosta/autoyetu/internal/service"
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
-	"gorm.io/datatypes"
-	"gorm.io/gorm"
 )
 
-// reservedVariableNames previne que usuários nomeiem variáveis com chaves que o motor usa internamente,
-// o que causaria conflitos silenciosos e sobrescrita de dados críticos de execução.
-var reservedVariableNames = map[string]bool{
-	// Contexto base / Outputs de Executores
-	"self": true, "items": true, "webhook": true, "index": true, "item": true,
-	"merged": true, "ifResult": true, "switchValue": true, "matchedCase": true,
-	"approved": true, "logs": true, "count": true, "response": true, "model": true,
-	"prompt": true, "rawResponse": true, "timestamp": true, "execution_type": true,
-	"httpResponse": true, "polling_empty": true, "aggregatedList": true, "value": true,
-	"sum": true, "min": true, "max": true, "average": true, "formattedDate": true,
-	"iso": true, "unix": true, "passed": true, "error": true, "errorMessage": true,
-
-	// Metadados internos migrados para o prefixo __
-	"__isTest": true, "__credential": true, "__paginationToken": true,
-	"__callStack": true, "__loopState": true, "__byNode": true, "__activePorts": true,
-	"__parallel": true, "__pause": true, "__waitSuspended": true,
-
-	// Variáveis de execução isoladas na struct Meta (bloqueadas por segurança)
-	"runIndex": true, "executionID": true, "resumeApproved": true, "childExecutionID": true,
-
-	// Variáveis de Sandbox/Template (mantidas no JS, mas bloqueadas no contexto Go)
-	"$prev": true, "$inputItems": true, "$json": true, "$node": true, "$context": true,
-	"$input": true, "$workflow": true, "$execution": true, "$http": true, "$now": true, "$uuid": true,
-}
-
 type WorkflowHandler struct {
-	db        *gorm.DB
-	scheduler *scheduler.Scheduler
+	workflowService *service.WorkflowService
 }
 
-func NewWorkflowHandler(db *gorm.DB, sched *scheduler.Scheduler) *WorkflowHandler {
-	return &WorkflowHandler{db: db, scheduler: sched}
-}
-
-// cacheWorkflowSnapshot salva o snapshot no Redis para leitura ultra-rápida pelos workers
-func (h *WorkflowHandler) cacheWorkflowSnapshot(workflowID string, version int, snapshotBytes []byte) {
-	if redis.Client == nil {
-		return
+func NewWorkflowHandler(workflowService *service.WorkflowService) *WorkflowHandler {
+	return &WorkflowHandler{
+		workflowService: workflowService,
 	}
-	key := fmt.Sprintf("wf:snapshot:%s:%d", workflowID, version)
-	redis.Client.Set(context.Background(), key, snapshotBytes, 1*time.Hour)
-}
-
-// NOVO: Extrai as flags do webhook e cachefica para o handler do webhook não ir ao Postgres
-func extractWebhookFlags(nodes []model.Node) (bool, bool) {
-	requireSig := true
-	hasRespondNode := false
-	for _, n := range nodes {
-		if n.Type == "WEBHOOK_TRIGGER" {
-			if val, ok := n.Data["requireSignature"].(bool); ok {
-				requireSig = val
-			}
-		}
-		if n.Type == "RESPOND_TO_WEBHOOK" {
-			hasRespondNode = true
-		}
-	}
-	return requireSig, hasRespondNode
-}
-
-func (h *WorkflowHandler) cacheWebhookConfig(workflowID string, wf model.Workflow, snapshotBytes []byte) {
-	if redis.Client == nil {
-		return
-	}
-	var snapshot model.WorkflowSnapshot
-	json.Unmarshal(snapshotBytes, &snapshot)
-
-	requireSig, hasRespondNode := extractWebhookFlags(snapshot.Nodes)
-
-	cfg := map[string]any{
-		"active_version":     wf.ActiveVersion,
-		"webhook_secret":     wf.WebhookSecret,
-		"require_signature":  requireSig,
-		"has_respond_node":   hasRespondNode,
-		"created_by_user_id": wf.CreatedByUserID,
-		"workspace_id":       wf.WorkspaceID,
-	}
-	b, _ := json.Marshal(cfg)
-	redis.Client.Set(context.Background(), "wf:webhookcfg:"+workflowID, b, 0) // Sem TTL, invalidado no próximo publish
 }
 
 func (h *WorkflowHandler) Create(c *gin.Context) {
@@ -5161,52 +4799,24 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 		return
 	}
 
-	workflow := model.Workflow{
-		ID:              uuid.New().String(),
-		Name:            req.Name,
-		WorkspaceID:     workspaceID,
-		CreatedByUserID: userID,
-		FolderID:        req.FolderID,
-		WebhookSecret:   uuid.New().String(),
-		ActiveVersion:   0,
-		DraftVersion:    1,
-	}
-
-	tx := h.db.Begin()
-	if err := tx.Create(&workflow).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar workflow"})
+	workflow, err := h.workflowService.Create(service.CreateWorkflowInput{
+		Name:        req.Name,
+		FolderID:    req.FolderID,
+		WorkspaceID: workspaceID,
+		UserID:      userID,
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	snapshot := model.WorkflowSnapshot{
-		Nodes:       []model.Node{},
-		Connections: []model.Connection{},
-	}
-	snapshotBytes, _ := json.Marshal(snapshot)
-
-	wv := model.WorkflowVersion{
-		WorkflowID: workflow.ID,
-		Version:    1,
-		AuthorID:   userID,
-		Message:    "Workflow criado",
-		Snapshot:   datatypes.JSON(snapshotBytes),
-	}
-	if err := tx.Create(&wv).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar versão inicial"})
-		return
-	}
-
-	tx.Commit()
-
-	h.cacheWorkflowSnapshot(workflow.ID, 1, snapshotBytes)
 
 	c.JSON(http.StatusCreated, workflow)
 }
 
 func (h *WorkflowHandler) List(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
+	userRole, _ := c.Get("userRole")
+	roleStr, _ := userRole.(string)
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
@@ -5214,105 +4824,10 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 	folderID := c.Query("folder_id")
 	all := c.Query("all") == "true" || folderID == "all" || folderID == "*"
 
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 100 {
-		limit = 10
-	}
-	offset := (page - 1) * limit
-
-	userRole, _ := c.Get("userRole")
-	var query *gorm.DB
-	if userRole == "admin" && (workspaceID == "system" || workspaceID == "" || c.Query("all") == "true") {
-		query = h.db.Model(&model.Workflow{})
-	} else {
-		query = h.db.Model(&model.Workflow{}).Where("workspace_id = ?", workspaceID)
-	}
-
-	if search != "" {
-		searchTerm := "%" + strings.ToLower(search) + "%"
-		query = query.Where("LOWER(name) LIKE ?", searchTerm)
-
-		if folderID != "" && folderID != "all" && folderID != "*" && !all {
-			var allFolders []model.Folder
-			h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
-
-			childrenMap := make(map[string][]string)
-			for _, f := range allFolders {
-				if f.ParentFolderID != nil {
-					childrenMap[*f.ParentFolderID] = append(childrenMap[*f.ParentFolderID], f.ID)
-				}
-			}
-
-			var descendantIDs []string
-			descendantIDs = append(descendantIDs, folderID)
-
-			queue := []string{folderID}
-			for len(queue) > 0 {
-				curr := queue[0]
-				queue = queue[1:]
-				for _, childID := range childrenMap[curr] {
-					descendantIDs = append(descendantIDs, childID)
-					queue = append(queue, childID)
-				}
-			}
-
-			query = query.Where("folder_id IN ?", descendantIDs)
-		}
-	} else {
-		if all {
-			// Do not filter by folder_id, return workflows across all folders
-		} else if folderID != "" {
-			if folderID == "root" || folderID == "null" {
-				query = query.Where("folder_id IS NULL")
-			} else {
-				query = query.Where("folder_id = ?", folderID)
-			}
-		} else {
-			query = query.Where("folder_id IS NULL")
-		}
-	}
-
-	var total int64
-	query.Count(&total)
-
-	var workflows []model.Workflow
-	query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&workflows)
-
-	folderPaths := make(map[string]string)
-	if search != "" || all {
-		var allFolders []model.Folder
-		h.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
-
-		folderMap := make(map[string]model.Folder)
-		for _, f := range allFolders {
-			folderMap[f.ID] = f
-		}
-
-		for _, wf := range workflows {
-			if wf.FolderID != nil && folderPaths[*wf.FolderID] == "" {
-				path := ""
-				currID := *wf.FolderID
-				for depth := 0; depth < 20 && currID != ""; depth++ {
-					if f, ok := folderMap[currID]; ok {
-						if path == "" {
-							path = f.Name
-						} else {
-							path = f.Name + " / " + path
-						}
-						if f.ParentFolderID != nil {
-							currID = *f.ParentFolderID
-						} else {
-							currID = ""
-						}
-					} else {
-						break
-					}
-				}
-				folderPaths[*wf.FolderID] = path
-			}
-		}
+	workflows, total, folderPaths, err := h.workflowService.List(workspaceID, roleStr, page, limit, search, folderID, all)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao listar workflows"})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -5328,36 +4843,14 @@ func (h *WorkflowHandler) List(c *gin.Context) {
 func (h *WorkflowHandler) Get(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 	userRole, _ := c.Get("userRole")
+	roleStr, _ := userRole.(string)
 	id := c.Param("id")
 
-	var workflow model.Workflow
-	var err error
-	if userRole == "admin" {
-		err = h.db.Where("id = ?", id).First(&workflow).Error
-	} else {
-		err = h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error
-	}
+	workflow, err := h.workflowService.Get(id, workspaceID, roleStr, c.Query("version"))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
-
-	version := workflow.DraftVersion
-	if c.Query("version") == "active" && workflow.ActiveVersion > 0 {
-		version = workflow.ActiveVersion
-	}
-
-	var wv model.WorkflowVersion
-	if err := h.db.Where("workflow_id = ? AND version = ?", id, version).Order("created_at DESC").First(&wv).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "versão do workflow não encontrada"})
-		return
-	}
-
-	var snapshot model.WorkflowSnapshot
-	json.Unmarshal(wv.Snapshot, &snapshot)
-
-	workflow.Nodes = snapshot.Nodes
-	workflow.Connections = snapshot.Connections
 
 	c.JSON(http.StatusOK, workflow)
 }
@@ -5366,12 +4859,6 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 	userID := c.GetUint("userID")
 	workspaceID := c.GetString("workspaceID")
 	id := c.Param("id")
-
-	var workflow model.Workflow
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-		return
-	}
 
 	var req struct {
 		Name          *string            `json:"name"`
@@ -5385,101 +4872,19 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		return
 	}
 
-	for _, node := range req.Nodes {
-		if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
-			if strings.HasPrefix(varName, "__") {
-				c.JSON(http.StatusBadRequest, gin.H{
-					"error": fmt.Sprintf("O nome da variável '%s' no node '%s' não pode começar com '__' (prefixo reservado do sistema).", varName, node.Name),
-				})
-				return
-			}
-			if reservedVariableNames[varName] {
-				c.JSON(http.StatusBadRequest, gin.H{
-					"error": fmt.Sprintf("O nome da variável '%s' no node '%s' é uma palavra reservada do motor de execução. Por favor, escolha outro nome.", varName, node.Name),
-				})
-				return
-			}
-		}
-	}
-
-	tx := h.db.Begin()
-
-	if req.Name != nil {
-		workflow.Name = *req.Name
-	}
-	if req.WebhookSecret != nil && *req.WebhookSecret != "" {
-		workflow.WebhookSecret = *req.WebhookSecret
-	}
-	if req.FolderID != nil {
-		workflow.FolderID = req.FolderID
-	}
-
-	if workflow.ActiveVersion > 0 && workflow.ActiveVersion == workflow.DraftVersion {
-		workflow.DraftVersion = workflow.DraftVersion + 1
-	}
-
-	snapshot := model.WorkflowSnapshot{
-		Nodes:       req.Nodes,
-		Connections: req.Connections,
-	}
-	snapshotBytes, _ := json.Marshal(snapshot)
-
-	var existingWv model.WorkflowVersion
-	if err := tx.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.DraftVersion).Order("created_at DESC").First(&existingWv).Error; err == nil {
-		existingWv.Snapshot = datatypes.JSON(snapshotBytes)
-		existingWv.Message = "Rascunho atualizado"
-		if err := tx.Save(&existingWv).Error; err != nil {
-			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao atualizar rascunho"})
+	workflow, warnings, err := h.workflowService.Update(id, workspaceID, userID, req.Name, req.WebhookSecret, req.FolderID, req.Nodes, req.Connections)
+	if err != nil {
+		if strings.Contains(err.Error(), "não encontrado") {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-	} else {
-		wv := model.WorkflowVersion{
-			WorkflowID: workflow.ID,
-			Version:    workflow.DraftVersion,
-			AuthorID:   userID,
-			Message:    "Rascunho atualizado",
-			Snapshot:   datatypes.JSON(snapshotBytes),
-		}
-		if err := tx.Create(&wv).Error; err != nil {
-			tx.Rollback()
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao salvar nova versão do rascunho"})
+		if strings.Contains(err.Error(), "prefixo reservado") || strings.Contains(err.Error(), "palavra reservada") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-	}
-
-	var versionsToDelete []string
-	tx.Model(&model.WorkflowVersion{}).
-		Where("workflow_id = ?", workflow.ID).
-		Order("version DESC").
-		Offset(50).
-		Pluck("id", &versionsToDelete)
-	if len(versionsToDelete) > 0 {
-		tx.Where("id IN ?", versionsToDelete).Delete(&model.WorkflowVersion{})
-	}
-
-	if err := tx.Save(&workflow).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao actualizar workflow"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	tx.Commit()
-
-	// CORREÇÃO: Invalidar caches do Redis para este workflow
-	if redis.Client != nil {
-		ctx := context.Background()
-		// Limpa o cache do snapshot de rascunho
-		redis.Client.Del(ctx, fmt.Sprintf("wf:snapshot:%s:%d", workflow.ID, workflow.DraftVersion))
-		// Limpa o cache da config do webhook (para ser recarregada na próxima execução)
-		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
-	}
-
-	h.cacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, snapshotBytes)
-
-	warnings := detectNamingConflicts(req.Nodes, req.Connections)
-	workflow.Nodes = req.Nodes
-	workflow.Connections = req.Connections
 
 	c.JSON(http.StatusOK, gin.H{
 		"workflow": workflow,
@@ -5496,73 +4901,49 @@ func (h *WorkflowHandler) Publish(c *gin.Context) {
 	}
 	_ = c.ShouldBindJSON(&req)
 
-	var workflow model.Workflow
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-		return
-	}
-
-	var publishedSnapshotBytes []byte
-	if req.Version > 0 {
-		var wv model.WorkflowVersion
-		if err := h.db.Where("workflow_id = ? AND version = ?", id, req.Version).Order("created_at DESC").First(&wv).Error; err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "versão especificada não encontrada"})
+	workflow, err := h.workflowService.Publish(id, workspaceID, req.Version)
+	if err != nil {
+		if strings.Contains(err.Error(), "não encontrado") || strings.Contains(err.Error(), "não encontrada") {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		workflow.ActiveVersion = req.Version
-		publishedSnapshotBytes = wv.Snapshot
-	} else {
-		workflow.ActiveVersion = workflow.DraftVersion
-		var draftWv model.WorkflowVersion
-		if err := h.db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.DraftVersion).First(&draftWv).Error; err == nil {
-			publishedSnapshotBytes = draftWv.Snapshot
-		}
-	}
-
-	tx := h.db.Begin()
-	if err := tx.Save(&workflow).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao publicar workflow"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	tx.Model(&model.WorkflowVersion{}).
-		Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).
-		Update("message", "Versão publicada")
-	tx.Commit()
+	c.JSON(http.StatusOK, gin.H{
+		"message":  "workflow publicado com sucesso",
+		"workflow": workflow,
+	})
+}
 
-	// CORREÇÃO: Invalidar caches antigos do Redis ao publicar
-	if redis.Client != nil {
-		ctx := context.Background()
-		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
-		// Não precisamos de apagar o snapshot, pois vamos atualizá-lo logo abaixo
+func (h *WorkflowHandler) Delete(c *gin.Context) {
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
+
+	if err := h.workflowService.Delete(id, workspaceID); err != nil {
+		if strings.Contains(err.Error(), "não encontrado") {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
 
-	// OTIMIZAÇÃO: Cachear snapshot e config do webhook no Redis
-	if len(publishedSnapshotBytes) > 0 {
-		h.cacheWorkflowSnapshot(workflow.ID, workflow.ActiveVersion, publishedSnapshotBytes)
-		h.cacheWebhookConfig(workflow.ID, workflow, publishedSnapshotBytes)
-	}
-
-	h.syncWorkflowSchedules(&workflow)
-
-	c.JSON(http.StatusOK, gin.H{"message": "workflow publicado com sucesso", "active_version": workflow.ActiveVersion})
+	c.JSON(http.StatusOK, gin.H{"message": "workflow removido com sucesso"})
 }
 
 func (h *WorkflowHandler) ListVersions(c *gin.Context) {
 	workspaceID := c.GetString("workspaceID")
 	id := c.Param("id")
 
-	var workflow model.Workflow
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+	versions, err := h.workflowService.ListVersions(id, workspaceID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
 
-	var versions []model.WorkflowVersion
-	h.db.Where("workflow_id = ?", id).Order("version DESC").Find(&versions)
-
-	c.JSON(http.StatusOK, gin.H{"versions": versions})
+	c.JSON(http.StatusOK, versions)
 }
 
 func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
@@ -5571,199 +4952,16 @@ func (h *WorkflowHandler) RestoreVersion(c *gin.Context) {
 	id := c.Param("id")
 	versionID := c.Param("versionId")
 
-	var workflow model.Workflow
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+	workflow, err := h.workflowService.RestoreVersion(id, workspaceID, versionID, userID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
 
-	var oldVersion model.WorkflowVersion
-	if err := h.db.Where("id = ? AND workflow_id = ?", versionID, id).First(&oldVersion).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "versão não encontrada"})
-		return
-	}
-
-	workflow.DraftVersion = workflow.DraftVersion + 1
-
-	newVersion := model.WorkflowVersion{
-		WorkflowID: workflow.ID,
-		Version:    workflow.DraftVersion,
-		AuthorID:   userID,
-		Message:    fmt.Sprintf("Restaurado da versão %d", oldVersion.Version),
-		Snapshot:   oldVersion.Snapshot,
-	}
-
-	tx := h.db.Begin()
-	if err := tx.Create(&newVersion).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao restaurar versão"})
-		return
-	}
-	if err := tx.Save(&workflow).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao atualizar rascunho do workflow"})
-		return
-	}
-	tx.Commit()
-
-	// CORREÇÃO: Invalidar caches do Redis ao restaurar versão
-	if redis.Client != nil {
-		ctx := context.Background()
-		redis.Client.Del(ctx, fmt.Sprintf("wf:snapshot:%s:%d", workflow.ID, workflow.DraftVersion))
-		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
-	}
-
-	h.cacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, oldVersion.Snapshot)
-
-	c.JSON(http.StatusOK, gin.H{"message": "versão restaurada com sucesso", "new_draft_version": workflow.DraftVersion})
-}
-
-func (h *WorkflowHandler) syncWorkflowSchedules(workflow *model.Workflow) {
-	if workflow.ActiveVersion == 0 {
-		return
-	}
-
-	var wv model.WorkflowVersion
-	if err := h.db.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
-		return
-	}
-
-	var snapshot model.WorkflowSnapshot
-	json.Unmarshal(wv.Snapshot, &snapshot)
-
-	var cronExpr string
-	for _, node := range snapshot.Nodes {
-		if node.Type == "POLLING_TRIGGER" || node.Type == "CRON_TRIGGER" {
-			nodeData := map[string]any(node.Data)
-			if nodeData == nil {
-				continue
-			}
-
-			interval := ""
-			if v, ok := nodeData["pollInterval"].(string); ok && v != "" {
-				interval = v
-			} else if v, ok := nodeData["interval"].(string); ok && v != "" {
-				interval = v
-			}
-
-			customCron := ""
-			if v, ok := nodeData["cronExpression"].(string); ok {
-				customCron = v
-			}
-
-			switch interval {
-			case "1m":
-				cronExpr = "*/1 * * * *"
-			case "5m":
-				cronExpr = "*/5 * * * *"
-			case "15m":
-				cronExpr = "*/15 * * * *"
-			case "1h":
-				cronExpr = "0 * * * *"
-			case "cron":
-				if customCron != "" {
-					cronExpr = customCron
-				}
-			default:
-				if interval != "" && strings.Contains(interval, "*") {
-					cronExpr = interval
-				} else if customCron != "" {
-					cronExpr = customCron
-				}
-			}
-
-			if cronExpr != "" {
-				break
-			}
-		}
-	}
-
-	if h.scheduler != nil {
-		h.scheduler.SyncWorkflowSchedule(workflow.ID, cronExpr, cronExpr != "")
-	}
-}
-
-func (h *WorkflowHandler) Delete(c *gin.Context) {
-	workspaceID := c.GetString("workspaceID")
-	id := c.Param("id")
-
-	var workflow model.Workflow
-	if err := h.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
-		return
-	}
-
-	h.db.Where("execution_id IN (SELECT id FROM executions WHERE workflow_id = ?)", id).Delete(&model.ExecutionLog{})
-	h.db.Where("workflow_id = ?", id).Delete(&model.Execution{})
-	h.db.Where("workflow_id = ?", id).Delete(&model.ScheduledWorkflow{})
-	h.db.Where("workflow_id = ?", id).Delete(&model.WorkflowVersion{})
-	h.db.Delete(&workflow)
-
-	c.JSON(http.StatusOK, gin.H{"message": "workflow eliminado"})
-}
-
-func hasPath(nodes []model.Node, conns []model.Connection, from, to string) bool {
-	adj := make(map[string][]string)
-	for _, c := range conns {
-		adj[c.FromNodeID] = append(adj[c.FromNodeID], c.ToNodeID)
-	}
-
-	visited := make(map[string]bool)
-	queue := []string{from}
-
-	for len(queue) > 0 {
-		curr := queue[0]
-		queue = queue[1:]
-
-		if curr == to {
-			return true
-		}
-		if visited[curr] {
-			continue
-		}
-		visited[curr] = true
-
-		queue = append(queue, adj[curr]...)
-	}
-	return false
-}
-
-func detectNamingConflicts(nodes []model.Node, conns []model.Connection) []string {
-	var conflicts []string
-	byName := make(map[string][]model.Node)
-
-	for _, n := range nodes {
-		if varName, ok := n.Data["variableName"].(string); ok && varName != "" {
-			byName[varName] = append(byName[varName], n)
-		}
-	}
-
-	for name, group := range byName {
-		if len(group) < 2 {
-			continue
-		}
-
-		for i := 0; i < len(group); i++ {
-			for j := i + 1; j < len(group); j++ {
-				nodeA := group[i]
-				nodeB := group[j]
-
-				if !hasPath(nodes, conns, nodeA.ID, nodeB.ID) && !hasPath(nodes, conns, nodeB.ID, nodeA.ID) {
-					conflicts = append(conflicts, fmt.Sprintf(
-						"Os nodes '%s' e '%s' rodam em paralelo e usam o mesmo VariableName '%s'. Isso pode causar sobrescrita não-determinística. Considere renomear ou usar {{node.UUID.campo}}.",
-						nodeA.Name, nodeB.Name, name,
-					))
-				} else {
-					conflicts = append(conflicts, fmt.Sprintf(
-						"Os nodes '%s' e '%s' compartilham o VariableName '%s'. O segundo irá sobrescrever os dados do primeiro.",
-						nodeA.Name, nodeB.Name, name,
-					))
-				}
-			}
-		}
-	}
-
-	return conflicts
+	c.JSON(http.StatusOK, gin.H{
+		"message":  "Versão restaurada com sucesso no rascunho",
+		"workflow": workflow,
+	})
 }
 ```
 
@@ -5941,6 +5139,468 @@ func (h *WorkspaceHandler) UpdateMemberRole(c *gin.Context) {
     h.db.Save(&member)
 
     c.JSON(http.StatusOK, gin.H{"message": "Role atualizada com sucesso"})
+}
+```
+
+---
+
+## `backend/internal/integrations/core/register.go`
+
+```go
+package core
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
+)
+
+// Register registers all platform core nodes (Triggers, Flow Logic, Code Sandbox, Data Transforms)
+func Register(r *node_definition.NodeRegistry) {
+	// Triggers
+	r.Register(node_definition.ManualTriggerDescriptor, executors.ManualTrigger)
+	r.Register(node_definition.WebhookTriggerDescriptor, executors.WebhookTrigger)
+	r.Register(node_definition.PollingTriggerDescriptor, executors.PollingTrigger)
+	r.Register(node_definition.CronTriggerDescriptor, executors.CronTrigger)
+
+	// Core Actions
+	r.Register(node_definition.HTTPRequestDescriptor, executors.HTTPRequest)
+	r.Register(node_definition.CallWorkflowDescriptor, executors.CallWorkflowExecutor)
+	r.Register(node_definition.WaitNodeDescriptor, executors.WaitExecutor)
+	node_definition.RegisterRespondToWebhookNode(r)
+
+	// Data Transformations & Flow Control
+	r.Register(node_definition.IfNodeDescriptor, executors.IfExecutor)
+	r.Register(node_definition.SwitchNodeDescriptor, executors.SwitchExecutor)
+	r.Register(node_definition.LoopNodeDescriptor, executors.LoopExecutor)
+	r.Register(node_definition.MergeNodeDescriptor, executors.MergeExecutor)
+	r.Register(node_definition.EditFieldsNodeDescriptor, executors.EditFieldsExecutor)
+	r.Register(node_definition.FilterNodeDescriptor, executors.FilterExecutor)
+	r.Register(node_definition.AggregateNodeDescriptor, executors.AggregateExecutor)
+	r.Register(node_definition.SortNodeDescriptor, executors.SortExecutor)
+	r.Register(node_definition.LimitNodeDescriptor, executors.LimitExecutor)
+	r.Register(node_definition.RemoveDuplicatesNodeDescriptor, executors.RemoveDuplicatesExecutor)
+	r.Register(node_definition.DateTimeNodeDescriptor, executors.DateTimeExecutor)
+
+	// Code Sandbox & Aggregation
+	node_definition.RegisterCodeNode(r)
+	node_definition.RegisterCollectNode(r)
+
+	// Human Review
+	r.Register(node_definition.WaitApprovalDescriptor, executors.WaitApprovalExecutor)
+
+	// Coming Soon
+	r.RegisterComingSoon(node_definition.DiscordDescriptor)
+	r.RegisterComingSoon(node_definition.SlackDescriptor)
+	r.RegisterComingSoon(node_definition.GoogleFormTriggerDescriptor)
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gemini/gemini.go`
+
+```go
+package google_gemini
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+var TextMessageDescriptor = node_definition.NodeDescriptor{
+	Type:           "GEMINI_TEXT_MESSAGE",
+	DisplayName:    "Message a Model",
+	Description:    "Send a text prompt to Gemini and receive a generated response",
+	Icon:           "/logos/gemini.svg",
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gemini",
+	GroupID:        "gemini_text_actions",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleGeminiApi", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		{
+			DisplayName: "Model",
+			Name:        "model",
+			Type:        "options",
+			Default:     "gemini-1.5-flash",
+			Required:    true,
+			Options: []node_definition.OptionValue{
+				{Name: "Gemini 1.5 Flash", Value: "gemini-1.5-flash"},
+				{Name: "Gemini 1.5 Pro", Value: "gemini-1.5-pro"},
+				{Name: "Gemini 2.0 Flash", Value: "gemini-2.0-flash"},
+			},
+		},
+		{
+			DisplayName: "Prompt",
+			Name:        "prompt",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "Enter your prompt here. Use {{variables}} for dynamic content.",
+		},
+		{
+			DisplayName: "Temperature",
+			Name:        "temperature",
+			Type:        "number",
+			Default:     float64(0.7),
+			Description: "0 = deterministic, 1 = creative",
+		},
+	},
+}
+
+var httpClient = &http.Client{
+	Timeout: 60 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 20,
+	},
+}
+
+// TextMessageExecutor executes a prompt against the Google Gemini API
+func TextMessageExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	data := params.Data
+	apiKey := getGeminiAPIKey(params)
+	if apiKey == "" {
+		return nil, fmt.Errorf("credencial do Google Gemini não configurada")
+	}
+
+	modelName := "gemini-1.5-flash"
+	if m, ok := data["model"].(string); ok && m != "" {
+		modelName = m
+	}
+
+	promptRaw := ""
+	if p, ok := data["prompt"].(string); ok {
+		promptRaw = p
+	}
+	if promptRaw == "" {
+		return nil, fmt.Errorf("prompt é obrigatório")
+	}
+
+	prompt, err := template.Render(promptRaw, params.Context)
+	if err != nil {
+		return nil, fmt.Errorf("falha ao renderizar prompt: %w", err)
+	}
+
+	temperature := float64(0.7)
+	if t, ok := data["temperature"].(float64); ok {
+		temperature = t
+	}
+
+	body := map[string]any{
+		"contents": []map[string]any{
+			{
+				"parts": []map[string]any{
+					{"text": prompt},
+				},
+			},
+		},
+		"generationConfig": map[string]any{
+			"temperature": temperature,
+		},
+	}
+	bodyBytes, _ := json.Marshal(body)
+
+	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", modelName, apiKey)
+	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(bodyBytes))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("requisição Gemini API falhou: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("erro na API Gemini %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var result map[string]any
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return nil, fmt.Errorf("falha ao decodificar resposta do Gemini: %w", err)
+	}
+
+	return orchestrator.WorkflowContext{
+		"__activePorts": []string{"main"},
+		"response":      result,
+		"model":         modelName,
+		"prompt":        prompt,
+		"rawResponse":   string(respBody),
+	}, nil
+}
+
+func getGeminiAPIKey(params orchestrator.ExecutorParams) string {
+	credID, ok := params.Data["credentialId"].(string)
+	if !ok || credID == "" || params.DB == nil {
+		return ""
+	}
+
+	var cred model.Credential
+	if err := params.DB.Unscoped().Where("id = ? AND workspace_id = ?", credID, params.WorkspaceID).First(&cred).Error; err != nil {
+		return ""
+	}
+
+	decrypted, err := encryption.Decrypt(cred.Value)
+	if err != nil {
+		return ""
+	}
+
+	var credData map[string]any
+	if err := json.Unmarshal([]byte(decrypted), &credData); err != nil {
+		return ""
+	}
+
+	if k, ok := credData["apiKey"].(string); ok {
+		return k
+	}
+	return ""
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gemini/register.go`
+
+```go
+package google_gemini
+
+import "github.com/gelsoncosta/autoyetu/internal/node_definition"
+
+// Register registers all Google Gemini nodes in the registry
+func Register(r *node_definition.NodeRegistry) {
+	r.Register(TextMessageDescriptor, TextMessageExecutor)
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gmail/register.go`
+
+```go
+package google_gmail
+
+import "github.com/gelsoncosta/autoyetu/internal/node_definition"
+
+// Register registers all Google Gmail nodes in the registry
+func Register(r *node_definition.NodeRegistry) {
+	r.Register(SendEmailDescriptor, SendEmailExecutor)
+}
+```
+
+---
+
+## `backend/internal/integrations/google_gmail/send_email.go`
+
+```go
+package google_gmail
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// SendEmailDescriptor defines UI and properties for Gmail Send Email action
+var SendEmailDescriptor = node_definition.NodeDescriptor{
+	Type:           "GMAIL_SEND_EMAIL",
+	DisplayName:    "Send Email",
+	Description:    "Sends an email via Google Gmail API",
+	Icon:           "/logos/gmail.svg",
+	Category:       "action",
+	RootCategoryID: "action",
+	IntegrationID:  "google_gmail",
+	GroupID:        "gmail_actions",
+	Version:        1,
+	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
+	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
+	Properties: []node_definition.NodeProperty{
+		{
+			DisplayName: "To",
+			Name:        "to",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "recipient@example.com",
+			Description: "Email address of the recipient. Accepts comma-separated values or {{variable}}.",
+		},
+		{
+			DisplayName: "Subject",
+			Name:        "subject",
+			Type:        "string",
+			Required:    true,
+			Placeholder: "Email Subject",
+		},
+		{
+			DisplayName: "Body",
+			Name:        "body",
+			Type:        "string",
+			TypeOptions: map[string]any{"rows": 6},
+			Required:    true,
+			Placeholder: "Hello, this is an automated email from Autoyetu!",
+		},
+	},
+}
+
+var gmailHTTPClient = &http.Client{
+	Timeout: 30 * time.Second,
+}
+
+// SendEmailExecutor handles the execution of sending emails via Gmail
+func SendEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	data := params.Data
+
+	toRaw, _ := data["to"].(string)
+	subjectRaw, _ := data["subject"].(string)
+	bodyRaw, _ := data["body"].(string)
+
+	if toRaw == "" {
+		return nil, fmt.Errorf("o campo 'To' é obrigatório")
+	}
+
+	to, err := template.Render(toRaw, params.Context)
+	if err != nil {
+		return nil, fmt.Errorf("falha ao processar destinatário: %w", err)
+	}
+
+	subject, err := template.Render(subjectRaw, params.Context)
+	if err != nil {
+		return nil, fmt.Errorf("falha ao processar assunto: %w", err)
+	}
+
+	body, err := template.Render(bodyRaw, params.Context)
+	if err != nil {
+		return nil, fmt.Errorf("falha ao processar corpo do email: %w", err)
+	}
+
+	token := getOAuthAccessToken(params)
+	if token == "" {
+		return nil, fmt.Errorf("credencial OAuth do Google não configurada ou sem token de acesso")
+	}
+
+	// Cria mensagem MIME RFC 2822
+	mimeMsg := fmt.Sprintf("To: %s\r\nSubject: %s\r\nContent-Type: text/html; charset=\"UTF-8\"\r\n\r\n%s", to, subject, body)
+	rawEncoded := base64.URLEncoding.EncodeToString([]byte(mimeMsg))
+
+	reqBody, _ := json.Marshal(map[string]string{
+		"raw": rawEncoded,
+	})
+
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, fmt.Errorf("falha ao preparar requisição Gmail: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := gmailHTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("chamada à API do Gmail falhou: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("erro da API do Gmail (%d): %s", resp.StatusCode, string(respBytes))
+	}
+
+	var result map[string]any
+	_ = json.Unmarshal(respBytes, &result)
+
+	return orchestrator.WorkflowContext{
+		"__activePorts": []string{"main"},
+		"status":        "sent",
+		"to":            to,
+		"subject":       subject,
+		"response":      result,
+	}, nil
+}
+
+func getOAuthAccessToken(params orchestrator.ExecutorParams) string {
+	credID, ok := params.Data["credentialId"].(string)
+	if !ok || credID == "" || params.DB == nil {
+		return ""
+	}
+
+	var cred model.Credential
+	if err := params.DB.Unscoped().Where("id = ? AND workspace_id = ?", credID, params.WorkspaceID).First(&cred).Error; err != nil {
+		return ""
+	}
+
+	if cred.AccessToken != nil && *cred.AccessToken != "" {
+		decrypted, err := encryption.Decrypt(*cred.AccessToken)
+		if err == nil {
+			return decrypted
+		}
+		return *cred.AccessToken
+	}
+
+	if cred.Value != "" {
+		decrypted, err := encryption.Decrypt(cred.Value)
+		if err == nil {
+			var credData map[string]any
+			if err := json.Unmarshal([]byte(decrypted), &credData); err == nil {
+				if tok, ok := credData["accessToken"].(string); ok && tok != "" {
+					return tok
+				}
+				if tok, ok := credData["token"].(string); ok && tok != "" {
+					return tok
+				}
+			}
+		}
+	}
+	return ""
+}
+```
+
+---
+
+## `backend/internal/integrations/registry.go`
+
+```go
+package integrations
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/integrations/core"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/google_gemini"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/google_gmail"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+// RegisterAll registers all built-in native integration packages into the registry
+func RegisterAll(r *node_definition.NodeRegistry) {
+	// 1. Core platform nodes (Triggers, Logic, Sandbox, Data Transform)
+	core.Register(r)
+
+	// 2. AI Integrations
+	google_gemini.Register(r)
+
+	// 3. App Integrations
+	google_gmail.Register(r)
 }
 ```
 
@@ -6323,9 +5983,11 @@ import (
 type CustomNodeType string
 
 const (
-	CustomNodeHTTP CustomNodeType = "HTTP"
-	CustomNodeExpr CustomNodeType = "EXPR"
-	CustomNodeCode CustomNodeType = "CODE"
+	CustomNodeHTTP    CustomNodeType = "HTTP"
+	CustomNodeExpr    CustomNodeType = "EXPR"
+	CustomNodeCode    CustomNodeType = "CODE"
+	CustomNodeWebhook CustomNodeType = "WEBHOOK"
+	CustomNodePolling CustomNodeType = "POLLING"
 )
 
 type CustomNode struct {
@@ -6947,13 +6609,15 @@ var ManualTriggerDescriptor = NodeDescriptor{
 var WebhookTriggerDescriptor = NodeDescriptor{
 	Type:           "WEBHOOK_TRIGGER",
 	DisplayName:    "Webhook",
-	Description:    "Runs the flow when a webhook is received (POST request).",
+	Description:    "Runs the flow when a webhook is received (HTTP request with Auth & Respond options).",
 	Icon:           "webhook",
 	Category:       "trigger",
 	RootCategoryID: "triggers",
 	IntegrationID:  "webhook_trigger",
 	GroupID:        "webhook_trigger",
-	Version:        3, // Incrementado
+	Version:        4,
+	IsTrigger:      true,
+	TriggerType:    "webhook",
 	Inputs:         []PortDef{},
 	Outputs:        []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
@@ -6973,11 +6637,12 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 			Description: "The HTTP method to listen for.",
 			Group:       "setting",
 			Options: []OptionValue{
-				{Name: "GET", Value: "GET"},
 				{Name: "POST", Value: "POST"},
+				{Name: "GET", Value: "GET"},
 				{Name: "PUT", Value: "PUT"},
 				{Name: "DELETE", Value: "DELETE"},
 				{Name: "PATCH", Value: "PATCH"},
+				{Name: "HEAD", Value: "HEAD"},
 				{Name: "ALL", Value: "ALL"},
 			},
 		},
@@ -6986,15 +6651,120 @@ var WebhookTriggerDescriptor = NodeDescriptor{
 			Name:        "webhookPath",
 			Type:        "string",
 			Placeholder: "e.g. my-custom-endpoint",
-			Description: "Custom path for this webhook URL (e.g., /api/webhooks/{id}/my-custom-endpoint). If empty, the system uses the default URL. Allows multiple webhook triggers in the same workflow.",
+			Description: "Custom path for this webhook URL (e.g., /api/webhooks/{id}/my-custom-endpoint). If empty, the system uses the default URL.",
 			Group:       "setting",
+		},
+		{
+			DisplayName: "Authentication",
+			Name:        "authentication",
+			Type:        "options",
+			Default:     "none",
+			Description: "Require authentication for any service calling your webhook URL.",
+			Group:       "setting",
+			Options: []OptionValue{
+				{Name: "None", Value: "none"},
+				{Name: "Basic Auth", Value: "basicAuth"},
+				{Name: "Header Auth", Value: "headerAuth"},
+				{Name: "JWT Auth", Value: "jwtAuth"},
+			},
+		},
+		{
+			DisplayName: "Basic Auth User",
+			Name:        "basicAuthUser",
+			Type:        "string",
+			Placeholder: "e.g. admin",
+			Description: "Username required for HTTP Basic Authentication.",
+			Group:       "setting",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"authentication": {"basicAuth"}},
+			},
+		},
+		{
+			DisplayName: "Basic Auth Password",
+			Name:        "basicAuthPassword",
+			Type:        "string",
+			Placeholder: "e.g. secretpassword",
+			Description: "Password required for HTTP Basic Authentication.",
+			Group:       "setting",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"authentication": {"basicAuth"}},
+			},
+		},
+		{
+			DisplayName: "Header Name",
+			Name:        "headerAuthName",
+			Type:        "string",
+			Default:     "X-API-Key",
+			Placeholder: "e.g. X-API-Key, Authorization, or X-Telegram-Bot-Api-Secret-Token",
+			Description: "Name of the HTTP header to check.",
+			Group:       "setting",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"authentication": {"headerAuth"}},
+			},
+		},
+		{
+			DisplayName: "Header Value",
+			Name:        "headerAuthValue",
+			Type:        "string",
+			Placeholder: "e.g. your-secret-token",
+			Description: "Expected secret value in the header.",
+			Group:       "setting",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"authentication": {"headerAuth"}},
+			},
+		},
+		{
+			DisplayName: "JWT Secret Key",
+			Name:        "jwtSecret",
+			Type:        "string",
+			Placeholder: "e.g. your-256-bit-secret",
+			Description: "Secret key used to verify the incoming Bearer JWT token.",
+			Group:       "setting",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"authentication": {"jwtAuth"}},
+			},
+		},
+		{
+			DisplayName: "Respond",
+			Name:        "respondMode",
+			Type:        "options",
+			Default:     "immediately",
+			Description: "When and how the webhook node responds to the caller.",
+			Group:       "setting",
+			Options: []OptionValue{
+				{Name: "Immediately", Value: "immediately"},
+				{Name: "When Last Node Finishes", Value: "lastNode"},
+				{Name: "Using 'Respond to Webhook' Node", Value: "respondNode"},
+			},
+		},
+		{
+			DisplayName: "Response Code",
+			Name:        "responseCode",
+			Type:        "number",
+			Default:     200,
+			Description: "HTTP status code to return.",
+			Group:       "setting",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"respondMode": {"immediately", "lastNode"}},
+			},
+		},
+		{
+			DisplayName: "Response Message",
+			Name:        "responseData",
+			Type:        "string",
+			Default:     "Workflow got started",
+			Description: "Message returned in the response payload when responding immediately.",
+			Group:       "setting",
+			DisplayOptions: &DisplayRule{
+				Show: map[string][]any{"respondMode": {"immediately"}},
+			},
 		},
 		{
 			DisplayName: "Require Signature (HMAC)",
 			Name:        "requireSignature",
 			Type:        "boolean",
-			Default:     true, // Ativo por defeito
-			Description: "If true, requests must include the X-Autoyetu-Signature header matching the workflow's Webhook Secret. Disable for public/unsecured endpoints.",
+			Default:     false,
+			Description: "If true, requests must include the X-Autoyetu-Signature header matching the workflow's Webhook Secret.",
 			Group:       "setting",
 		},
 	},
@@ -8207,6 +7977,9 @@ var IntegrationsCatalog = map[string]Integration{
 	"core_subroutines": {ID: "core_subroutines", RootCategoryID: "core", DisplayName: "Core Subroutines", Icon: "workflow", Color: "#3B82F6", Order: 3},
 
 	// Actions (Integrações de IA, APIs, etc)
+	"google_gmail": {
+		ID: "google_gmail", RootCategoryID: "action", DisplayName: "Google Gmail", Icon: "/logos/gmail.svg", Color: "#EA4335", Order: 9,
+	},
 	"google_gemini": {
 		ID: "google_gemini", RootCategoryID: "action", DisplayName: "Google Gemini", Icon: "/logos/gemini.svg", Color: "#4285F4", Order: 10,
 	},
@@ -8231,6 +8004,9 @@ var IntegrationsCatalog = map[string]Integration{
 
 // === CATÁLOGO NÍVEL 2 (Action Groups) ===
 var ActionGroupsCatalog = map[string]ActionGroup{
+	// Gmail Groups
+	"gmail_actions": {ID: "gmail_actions", IntegrationID: "google_gmail", DisplayName: "Actions", Icon: "mail", Order: 0},
+
 	// Gemini Groups
 	"gemini_text_actions":        {ID: "gemini_text_actions", IntegrationID: "google_gemini", DisplayName: "Text Actions", Icon: "file-text", Order: 0},
 	"gemini_image_actions":       {ID: "gemini_image_actions", IntegrationID: "google_gemini", DisplayName: "Image Actions", Icon: "image", Order: 1},
@@ -8706,7 +8482,11 @@ type NodeDescriptor struct {
 	Defaults         map[string]any  `json:"defaults,omitempty"`    // Default data values
 	ComingSoon       bool            `json:"comingSoon,omitempty"`  // Nodes shown but not yet functional
 	IsCustom         bool            `json:"isCustom,omitempty"`    // True for user-created custom nodes
-	WorkspaceID      string          `json:"workspaceId,omitempty"`  // Workspace ID for custom node isolation
+	WorkspaceID      string          `json:"workspaceId,omitempty"` // Workspace ID for custom node isolation
+
+	// NOVOS CAMPOS PARA TRIGGERS DINÂMICOS
+	IsTrigger   bool   `json:"isTrigger,omitempty"`
+	TriggerType string `json:"triggerType,omitempty"`
 }
 
 // PortDef defines a connection port on a node.
@@ -10084,6 +9864,15 @@ func (e *Engine) ExecuteWithOptions(
 
 	if state.engineErr != nil {
 		sm.ToFailed(state.engineErr.Error())
+		if redis.Client != nil && execID != "" {
+			respData := map[string]any{
+				"statusCode": 500,
+				"body":       fmt.Sprintf(`{"error": "%s"}`, strings.ReplaceAll(state.engineErr.Error(), `"`, `\"`)),
+			}
+			data, _ := json.Marshal(respData)
+			channel := fmt.Sprintf("webhook:response:%s", execID)
+			redis.Client.Publish(context.Background(), channel, data)
+		}
 		go e.updateExecutionState(execID, sm.Status, &sm.LastError, nil, time.Since(workflowStartTime).Milliseconds())
 		if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 			go func(execID string) {
@@ -10102,6 +9891,15 @@ func (e *Engine) ExecuteWithOptions(
 	if state.hasFailedNode {
 		errMsg := "Workflow concluído com falhas em um ou mais nodes"
 		sm.ToFailed(errMsg)
+		if redis.Client != nil && execID != "" {
+			respData := map[string]any{
+				"statusCode": 500,
+				"body":       `{"error": "Workflow concluído com falhas em um ou mais nodes"}`,
+			}
+			data, _ := json.Marshal(respData)
+			channel := fmt.Sprintf("webhook:response:%s", execID)
+			redis.Client.Publish(context.Background(), channel, data)
+		}
 		go e.updateExecutionState(execID, sm.Status, &errMsg, nil, time.Since(workflowStartTime).Milliseconds())
 		if execID != "" && options.Mode != "single" && options.PersistenceMode == "postgres" {
 			go func(execID string) {
@@ -10123,6 +9921,16 @@ func (e *Engine) ExecuteWithOptions(
 		}
 	}
 	outputBytes, _ := json.Marshal(outputCtx)
+
+	if redis.Client != nil && execID != "" {
+		respData := map[string]any{
+			"statusCode": 200,
+			"body":       string(outputBytes),
+		}
+		data, _ := json.Marshal(respData)
+		channel := fmt.Sprintf("webhook:response:%s", execID)
+		redis.Client.Publish(context.Background(), channel, data)
+	}
 
 	go e.updateExecutionState(execID, sm.Status, nil, outputBytes, time.Since(workflowStartTime).Milliseconds())
 
@@ -11801,6 +11609,54 @@ func NewCustomHTTPExecutor(executionConfig []byte) orchestrator.Executor {
 
 		// Defer to the standard robust HTTP request executor
 		return HTTPRequest(ctx, params)
+	}
+}
+```
+
+---
+
+## `backend/internal/orchestrator/executors/custom_triggers.go`
+
+```go
+package executors
+
+import (
+	"context"
+
+	json "github.com/goccy/go-json"
+
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+)
+
+// NewCustomWebhookTriggerExecutor envia o contexto do webhook adiante
+func NewCustomWebhookTriggerExecutor(executionConfig []byte) orchestrator.Executor {
+	var config map[string]any
+	_ = json.Unmarshal(executionConfig, &config)
+
+	return func(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+		// O webhook handler já injeta os dados no contexto antes de chamar o engine.
+		// Aqui poderíamos injetar defaults do config estático se necessário.
+		return WebhookTrigger(ctx, params)
+	}
+}
+
+// NewCustomPollingTriggerExecutor funde a config estática com a dinâmica do usuário
+func NewCustomPollingTriggerExecutor(executionConfig []byte) orchestrator.Executor {
+	var config map[string]any
+	_ = json.Unmarshal(executionConfig, &config)
+
+	return func(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+		if params.Data == nil {
+			params.Data = make(map[string]any)
+		}
+		// Faz o merge da config estática (definida pelo criador do node)
+		// com a dinâmica (preenchida pelo usuário no canvas)
+		for k, v := range config {
+			if _, exists := params.Data[k]; !exists {
+				params.Data[k] = v
+			}
+		}
+		return PollingTrigger(ctx, params)
 	}
 }
 ```
@@ -17053,6 +16909,1342 @@ func (s *Scheduler) ListSchedules() []model.ScheduledWorkflow {
 		s.db.Find(&scheduled)
 	}
 	return scheduled
+}
+```
+
+---
+
+## `backend/internal/server/response.go`
+
+```go
+package server
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
+
+// RespondOK sends an HTTP 200 response with data
+func RespondOK(c *gin.Context, data any) {
+	c.JSON(http.StatusOK, data)
+}
+
+// RespondCreated sends an HTTP 201 response with data
+func RespondCreated(c *gin.Context, data any) {
+	c.JSON(http.StatusCreated, data)
+}
+
+// RespondError sends a standardized error response
+func RespondError(c *gin.Context, statusCode int, message string, details ...any) {
+	resp := gin.H{"error": message}
+	if len(details) > 0 && details[0] != nil {
+		resp["details"] = details[0]
+	}
+	c.JSON(statusCode, resp)
+}
+
+// RespondBadRequest sends an HTTP 400 response
+func RespondBadRequest(c *gin.Context, message string, details ...any) {
+	RespondError(c, http.StatusBadRequest, message, details...)
+}
+
+// RespondUnauthorized sends an HTTP 401 response
+func RespondUnauthorized(c *gin.Context, message string) {
+	RespondError(c, http.StatusUnauthorized, message)
+}
+
+// RespondForbidden sends an HTTP 403 response
+func RespondForbidden(c *gin.Context, message string) {
+	RespondError(c, http.StatusForbidden, message)
+}
+
+// RespondNotFound sends an HTTP 404 response
+func RespondNotFound(c *gin.Context, message string) {
+	RespondError(c, http.StatusNotFound, message)
+}
+
+// RespondInternalError sends an HTTP 500 response
+func RespondInternalError(c *gin.Context, message string, details ...any) {
+	RespondError(c, http.StatusInternalServerError, message, details...)
+}
+```
+
+---
+
+## `backend/internal/server/router.go`
+
+```go
+package server
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/gelsoncosta/autoyetu/internal/app"
+	"github.com/gelsoncosta/autoyetu/internal/handler"
+	"github.com/gelsoncosta/autoyetu/internal/middleware"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/internal/service"
+	"github.com/gin-gonic/gin"
+)
+
+// SetupRouter initializes the Gin engine, global middlewares, and all domain routes
+func SetupRouter(app *app.Components) *gin.Engine {
+	r := gin.Default()
+
+	// 1. CORS Middleware
+	r.Use(func(c *gin.Context) {
+		origin := c.Request.Header.Get("Origin")
+		if origin != "" {
+			c.Header("Access-Control-Allow-Origin", origin)
+		} else {
+			c.Header("Access-Control-Allow-Origin", "*")
+		}
+
+		c.Header("Access-Control-Allow-Credentials", "true")
+		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Workspace-ID")
+		if c.Request.Method == "OPTIONS" {
+			c.AbortWithStatus(204)
+			return
+		}
+		c.Next()
+	})
+
+	// 2. HTML Templates / Home Redirects
+	r.LoadHTMLGlob("templates/*.html")
+	r.GET("/", func(c *gin.Context) {
+		c.HTML(http.StatusOK, "home.html", gin.H{})
+	})
+	r.GET("/app", func(c *gin.Context) {
+		c.Redirect(http.StatusTemporaryRedirect, "http://localhost:3000/app/")
+	})
+	r.GET("/app/*filepath", func(c *gin.Context) {
+		c.Redirect(http.StatusTemporaryRedirect, "http://localhost:3000"+c.Request.RequestURI)
+	})
+
+	// 3. Services & Handlers Initialization
+	workflowService := service.NewWorkflowService(app.DB, app.Scheduler, app.NodeRegistry)
+	webhookService := service.NewWebhookService(app.DB, app.Engine, app.WorkerPool, app.WsHub, app.NodeRegistry)
+
+	authHandler := handler.NewAuthHandler(app.DB, app.Config)
+	userHandler := handler.NewUserHandler(app.DB)
+	workflowHandler := handler.NewWorkflowHandler(workflowService)
+	credentialHandler := handler.NewCredentialHandler(app.DB)
+	executionHandler := handler.NewExecutionHandler(app.DB, app.WorkerPool)
+	executeHandler := handler.NewExecuteHandler(app.DB, app.Engine, app.WorkerPool, app.WsHub)
+	scheduleHandler := handler.NewScheduleHandler(app.Scheduler)
+	logHandler := handler.NewLogHandler(app.DB)
+	metricsHandler := handler.NewMetricsHandler(app.DB, app.WorkerPool)
+	nodeTypesHandler := handler.NewNodeTypesHandler(app.NodeRegistry, app.DB)
+	suggestionsHandler := handler.NewTemplateSuggestionsHandler(app.DB, app.NodeRegistry)
+	customNodeHandler := handler.NewCustomNodeHandler(app.DB, app.NodeRegistry, app.Engine)
+	oauthHandler := handler.NewOAuthHandler(app.DB, app.WsHub)
+	workspaceHandler := handler.NewWorkspaceHandler(app.DB)
+	folderHandler := handler.NewFolderHandler(app.DB)
+	webhookHandler := handler.NewWebhookHandler(webhookService, app.DB)
+
+	// 4. Public API Routes
+	r.POST("/api/auth/register", authHandler.Register)
+	r.POST("/api/auth/login", authHandler.Login)
+	r.POST("/api/auth/logout", authHandler.Logout)
+
+	r.Any("/api/webhooks/:workflowId", webhookHandler.Trigger)
+	r.Any("/api/webhooks/:workflowId/:webhookPath", webhookHandler.Trigger)
+	r.Any("/api/webhook-test/:workflowId", webhookHandler.TriggerTest)
+	r.Any("/api/webhook-test/:workflowId/:webhookPath", webhookHandler.TriggerTest)
+
+	r.GET("/api/ws", func(c *gin.Context) {
+		app.WsHub.HandleWebSocket(c, app.Config.JWTSecret)
+	})
+	r.GET("/api/template-suggestions", suggestionsHandler.GetSuggestions)
+	r.GET("/api/oauth/callback", oauthHandler.Callback)
+
+	// 5. Authenticated API Routes
+	auth := r.Group("/api")
+	auth.Use(middleware.AuthRequired(app.Config.JWTSecret))
+	auth.Use(middleware.WorkspaceResolver(app.DB))
+	{
+		// Node Catalog
+		auth.GET("/node-types", nodeTypesHandler.List)
+		auth.GET("/node-types/:type", nodeTypesHandler.Get)
+		auth.GET("/node-types/integrations", nodeTypesHandler.ListIntegrations)
+		auth.GET("/node-types/integrations/:integrationId/groups", nodeTypesHandler.ListGroups)
+
+		// Auth & User Profile
+		auth.GET("/auth/me", authHandler.Me)
+		auth.GET("/auth/ws-token", authHandler.WsToken)
+
+		// Admin User Management
+		adminUsers := auth.Group("/admin/users")
+		adminUsers.Use(middleware.AdminRequired())
+		{
+			adminUsers.POST("", userHandler.Create)
+			adminUsers.GET("", userHandler.List)
+			adminUsers.GET("/:id", userHandler.Get)
+			adminUsers.PUT("/:id", userHandler.Update)
+			adminUsers.DELETE("/:id", userHandler.Delete)
+		}
+
+		// Workspaces & Folders
+		auth.GET("/workspaces", workspaceHandler.List)
+		auth.POST("/workspaces", workspaceHandler.Create)
+		auth.GET("/workspaces/:id/members", workspaceHandler.ListMembers)
+		auth.POST("/workspaces/:id/invite", workspaceHandler.Invite)
+		auth.PUT("/workspaces/:id/members/:userId", workspaceHandler.UpdateMemberRole)
+
+		auth.GET("/folders", folderHandler.List)
+		auth.POST("/folders", folderHandler.Create)
+		auth.PUT("/folders/:id", folderHandler.Update)
+		auth.DELETE("/folders/:id", folderHandler.Delete)
+
+		// Workflows
+		auth.POST("/workflows", workflowHandler.Create)
+		auth.GET("/workflows", workflowHandler.List)
+		auth.GET("/workflows/:id", workflowHandler.Get)
+		auth.PUT("/workflows/:id", workflowHandler.Update)
+		auth.DELETE("/workflows/:id", workflowHandler.Delete)
+		auth.POST("/workflows/:id/publish", workflowHandler.Publish)
+		auth.GET("/workflows/:id/versions", workflowHandler.ListVersions)
+		auth.POST("/workflows/:id/versions/:versionId/restore", workflowHandler.RestoreVersion)
+
+		// Execution & Testing
+		execRateLimit := middleware.RateLimit(redis.Client, 100, time.Minute)
+		auth.POST("/workflows/:id/execute", execRateLimit, executeHandler.Execute)
+		auth.POST("/workflows/:id/schedule", scheduleHandler.CreateSchedule)
+		auth.POST("/webhooks/:workflowId/test", execRateLimit, webhookHandler.TestTrigger)
+
+		// Credentials & OAuth Apps
+		auth.POST("/credentials", credentialHandler.Create)
+		auth.GET("/credentials", credentialHandler.List)
+		auth.GET("/credentials/:id", credentialHandler.Get)
+		auth.PUT("/credentials/:id", credentialHandler.Update)
+		auth.DELETE("/credentials/:id", credentialHandler.Delete)
+		auth.POST("/credentials/:id/restore", credentialHandler.Restore)
+
+		auth.POST("/oauth-apps", oauthHandler.RegisterApp)
+		auth.GET("/oauth-apps", oauthHandler.ListApps)
+		auth.GET("/oauth-apps/:appId/connect", oauthHandler.Connect)
+		auth.PUT("/oauth-apps/:appId", oauthHandler.UpdateApp)
+		auth.DELETE("/oauth-apps/:appId", oauthHandler.DeleteApp)
+
+		// Custom & Native Nodes
+		auth.POST("/custom-nodes", customNodeHandler.Create)
+		auth.GET("/custom-nodes", customNodeHandler.List)
+		auth.GET("/custom-nodes/export", customNodeHandler.Export)
+		auth.POST("/custom-nodes/import", customNodeHandler.Import)
+		auth.GET("/custom-nodes/by-type/:type/published-versions", customNodeHandler.GetPublishedVersionDescriptors)
+		auth.GET("/custom-nodes/:id", customNodeHandler.Get)
+		auth.PUT("/custom-nodes/:id", customNodeHandler.Update)
+		auth.DELETE("/custom-nodes/:id", customNodeHandler.Delete)
+		auth.GET("/custom-nodes/:id/versions", customNodeHandler.ListVersions)
+		auth.POST("/custom-nodes/:id/publish", customNodeHandler.PublishVersion)
+		auth.POST("/custom-nodes/:id/versions/:version/restore", customNodeHandler.RestoreVersion)
+		auth.POST("/custom-nodes/:id/versions/:version/publish", customNodeHandler.SetPublishedVersion)
+
+		// Executions & Logs
+		auth.GET("/executions", executionHandler.List)
+		auth.GET("/executions/:id", executionHandler.Get)
+		auth.GET("/executions/:id/logs", logHandler.GetExecutionLogs)
+		auth.POST("/executions/:id/resume", executionHandler.Resume)
+		auth.PATCH("/executions/:id/logs/:nodeId", logHandler.UpdateNodeName)
+
+		// Schedules & Metrics
+		auth.GET("/schedules", scheduleHandler.ListSchedules)
+		auth.DELETE("/schedules/:id", scheduleHandler.DeleteSchedule)
+		auth.GET("/metrics", metricsHandler.GetMetrics)
+	}
+
+	return r
+}
+```
+
+---
+
+## `backend/internal/service/auth_service.go`
+
+```go
+package service
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/pkg/jwt"
+	"github.com/gelsoncosta/autoyetu/pkg/password"
+	"gorm.io/gorm"
+)
+
+type AuthService struct {
+	db        *gorm.DB
+	jwtSecret string
+}
+
+func NewAuthService(db *gorm.DB, jwtSecret string) *AuthService {
+	return &AuthService{
+		db:        db,
+		jwtSecret: jwtSecret,
+	}
+}
+
+type RegisterInput struct {
+	Name     string
+	Email    string
+	Password string
+}
+
+func (s *AuthService) Register(input RegisterInput) (*model.User, string, error) {
+	hashedPassword, err := password.Hash(input.Password)
+	if err != nil {
+		return nil, "", fmt.Errorf("erro ao processar senha: %w", err)
+	}
+
+	user := model.User{
+		Name:         input.Name,
+		Email:        input.Email,
+		PasswordHash: hashedPassword,
+		Role:         "user",
+	}
+
+	if err := s.db.Create(&user).Error; err != nil {
+		return nil, "", errors.New("email já existe")
+	}
+
+	token, err := jwt.GenerateToken(user.ID, user.Role, s.jwtSecret)
+	if err != nil {
+		return nil, "", fmt.Errorf("erro ao gerar token JWT: %w", err)
+	}
+
+	return &user, token, nil
+}
+
+func (s *AuthService) Login(email, rawPassword string) (*model.User, string, error) {
+	var user model.User
+	if err := s.db.Where("email = ?", email).First(&user).Error; err != nil {
+		return nil, "", errors.New("credenciais inválidas")
+	}
+
+	if !password.Compare(rawPassword, user.PasswordHash) {
+		return nil, "", errors.New("credenciais inválidas")
+	}
+
+	token, err := jwt.GenerateToken(user.ID, user.Role, s.jwtSecret)
+	if err != nil {
+		return nil, "", fmt.Errorf("erro ao gerar token JWT: %w", err)
+	}
+
+	return &user, token, nil
+}
+
+func (s *AuthService) GetUserByID(userID uint) (*model.User, error) {
+	var user model.User
+	if err := s.db.First(&user, userID).Error; err != nil {
+		return nil, errors.New("utilizador não encontrado")
+	}
+	return &user, nil
+}
+
+func (s *AuthService) GenerateWsToken(userID uint, role string) (string, error) {
+	return jwt.GenerateToken(userID, role, s.jwtSecret)
+}
+```
+
+---
+
+## `backend/internal/service/custom_node_service.go`
+
+```go
+package service
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+type CustomNodeService struct {
+	db       *gorm.DB
+	registry *node_definition.NodeRegistry
+	engine   *orchestrator.Engine
+}
+
+func NewCustomNodeService(db *gorm.DB, registry *node_definition.NodeRegistry, engine *orchestrator.Engine) *CustomNodeService {
+	return &CustomNodeService{
+		db:       db,
+		registry: registry,
+		engine:   engine,
+	}
+}
+
+// GenerateNodeType generates a clean unique type name for native or custom nodes
+func (s *CustomNodeService) GenerateNodeType(name string, isNative bool, isTrigger bool, requestedType string) string {
+	slug := strings.ToUpper(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(name, "_"))
+	if slug == "" {
+		slug = "NODE"
+	}
+	shortID := strings.ToUpper(uuid.New().String()[:8])
+
+	if isNative {
+		targetType := requestedType
+		if isTrigger && !strings.Contains(targetType, "TRIGGER") {
+			targetType += "_TRIGGER"
+		}
+		if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" || s.registry.IsBuiltin(targetType) {
+			return fmt.Sprintf("NATIVE_%s_%s", slug, shortID)
+		}
+		if !strings.HasPrefix(targetType, "NATIVE_") {
+			return "NATIVE_" + strings.ToUpper(strings.ReplaceAll(targetType, " ", "_"))
+		}
+		return targetType
+	}
+
+	targetType := requestedType
+	if isTrigger && !strings.Contains(targetType, "TRIGGER") {
+		targetType += "_TRIGGER"
+	}
+	if targetType == "" || targetType == "CUSTOM_MY_NODE" || targetType == "CUSTOM_NODE" || s.registry.IsBuiltin(targetType) {
+		return fmt.Sprintf("CUSTOM_%s_%s", slug, shortID)
+	}
+	if !strings.HasPrefix(targetType, "CUSTOM_") {
+		return "CUSTOM_" + strings.ToUpper(strings.ReplaceAll(targetType, " ", "_"))
+	}
+	return targetType
+}
+
+// NotifyNodeUpdate broadcasts a hot-reload event to all workers via Redis PubSub
+func (s *CustomNodeService) NotifyNodeUpdate(action string, cn model.CustomNode) {
+	if redis.Client == nil {
+		return
+	}
+	payload := map[string]any{
+		"action":      action,
+		"custom_node": cn,
+	}
+	b, _ := json.Marshal(payload)
+	redis.Client.Publish(context.Background(), "custom_nodes:update", b)
+}
+
+// InvalidateEngineNode invalidates local memory cache in the current process
+func (s *CustomNodeService) InvalidateEngineNode(nodeType string) {
+	s.registry.UnregisterCustom(nodeType)
+	s.engine.InvalidateCustomNode(nodeType)
+}
+```
+
+---
+
+## `backend/internal/service/webhook_service.go`
+
+```go
+package service
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"strings"
+
+	json "github.com/goccy/go-json"
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/internal/realtime"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"gorm.io/gorm"
+)
+
+type WebhookNodeSettings struct {
+	NodeID            string `json:"node_id"`
+	HTTPMethod        string `json:"http_method"`
+	WebhookPath       string `json:"webhook_path"`
+	Authentication    string `json:"authentication"` // "none", "basicAuth", "headerAuth", "jwtAuth"
+	BasicAuthUser     string `json:"basic_auth_user"`
+	BasicAuthPassword string `json:"basic_auth_password"`
+	HeaderAuthName    string `json:"header_auth_name"`
+	HeaderAuthValue   string `json:"header_auth_value"`
+	JWTSecret         string `json:"jwt_secret"`
+	RespondMode       string `json:"respond_mode"` // "immediately", "lastNode", "respondNode"
+	ResponseCode      int    `json:"response_code"`
+	ResponseMessage   string `json:"response_message"`
+	RequireSignature  bool   `json:"require_signature"`
+}
+
+type WebhookConfig struct {
+	ActiveVersion    int                            `json:"active_version"`
+	WebhookSecret    string                         `json:"webhook_secret"`
+	RequireSignature bool                           `json:"require_signature"`
+	HasRespondNode   bool                           `json:"has_respond_node"`
+	UserID           uint                           `json:"created_by_user_id"`
+	WorkspaceID      string                         `json:"workspace_id"`
+	WebhookPaths     map[string]string              `json:"webhook_paths,omitempty"`
+	WebhookMethods   map[string]string              `json:"webhook_methods,omitempty"`
+	NodesSettings    map[string]WebhookNodeSettings `json:"nodes_settings,omitempty"`
+}
+
+type WebhookService struct {
+	db       *gorm.DB
+	engine   *orchestrator.Engine
+	pool     *orchestrator.WorkerPool
+	wsHub    *realtime.Hub
+	registry *node_definition.NodeRegistry
+}
+
+func NewWebhookService(db *gorm.DB, engine *orchestrator.Engine, pool *orchestrator.WorkerPool, wsHub *realtime.Hub, registry *node_definition.NodeRegistry) *WebhookService {
+	return &WebhookService{
+		db:       db,
+		engine:   engine,
+		pool:     pool,
+		wsHub:    wsHub,
+		registry: registry,
+	}
+}
+
+func (s *WebhookService) GetWebhookConfig(ctx context.Context, workflowID string) (*WebhookConfig, error) {
+	var wfCfg WebhookConfig
+	redisKey := fmt.Sprintf("wf:webhookcfg:%s", workflowID)
+
+	if redis.Client != nil {
+		raw, err := redis.Client.Get(ctx, redisKey).Bytes()
+		if err == nil && len(raw) > 0 {
+			if err := json.Unmarshal(raw, &wfCfg); err == nil && wfCfg.ActiveVersion > 0 {
+				return &wfCfg, nil
+			}
+		}
+	}
+
+	var workflow model.Workflow
+	if err := s.db.Where("id = ?", workflowID).First(&workflow).Error; err != nil {
+		return nil, fmt.Errorf("workflow não encontrado: %w", err)
+	}
+	if workflow.ActiveVersion == 0 {
+		return nil, fmt.Errorf("workflow não está publicado")
+	}
+
+	var wv model.WorkflowVersion
+	if err := s.db.Where("workflow_id = ? AND version = ?", workflowID, workflow.ActiveVersion).Order("created_at DESC").First(&wv).Error; err != nil {
+		return nil, fmt.Errorf("versão do workflow não encontrada: %w", err)
+	}
+
+	var snapshot model.WorkflowSnapshot
+	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+		return nil, fmt.Errorf("snapshot inválido: %w", err)
+	}
+
+	paths, methods, settings, requireSig, hasRespondNode := s.ExtractWebhookConfig(snapshot.Nodes)
+	wfCfg = WebhookConfig{
+		ActiveVersion:    workflow.ActiveVersion,
+		WebhookSecret:    workflow.WebhookSecret,
+		RequireSignature: requireSig,
+		HasRespondNode:   hasRespondNode,
+		UserID:           workflow.CreatedByUserID,
+		WorkspaceID:      workflow.WorkspaceID,
+		WebhookPaths:     paths,
+		WebhookMethods:   methods,
+		NodesSettings:    settings,
+	}
+
+	if redis.Client != nil {
+		b, _ := json.Marshal(wfCfg)
+		redis.Client.Set(ctx, redisKey, b, 0)
+	}
+
+	return &wfCfg, nil
+}
+
+func (s *WebhookService) VerifyAuthentication(headers http.Header, method string, authUser, authPass string, settings WebhookNodeSettings, body []byte, wfSecret string) error {
+	// 1. HMAC Signature check
+	if settings.RequireSignature && wfSecret != "" {
+		sig := headers.Get("X-Autoyetu-Signature")
+		if sig == "" {
+			return fmt.Errorf("header X-Autoyetu-Signature em falta")
+		}
+		mac := hmac.New(sha256.New, []byte(wfSecret))
+		mac.Write(body)
+		expectedSig := hex.EncodeToString(mac.Sum(nil))
+		if !hmac.Equal([]byte(sig), []byte(expectedSig)) {
+			return fmt.Errorf("assinatura HMAC inválida")
+		}
+	}
+
+	// 2. Auth methods
+	switch settings.Authentication {
+	case "basicAuth":
+		if authUser != settings.BasicAuthUser || authPass != settings.BasicAuthPassword {
+			return fmt.Errorf("credenciais Basic Auth inválidas")
+		}
+	case "headerAuth":
+		hdrName := settings.HeaderAuthName
+		if hdrName == "" {
+			hdrName = "X-API-Key"
+		}
+		val := headers.Get(hdrName)
+		if val == "" {
+			return fmt.Errorf("header de autenticação '%s' em falta", hdrName)
+		}
+		if val != settings.HeaderAuthValue {
+			return fmt.Errorf("valor de autenticação para '%s' inválido", hdrName)
+		}
+	case "jwtAuth":
+		authHeader := headers.Get("Authorization")
+		tokenStr := ""
+		if strings.HasPrefix(authHeader, "Bearer ") {
+			tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
+		} else if strings.HasPrefix(authHeader, "bearer ") {
+			tokenStr = strings.TrimPrefix(authHeader, "bearer ")
+		} else {
+			tokenStr = authHeader
+		}
+		if tokenStr == "" {
+			return fmt.Errorf("token JWT em falta no header Authorization")
+		}
+		if settings.JWTSecret == "" {
+			return fmt.Errorf("chave secreta JWT não configurada no nó")
+		}
+		token, err := jwt.Parse(tokenStr, func(token *jwt.Token) (any, error) {
+			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+				return nil, fmt.Errorf("método de assinatura inesperado: %v", token.Header["alg"])
+			}
+			return []byte(settings.JWTSecret), nil
+		})
+		if err != nil || !token.Valid {
+			return fmt.Errorf("token JWT inválido ou expirado: %v", err)
+		}
+	}
+
+	return nil
+}
+
+func (s *WebhookService) ExtractWebhookConfig(nodes []model.Node) (map[string]string, map[string]string, map[string]WebhookNodeSettings, bool, bool) {
+	paths := make(map[string]string)
+	methods := make(map[string]string)
+	settings := make(map[string]WebhookNodeSettings)
+	requireSig := false
+	hasRespondNode := false
+
+	for _, n := range nodes {
+		if s.IsWebhookTriggerNode(n) {
+			st := WebhookNodeSettings{
+				NodeID:          n.ID,
+				HTTPMethod:      "POST",
+				Authentication:  "none",
+				RespondMode:     "immediately",
+				ResponseCode:    200,
+				ResponseMessage: "Workflow got started",
+			}
+			if method, ok := n.Data["httpMethod"].(string); ok && method != "" {
+				st.HTTPMethod = strings.ToUpper(method)
+			}
+			if path, ok := n.Data["webhookPath"].(string); ok && path != "" {
+				st.WebhookPath = path
+				paths[path] = n.ID
+			}
+			if auth, ok := n.Data["authentication"].(string); ok && auth != "" {
+				st.Authentication = auth
+			}
+			if u, ok := n.Data["basicAuthUser"].(string); ok {
+				st.BasicAuthUser = u
+			}
+			if p, ok := n.Data["basicAuthPassword"].(string); ok {
+				st.BasicAuthPassword = p
+			}
+			if hn, ok := n.Data["headerAuthName"].(string); ok && hn != "" {
+				st.HeaderAuthName = hn
+			} else {
+				st.HeaderAuthName = "X-API-Key"
+			}
+			if hv, ok := n.Data["headerAuthValue"].(string); ok {
+				st.HeaderAuthValue = hv
+			}
+			if jwtSec, ok := n.Data["jwtSecret"].(string); ok {
+				st.JWTSecret = jwtSec
+			}
+			if rm, ok := n.Data["respondMode"].(string); ok && rm != "" {
+				st.RespondMode = rm
+			}
+			if code, ok := n.Data["responseCode"].(float64); ok && code > 0 {
+				st.ResponseCode = int(code)
+			}
+			if msg, ok := n.Data["responseData"].(string); ok && msg != "" {
+				st.ResponseMessage = msg
+			} else if msg, ok := n.Data["responseMessage"].(string); ok && msg != "" {
+				st.ResponseMessage = msg
+			}
+			if reqSig, ok := n.Data["requireSignature"].(bool); ok {
+				st.RequireSignature = reqSig
+				if reqSig {
+					requireSig = true
+				}
+			}
+			methods[n.ID] = st.HTTPMethod
+			settings[n.ID] = st
+		}
+		if s.IsRespondToWebhookNode(n) {
+			hasRespondNode = true
+		}
+	}
+	return paths, methods, settings, requireSig, hasRespondNode
+}
+
+func (s *WebhookService) IsWebhookTriggerNode(n model.Node) bool {
+	if n.Type == "WEBHOOK_TRIGGER" {
+		return true
+	}
+	if s.registry != nil {
+		if desc, ok := s.registry.GetDescriptor(n.Type); ok {
+			return desc.IsTrigger && desc.TriggerType == "webhook"
+		}
+	}
+	return false
+}
+
+func (s *WebhookService) IsRespondToWebhookNode(n model.Node) bool {
+	return n.Type == "RESPOND_TO_WEBHOOK"
+}
+
+func (s *WebhookService) SubmitWebhookJob(job orchestrator.Job) bool {
+	if s.pool == nil {
+		return false
+	}
+	return s.pool.Submit(job)
+}
+```
+
+---
+
+## `backend/internal/service/workflow_service.go`
+
+```go
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	json "github.com/goccy/go-json"
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/internal/scheduler"
+	"github.com/google/uuid"
+	"gorm.io/datatypes"
+	"gorm.io/gorm"
+)
+
+var ReservedVariableNames = map[string]bool{
+	"self": true, "items": true, "webhook": true, "index": true, "item": true,
+	"merged": true, "ifResult": true, "switchValue": true, "matchedCase": true,
+	"approved": true, "logs": true, "count": true, "response": true, "model": true,
+	"prompt": true, "rawResponse": true, "timestamp": true, "execution_type": true,
+	"httpResponse": true, "polling_empty": true, "aggregatedList": true, "value": true,
+	"sum": true, "min": true, "max": true, "average": true, "formattedDate": true,
+	"iso": true, "unix": true, "passed": true, "error": true, "errorMessage": true,
+	"__isTest": true, "__credential": true, "__paginationToken": true,
+	"__callStack": true, "__loopState": true, "__byNode": true, "__activePorts": true,
+	"__parallel": true, "__pause": true, "__waitSuspended": true,
+	"runIndex": true, "executionID": true, "resumeApproved": true, "childExecutionID": true,
+	"$prev": true, "$inputItems": true, "$json": true, "$node": true, "$context": true,
+	"$input": true, "$workflow": true, "$execution": true, "$http": true, "$now": true, "$uuid": true,
+}
+
+type WorkflowService struct {
+	db        *gorm.DB
+	scheduler *scheduler.Scheduler
+	registry  *node_definition.NodeRegistry
+}
+
+func NewWorkflowService(db *gorm.DB, sched *scheduler.Scheduler, registry *node_definition.NodeRegistry) *WorkflowService {
+	return &WorkflowService{
+		db:        db,
+		scheduler: sched,
+		registry:  registry,
+	}
+}
+
+type CreateWorkflowInput struct {
+	Name        string
+	FolderID    *string
+	WorkspaceID string
+	UserID      uint
+}
+
+func (s *WorkflowService) Create(input CreateWorkflowInput) (*model.Workflow, error) {
+	workflow := model.Workflow{
+		ID:              uuid.New().String(),
+		Name:            input.Name,
+		WorkspaceID:     input.WorkspaceID,
+		CreatedByUserID: input.UserID,
+		FolderID:        input.FolderID,
+		WebhookSecret:   uuid.New().String(),
+		ActiveVersion:   0,
+		DraftVersion:    1,
+	}
+
+	tx := s.db.Begin()
+	if err := tx.Create(&workflow).Error; err != nil {
+		tx.Rollback()
+		return nil, fmt.Errorf("falha ao criar workflow: %w", err)
+	}
+
+	snapshot := model.WorkflowSnapshot{
+		Nodes:       []model.Node{},
+		Connections: []model.Connection{},
+	}
+	snapshotBytes, _ := json.Marshal(snapshot)
+
+	wv := model.WorkflowVersion{
+		WorkflowID: workflow.ID,
+		Version:    1,
+		AuthorID:   input.UserID,
+		Message:    "Workflow criado",
+		Snapshot:   datatypes.JSON(snapshotBytes),
+	}
+	if err := tx.Create(&wv).Error; err != nil {
+		tx.Rollback()
+		return nil, fmt.Errorf("falha ao criar versão inicial: %w", err)
+	}
+
+	tx.Commit()
+	s.CacheWorkflowSnapshot(workflow.ID, 1, snapshotBytes)
+	return &workflow, nil
+}
+
+func (s *WorkflowService) List(workspaceID string, userRole string, page, limit int, search, folderID string, all bool) ([]model.Workflow, int64, map[string]string, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 10
+	}
+	offset := (page - 1) * limit
+
+	var query *gorm.DB
+	if userRole == "admin" && (workspaceID == "system" || workspaceID == "" || all) {
+		query = s.db.Model(&model.Workflow{})
+	} else {
+		query = s.db.Model(&model.Workflow{}).Where("workspace_id = ?", workspaceID)
+	}
+
+	if search != "" {
+		searchTerm := "%" + strings.ToLower(search) + "%"
+		query = query.Where("LOWER(name) LIKE ?", searchTerm)
+
+		if folderID != "" && folderID != "all" && folderID != "*" && !all {
+			var allFolders []model.Folder
+			s.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
+
+			childrenMap := make(map[string][]string)
+			for _, f := range allFolders {
+				if f.ParentFolderID != nil {
+					childrenMap[*f.ParentFolderID] = append(childrenMap[*f.ParentFolderID], f.ID)
+				}
+			}
+
+			descendantIDs := []string{folderID}
+			queue := []string{folderID}
+			for len(queue) > 0 {
+				curr := queue[0]
+				queue = queue[1:]
+				for _, childID := range childrenMap[curr] {
+					descendantIDs = append(descendantIDs, childID)
+					queue = append(queue, childID)
+				}
+			}
+
+			query = query.Where("folder_id IN ?", descendantIDs)
+		}
+	} else {
+		if all {
+			// Sem filtro por folder
+		} else if folderID != "" {
+			if folderID == "root" || folderID == "null" {
+				query = query.Where("folder_id IS NULL")
+			} else {
+				query = query.Where("folder_id = ?", folderID)
+			}
+		} else {
+			query = query.Where("folder_id IS NULL")
+		}
+	}
+
+	var total int64
+	query.Count(&total)
+
+	var workflows []model.Workflow
+	if err := query.Order("created_at DESC").Limit(limit).Offset(offset).Find(&workflows).Error; err != nil {
+		return nil, 0, nil, err
+	}
+
+	folderPaths := make(map[string]string)
+	if search != "" || all {
+		var allFolders []model.Folder
+		s.db.Where("workspace_id = ?", workspaceID).Find(&allFolders)
+
+		folderMap := make(map[string]model.Folder)
+		for _, f := range allFolders {
+			folderMap[f.ID] = f
+		}
+
+		for _, wf := range workflows {
+			if wf.FolderID != nil && folderPaths[*wf.FolderID] == "" {
+				path := ""
+				currID := *wf.FolderID
+				for depth := 0; depth < 20 && currID != ""; depth++ {
+					if f, ok := folderMap[currID]; ok {
+						if path == "" {
+							path = f.Name
+						} else {
+							path = f.Name + " / " + path
+						}
+						if f.ParentFolderID != nil {
+							currID = *f.ParentFolderID
+						} else {
+							currID = ""
+						}
+					} else {
+						break
+					}
+				}
+				folderPaths[*wf.FolderID] = path
+			}
+		}
+	}
+
+	return workflows, total, folderPaths, nil
+}
+
+func (s *WorkflowService) Get(id string, workspaceID string, userRole string, versionParam string) (*model.Workflow, error) {
+	var workflow model.Workflow
+	var err error
+	if userRole == "admin" {
+		err = s.db.Where("id = ?", id).First(&workflow).Error
+	} else {
+		err = s.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error
+	}
+	if err != nil {
+		return nil, errors.New("workflow não encontrado")
+	}
+
+	version := workflow.DraftVersion
+	if versionParam == "active" && workflow.ActiveVersion > 0 {
+		version = workflow.ActiveVersion
+	}
+
+	var wv model.WorkflowVersion
+	if err := s.db.Where("workflow_id = ? AND version = ?", id, version).Order("created_at DESC").First(&wv).Error; err != nil {
+		return nil, errors.New("versão do workflow não encontrada")
+	}
+
+	var snapshot model.WorkflowSnapshot
+	_ = json.Unmarshal(wv.Snapshot, &snapshot)
+
+	workflow.Nodes = snapshot.Nodes
+	workflow.Connections = snapshot.Connections
+
+	return &workflow, nil
+}
+
+func (s *WorkflowService) Update(id, workspaceID string, userID uint, name, webhookSecret, folderID *string, nodes []model.Node, connections []model.Connection) (*model.Workflow, []string, error) {
+	var workflow model.Workflow
+	if err := s.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+		return nil, nil, errors.New("workflow não encontrado")
+	}
+
+	// Validar nomes de variáveis
+	for _, node := range nodes {
+		if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
+			if strings.HasPrefix(varName, "__") {
+				return nil, nil, fmt.Errorf("o nome da variável '%s' no node '%s' não pode começar com '__' (prefixo reservado)", varName, node.Name)
+			}
+			if ReservedVariableNames[varName] {
+				return nil, nil, fmt.Errorf("o nome da variável '%s' no node '%s' é uma palavra reservada", varName, node.Name)
+			}
+		}
+	}
+
+	tx := s.db.Begin()
+
+	if name != nil {
+		workflow.Name = *name
+	}
+	if webhookSecret != nil && *webhookSecret != "" {
+		workflow.WebhookSecret = *webhookSecret
+	}
+	if folderID != nil {
+		workflow.FolderID = folderID
+	}
+
+	if workflow.ActiveVersion > 0 && workflow.ActiveVersion == workflow.DraftVersion {
+		workflow.DraftVersion = workflow.DraftVersion + 1
+	}
+
+	snapshot := model.WorkflowSnapshot{
+		Nodes:       nodes,
+		Connections: connections,
+	}
+	snapshotBytes, _ := json.Marshal(snapshot)
+
+	var existingWv model.WorkflowVersion
+	if err := tx.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.DraftVersion).Order("created_at DESC").First(&existingWv).Error; err == nil {
+		existingWv.Snapshot = datatypes.JSON(snapshotBytes)
+		existingWv.Message = "Rascunho atualizado"
+		if err := tx.Save(&existingWv).Error; err != nil {
+			tx.Rollback()
+			return nil, nil, fmt.Errorf("falha ao atualizar rascunho: %w", err)
+		}
+	} else {
+		wv := model.WorkflowVersion{
+			WorkflowID: workflow.ID,
+			Version:    workflow.DraftVersion,
+			AuthorID:   userID,
+			Message:    "Rascunho atualizado",
+			Snapshot:   datatypes.JSON(snapshotBytes),
+		}
+		if err := tx.Create(&wv).Error; err != nil {
+			tx.Rollback()
+			return nil, nil, fmt.Errorf("falha ao salvar nova versão do rascunho: %w", err)
+		}
+	}
+
+	// Limitar histórico a 50 versões
+	var versionsToDelete []string
+	tx.Model(&model.WorkflowVersion{}).
+		Where("workflow_id = ?", workflow.ID).
+		Order("version DESC").
+		Offset(50).
+		Pluck("id", &versionsToDelete)
+	if len(versionsToDelete) > 0 {
+		tx.Where("id IN ?", versionsToDelete).Delete(&model.WorkflowVersion{})
+	}
+
+	if err := tx.Save(&workflow).Error; err != nil {
+		tx.Rollback()
+		return nil, nil, fmt.Errorf("falha ao atualizar workflow: %w", err)
+	}
+
+	tx.Commit()
+
+	if redis.Client != nil {
+		ctx := context.Background()
+		redis.Client.Del(ctx, fmt.Sprintf("wf:snapshot:%s:%d", workflow.ID, workflow.DraftVersion))
+		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
+	}
+
+	s.CacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, snapshotBytes)
+
+	warnings := detectNamingConflicts(nodes, connections)
+	workflow.Nodes = nodes
+	workflow.Connections = connections
+
+	return &workflow, warnings, nil
+}
+
+func (s *WorkflowService) Publish(id, workspaceID string, targetVersion int) (*model.Workflow, error) {
+	var workflow model.Workflow
+	if err := s.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+		return nil, errors.New("workflow não encontrado")
+	}
+
+	var publishedSnapshotBytes []byte
+	if targetVersion > 0 {
+		var wv model.WorkflowVersion
+		if err := s.db.Where("workflow_id = ? AND version = ?", id, targetVersion).Order("created_at DESC").First(&wv).Error; err != nil {
+			return nil, errors.New("versão especificada não encontrada")
+		}
+		workflow.ActiveVersion = targetVersion
+		publishedSnapshotBytes = wv.Snapshot
+	} else {
+		var draftWv model.WorkflowVersion
+		if err := s.db.Where("workflow_id = ? AND version = ?", id, workflow.DraftVersion).Order("created_at DESC").First(&draftWv).Error; err != nil {
+			return nil, errors.New("nenhum rascunho encontrado para publicar")
+		}
+		workflow.ActiveVersion = workflow.DraftVersion
+		workflow.DraftVersion = workflow.DraftVersion + 1
+		publishedSnapshotBytes = draftWv.Snapshot
+	}
+
+	if err := s.db.Save(&workflow).Error; err != nil {
+		return nil, fmt.Errorf("falha ao publicar workflow: %w", err)
+	}
+
+	if redis.Client != nil {
+		ctx := context.Background()
+		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
+		keys, err := redis.Client.Keys(ctx, fmt.Sprintf("wf:snapshot:%s:*", workflow.ID)).Result()
+		if err == nil && len(keys) > 0 {
+			redis.Client.Del(ctx, keys...)
+		}
+	}
+
+	s.CacheWorkflowSnapshot(workflow.ID, workflow.ActiveVersion, publishedSnapshotBytes)
+	s.CacheWebhookConfig(workflow.ID, workflow, publishedSnapshotBytes)
+	s.SyncWorkflowScheduler(workflow, publishedSnapshotBytes)
+
+	var snapshot model.WorkflowSnapshot
+	_ = json.Unmarshal(publishedSnapshotBytes, &snapshot)
+	workflow.Nodes = snapshot.Nodes
+	workflow.Connections = snapshot.Connections
+
+	return &workflow, nil
+}
+
+func (s *WorkflowService) Delete(id, workspaceID string) error {
+	var workflow model.Workflow
+	if err := s.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+		return errors.New("workflow não encontrado")
+	}
+
+	s.InvalidateWorkflowCache(id)
+	if s.scheduler != nil {
+		_ = s.scheduler.SyncWorkflowSchedule(id, "", false)
+	}
+
+	if err := s.db.Delete(&workflow).Error; err != nil {
+		return fmt.Errorf("falha ao eliminar workflow: %w", err)
+	}
+
+	return nil
+}
+
+func (s *WorkflowService) ListVersions(workflowID, workspaceID string) ([]model.WorkflowVersion, error) {
+	var workflow model.Workflow
+	if err := s.db.Where("id = ? AND workspace_id = ?", workflowID, workspaceID).First(&workflow).Error; err != nil {
+		return nil, errors.New("workflow não encontrado")
+	}
+
+	var versions []model.WorkflowVersion
+	if err := s.db.Where("workflow_id = ?", workflowID).Order("version DESC").Find(&versions).Error; err != nil {
+		return nil, err
+	}
+	return versions, nil
+}
+
+func (s *WorkflowService) RestoreVersion(workflowID, workspaceID, versionID string, userID uint) (*model.Workflow, error) {
+	var workflow model.Workflow
+	if err := s.db.Where("id = ? AND workspace_id = ?", workflowID, workspaceID).First(&workflow).Error; err != nil {
+		return nil, errors.New("workflow não encontrado")
+	}
+
+	var targetVersion model.WorkflowVersion
+	var err error
+	if vInt, errConv := strconv.Atoi(versionID); errConv == nil {
+		err = s.db.Where("workflow_id = ? AND (id = ? OR version = ?)", workflowID, versionID, vInt).Order("created_at DESC").First(&targetVersion).Error
+	} else {
+		err = s.db.Where("workflow_id = ? AND id = ?", workflowID, versionID).First(&targetVersion).Error
+	}
+	if err != nil {
+		return nil, errors.New("versão alvo não encontrada")
+	}
+
+	newDraftVersion := workflow.DraftVersion
+	if workflow.ActiveVersion > 0 && workflow.ActiveVersion == workflow.DraftVersion {
+		newDraftVersion = workflow.DraftVersion + 1
+	}
+
+	tx := s.db.Begin()
+
+	newWv := model.WorkflowVersion{
+		WorkflowID: workflow.ID,
+		Version:    newDraftVersion,
+		AuthorID:   userID,
+		Message:    fmt.Sprintf("Restaurado a partir da Versão %d", targetVersion.Version),
+		Snapshot:   targetVersion.Snapshot,
+	}
+	if err := tx.Create(&newWv).Error; err != nil {
+		tx.Rollback()
+		return nil, fmt.Errorf("falha ao criar nova versão restaurada: %w", err)
+	}
+
+	workflow.DraftVersion = newDraftVersion
+	if err := tx.Save(&workflow).Error; err != nil {
+		tx.Rollback()
+		return nil, fmt.Errorf("falha ao atualizar workflow: %w", err)
+	}
+
+	tx.Commit()
+
+	s.CacheWorkflowSnapshot(workflow.ID, newDraftVersion, targetVersion.Snapshot)
+
+	var snapshot model.WorkflowSnapshot
+	_ = json.Unmarshal(targetVersion.Snapshot, &snapshot)
+	workflow.Nodes = snapshot.Nodes
+	workflow.Connections = snapshot.Connections
+
+	return &workflow, nil
+}
+
+func (s *WorkflowService) CacheWorkflowSnapshot(workflowID string, version int, snapshotBytes []byte) {
+	if redis.Client == nil {
+		return
+	}
+	key := fmt.Sprintf("wf:snapshot:%s:%d", workflowID, version)
+	redis.Client.Set(context.Background(), key, snapshotBytes, 1*time.Hour)
+}
+
+func (s *WorkflowService) CacheWebhookConfig(workflowID string, wf model.Workflow, snapshotBytes []byte) {
+	if redis.Client == nil {
+		return
+	}
+	var snapshot model.WorkflowSnapshot
+	_ = json.Unmarshal(snapshotBytes, &snapshot)
+
+	requireSig := false
+	hasRespondNode := false
+	for _, n := range snapshot.Nodes {
+		if n.Type == "WEBHOOK_TRIGGER" {
+			if val, ok := n.Data["requireSignature"].(bool); ok {
+				requireSig = val
+			}
+		}
+		if n.Type == "RESPOND_TO_WEBHOOK" {
+			hasRespondNode = true
+		}
+	}
+
+	cfg := map[string]any{
+		"active_version":     wf.ActiveVersion,
+		"webhook_secret":     wf.WebhookSecret,
+		"require_signature":  requireSig,
+		"has_respond_node":   hasRespondNode,
+		"created_by_user_id": wf.CreatedByUserID,
+		"workspace_id":       wf.WorkspaceID,
+	}
+	b, _ := json.Marshal(cfg)
+	redis.Client.Set(context.Background(), "wf:webhookcfg:"+workflowID, b, 0)
+}
+
+func (s *WorkflowService) SyncWorkflowScheduler(workflow model.Workflow, snapshotBytes []byte) {
+	if s.scheduler == nil {
+		return
+	}
+
+	var snapshot model.WorkflowSnapshot
+	_ = json.Unmarshal(snapshotBytes, &snapshot)
+
+	var cronExpr string
+	for _, node := range snapshot.Nodes {
+		isPolling := node.Type == "POLLING_TRIGGER" || node.Type == "CRON_TRIGGER"
+
+		if !isPolling && s.registry != nil {
+			if desc, ok := s.registry.GetDescriptor(node.Type); ok {
+				if desc.IsTrigger && (desc.TriggerType == "polling" || desc.TriggerType == "cron") {
+					isPolling = true
+				}
+			}
+		}
+
+		if isPolling {
+			nodeData := map[string]any(node.Data)
+			if nodeData == nil {
+				continue
+			}
+
+			interval := ""
+			if v, ok := nodeData["pollInterval"].(string); ok && v != "" {
+				interval = v
+			} else if v, ok := nodeData["interval"].(string); ok && v != "" {
+				interval = v
+			}
+
+			customCron := ""
+			if v, ok := nodeData["cronExpression"].(string); ok {
+				customCron = v
+			}
+
+			switch interval {
+			case "1m":
+				cronExpr = "*/1 * * * *"
+			case "5m":
+				cronExpr = "*/5 * * * *"
+			case "15m":
+				cronExpr = "*/15 * * * *"
+			case "30m":
+				cronExpr = "*/30 * * * *"
+			case "1h":
+				cronExpr = "0 * * * *"
+			case "6h":
+				cronExpr = "0 */6 * * *"
+			case "12h":
+				cronExpr = "0 */12 * * *"
+			case "24h", "1d":
+				cronExpr = "0 0 * * *"
+			case "custom":
+				if customCron != "" {
+					cronExpr = customCron
+				}
+			default:
+				if customCron != "" {
+					cronExpr = customCron
+				}
+			}
+			if cronExpr != "" {
+				break
+			}
+		}
+	}
+
+	if cronExpr != "" && workflow.ActiveVersion > 0 {
+		_ = s.scheduler.SyncWorkflowSchedule(workflow.ID, cronExpr, true)
+	} else {
+		_ = s.scheduler.SyncWorkflowSchedule(workflow.ID, "", false)
+	}
+}
+
+func (s *WorkflowService) InvalidateWorkflowCache(workflowID string) {
+	if redis.Client == nil {
+		return
+	}
+	ctx := context.Background()
+	redis.Client.Del(ctx, "wf:webhookcfg:"+workflowID)
+	keys, err := redis.Client.Keys(ctx, fmt.Sprintf("wf:snapshot:%s:*", workflowID)).Result()
+	if err == nil && len(keys) > 0 {
+		redis.Client.Del(ctx, keys...)
+	}
+}
+
+func detectNamingConflicts(nodes []model.Node, connections []model.Connection) []string {
+	var warnings []string
+	incomingCounts := make(map[string]int)
+	for _, conn := range connections {
+		incomingCounts[conn.ToNodeID]++
+	}
+	varNameMap := make(map[string]string)
+	for _, node := range nodes {
+		varName, ok := node.Data["variableName"].(string)
+		if !ok || varName == "" {
+			continue
+		}
+		if origNodeName, exists := varNameMap[varName]; exists {
+			if incomingCounts[node.ID] > 1 {
+				warnings = append(warnings, fmt.Sprintf(
+					"Aviso: O node '%s' usa a mesma variável '%s' que o node '%s'. Em nós de junção/merge, isso pode sobrescrever dados.",
+					node.Name, varName, origNodeName,
+				))
+			}
+		} else {
+			varNameMap[varName] = node.Name
+		}
+	}
+	return warnings
 }
 ```
 

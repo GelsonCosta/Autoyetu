@@ -17,7 +17,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { PlusIcon, TrashIcon, ChevronDownIcon, BracesIcon } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { Credential } from "@/features/credentials/types/credential.types";
@@ -37,7 +36,7 @@ interface DynamicNodeFormProps {
   onSubmit?: () => void;
   formId?: string;
   hideSubmitButton?: boolean;
-  filterGroup?: "parameter" | "setting"; // Only render properties matching this group. If omitted, renders all.
+  filterGroup?: "parameter" | "setting";
   inputData?: any;
   outputData?: any;
   nodeName?: string;
@@ -48,9 +47,8 @@ interface DynamicNodeFormProps {
 }
 
 /**
- * DynamicNodeForm renders a form from a NodeDescriptor's properties.
- * Each property type maps to a specific UI component. Supports conditional
- * visibility via displayOptions, nested collections, and key-value pair editors.
+ * DynamicNodeForm renders a syntactic, data-dense form from a NodeDescriptor's properties.
+ * Designed with clean technical aesthetics, clear typography, and subtle component borders.
  */
 export function DynamicNodeForm({
   descriptor,
@@ -90,6 +88,12 @@ export function DynamicNodeForm({
     [values, onChange],
   );
 
+  const filteredProperties = descriptor.properties.filter((prop) => {
+    if (!filterGroup) return true;
+    const propGroup = prop.group || "parameter";
+    return propGroup === filterGroup;
+  });
+
   return (
     <form
       id={formId}
@@ -102,31 +106,25 @@ export function DynamicNodeForm({
           e.stopPropagation();
         }
       }}
-      className="space-y-4"
+      className="space-y-4.5"
     >
-      {descriptor.properties
-        .filter((prop) => {
-          if (!filterGroup) return true; // No filter — render all
-          const propGroup = prop.group || "parameter"; // Default to "parameter"
-          return propGroup === filterGroup;
-        })
-        .map((prop) => (
-          <PropertyField
-            key={prop.name}
-            property={prop}
-            value={values[prop.name]}
-            allValues={values}
-            onChange={(val) => handleChange(prop.name, val)}
-            credentials={credentials}
-            inputData={inputData}
-            outputData={outputData}
-            nodeName={nodeName || descriptor.displayName}
-            nodeId={nodeId}
-            onExecuteStep={onExecuteStep}
-            isExecuting={isExecuting}
-            isSuccess={isSuccess}
-          />
-        ))}
+      {filteredProperties.map((prop) => (
+        <PropertyField
+          key={prop.name}
+          property={prop}
+          value={values[prop.name]}
+          allValues={values}
+          onChange={(val) => handleChange(prop.name, val)}
+          credentials={credentials}
+          inputData={inputData}
+          outputData={outputData}
+          nodeName={nodeName || descriptor.displayName}
+          nodeId={nodeId}
+          onExecuteStep={onExecuteStep}
+          isExecuting={isExecuting}
+          isSuccess={isSuccess}
+        />
+      ))}
       {onSubmit && !hideSubmitButton && (
         <div className="flex justify-end pt-2">
           <Button type="submit" size="sm">
@@ -266,26 +264,34 @@ function StringField({
   onChange: (v: any) => void;
 }) {
   const [editorOpen, setEditorOpen] = useState(false);
+  const isVariableField = property.name === "variableName";
+  const hasInvalidPrefix = isVariableField && /^__/.test(value ?? "");
 
   return (
-    <Field>
-      <div className="flex justify-between items-center mb-1">
-        <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary"
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+          {property.required && (
+            <span className="text-destructive font-mono text-xs">*</span>
+          )}
+        </label>
+        <button
+          type="button"
           onClick={() => setEditorOpen(true)}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono font-medium rounded bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+          title="Open Expression Editor"
         >
-          <BracesIcon size={12} />
-          Expr
-        </Button>
+          <BracesIcon className="w-3 h-3 text-muted-foreground/80" />
+          <span>Expr</span>
+        </button>
       </div>
+
       {property.typeOptions?.rows ? (
         <Textarea
           value={value ?? property.default ?? ""}
           onChange={(e) => {
-            if (property.name === "variableName" && /^__/.test(e.target.value)) {
+            if (isVariableField && /^__/.test(e.target.value)) {
               toast.error("Variáveis não podem começar com '__'");
               return;
             }
@@ -293,25 +299,39 @@ function StringField({
           }}
           placeholder={property.placeholder}
           rows={property.typeOptions.rows as number}
-          className={`font-mono text-xs resize-y ${property.name === "variableName" && /^__/.test(value ?? "") ? "border-red-500 focus-visible:ring-red-500" : ""}`}
+          className={`font-mono text-xs bg-muted/15 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60 p-3 min-h-28 resize-y transition-all ${
+            hasInvalidPrefix
+              ? "border-destructive focus-visible:ring-destructive"
+              : ""
+          }`}
         />
       ) : (
         <Input
           value={value ?? property.default ?? ""}
           onChange={(e) => {
-            if (property.name === "variableName" && /^__/.test(e.target.value)) {
+            if (isVariableField && /^__/.test(e.target.value)) {
               toast.error("Variáveis não podem começar com '__'");
               return;
             }
             onChange(e.target.value.replace(/[\r\n]+/g, ""));
           }}
           placeholder={property.placeholder}
-          className={property.name === "variableName" && /^__/.test(value ?? "") ? "border-red-500 focus-visible:ring-red-500" : ""}
+          className={`h-9 bg-muted/15 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60 text-sm transition-all ${
+            isVariableField ? "font-mono text-xs" : ""
+          } ${
+            hasInvalidPrefix
+              ? "border-destructive focus-visible:ring-destructive"
+              : ""
+          }`}
         />
       )}
+
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
+
       <ExpressionEditorModal
         open={editorOpen}
         onOpenChange={setEditorOpen}
@@ -319,7 +339,7 @@ function StringField({
         onChange={onChange}
         title={`Expression for ${property.displayName}`}
       />
-    </Field>
+    </div>
   );
 }
 
@@ -333,18 +353,26 @@ function NumberField({
   onChange: (v: any) => void;
 }) {
   return (
-    <Field>
-      <FieldLabel>{property.displayName}</FieldLabel>
+    <div className="flex flex-col gap-1.5">
+      <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+        <span>{property.displayName}</span>
+        {property.required && (
+          <span className="text-destructive font-mono text-xs">*</span>
+        )}
+      </label>
       <Input
         type="number"
         value={value ?? property.default ?? 0}
         onChange={(e) => onChange(Number(e.target.value))}
         placeholder={property.placeholder}
+        className="h-9 bg-muted/15 border-input/80 font-mono text-sm focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60"
       />
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -369,19 +397,19 @@ function BooleanField({
   const checked = value !== undefined ? Boolean(value) : Boolean(defaultValue);
 
   return (
-    <Field>
-      <div className="flex items-center justify-between py-1">
-        <div>
-          <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
-          {property.description && (
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {property.description}
-            </p>
-          )}
-        </div>
-        <Switch checked={checked} onCheckedChange={onChange} />
+    <div className="flex items-center justify-between p-3 rounded-lg border border-border/60 bg-muted/10 hover:bg-muted/15 transition-colors">
+      <div className="space-y-0.5 pr-4">
+        <span className="text-[12px] font-medium text-foreground leading-snug">
+          {property.displayName}
+        </span>
+        {property.description && (
+          <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+            {property.description}
+          </p>
+        )}
       </div>
-    </Field>
+      <Switch checked={checked} onCheckedChange={onChange} />
+    </div>
   );
 }
 
@@ -395,11 +423,17 @@ function OptionsField({
   onChange: (v: any) => void;
 }) {
   const currentValue = String(value ?? property.default ?? "");
+
   return (
-    <Field>
-      <FieldLabel>{property.displayName}</FieldLabel>
+    <div className="flex flex-col gap-1.5">
+      <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+        <span>{property.displayName}</span>
+        {property.required && (
+          <span className="text-destructive font-mono text-xs">*</span>
+        )}
+      </label>
       <Select value={currentValue} onValueChange={onChange}>
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="h-9 w-full bg-muted/15 border-input/80 text-sm focus:ring-1 focus:ring-primary/40 focus:border-primary">
           <SelectValue placeholder={`Select ${property.displayName}`} />
         </SelectTrigger>
         <SelectContent>
@@ -411,9 +445,11 @@ function OptionsField({
         </SelectContent>
       </Select>
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -432,10 +468,15 @@ function WorkflowSelectField({
   const folderPaths = data?.folder_paths ?? {};
 
   return (
-    <Field>
-      <FieldLabel>{property.displayName}</FieldLabel>
+    <div className="flex flex-col gap-1.5">
+      <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+        <span>{property.displayName}</span>
+        {property.required && (
+          <span className="text-destructive font-mono text-xs">*</span>
+        )}
+      </label>
       <Select value={currentValue} onValueChange={onChange}>
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="h-9 w-full bg-muted/15 border-input/80 text-sm focus:ring-1 focus:ring-primary/40 focus:border-primary">
           <SelectValue
             placeholder={property.placeholder ?? "Select a workflow"}
           />
@@ -456,9 +497,11 @@ function WorkflowSelectField({
         </SelectContent>
       </Select>
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -474,28 +517,35 @@ function JsonField({
   const [editorOpen, setEditorOpen] = useState(false);
 
   return (
-    <Field>
-      <div className="flex justify-between items-center mb-1">
-        <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary"
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+          {property.required && (
+            <span className="text-destructive font-mono text-xs">*</span>
+          )}
+        </label>
+        <button
+          type="button"
           onClick={() => setEditorOpen(true)}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono font-medium rounded bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+          title="Open Expression Editor"
         >
-          <BracesIcon size={12} />
-          Expr
-        </Button>
+          <BracesIcon className="w-3 h-3 text-muted-foreground/80" />
+          <span>Expr</span>
+        </button>
       </div>
       <Textarea
         value={value ?? property.default ?? ""}
         onChange={(e) => onChange(e.target.value)}
         placeholder={property.placeholder}
-        className="font-mono text-sm resize-y"
+        className="font-mono text-xs bg-muted/15 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60 p-3 min-h-40 resize-y"
         rows={6}
       />
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
       <ExpressionEditorModal
         open={editorOpen}
@@ -504,7 +554,7 @@ function JsonField({
         onChange={onChange}
         title={`Expression for ${property.displayName}`}
       />
-    </Field>
+    </div>
   );
 }
 
@@ -534,9 +584,11 @@ function JavascriptField({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   return (
-    <Field>
-      <div className="flex justify-between items-center mb-1">
-        <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+        </label>
       </div>
       <CodeNodeEditor
         value={value || ""}
@@ -553,9 +605,11 @@ function JavascriptField({
         isSuccess={isSuccess}
       />
       {property.description && !isFullscreen && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -588,49 +642,63 @@ function KeyValueField({
   };
 
   return (
-    <Field>
-      <FieldLabel>{property.displayName}</FieldLabel>
-      <div className="space-y-2">
-        {pairs.map((pair, i) => (
-          <div key={i} className="flex gap-2 items-center">
-            <Input
-              value={pair.key}
-              onChange={(e) => updatePair(i, "key", e.target.value)}
-              placeholder="Key"
-              className="flex-1"
-            />
-            <Input
-              value={pair.value}
-              onChange={(e) => updatePair(i, "value", e.target.value)}
-              placeholder="Value"
-              className="flex-1"
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => removePair(i)}
-              className="shrink-0 h-9 w-9"
-            >
-              <TrashIcon className="h-3.5 w-3.5 text-muted-foreground" />
-            </Button>
-          </div>
-        ))}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={addPair}
-          className="w-full"
-        >
-          <PlusIcon className="h-3.5 w-3.5 mr-1" />
-          Add {property.displayName}
-        </Button>
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+        </label>
+        <span className="text-[11px] font-mono text-muted-foreground">
+          {pairs.length} {pairs.length === 1 ? "pair" : "pairs"}
+        </span>
       </div>
-      {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+
+      {pairs.length > 0 && (
+        <div className="space-y-2">
+          {pairs.map((pair, i) => (
+            <div key={i} className="flex gap-2 items-center">
+              <Input
+                value={pair.key}
+                onChange={(e) => updatePair(i, "key", e.target.value)}
+                placeholder="Key"
+                className="h-8.5 text-xs font-mono bg-muted/15 flex-1 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary"
+              />
+              <Input
+                value={pair.value}
+                onChange={(e) => updatePair(i, "value", e.target.value)}
+                placeholder="Value"
+                className="h-8.5 text-xs font-mono bg-muted/15 flex-1 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => removePair(i)}
+                className="h-8.5 w-8.5 shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+              >
+                <TrashIcon className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
+        </div>
       )}
-    </Field>
+
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={addPair}
+        className="w-full h-8 text-xs font-medium border-dashed border-border/80 hover:border-primary/60 hover:bg-primary/5 text-muted-foreground hover:text-primary transition-all"
+      >
+        <PlusIcon className="h-3.5 w-3.5 mr-1.5" />
+        Add {property.displayName}
+      </Button>
+
+      {property.description && (
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -682,50 +750,60 @@ function CollectionField({
       : property.displayName;
 
     return (
-      <div className="border rounded-lg overflow-hidden">
+      <div className="border border-border/70 rounded-lg overflow-hidden bg-muted/5">
         <button
           type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className="flex items-center justify-between w-full px-3 py-2.5 text-sm font-medium hover:bg-accent/50 transition-colors cursor-pointer bg-muted/30"
+          className="flex items-center justify-between w-full px-3.5 py-2.5 text-xs font-medium hover:bg-muted/20 transition-colors cursor-pointer bg-muted/15"
         >
-          <span className="font-semibold">{property.displayName}</span>
           <div className="flex items-center gap-2">
-            <span className="text-xs bg-muted px-2 py-0.5 rounded-full text-muted-foreground">
-              {items.length} item{items.length !== 1 ? "s" : ""}
+            <span className="font-semibold text-foreground/90">
+              {property.displayName}
             </span>
-            <ChevronDownIcon
-              className={`h-4 w-4 transition-transform ${isOpen ? "rotate-180" : ""}`}
-            />
+            <span className="text-[10px] font-mono bg-muted/60 px-1.5 py-0.5 rounded text-muted-foreground border border-border/40">
+              {items.length} {items.length !== 1 ? "items" : "item"}
+            </span>
           </div>
+          <ChevronDownIcon
+            className={`h-4 w-4 text-muted-foreground transition-transform duration-200 ${
+              isOpen ? "rotate-180" : ""
+            }`}
+          />
         </button>
+
         {isOpen && (
-          <div className="p-3 space-y-4 bg-background">
+          <div className="p-3 space-y-3.5 border-t border-border/50 bg-background/50">
             {items.map((item, index) => {
               const mergedValues = { ...allValues, ...item };
               return (
-                <div key={index} className="p-3 border rounded-md relative bg-accent/10">
-                  <div className="flex items-center justify-between mb-2 pb-1 border-b border-border/40">
-                    <span className="text-xs font-semibold text-primary uppercase tracking-wider">
-                      {singularName} #{index}
+                <div
+                  key={index}
+                  className="p-3 border border-border/60 rounded-md relative bg-muted/10 space-y-3"
+                >
+                  <div className="flex items-center justify-between pb-1.5 border-b border-border/40">
+                    <span className="text-[11px] font-mono font-semibold text-primary uppercase tracking-wider">
+                      {singularName} #{index + 1}
                     </span>
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                      className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                       onClick={() => handleRemoveItem(index)}
                     >
-                      <TrashIcon className="h-4 w-4" />
+                      <TrashIcon className="h-3.5 w-3.5" />
                     </Button>
                   </div>
-                  <div className="space-y-3 mt-1">
+                  <div className="space-y-3">
                     {property.properties?.map((subProp) => (
                       <PropertyField
                         key={subProp.name}
                         property={subProp}
                         value={item[subProp.name]}
                         allValues={mergedValues}
-                        onChange={(val) => handleItemChange(index, subProp.name, val)}
+                        onChange={(val) =>
+                          handleItemChange(index, subProp.name, val)
+                        }
                         credentials={credentials}
                       />
                     ))}
@@ -738,9 +816,9 @@ function CollectionField({
               variant="outline"
               size="sm"
               onClick={handleAddItem}
-              className="w-full border-dashed"
+              className="w-full h-8 text-xs font-medium border-dashed border-border/80 hover:border-primary/60 hover:bg-primary/5 text-muted-foreground hover:text-primary transition-all"
             >
-              <PlusIcon className="h-4 w-4 mr-2" />
+              <PlusIcon className="h-3.5 w-3.5 mr-1.5" />
               Add {singularName}
             </Button>
           </div>
@@ -749,31 +827,33 @@ function CollectionField({
     );
   }
 
-  // Handle single value (original logic)
+  // Handle single value
   const collectionValues = (value ?? {}) as Record<string, any>;
 
   const handleSubChange = (name: string, val: any) => {
     onChange({ ...collectionValues, [name]: val });
   };
 
-  // Merge collection values into allValues for displayOptions evaluation
   const mergedValues = { ...allValues, ...collectionValues };
 
   return (
-    <div className="border rounded-lg">
+    <div className="border border-border/70 rounded-lg overflow-hidden bg-muted/5">
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center justify-between w-full px-3 py-2.5 text-sm font-medium hover:bg-accent/50 transition-colors rounded-lg cursor-pointer"
+        className="flex items-center justify-between w-full px-3.5 py-2.5 text-xs font-medium hover:bg-muted/20 transition-colors cursor-pointer bg-muted/15"
       >
-        <span>{property.displayName}</span>
+        <span className="font-semibold text-foreground/90">
+          {property.displayName}
+        </span>
         <ChevronDownIcon
-          className={`h-4 w-4 transition-transform ${isOpen ? "rotate-180" : ""}`}
+          className={`h-4 w-4 text-muted-foreground transition-transform duration-200 ${
+            isOpen ? "rotate-180" : ""
+          }`}
         />
       </button>
       {isOpen && (
-        <div className="px-3 pb-3 space-y-3">
-          <Separator />
+        <div className="p-3.5 space-y-3.5 border-t border-border/50 bg-background/50">
           {property.properties?.map((subProp) => (
             <PropertyField
               key={subProp.name}
@@ -804,29 +884,43 @@ function CredentialField({
   credentials: Credential[];
 }) {
   return (
-    <Field>
+    <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between">
-        <FieldLabel>{property.displayName}</FieldLabel>
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+          {property.required && (
+            <span className="text-destructive font-mono text-xs">*</span>
+          )}
+        </label>
         <CreateCredentialModal />
       </div>
       <Select
         value={value || ""}
         onValueChange={(v) => onChange(v === "none" ? "" : v)}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="h-9 w-full bg-muted/15 border-input/80 text-sm focus:ring-1 focus:ring-primary/40 focus:border-primary">
           <SelectValue placeholder="Select a credential" />
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="none">None (No Auth)</SelectItem>
           {credentials.map((cred) => {
-            const preset = cred.type === "oauth2" ? getOAuthPresetByApp(cred.provider || cred.name) : null;
+            const preset =
+              cred.type === "oauth2"
+                ? getOAuthPresetByApp(cred.provider || cred.name)
+                : null;
             return (
               <SelectItem key={cred.id} value={cred.id}>
                 <div className="flex items-center gap-2">
-                  {preset && <div className="shrink-0">{preset.logo("w-3.5 h-3.5")}</div>}
+                  {preset && (
+                    <div className="shrink-0">{preset.logo("w-3.5 h-3.5")}</div>
+                  )}
                   <span>{cred.name}</span>
                   <span className="text-muted-foreground text-xs">
-                    ({cred.type === "oauth2" && cred.provider ? `OAuth2: ${cred.provider}` : cred.type})
+                    (
+                    {cred.type === "oauth2" && cred.provider
+                      ? `OAuth2: ${cred.provider}`
+                      : cred.type}
+                    )
                   </span>
                 </div>
               </SelectItem>
@@ -835,9 +929,11 @@ function CredentialField({
         </SelectContent>
       </Select>
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
-    </Field>
+    </div>
   );
 }
 

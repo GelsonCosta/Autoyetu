@@ -12,8 +12,12 @@ export const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  const workspaceId = Cookies.get("x-workspace-id");
+  const token = Cookies.get("token");
+  if (token && !config.headers["Authorization"]) {
+    config.headers["Authorization"] = `Bearer ${token}`;
+  }
 
+  const workspaceId = Cookies.get("x-workspace-id");
   if (workspaceId && !config.headers["X-Workspace-ID"]) {
     config.headers["X-Workspace-ID"] = workspaceId;
   }

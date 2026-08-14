@@ -472,8 +472,7 @@ export function NodeSettingsPanel({
             />
           )}
           {hasSettings ? (
-            <div className="bg-gradient-to-b from-card to-muted/20 border border-border/50 rounded-xl p-4 shadow-sm relative overflow-hidden">
-              <div className="absolute top-0 left-0 w-1 h-full bg-primary/30" />
+            <div className="space-y-4">
               <DynamicNodeForm
                 descriptor={activeDescriptor}
                 values={draftValues}
@@ -485,7 +484,7 @@ export function NodeSettingsPanel({
               />
             </div>
           ) : !versionSelectorElement ? (
-            <div className="text-sm text-muted-foreground flex items-center justify-center h-20 bg-muted/20 rounded-xl border border-dashed border-border/50">
+            <div className="text-sm text-muted-foreground flex items-center justify-center h-20 bg-muted/10 rounded-lg border border-dashed border-border/50">
               No settings available for this node.
             </div>
           ) : null}
@@ -500,45 +499,23 @@ export function NodeSettingsPanel({
         onSave={(data) => handleValuesChange({ pinnedData: data })}
       />
 
-      <div className="mb-4 p-2 bg-muted/30 rounded-md border flex items-center justify-between">
-        <div className="flex flex-col">
-          <span className="text-xs text-muted-foreground uppercase font-semibold">
-            Node ID
-          </span>
-          <span className="font-mono text-xs">{nodeId}</span>
-        </div>
-        <button
-          type="button"
-          className="p-1.5 hover:bg-muted rounded-md text-muted-foreground hover:text-foreground transition-colors"
-          onClick={() => {
-            navigator.clipboard.writeText(nodeId);
-            toast.success("Node ID copiado");
-          }}
-        >
-          <CopyIcon className="w-4 h-4" />
-        </button>
-      </div>
-
       {/* Parameters form — only shows properties with group="parameter" (or no group) */}
-      <div className="space-y-4">
+      <div className="space-y-5">
         {activeDescriptor.type === "WEBHOOK_TRIGGER" && !hasSettings && (
           <WebhookNodeHeader
             workflowId={workflowId}
             path={draftValues.webhookPath}
           />
         )}
-        <div className="bg-gradient-to-b from-card to-muted/20 border border-border/50 rounded-xl p-4 shadow-sm relative overflow-hidden">
-          <div className="absolute top-0 left-0 w-1 h-full bg-primary/30" />
-          <DynamicNodeForm
-            descriptor={activeDescriptor}
-            values={draftValues}
-            onChange={handleValuesChange}
-            onSubmit={handleSubmit}
-            formId={`form-${nodeId}`}
-            hideSubmitButton={true}
-            filterGroup="parameter"
-          />
-        </div>
+        <DynamicNodeForm
+          descriptor={activeDescriptor}
+          values={draftValues}
+          onChange={handleValuesChange}
+          onSubmit={handleSubmit}
+          formId={`form-${nodeId}`}
+          hideSubmitButton={true}
+          filterGroup="parameter"
+        />
       </div>
     </ExecutionNodeDialog>
   );
