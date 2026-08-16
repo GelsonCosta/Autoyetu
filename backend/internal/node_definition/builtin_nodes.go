@@ -1388,10 +1388,11 @@ var GoogleFormTriggerDescriptor = NodeDescriptor{
 	Type:           "GOOGLE_FORM_TRIGGER",
 	DisplayName:    "Form Submitted",
 	Description:    "Runs the flow when a Google Form is submitted",
-	Icon:           "/logos/googleform.svg",
+	Icon:           "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-forms/default.svg",
 	Category:       "trigger",
 	RootCategoryID: "triggers",
 	IntegrationID:  "google_forms",
+
 	GroupID:        "google_forms_triggers",
 	Version:        1,
 	Inputs:         []PortDef{},

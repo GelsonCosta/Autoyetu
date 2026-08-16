@@ -1,6 +1,6 @@
 # Merged Frontend TS/TSX Files
 
-Total files: 204
+Total files: 208
 
 ---
 
@@ -114,7 +114,9 @@ export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }
           </Link>
           <SidebarTrigger className="hidden md:flex shrink-0" />
         </div>
-        <WorkspaceSwitcher workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} />
+        {userRole !== "admin" && (
+          <WorkspaceSwitcher workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} />
+        )}
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
@@ -140,9 +142,9 @@ export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link to="/custom-nodes" />} isActive={pathname?.startsWith("/custom-nodes")} tooltip="Custom Nodes">
+                <SidebarMenuButton render={<Link to="/custom-nodes" />} isActive={pathname?.startsWith("/custom-nodes")} tooltip={userRole === "admin" ? "Nós Nativos" : "Custom Nodes"}>
                   <Blocks />
-                  <span>Custom Nodes</span>
+                  <span>{userRole === "admin" ? "Nós Nativos" : "Custom Nodes"}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
@@ -5460,7 +5462,7 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
       type={type}
       data-slot="input"
       className={cn(
-        "h-10 w-full min-w-0 rounded-lg border border-input bg-transparent px-3.5 py-2 text-sm transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40",
+        "h-10 w-full min-w-0 rounded-lg border border-input bg-transparent px-3.5 py-2 text-sm transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:border-border dark:bg-muted/30 dark:focus-visible:border-primary dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40",
         className
       )}
       {...props}
@@ -7120,7 +7122,7 @@ function SelectTrigger({
       data-slot="select-trigger"
       data-size={size}
       className={cn(
-        "flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:border-border dark:bg-muted/30 dark:hover:bg-muted/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -8604,7 +8606,7 @@ function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
     <textarea
       data-slot="textarea"
       className={cn(
-        "flex field-sizing-content min-h-16 w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-base transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40",
+        "flex min-h-24 w-full rounded-lg border border-input bg-transparent px-3 py-2.5 text-base transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive md:text-sm dark:border-border dark:bg-muted/30 dark:disabled:bg-input/80",
         className
       )}
       {...props}
@@ -8957,7 +8959,7 @@ export function LoginForm() {
     const res = await loginAction(values);
     if (res.success) {
       toast.success("Início de sessão com sucesso!");
-      router.push("/users");
+      router.push("/dashboard");
     } else {
       toast.error(res.error || "Erro ao iniciar sessão");
     }
@@ -9067,7 +9069,7 @@ export function RegisterForm() {
     const res = await registerAction(values);
     if (res.success) {
       toast.success("Conta criada com sucesso!");
-      router.push("/users");
+      router.push("/dashboard");
     } else {
       toast.error(res.error || "Erro ao criar conta");
     }
@@ -10645,8 +10647,9 @@ export function CredentialsView() {
 import { CustomNode } from "../types/custom-node.types";
 import { clientFetchApi } from "@/lib/client-api";
 
-export const getCustomNodes = async (): Promise<CustomNode[]> => {
-  const response = await clientFetchApi("/custom-nodes");
+export const getCustomNodes = async (folderId?: string): Promise<CustomNode[]> => {
+  const url = folderId ? `/custom-nodes?folder_id=${encodeURIComponent(folderId)}` : "/custom-nodes";
+  const response = await clientFetchApi(url);
   if (response?.error) throw new Error(response.error);
   return response as CustomNode[];
 };
@@ -10717,6 +10720,22 @@ export const getPublishedVersionDescriptors = async (type: string) => {
   if (response?.error) throw new Error(response.error);
   return response;
 };
+
+export const exportCustomNodes = async (folderId?: string) => {
+  const url = folderId ? `/custom-nodes/export?folder_id=${encodeURIComponent(folderId)}` : "/custom-nodes/export";
+  const response = await clientFetchApi(url);
+  if (response?.error) throw new Error(response.error);
+  return response;
+};
+
+export const importCustomNodes = async (input: any) => {
+  const response = await clientFetchApi("/custom-nodes/import", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  if (response?.error) throw new Error(response.error);
+  return response;
+};
 ```
 
 ---
@@ -10724,12 +10743,14 @@ export const getPublishedVersionDescriptors = async (type: string) => {
 ## `frontend/src/features/custom-nodes/components/custom-node-editor.tsx`
 
 ```tsx
-import { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { CustomNode, CustomNodeType } from "../types/custom-node.types";
 import {
   useCreateCustomNode,
   useUpdateCustomNode,
+  usePublishCustomNodeVersion,
+  useDeleteCustomNode,
 } from "../hooks/use-custom-nodes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10749,20 +10770,58 @@ import {
   Minimize2,
   History,
   Send,
+  Trash2,
+  Wand2Icon,
+  GlobeIcon,
+  ZapIcon,
+  ClockIcon,
+  WebhookIcon,
+  BrainIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { usePublishCustomNodeVersion } from "../hooks/use-custom-nodes";
 import { VersionHistoryDialog } from "./version-history-dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   NodeDescriptor,
   NodeProperty,
 } from "@/features/editor/types/node-descriptor.types";
 import Editor from "@monaco-editor/react";
-import { setupAutoyetuMonaco, AUTOYETU_LIGHT_THEME_NAME, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
+import {
+  setupAutoyetuMonaco,
+  AUTOYETU_LIGHT_THEME_NAME,
+  COMMON_MONACO_OPTIONS,
+} from "@/lib/monaco-theme";
 import { useAppTheme } from "@/lib/theme-store";
+import { useQuery } from "@tanstack/react-query";
+import { clientFetchApi } from "@/lib/client-api";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { NODE_DESCRIPTOR_SCHEMA } from "../utils/descriptor-schema";
 import { VisualPropertyBuilder } from "./visual-property-builder";
 import { CustomNodePreview } from "./custom-node-preview";
+import {
+  registerTemplateIntellisense,
+  EXECUTION_PRESETS,
+} from "../utils/template-intellisense";
+import {
+  registerJsTemplateIntellisense,
+  setupJsMonacoCompiler,
+  JS_EXECUTION_PRESETS,
+} from "../utils/js-intellisense";
 
 interface CustomNodeEditorProps {
   initialData?: CustomNode;
@@ -10783,9 +10842,220 @@ const DEFAULT_DESCRIPTOR: NodeDescriptor = {
   inputs: [{ name: "main", type: "main" }],
   outputs: [{ name: "main", type: "main" }],
   credentials: [],
-  properties: [],
-  defaults: {},
+  properties: [
+    {
+      displayName: "Variable Name",
+      name: "variableName",
+      type: "string",
+      default: "customNode",
+      placeholder: "e.g. customNode",
+      description: "Nome de referência em expressões subsequentes: {{customNode.campo}}",
+    },
+  ],
+  defaults: {
+    variableName: "customNode",
+  },
 };
+
+const DEFAULT_WEBHOOK_PROPERTIES: NodeProperty[] = [
+  {
+    displayName: "Variable Name",
+    name: "variableName",
+    type: "string",
+    default: "webhook",
+    placeholder: "e.g. webhook",
+    description:
+      "Nome de referência para o payload do webhook: {{webhook.body}} ou {{webhook.query}}",
+  },
+  {
+    displayName: "HTTP Method",
+    name: "httpMethod",
+    type: "options",
+    default: "POST",
+    description: "The HTTP method to listen for.",
+    options: [
+      { name: "POST", value: "POST" },
+      { name: "GET", value: "GET" },
+      { name: "PUT", value: "PUT" },
+      { name: "DELETE", value: "DELETE" },
+      { name: "PATCH", value: "PATCH" },
+      { name: "HEAD", value: "HEAD" },
+      { name: "ALL", value: "ALL" },
+    ],
+  },
+  {
+    displayName: "Webhook Path (Optional)",
+    name: "webhookPath",
+    type: "string",
+    placeholder: "e.g. telegram-webhook or my-endpoint",
+    description:
+      "Custom path for this webhook URL. If empty, the system uses the default URL.",
+  },
+  {
+    displayName: "Authentication",
+    name: "authentication",
+    type: "options",
+    default: "none",
+    description:
+      "Require authentication for any service calling your webhook URL.",
+    options: [
+      { name: "None", value: "none" },
+      { name: "Basic Auth", value: "basicAuth" },
+      { name: "Header Auth", value: "headerAuth" },
+      { name: "JWT Auth", value: "jwtAuth" },
+    ],
+  },
+  {
+    displayName: "Basic Auth User",
+    name: "basicAuthUser",
+    type: "string",
+    placeholder: "e.g. admin",
+    displayOptions: { show: { authentication: ["basicAuth"] } },
+  },
+  {
+    displayName: "Basic Auth Password",
+    name: "basicAuthPassword",
+    type: "string",
+    placeholder: "e.g. secretpassword",
+    displayOptions: { show: { authentication: ["basicAuth"] } },
+  },
+  {
+    displayName: "Header Name",
+    name: "headerAuthName",
+    type: "string",
+    default: "X-API-Key",
+    placeholder:
+      "e.g. X-API-Key, Authorization, or X-Telegram-Bot-Api-Secret-Token",
+    displayOptions: { show: { authentication: ["headerAuth"] } },
+  },
+  {
+    displayName: "Header Value",
+    name: "headerAuthValue",
+    type: "string",
+    placeholder: "e.g. your-secret-token",
+    displayOptions: { show: { authentication: ["headerAuth"] } },
+  },
+  {
+    displayName: "JWT Secret Key",
+    name: "jwtSecret",
+    type: "string",
+    placeholder: "e.g. your-256-bit-secret",
+    description: "Secret key used to verify the incoming Bearer JWT token.",
+    displayOptions: { show: { authentication: ["jwtAuth"] } },
+  },
+  {
+    displayName: "Respond",
+    name: "respondMode",
+    type: "options",
+    default: "immediately",
+    description: "When and how the webhook node responds to the caller.",
+    options: [
+      { name: "Immediately", value: "immediately" },
+      { name: "When Last Node Finishes", value: "lastNode" },
+      { name: "Using 'Respond to Webhook' Node", value: "respondNode" },
+    ],
+  },
+  {
+    displayName: "Response Code",
+    name: "responseCode",
+    type: "number",
+    default: 200,
+    displayOptions: { show: { respondMode: ["immediately", "lastNode"] } },
+  },
+  {
+    displayName: "Response Message",
+    name: "responseData",
+    type: "string",
+    default: "Workflow got started",
+    displayOptions: { show: { respondMode: ["immediately"] } },
+  },
+  {
+    displayName: "Require Signature (HMAC)",
+    name: "requireSignature",
+    type: "boolean",
+    default: false,
+    description:
+      "If true, requests must include the X-Autoyetu-Signature header matching the workflow's Webhook Secret.",
+  },
+];
+
+const DEFAULT_POLLING_PROPERTIES: NodeProperty[] = [
+  {
+    displayName: "Variable Name",
+    name: "variableName",
+    type: "string",
+    default: "polling",
+    placeholder: "e.g. polling",
+    description:
+      "Nome de referência para os itens do polling: {{polling.polling_items}}",
+  },
+  {
+    displayName: "URL da API",
+    name: "url",
+    type: "string",
+    placeholder: "https://api.exemplo.com/recursos",
+    description: "Endpoint HTTP a consultar periodicamente.",
+    required: true,
+  },
+  {
+    displayName: "Método HTTP",
+    name: "method",
+    type: "options",
+    default: "GET",
+    options: [
+      { name: "GET", value: "GET" },
+      { name: "POST", value: "POST" },
+    ],
+  },
+  {
+    displayName: "Autenticação",
+    name: "authType",
+    type: "options",
+    default: "none",
+    description: "Tipo de autenticação necessária para a API.",
+    options: [
+      { name: "Nenhuma (Pública)", value: "none" },
+      { name: "Bearer Token", value: "bearer" },
+      { name: "Header (API Key)", value: "header" },
+      { name: "Basic Auth", value: "basic" },
+      { name: "Query Parameter", value: "query" },
+    ],
+  },
+  {
+    displayName: "Credencial",
+    name: "credentialId",
+    type: "credential",
+    description: "Selecione uma credencial salva para autenticar na API.",
+    displayOptions: {
+      show: { authType: ["bearer", "header", "basic", "query", "oauth2"] },
+    },
+  },
+  {
+    displayName: "Expressão Cron",
+    name: "cron",
+    type: "string",
+    default: "*/5 * * * *",
+    description:
+      "Intervalo de agendamento (ex: */5 * * * * para cada 5 minutos).",
+    required: true,
+  },
+  {
+    displayName: "Caminho dos Itens (JSON Path)",
+    name: "itemsPath",
+    type: "string",
+    placeholder: "data ou items",
+    description:
+      "Caminho no JSON da resposta onde está o array de dados novos.",
+  },
+  {
+    displayName: "Chave Única do Item (ID Path)",
+    name: "idPath",
+    type: "string",
+    placeholder: "id ou uuid",
+    description:
+      "Campo identificador único para deduplicação automática no Redis.",
+  },
+];
 
 export const CustomNodeEditor = ({
   initialData,
@@ -10795,9 +11065,91 @@ export const CustomNodeEditor = ({
   const createMutation = useCreateCustomNode();
   const updateMutation = useUpdateCustomNode();
   const publishMutation = usePublishCustomNodeVersion();
+  const deleteMutation = useDeleteCustomNode();
   const { monacoThemeName } = useAppTheme();
-  const [maximizedEditor, setMaximizedEditor] = useState<"descriptor" | "config" | null>(null);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+
+  const handleDeleteNode = async () => {
+    if (isNew || !initialData?.id) return;
+    try {
+      await deleteMutation.mutateAsync(initialData.id);
+      toast.success(`Nó "${name}" eliminado com sucesso!`);
+      navigate({ to: "/custom-nodes" });
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao eliminar nó personalizado");
+    } finally {
+      setShowDeleteModal(false);
+    }
+  };
+  const [maximizedEditor, setMaximizedEditor] = useState<
+    "descriptor" | "config" | null
+  >(null);
   const [showHistory, setShowHistory] = useState(false);
+  const configEditorRef = useRef<any>(null);
+
+  const insertSnippet = (snippet: string) => {
+    if (!configEditorRef.current) return;
+    const editor = configEditorRef.current;
+    const selection = editor.getSelection();
+    const id = { major: 1, minor: 1 };
+    const op = {
+      identifier: id,
+      range: selection,
+      text: snippet,
+      forceMoveMarkers: true,
+    };
+    editor.executeEdits("quick-insert", [op]);
+    editor.focus();
+  };
+
+  const handleApplyPreset = (presetId: string) => {
+    const preset =
+      EXECUTION_PRESETS.find((p) => p.id === presetId) ||
+      JS_EXECUTION_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+
+    if (preset.type === "CODE") {
+      if (
+        preset.config &&
+        typeof preset.config === "object" &&
+        "code" in preset.config &&
+        typeof preset.config.code === "string"
+      ) {
+        setConfigJson(preset.config.code);
+      } else if (typeof preset.config === "string") {
+        setConfigJson(preset.config);
+      } else {
+        setConfigJson(JSON.stringify(preset.config, null, 2));
+      }
+    } else {
+      setConfigJson(JSON.stringify(preset.config, null, 2));
+    }
+
+    if (preset.type && preset.type !== type) {
+      setType(preset.type as CustomNodeType);
+    }
+    toast.success(`Modelo "${preset.name}" aplicado!`);
+  };
+
+  const { data: currentUser } = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: () =>
+      clientFetchApi("/auth/me").then((res: any) => res?.user || res),
+    staleTime: 300000,
+  });
+  const isAdmin = currentUser?.role === "admin";
+
+  const isTriggerType = (t: CustomNodeType) =>
+    t === "WEBHOOK" || t === "POLLING";
+
+  const [rootCategory, setRootCategory] = useState<"action" | "app_trigger">(
+    (initialData?.descriptor?.rootCategoryId as any) === "app_trigger" ||
+      initialData?.type === "WEBHOOK" ||
+      initialData?.type === "POLLING" ||
+      initialData?.descriptor?.isTrigger
+      ? "app_trigger"
+      : "action",
+  );
 
   const [name, setName] = useState(initialData?.name || "");
   const [integrationName, setIntegrationName] = useState(
@@ -10807,6 +11159,79 @@ export const CustomNodeEditor = ({
     initialData?.descriptor?.groupId?.split("_").pop() || "",
   );
   const [type, setType] = useState<CustomNodeType>(initialData?.type || "HTTP");
+
+  useEffect(() => {
+    if (initialData?.type) {
+      setType(initialData.type);
+    }
+  }, [initialData?.type]);
+
+  // Auto-sync trigger-related descriptor fields when execution type changes
+  const handleTypeChange = (newType: CustomNodeType) => {
+    setType(newType);
+    if (newType === "WEBHOOK") {
+      const props =
+        !descriptorObj.properties || descriptorObj.properties.length === 0
+          ? DEFAULT_WEBHOOK_PROPERTIES
+          : descriptorObj.properties;
+      handleUpdateDescriptorObj({
+        category: "trigger",
+        isTrigger: true,
+        triggerType: "webhook",
+        rootCategoryId: "app_trigger",
+        inputs: [],
+        outputs: [{ name: "main", type: "main" }],
+        properties: props,
+      });
+      setRootCategory("app_trigger");
+      const wh = JSON.stringify(
+        { method: "POST", path: "", headers: {}, respond_immediately: false },
+        null,
+        2,
+      );
+      setConfigJson(wh);
+    } else if (newType === "POLLING") {
+      const props =
+        !descriptorObj.properties || descriptorObj.properties.length === 0
+          ? DEFAULT_POLLING_PROPERTIES
+          : descriptorObj.properties;
+      handleUpdateDescriptorObj({
+        category: "trigger",
+        isTrigger: true,
+        triggerType: "polling",
+        rootCategoryId: "app_trigger",
+        inputs: [],
+        outputs: [{ name: "main", type: "main" }],
+        properties: props,
+      });
+      setRootCategory("app_trigger");
+      const poll = JSON.stringify(
+        {
+          url: "https://api.example.com/data",
+          method: "GET",
+          headers: {},
+          cron: "*/5 * * * *",
+        },
+        null,
+        2,
+      );
+      setConfigJson(poll);
+    } else {
+      if (isTriggerType(type)) {
+        // Reverting from trigger type — reset trigger flags
+        handleUpdateDescriptorObj({
+          category: "action",
+          isTrigger: false,
+          triggerType: undefined,
+          rootCategoryId: "action",
+          inputs: [{ name: "main", type: "main" }],
+          outputs: [{ name: "main", type: "main" }],
+        });
+        setRootCategory("action");
+      }
+    }
+  };
+
   const [activeTab, setActiveTab] = useState<
     "visual" | "json_descriptor" | "config"
   >("visual");
@@ -10819,20 +11244,63 @@ export const CustomNodeEditor = ({
     JSON.stringify(initialData?.descriptor || DEFAULT_DESCRIPTOR, null, 2),
   );
 
-  const [configJson, setConfigJson] = useState(
-    JSON.stringify(
-      initialData?.execution_config ||
-        (type === "HTTP"
-          ? {
-              url: "https://api.example.com/data",
-              method: "GET",
-              headers: { "Content-Type": "application/json" },
-            }
-          : { script: 'output := {"result": $json.input * 2}' }),
-      null,
-      2,
-    ),
-  );
+  const getInitialConfig = () => {
+    if (!initialData?.execution_config) {
+      if (type === "CODE") {
+        return `// Código JavaScript executado no Sandbox QuickJS\nconst inputData = $json.input || $json;\n\nreturn {\n  result: inputData,\n  status: "success"\n};`;
+      }
+      if (type === "HTTP") {
+        return JSON.stringify(
+          {
+            url: "https://api.example.com/data",
+            method: "GET",
+            headers: { "Content-Type": "application/json" },
+          },
+          null,
+          2,
+        );
+      }
+      if (type === "WEBHOOK") {
+        return JSON.stringify(
+          { method: "POST", path: "", headers: {}, respond_immediately: false },
+          null,
+          2,
+        );
+      }
+      if (type === "POLLING") {
+        return JSON.stringify(
+          {
+            url: "https://api.example.com/data",
+            method: "GET",
+            headers: {},
+            cron: "*/5 * * * *",
+          },
+          null,
+          2,
+        );
+      }
+      return JSON.stringify(
+        { script: 'output := {"result": $json.input * 2}' },
+        null,
+        2,
+      );
+    }
+
+    if (initialData.type === "CODE" || type === "CODE") {
+      if (typeof initialData.execution_config === "string") {
+        return initialData.execution_config;
+      }
+      if (
+        initialData.execution_config &&
+        typeof initialData.execution_config.code === "string"
+      ) {
+        return initialData.execution_config.code;
+      }
+    }
+    return JSON.stringify(initialData.execution_config, null, 2);
+  };
+
+  const [configJson, setConfigJson] = useState(getInitialConfig());
 
   // Sync Descriptor Object -> Descriptor JSON
   const handleUpdateDescriptorObj = (patch: Partial<NodeDescriptor>) => {
@@ -10846,13 +11314,76 @@ export const CustomNodeEditor = ({
     handleUpdateDescriptorObj({ properties });
   };
 
-  // Sync Descriptor JSON -> Descriptor Object
+  // Bidirectional Handlers for Form Builder -> Descriptor Object & JSON
+  const handleNameChange = (val: string) => {
+    setName(val);
+    handleUpdateDescriptorObj({ displayName: val });
+  };
+
+  const handleIntegrationNameChange = (val: string) => {
+    setIntegrationName(val);
+    const slugInteg = isAdmin
+      ? val
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "_")
+      : val.trim()
+        ? "custom_" +
+          val
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "_")
+        : "";
+    handleUpdateDescriptorObj({ integrationId: slugInteg });
+  };
+
+  const handleGroupNameChange = (val: string) => {
+    setGroupName(val);
+    const currentInteg =
+      descriptorObj.integrationId ||
+      (isAdmin ? "integration" : "custom_integration");
+    const slugGroup = val.trim()
+      ? currentInteg +
+        "_" +
+        val
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "_")
+      : "";
+    handleUpdateDescriptorObj({ groupId: slugGroup });
+  };
+
+  // Sync Descriptor JSON -> Form Builder & Descriptor Object
   const handleDescriptorJsonChange = (jsonStr: string) => {
     setDescriptorJson(jsonStr);
     try {
       const parsed = JSON.parse(jsonStr);
       if (typeof parsed === "object" && parsed !== null) {
         setDescriptorObj(parsed);
+
+        if (parsed.displayName && parsed.displayName !== name) {
+          setName(parsed.displayName);
+        }
+        if (parsed.integrationId !== undefined) {
+          const cleanInteg = parsed.integrationId.replace(/^custom_/, "");
+          if (cleanInteg !== integrationName) {
+            setIntegrationName(cleanInteg);
+          }
+        }
+        if (parsed.groupId !== undefined) {
+          const parts = parsed.groupId.split("_");
+          const lastGroup =
+            parts.length > 1 ? parts[parts.length - 1] : parsed.groupId;
+          if (lastGroup !== groupName) {
+            setGroupName(lastGroup);
+          }
+        }
+        if (
+          parsed.rootCategoryId === "app_trigger" ||
+          parsed.rootCategoryId === "action"
+        ) {
+          setRootCategory(parsed.rootCategoryId);
+        }
       }
     } catch (e) {
       // Invalid JSON typing in progress, don't crash
@@ -10867,41 +11398,92 @@ export const CustomNodeEditor = ({
 
     let parsedDescriptor: NodeDescriptor;
     let parsedConfig: Record<string, any>;
-
-    const slugInteg = integrationName.trim()
-      ? "custom_" +
-        integrationName
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, "_")
-      : "custom_" +
-        name
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, "_");
-
-    const slugGroup = groupName.trim()
-      ? slugInteg +
-        "_" +
-        groupName
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, "_")
-      : slugInteg + "_actions";
+    let slugInteg = "";
+    let slugGroup = "";
 
     try {
       parsedDescriptor = JSON.parse(descriptorJson);
+
+      slugInteg =
+        parsedDescriptor.integrationId ||
+        (isAdmin
+          ? integrationName.trim()
+            ? integrationName
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "_")
+            : name
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "_")
+          : integrationName.trim()
+            ? "custom_" +
+              integrationName
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "_")
+            : "custom_" +
+              name
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "_"));
+
+      slugGroup =
+        parsedDescriptor.groupId ||
+        (groupName.trim()
+          ? slugInteg +
+            "_" +
+            groupName
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9]/g, "_")
+          : slugInteg + "_actions");
+
       let rawSlug = parsedDescriptor.type || name;
-      if (isNew || !rawSlug || rawSlug === "CUSTOM_MY_NODE" || rawSlug === "CUSTOM_NODE") {
-        const slug = name.trim().toUpperCase().replace(/[^A-Z0-9]/g, "_");
-        const uniqueId = Math.random().toString(36).substring(2, 7).toUpperCase();
-        rawSlug = `CUSTOM_${slug}_${uniqueId}`;
-      } else if (!rawSlug.startsWith("CUSTOM_")) {
-        rawSlug = `CUSTOM_${rawSlug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+      if (isAdmin) {
+        if (
+          isNew ||
+          !rawSlug ||
+          rawSlug === "CUSTOM_MY_NODE" ||
+          rawSlug === "CUSTOM_NODE"
+        ) {
+          const slug = name
+            .trim()
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, "_");
+          const uniqueId = Math.random()
+            .toString(36)
+            .substring(2, 7)
+            .toUpperCase();
+          rawSlug = `${slug}_${uniqueId}`;
+        } else {
+          rawSlug = rawSlug.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+        }
+        parsedDescriptor.isCustom = false;
+        parsedDescriptor.rootCategoryId = rootCategory;
+      } else {
+        if (
+          isNew ||
+          !rawSlug ||
+          rawSlug === "CUSTOM_MY_NODE" ||
+          rawSlug === "CUSTOM_NODE"
+        ) {
+          const slug = name
+            .trim()
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, "_");
+          const uniqueId = Math.random()
+            .toString(36)
+            .substring(2, 7)
+            .toUpperCase();
+          rawSlug = `CUSTOM_${slug}_${uniqueId}`;
+        } else if (!rawSlug.startsWith("CUSTOM_")) {
+          rawSlug = `CUSTOM_${rawSlug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+        }
+        parsedDescriptor.isCustom = true;
+        parsedDescriptor.rootCategoryId = "custom";
       }
       parsedDescriptor.type = rawSlug;
-      parsedDescriptor.isCustom = true;
-      parsedDescriptor.rootCategoryId = "custom";
       parsedDescriptor.displayName = name;
       parsedDescriptor.integrationId = slugInteg;
       parsedDescriptor.groupId = slugGroup;
@@ -10910,11 +11492,44 @@ export const CustomNodeEditor = ({
       return;
     }
 
-    try {
-      parsedConfig = JSON.parse(configJson);
-    } catch (e) {
-      toast.error("JSON da Configuração de Execução inválido");
-      return;
+    if (type === "CODE") {
+      try {
+        const obj = JSON.parse(configJson);
+        if (obj && typeof obj === "object" && typeof obj.code === "string") {
+          parsedConfig = obj;
+        } else {
+          parsedConfig = { code: configJson };
+        }
+      } catch (e) {
+        parsedConfig = { code: configJson };
+      }
+    } else {
+      try {
+        parsedConfig = JSON.parse(configJson);
+      } catch (e) {
+        toast.error("JSON da Configuração de Execução inválido");
+        return;
+      }
+    }
+
+    // Ensure trigger flags are always in the descriptor
+    if (type === "WEBHOOK") {
+      parsedDescriptor.isTrigger = true;
+      parsedDescriptor.triggerType = "webhook";
+      parsedDescriptor.category = "trigger";
+      parsedDescriptor.inputs = [];
+      if (!parsedDescriptor.outputs?.length)
+        parsedDescriptor.outputs = [{ name: "main", type: "main" }];
+    } else if (type === "POLLING") {
+      parsedDescriptor.isTrigger = true;
+      parsedDescriptor.triggerType = "polling";
+      parsedDescriptor.category = "trigger";
+      parsedDescriptor.inputs = [];
+      if (!parsedDescriptor.outputs?.length)
+        parsedDescriptor.outputs = [{ name: "main", type: "main" }];
+    } else {
+      parsedDescriptor.isTrigger = false;
+      parsedDescriptor.triggerType = undefined;
     }
 
     const payload = {
@@ -10928,9 +11543,11 @@ export const CustomNodeEditor = ({
 
     if (isNew) {
       createMutation.mutate(payload, {
-        onSuccess: () => {
-          toast.success("Custom node criado com sucesso!");
-          navigate({ to: "/custom-nodes" });
+        onSuccess: (res: any) => {
+          toast.success("Rascunho guardado com sucesso!");
+          if (res?.id) {
+            navigate({ to: "/custom-nodes/$id", params: { id: res.id } });
+          }
         },
         onError: (err) => toast.error(`Erro ao criar node: ${err.message}`),
       });
@@ -10939,8 +11556,7 @@ export const CustomNodeEditor = ({
         { id: initialData!.id, data: payload },
         {
           onSuccess: () => {
-            toast.success("Custom node guardado com sucesso!");
-            navigate({ to: "/custom-nodes" });
+            toast.success("Rascunho guardado com sucesso!");
           },
           onError: (err) =>
             toast.error(`Erro ao atualizar node: ${err.message}`),
@@ -10951,12 +11567,13 @@ export const CustomNodeEditor = ({
 
   const handlePublish = async () => {
     if (isNew || !initialData?.id) {
-      toast.error("Guarde primeiro o nó antes de publicar uma versão.");
+      toast.error("Guarde primeiro o rascunho antes de publicar uma versão.");
       return;
     }
     try {
       await publishMutation.mutateAsync(initialData.id);
       toast.success("Nova versão publicada com sucesso!");
+      navigate({ to: "/custom-nodes" });
     } catch (err: any) {
       toast.error(err?.message || "Erro ao publicar versão");
     }
@@ -10979,7 +11596,9 @@ export const CustomNodeEditor = ({
             <div className="flex items-center gap-2">
               <h1 className="text-base font-bold flex items-center gap-2">
                 {isNew
-                  ? "Criar Novo Custom Node"
+                  ? isAdmin
+                    ? "Criar Novo Nó Nativo"
+                    : "Criar Novo Custom Node"
                   : `Editar: ${initialData?.name}`}
                 <SparklesIcon className="size-4 text-primary" />
               </h1>
@@ -10988,12 +11607,16 @@ export const CustomNodeEditor = ({
                   <Badge variant="secondary" className="text-[10px] font-mono">
                     Rascunho v{initialData.draft_version || 1}
                   </Badge>
-                  {initialData.active_version && initialData.active_version > 0 ? (
+                  {initialData.active_version &&
+                  initialData.active_version > 0 ? (
                     <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] font-mono">
                       Publicada v{initialData.active_version}
                     </Badge>
                   ) : (
-                    <Badge variant="outline" className="text-amber-600 dark:text-amber-400 border-amber-500/30 text-[10px]">
+                    <Badge
+                      variant="outline"
+                      className="text-amber-600 dark:text-amber-400 border-amber-500/30 text-[10px]"
+                    >
                       Sem Versão Publicada
                     </Badge>
                   )}
@@ -11012,25 +11635,40 @@ export const CustomNodeEditor = ({
               <Button
                 variant="outline"
                 size="sm"
+                onClick={() => setShowDeleteModal(true)}
+                className="gap-1.5 text-xs h-9 text-destructive hover:bg-destructive/10 border-destructive/30"
+              >
+                <Trash2 className="size-3.5" />
+                Eliminar
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={() => setShowHistory(true)}
                 className="gap-1.5 text-xs h-9"
               >
                 <History className="size-3.5 text-muted-foreground" />
                 Histórico
               </Button>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handlePublish}
-                disabled={publishMutation.isPending}
-                className="gap-1.5 text-xs h-9 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20"
-              >
-                <Send className="size-3.5" />
-                Publicar Versão
-              </Button>
             </>
           )}
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handlePublish}
+            disabled={isNew || !initialData?.id || publishMutation.isPending}
+            title={
+              isNew
+                ? "Guarde o rascunho primeiro para ativar a publicação"
+                : "Publicar esta versão e voltar à listagem"
+            }
+            className="gap-1.5 text-xs h-9 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20 disabled:opacity-50"
+          >
+            <Send className="size-3.5" />
+            Publicar Versão
+          </Button>
 
           <Button
             onClick={handleSave}
@@ -11056,6 +11694,37 @@ export const CustomNodeEditor = ({
               </CardTitle>
             </CardHeader>
             <CardContent className="p-4 space-y-4">
+              {isAdmin && (
+                <div className="space-y-1 p-3 bg-primary/5 rounded-lg border border-primary/20">
+                  <Label className="text-xs font-semibold text-primary">
+                    Categoria Raiz Nativa do Sistema (Nível 0)
+                  </Label>
+                  <Select
+                    value={rootCategory}
+                    onValueChange={(val: any) => {
+                      setRootCategory(val);
+                      handleUpdateDescriptorObj({ rootCategoryId: val });
+                    }}
+                  >
+                    <SelectTrigger className="h-8 text-xs font-sans bg-card">
+                      <SelectValue placeholder="Selecione a Categoria Raiz" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="action">
+                        Action (Ação Não-Gatilho)
+                      </SelectItem>
+                      <SelectItem value="app_trigger">
+                        App Trigger (Gatilho de Aplicação / Webhook / Polling)
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[10px] text-muted-foreground">
+                    Modo Administrador: este nó será publicado como{" "}
+                    <strong>Nó Nativo Global</strong> para todos os workspaces.
+                  </p>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label className="text-xs font-medium">
@@ -11063,12 +11732,7 @@ export const CustomNodeEditor = ({
                   </Label>
                   <Input
                     value={name}
-                    onChange={(e) => {
-                      setName(e.target.value);
-                      handleUpdateDescriptorObj({
-                        displayName: e.target.value,
-                      });
-                    }}
+                    onChange={(e) => handleNameChange(e.target.value)}
                     placeholder="Ex: Obter Repositório"
                     className="h-8 text-xs font-sans"
                   />
@@ -11096,7 +11760,9 @@ export const CustomNodeEditor = ({
                   </Label>
                   <Input
                     value={integrationName}
-                    onChange={(e) => setIntegrationName(e.target.value)}
+                    onChange={(e) =>
+                      handleIntegrationNameChange(e.target.value)
+                    }
                     placeholder="Ex: GitHub Custom (ou deixe vazio para nó direto)"
                     className="h-8 text-xs font-sans"
                   />
@@ -11111,7 +11777,7 @@ export const CustomNodeEditor = ({
                   </Label>
                   <Input
                     value={groupName}
-                    onChange={(e) => setGroupName(e.target.value)}
+                    onChange={(e) => handleGroupNameChange(e.target.value)}
                     placeholder="Ex: Repositórios, Utilizadores, etc."
                     className="h-8 text-xs font-sans"
                   />
@@ -11134,42 +11800,132 @@ export const CustomNodeEditor = ({
               </div>
 
               {/* Execution Engine Selector */}
-              <div className="space-y-1 pt-1">
+              <div className="space-y-2 pt-1">
                 <Label className="text-xs font-medium">
                   Tipo de Execução Backend
                 </Label>
-                <div className="grid grid-cols-2 gap-3">
-                  <div
-                    className={`border rounded-lg p-3 cursor-pointer transition-all flex flex-col gap-1 ${
-                      type === "HTTP"
-                        ? "border-primary bg-primary/5 ring-1 ring-primary/20"
-                        : "hover:border-border/80 bg-card"
-                    }`}
-                    onClick={() => setType("HTTP")}
-                  >
-                    <div className="font-semibold text-xs text-foreground">
-                      HTTP Request
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      Mapeia parâmetros do formulário para chamadas REST / API.
-                    </div>
-                  </div>
-                  <div
-                    className={`border rounded-lg p-3 cursor-pointer transition-all flex flex-col gap-1 ${
-                      type === "EXPR"
-                        ? "border-primary bg-primary/5 ring-1 ring-primary/20"
-                        : "hover:border-border/80 bg-card"
-                    }`}
-                    onClick={() => setType("EXPR")}
-                  >
-                    <div className="font-semibold text-xs text-foreground">
-                      Expressão Go (expr)
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      Executa um script de expressão Go em memória.
-                    </div>
-                  </div>
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: "HTTP" as CustomNodeType,
+                        label: "HTTP Request",
+                        icon: GlobeIcon,
+                        color: "text-blue-500",
+                        bg: "bg-blue-500/10",
+                        ring: "ring-blue-500/30",
+                        desc: "Chama APIs REST com template de parâmetros.",
+                      },
+                      {
+                        id: "CODE" as CustomNodeType,
+                        label: "Código JavaScript",
+                        icon: Code2Icon,
+                        color: "text-yellow-500",
+                        bg: "bg-yellow-500/10",
+                        ring: "ring-yellow-500/30",
+                        desc: "Sandbox QuickJS com $json, $credentials e $http.",
+                        badge: "JS",
+                      },
+                      {
+                        id: "EXPR" as CustomNodeType,
+                        label: "Expressão Go",
+                        icon: BrainIcon,
+                        color: "text-purple-500",
+                        bg: "bg-purple-500/10",
+                        ring: "ring-purple-500/30",
+                        desc: "Script de expressão compilada em Go em memória.",
+                      },
+                      ...(isAdmin
+                        ? [
+                            {
+                              id: "WEBHOOK" as CustomNodeType,
+                              label: "Trigger Webhook",
+                              icon: WebhookIcon,
+                              color: "text-emerald-500",
+                              bg: "bg-emerald-500/10",
+                              ring: "ring-emerald-500/30",
+                              desc: "Inicia um workflow via chamada HTTP externa.",
+                              badge: "TRIGGER",
+                            },
+                            {
+                              id: "POLLING" as CustomNodeType,
+                              label: "Trigger Polling",
+                              icon: ClockIcon,
+                              color: "text-orange-500",
+                              bg: "bg-orange-500/10",
+                              ring: "ring-orange-500/30",
+                              desc: "Executa automaticamente em intervalos cron.",
+                              badge: "TRIGGER",
+                            },
+                          ]
+                        : []),
+                    ] as Array<{
+                      id: CustomNodeType;
+                      label: string;
+                      icon: React.ElementType;
+                      color: string;
+                      bg: string;
+                      ring: string;
+                      desc: string;
+                      badge?: string;
+                    }>
+                  ).map(
+                    ({
+                      id,
+                      label,
+                      icon: Icon,
+                      color,
+                      bg,
+                      ring,
+                      desc,
+                      badge,
+                    }) => (
+                      <div
+                        key={id}
+                        className={`border rounded-xl p-3 cursor-pointer transition-all flex flex-col gap-1.5 group ${
+                          type === id
+                            ? `${bg} border-transparent ring-1 ${ring}`
+                            : "hover:bg-muted/40 bg-card"
+                        }`}
+                        onClick={() => handleTypeChange(id)}
+                      >
+                        <div className="flex items-center justify-between">
+                          <Icon
+                            className={`size-4 ${type === id ? color : "text-muted-foreground group-hover:" + color}`}
+                          />
+                          {badge && (
+                            <Badge
+                              variant="secondary"
+                              className="text-[8px] px-1 py-0 uppercase font-bold"
+                            >
+                              {badge}
+                            </Badge>
+                          )}
+                        </div>
+                        <div
+                          className={`font-semibold text-xs ${type === id ? "text-foreground" : "text-muted-foreground"}`}
+                        >
+                          {label}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground leading-tight">
+                          {desc}
+                        </div>
+                      </div>
+                    ),
+                  )}
                 </div>
+                {isTriggerType(type) && (
+                  <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-700 dark:text-amber-400">
+                    <ZapIcon className="size-3.5 mt-0.5 shrink-0" />
+                    <span>
+                      Este nó será registado como <strong>Trigger</strong>.
+                      {type === "WEBHOOK" &&
+                        " O utilizador configurará o path do webhook e método HTTP na propriedade do nó no canvas."}
+                      {type === "POLLING" &&
+                        " Configura a URL de polling e o intervalo cron em 'Execution Config'."}
+                    </span>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -11242,7 +11998,7 @@ export const CustomNodeEditor = ({
                     className={
                       maximizedEditor === "descriptor"
                         ? "h-full w-full"
-                        : "h-[420px] overflow-hidden"
+                        : "h-105 overflow-hidden"
                     }
                   >
                     <Editor
@@ -11287,48 +12043,238 @@ export const CustomNodeEditor = ({
                     : "border shadow-xs"
                 }
               >
-                <CardHeader className="p-3 border-b bg-muted/20 flex flex-row items-center justify-between">
-                  <CardTitle className="text-xs font-semibold text-muted-foreground uppercase">
-                    Configuração de Execução Backend ({type})
-                  </CardTitle>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() =>
-                      setMaximizedEditor((prev) =>
-                        prev === "config" ? null : "config",
-                      )
-                    }
-                    className="h-7 w-7"
-                    title={
-                      maximizedEditor === "config"
-                        ? "Minimizar Editor"
-                        : "Maximizar Editor"
-                    }
-                  >
-                    {maximizedEditor === "config" ? (
-                      <Minimize2 className="h-4 w-4" />
-                    ) : (
-                      <Maximize2 className="h-4 w-4" />
-                    )}
-                  </Button>
+                <CardHeader className="p-3 border-b bg-muted/20 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <CardTitle className="text-xs font-semibold text-muted-foreground uppercase">
+                      Configuração de Execução Backend ({type})
+                    </CardTitle>
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] uppercase font-mono"
+                    >
+                      IntelliSense Ativo
+                    </Badge>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Select
+                      onValueChange={(val: any) => {
+                        if (val) handleApplyPreset(val);
+                      }}
+                    >
+                      <SelectTrigger className="h-7 text-xs bg-card border-border/80 min-w-44">
+                        <SelectValue placeholder="Carregar Modelo Pronto..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {(type === "CODE"
+                          ? JS_EXECUTION_PRESETS
+                          : EXECUTION_PRESETS
+                        ).map((p) => (
+                          <SelectItem
+                            key={p.id}
+                            value={p.id}
+                            className="text-xs"
+                          >
+                            {p.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() =>
+                        setMaximizedEditor((prev) =>
+                          prev === "config" ? null : "config",
+                        )
+                      }
+                      className="h-7 w-7"
+                      title={
+                        maximizedEditor === "config"
+                          ? "Minimizar Editor"
+                          : "Maximizar Editor"
+                      }
+                    >
+                      {maximizedEditor === "config" ? (
+                        <Minimize2 className="h-4 w-4" />
+                      ) : (
+                        <Maximize2 className="h-4 w-4" />
+                      )}
+                    </Button>
+                  </div>
                 </CardHeader>
+
+                {/* Quick-Insert Toolbar */}
+                <div className="p-2 border-b bg-muted/10 flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider px-1">
+                    Inserção Rápida:
+                  </span>
+                  {type === "CODE" ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet("$json.")}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
+                        title="Dados do Nó Anterior"
+                      >
+                        $json
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet("$credentials.")}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
+                        title="Credencial Autenticada"
+                      >
+                        $credentials
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          insertSnippet(
+                            'await $http({\n  url: "https://api.example.com",\n  method: "GET",\n  headers: {\n    "Authorization": "Bearer " + $credentials.access_token\n  }\n});',
+                          )
+                        }
+                        className="h-6 text-[11px] px-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold font-mono gap-1"
+                        title="Requisição HTTP Nativa dentro do JS"
+                      >
+                        <Wand2Icon className="size-3" />
+                        $http()
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          insertSnippet("return {\n  result: $json.input\n};")
+                        }
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                        title="Retornar Objeto de Saída"
+                      >
+                        return
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet("base64UrlEncode()")}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                        title="Codificar Base64 URL-Safe"
+                      >
+                        base64UrlEncode()
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          insertSnippet(
+                            'sprintf("To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s", $json.to, $json.subject, $json.body)',
+                          )
+                        }
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                        title="Formatar String com Sprintf"
+                      >
+                        sprintf()
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet("urlEncode()")}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent font-mono"
+                        title="Escapar URL"
+                      >
+                        urlEncode()
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          insertSnippet("{{$credentials.access_token}}")
+                        }
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
+                        title="Token de Acesso da Credencial"
+                      >
+                        {"{{$credentials.access_token}}"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => insertSnippet("{{$json.input}}")}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono"
+                        title="Entrada do Nó Anterior"
+                      >
+                        {"{{$json.input}}"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          insertSnippet(
+                            '{{base64UrlEncode (sprintf "To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s" $json.to $json.subject $json.body)}}',
+                          )
+                        }
+                        className="h-6 text-[11px] px-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold gap-1"
+                        title="Mensagem Completa para API Gmail"
+                      >
+                        <Wand2Icon className="size-3" />
+                        Gmail RFC 2822
+                      </Button>
+                    </>
+                  )}
+                </div>
+
                 <CardContent className="p-0 flex-1 min-h-0">
                   <div
                     className={
                       maximizedEditor === "config"
                         ? "h-full w-full"
-                        : "h-[420px] overflow-hidden"
+                        : "h-105 overflow-hidden"
                     }
                   >
                     <Editor
                       height="100%"
-                      defaultLanguage={type === "EXPR" ? "expr" : "json"}
+                      defaultLanguage={
+                        type === "CODE"
+                          ? "javascript"
+                          : type === "EXPR"
+                            ? "expr"
+                            : "json"
+                      }
+                      language={
+                        type === "CODE"
+                          ? "javascript"
+                          : type === "EXPR"
+                            ? "expr"
+                            : "json"
+                      }
                       value={configJson}
                       onChange={(value) => setConfigJson(value || "")}
                       theme={monacoThemeName}
                       beforeMount={setupAutoyetuMonaco}
+                      onMount={(editor, monaco) => {
+                        configEditorRef.current = editor;
+                        if (type === "CODE") {
+                          registerJsTemplateIntellisense(monaco);
+                          setupJsMonacoCompiler(monaco);
+                        } else {
+                          registerTemplateIntellisense(monaco);
+                        }
+                      }}
                       options={{
                         ...COMMON_MONACO_OPTIONS,
                         minimap: { enabled: false },
@@ -11349,12 +12295,44 @@ export const CustomNodeEditor = ({
       </div>
 
       {!isNew && initialData?.id && (
-        <VersionHistoryDialog
-          customNodeId={initialData.id}
-          activeVersion={initialData.active_version}
-          open={showHistory}
-          onOpenChange={setShowHistory}
-        />
+        <>
+          <VersionHistoryDialog
+            customNodeId={initialData.id}
+            activeVersion={initialData.active_version}
+            open={showHistory}
+            onOpenChange={setShowHistory}
+          />
+
+          <AlertDialog open={showDeleteModal} onOpenChange={setShowDeleteModal}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {isAdmin
+                    ? "Eliminar Nó Nativo?"
+                    : "Eliminar Nó Personalizado?"}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  Tem a certeza que deseja eliminar o nó{" "}
+                  <strong>"{name}"</strong>?
+                  <br />
+                  <br />
+                  Se este nó estiver em uso por workflows existentes, ele
+                  deixará de estar disponível para novos workflows, mas os
+                  workflows ativos continuarão a funcionar normalmente.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={handleDeleteNode}
+                  className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+                >
+                  Eliminar Nó
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </>
       )}
     </div>
   );
@@ -11445,6 +12423,400 @@ export function CustomNodePreview({ descriptor }: CustomNodePreviewProps) {
 
 ---
 
+## `frontend/src/features/custom-nodes/components/custom-nodes-export-dialog.tsx`
+
+```tsx
+"use client";
+
+import { useState } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Download, Folder, Layers } from "lucide-react";
+import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
+import { clientFetchApi } from "@/lib/client-api";
+import { exportCustomNodes } from "../actions/custom-node.actions";
+
+interface CustomNodesExportDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  currentFolderId?: string | null;
+  currentFolderName?: string;
+}
+
+export const CustomNodesExportDialog = ({
+  open,
+  onOpenChange,
+  currentFolderId,
+  currentFolderName,
+}: CustomNodesExportDialogProps) => {
+  const [isExporting, setIsExporting] = useState(false);
+  const { data: currentUser } = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: () => clientFetchApi("/auth/me").then((res: any) => res?.user || res),
+    staleTime: 300000,
+  });
+  const isAdmin = currentUser?.role === "admin";
+  const nodeTitle = isAdmin ? "Nós Nativos" : "Custom Nodes";
+
+  const handleDownloadPackage = async (folderId?: string | null) => {
+    setIsExporting(true);
+    try {
+      let url = "/custom-nodes/export";
+      if (folderId && folderId !== "all") {
+        url += `?folder_id=${folderId}`;
+      }
+
+      const pkg = await clientFetchApi(url);
+      const jsonString = JSON.stringify(pkg, null, 2);
+      const blob = new Blob([jsonString], { type: "application/json" });
+
+      const downloadAnchor = document.createElement("a");
+      downloadAnchor.href = URL.createObjectURL(blob);
+      const fileName = folderId && currentFolderName
+        ? `autoyetu_nodes_${currentFolderName.toLowerCase().replace(/[^a-z0-9]/g, "_")}.json`
+        : "autoyetu_all_nodes.json";
+        
+      downloadAnchor.setAttribute("download", fileName);
+      document.body.appendChild(downloadAnchor);
+      downloadAnchor.click();
+      downloadAnchor.remove();
+
+      toast.success(`Pacote de ${nodeTitle} descarregado com sucesso!`);
+      onOpenChange(false);
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao exportar nó(s)");
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[425px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-lg">
+            <Download className="size-5 text-primary" />
+            Exportar {nodeTitle}
+          </DialogTitle>
+          <DialogDescription>
+            Exporte descritores e configurações num ficheiro JSON portátil.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="py-4 space-y-3">
+          {currentFolderId && (
+            <Button
+              variant="outline"
+              onClick={() => handleDownloadPackage(currentFolderId)}
+              disabled={isExporting}
+              className="w-full justify-start gap-3 h-12 text-left"
+            >
+              <Folder className="size-5 text-amber-500 shrink-0" />
+              <div>
+                <div className="font-semibold text-xs">Exportar Pasta Atual</div>
+                <div className="text-[11px] text-muted-foreground line-clamp-1">
+                  Apenas os nós de "{currentFolderName || "Pasta"}" e subdiretórios
+                </div>
+              </div>
+            </Button>
+          )}
+
+          <Button
+            variant="outline"
+            onClick={() => handleDownloadPackage("all")}
+            disabled={isExporting}
+            className="w-full justify-start gap-3 h-12 text-left"
+          >
+            <Layers className="size-5 text-primary shrink-0" />
+            <div>
+              <div className="font-semibold text-xs">Exportar Todos os {nodeTitle}</div>
+              <div className="text-[11px] text-muted-foreground">
+                Todos os nós e pastas do diretório
+              </div>
+            </div>
+          </Button>
+        </div>
+
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancelar
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+```
+
+---
+
+## `frontend/src/features/custom-nodes/components/custom-nodes-import-dialog.tsx`
+
+```tsx
+"use client";
+
+import { useState } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Upload, FileJson, CheckCircle2, AlertCircle, Copy, RefreshCw, SkipForward } from "lucide-react";
+import { toast } from "sonner";
+import { useImportCustomNodes } from "../hooks/use-custom-nodes";
+import { ExportCustomNodesPackage, ImportConflictStrategy } from "../types/custom-node.types";
+
+import { useQuery } from "@tanstack/react-query";
+import { clientFetchApi } from "@/lib/client-api";
+
+interface CustomNodesImportDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  targetFolderId?: string | null;
+}
+
+export function CustomNodesImportDialog({
+  open,
+  onOpenChange,
+  targetFolderId,
+}: CustomNodesImportDialogProps) {
+  const [parsedPackage, setParsedPackage] = useState<ExportCustomNodesPackage | null>(null);
+  const [fileName, setFileName] = useState<string>("");
+  const [strategy, setStrategy] = useState<ImportConflictStrategy>("KEEP_BOTH");
+  const importMutation = useImportCustomNodes();
+
+  const { data: currentUser } = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: () => clientFetchApi("/auth/me").then((res: any) => res?.user || res),
+    staleTime: 300000,
+  });
+  const isAdmin = currentUser?.role === "admin";
+  const nodeTitle = isAdmin ? "Nós Nativos" : "Custom Nodes";
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const text = event.target?.result as string;
+        const parsed = JSON.parse(text);
+        if (!parsed || !Array.isArray(parsed.custom_nodes)) {
+          toast.error(`Ficheiro JSON inválido. Deve ser um pacote de ${nodeTitle}.`);
+          setParsedPackage(null);
+          return;
+        }
+        setParsedPackage(parsed);
+      } catch (err) {
+        toast.error("Erro ao ler o ficheiro JSON.");
+        setParsedPackage(null);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleExecuteImport = async () => {
+    if (!parsedPackage) {
+      toast.error("Selecione um ficheiro JSON válido antes de importar.");
+      return;
+    }
+
+    try {
+      const res = await importMutation.mutateAsync({
+        conflict_strategy: strategy,
+        target_folder_id: targetFolderId,
+        package: parsedPackage,
+      });
+
+      const details = [];
+      if (res.imported_count > 0) details.push(`${res.imported_count} novos`);
+      if (res.copies_created > 0) details.push(`${res.copies_created} cópias`);
+      if (res.overwritten_count > 0) details.push(`${res.overwritten_count} sobrescritos`);
+      if (res.skipped_count > 0) details.push(`${res.skipped_count} ignorados`);
+
+      toast.success(`Importação concluída: ${details.join(", ") || "Sem alterações"}`);
+      onOpenChange(false);
+      setParsedPackage(null);
+      setFileName("");
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao importar pacote");
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[500px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-lg">
+            <Upload className="size-5 text-primary" />
+            Importar {nodeTitle} (JSON)
+          </DialogTitle>
+          <DialogDescription>
+            Carregue um pacote `.json` para importar nós e estrutura de pastas.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="py-3 space-y-4">
+          {/* File Upload Dropzone */}
+          <div className="border-2 border-dashed rounded-xl p-4 text-center hover:border-primary/50 transition-colors bg-muted/20">
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={handleFileChange}
+              id="custom-nodes-file-input"
+              className="hidden"
+            />
+            <label
+              htmlFor="custom-nodes-file-input"
+              className="cursor-pointer flex flex-col items-center justify-center space-y-2"
+            >
+              <FileJson className="size-8 text-primary/80" />
+              <div className="text-xs font-medium">
+                {fileName ? (
+                  <span className="text-primary font-semibold flex items-center gap-1">
+                    <CheckCircle2 className="size-3.5 text-emerald-500" />
+                    {fileName}
+                  </span>
+                ) : (
+                  "Clique para selecionar o ficheiro .json"
+                )}
+              </div>
+              <span className="text-[11px] text-muted-foreground">
+                Pacotes `.json` exportados do AutoYetu
+              </span>
+            </label>
+          </div>
+
+          {/* Package Summary Preview */}
+          {parsedPackage && (
+            <div className="p-3 border rounded-lg bg-card text-xs space-y-1">
+              <div className="font-semibold text-primary flex items-center justify-between">
+                <span>Pacote Detetado</span>
+                <span className="text-[10px] font-mono text-muted-foreground">
+                  v{parsedPackage.version || "1.0"}
+                </span>
+              </div>
+              <div className="flex gap-4 text-muted-foreground pt-1">
+                <span>📦 <strong>{parsedPackage.custom_nodes?.length || 0}</strong> {nodeTitle}</span>
+                <span>📁 <strong>{parsedPackage.folders?.length || 0}</strong> Pastas</span>
+              </div>
+            </div>
+          )}
+
+          {/* Conflict Resolution Strategy Options */}
+          <div className="space-y-2">
+            <Label className="text-xs font-semibold">Resolução de Conflitos (Se o nó já existir)</Label>
+            <div className="space-y-2">
+              <label
+                onClick={() => setStrategy("KEEP_BOTH")}
+                className={`flex items-start gap-3 p-3 border rounded-lg cursor-pointer transition-colors ${
+                  strategy === "KEEP_BOTH" ? "border-primary bg-primary/5" : "hover:bg-muted/30"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="conflict_strategy"
+                  checked={strategy === "KEEP_BOTH"}
+                  onChange={() => setStrategy("KEEP_BOTH")}
+                  className="mt-0.5"
+                />
+                <div>
+                  <div className="text-xs font-semibold flex items-center gap-1.5">
+                    <Copy className="size-3.5 text-primary" />
+                    Manter Ambos (Criar Cópia)
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Cria uma nova versão copiada com sufixo (Cópia) sem alterar o existente.
+                  </div>
+                </div>
+              </label>
+
+              <label
+                onClick={() => setStrategy("OVERWRITE")}
+                className={`flex items-start gap-3 p-3 border rounded-lg cursor-pointer transition-colors ${
+                  strategy === "OVERWRITE" ? "border-amber-500 bg-amber-500/5" : "hover:bg-muted/30"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="conflict_strategy"
+                  checked={strategy === "OVERWRITE"}
+                  onChange={() => setStrategy("OVERWRITE")}
+                  className="mt-0.5"
+                />
+                <div>
+                  <div className="text-xs font-semibold flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+                    <RefreshCw className="size-3.5" />
+                    Sobrescrever Existente
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Substitui o descritor e a configuração de execução do nó em conflito.
+                  </div>
+                </div>
+              </label>
+
+              <label
+                onClick={() => setStrategy("SKIP")}
+                className={`flex items-start gap-3 p-3 border rounded-lg cursor-pointer transition-colors ${
+                  strategy === "SKIP" ? "border-muted-foreground bg-muted/20" : "hover:bg-muted/30"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="conflict_strategy"
+                  checked={strategy === "SKIP"}
+                  onChange={() => setStrategy("SKIP")}
+                  className="mt-0.5"
+                />
+                <div>
+                  <div className="text-xs font-semibold flex items-center gap-1.5 text-muted-foreground">
+                    <SkipForward className="size-3.5" />
+                    Ignorar Duplicados
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Ignora importação dos nós que já existem no workspace.
+                  </div>
+                </div>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancelar
+          </Button>
+          <Button
+            onClick={handleExecuteImport}
+            disabled={!parsedPackage || importMutation.isPending}
+            className="gap-2"
+          >
+            {importMutation.isPending ? "A Importar..." : "Importar Pacote"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+```
+
+---
+
 ## `frontend/src/features/custom-nodes/components/version-history-dialog.tsx`
 
 ```tsx
@@ -11508,7 +12880,7 @@ export function VersionHistoryDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <History className="h-4 w-4 text-primary" />
-            Histórico de Versões do Custom Node
+            Histórico de Versões do Nó
           </DialogTitle>
           <DialogDescription className="text-xs">
             Visualize o histórico de snapshots, restaure edições anteriores no Rascunho ou altere a versão publicada ativa.
@@ -11885,13 +13257,30 @@ import {
   restoreCustomNodeVersion,
   setPublishedCustomNodeVersion,
   getPublishedVersionDescriptors,
+  importCustomNodes,
 } from "../actions/custom-node.actions";
-import { CustomNode, CustomNodeVersion, PublishedVersionDescriptor } from "../types/custom-node.types";
+import { CustomNode, CustomNodeVersion, PublishedVersionDescriptor, ImportCustomNodesInput } from "../types/custom-node.types";
 
-export const useCustomNodes = () => {
+export const useCustomNodes = (folderId?: string) => {
   return useQuery({
-    queryKey: ["custom-nodes"],
-    queryFn: () => getCustomNodes(),
+    queryKey: ["custom-nodes", folderId || "all"],
+    queryFn: () => getCustomNodes(folderId),
+  });
+};
+
+export const useImportCustomNodes = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: ImportCustomNodesInput) => importCustomNodes(input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
+      queryClient.invalidateQueries({ queryKey: ["folders"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
+    },
   });
 };
 
@@ -11927,6 +13316,8 @@ export const useCreateCustomNode = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -11942,6 +13333,8 @@ export const useUpdateCustomNode = () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id] });
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id, "versions"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -11958,6 +13351,8 @@ export const usePublishCustomNodeVersion = () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", id, "versions"] });
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", "by-type"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -11973,6 +13368,8 @@ export const useRestoreCustomNodeVersion = () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id] });
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id, "versions"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -11989,6 +13386,8 @@ export const useSetPublishedCustomNodeVersion = () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", variables.id, "versions"] });
       queryClient.invalidateQueries({ queryKey: ["custom-nodes", "by-type"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -12002,6 +13401,8 @@ export const useDeleteCustomNode = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
       queryClient.invalidateQueries({ queryKey: ["node-types"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-hierarchy"] });
+      queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
   });
@@ -12015,7 +13416,7 @@ export const useDeleteCustomNode = () => {
 ```typescript
 import { NodeDescriptor } from "@/features/editor/types/node-descriptor.types";
 
-export type CustomNodeType = "HTTP" | "EXPR";
+export type CustomNodeType = "HTTP" | "EXPR" | "CODE" | "WEBHOOK" | "POLLING";
 
 export interface CustomNode {
   id: string;
@@ -12028,6 +13429,8 @@ export interface CustomNode {
   draft_version?: number;
   integration_id?: string;
   group_id?: string;
+  folder_id?: string;
+  is_native?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -12051,6 +13454,33 @@ export interface PublishedVersionDescriptor {
   version: number;
   is_active: boolean;
   descriptor: NodeDescriptor;
+}
+
+export interface ExportCustomNodesPackage {
+  version: string;
+  exported_at: string;
+  source_workspace_id: string;
+  folders: Array<{
+    id: string;
+    name: string;
+    parent_folder_id?: string;
+  }>;
+  custom_nodes: CustomNode[];
+}
+
+export type ImportConflictStrategy = "KEEP_BOTH" | "OVERWRITE" | "SKIP";
+
+export interface ImportCustomNodesInput {
+  conflict_strategy: ImportConflictStrategy;
+  target_folder_id?: string | null;
+  package: ExportCustomNodesPackage;
+}
+
+export interface ImportCustomNodesResult {
+  imported_count: number;
+  overwritten_count: number;
+  skipped_count: number;
+  copies_created: number;
 }
 ```
 
@@ -12178,83 +13608,1323 @@ export const NODE_DESCRIPTOR_SCHEMA = {
 
 ---
 
+## `frontend/src/features/custom-nodes/utils/js-intellisense.ts`
+
+```typescript
+import type { Monaco } from "@monaco-editor/react";
+
+let jsCompletionRegistered = false;
+
+export function registerJsTemplateIntellisense(monaco: Monaco) {
+  if (jsCompletionRegistered) return;
+  jsCompletionRegistered = true;
+
+  monaco.languages.registerCompletionItemProvider("javascript", {
+    triggerCharacters: ["$", "."],
+    provideCompletionItems: (model: any, position: any) => {
+      const word = model.getWordUntilPosition(position);
+      const range = {
+        startLineNumber: position.lineNumber,
+        startColumn: word.startColumn,
+        endLineNumber: position.lineNumber,
+        endColumn: word.endColumn,
+      };
+
+      const suggestions = [
+        {
+          label: "$json",
+          kind: monaco.languages.CompletionItemKind.Variable,
+          insertText: "$json.${1:property}",
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Autoyetu: Dados de Entrada do Nó",
+          documentation: "Objeto com os dados retornados pelo nó anterior no fluxo.",
+          range,
+        },
+        {
+          label: "$params",
+          kind: monaco.languages.CompletionItemKind.Variable,
+          insertText: "$params",
+          documentation: {
+            value:
+              "**Parâmetros do Nó (UI)**\n\nContém os valores dos campos preenchidos na interface gráfica deste Custom Node.\n\nExemplo:\n```javascript\nconst to = $params.to;\nconst subject = $params.subject;\n```",
+          },
+        },
+        {
+          label: "$credentials",
+          kind: monaco.languages.CompletionItemKind.Variable,
+          insertText: "$credentials.${1:access_token}",
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Autoyetu: Credencial Autenticada",
+          documentation: "Objeto com os tokens de acesso ou chaves de API da credencial selecionada.",
+          range,
+        },
+        {
+          label: "$http.request",
+          kind: monaco.languages.CompletionItemKind.Function,
+          insertText: 'await \\$http.request({\n  url: "${1:https://api.example.com}",\n  method: "${2:POST}",\n  headers: {\n    "Authorization": "Bearer " + \\$credentials.access_token,\n    "Content-Type": "application/json"\n  },\n  body: {\n    data: \\$json.input\n  }\n});',
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Autoyetu: Requisição HTTP Nativa",
+          documentation: "Executa uma requisição HTTP dentro do script JS e retorna a resposta da API.",
+          range,
+        },
+        {
+          label: "$input",
+          kind: monaco.languages.CompletionItemKind.Variable,
+          insertText: "$input",
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Autoyetu: Lista Completa de Itens de Entrada",
+          documentation: "Array com todos os itens passados para este nó.",
+          range,
+        },
+        {
+          label: "$context",
+          kind: monaco.languages.CompletionItemKind.Variable,
+          insertText: "$context",
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Autoyetu: Contexto Global da Execução",
+          documentation: "Acede a metadados globais da execução ($runIndex, $executionID).",
+          range,
+        },
+        {
+          label: "return output",
+          kind: monaco.languages.CompletionItemKind.Snippet,
+          insertText: "return {\n  result: ${1:$json.input},\n  status: \"success\"\n};",
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Autoyetu: Retornar Resultado do Nó",
+          documentation: "Retorna o objeto de resultado que será passado para os próximos nós no fluxo.",
+          range,
+        },
+      ];
+
+      return { suggestions };
+    },
+  });
+}
+
+export function setupJsMonacoCompiler(monaco: Monaco) {
+  const ts = (monaco.languages as any).typescript;
+  if (!ts) return;
+
+  ts.javascriptDefaults.setDiagnosticsOptions({
+    noSemanticValidation: false,
+    noSyntaxValidation: false,
+  });
+
+  ts.javascriptDefaults.setCompilerOptions({
+    target: ts.ScriptTarget?.ES2020 || 7,
+    allowNonTsExtensions: true,
+    allowJs: true,
+    lib: ["es2020"],
+  });
+
+  const dts = `
+    /**
+     * Faz uma requisição HTTP a partir do backend e retorna a resposta.
+     * Podes usar \`await $http.request({...})\` para aguardar o resultado.
+     */
+    declare const $http: {
+      /** Faz a chamada HTTP e retorna os dados */
+      request(config: {
+        /** O método HTTP (GET, POST, etc). Padrão é GET. */
+        method?: string;
+        /** O URL da requisição (ex: https://api.exemplo.com) */
+        url: string;
+        /** Cabeçalhos a enviar na requisição (ex: Authorization) */
+        headers?: Record<string, string>;
+        /** Corpo da requisição. Se for um objeto, é enviado como JSON. */
+        body?: any;
+        /** Timeout opcional em milissegundos */
+        timeout?: number;
+      }): any;
+    };
+
+    /**
+     * Codifica uma string em formato Base64 URL-Safe (exigido por algumas APIs como o Gmail).
+     * @param str A string a codificar.
+     */
+    declare function base64UrlEncode(str: string): string;
+
+    /**
+     * Codifica uma string num formato seguro para inclusão em URLs.
+     */
+    declare function urlEncode(str: string): string;
+
+    /**
+     * Dados retornados pelo nó anterior na execução.
+     * As propriedades exatas dependem do output do nó anterior no fluxo.
+     * Aceita qualquer propriedade dinamicamente (ex: \`$json.cliente.nome\`).
+     */
+    declare const $json: {
+      [key: string]: any;
+      /** Corpo genérico frequentemente retornado por webhooks ou requests */
+      body?: Record<string, any>;
+      /** Propriedade comum usada como input de dados */
+      input?: any;
+    };
+
+    /**
+     * Parâmetros preenchidos na interface gráfica deste Custom Node.
+     * Onde cada chave é o "Name" do parâmetro que definiste na secção Propriedades.
+     */
+    declare const $params: {
+      [paramName: string]: any;
+    };
+
+    /**
+     * Credenciais autenticadas e selecionadas na interface gráfica.
+     * Podes usar as propriedades abaixo ou qualquer outra configurada na credencial.
+     */
+    declare const $credentials: {
+      [key: string]: string;
+      /** Token de acesso (comum em integrações OAuth2 e Bearer) */
+      access_token?: string;
+      /** Refresh token (OAuth2) */
+      refresh_token?: string;
+      /** Chave de API genérica */
+      api_key?: string;
+      /** Username para Autenticação Básica */
+      username?: string;
+      /** Password para Autenticação Básica */
+      password?: string;
+    };
+
+    /**
+     * Objeto que contém informações sobre a execução atual.
+     */
+    declare const $execution: { id: string };
+
+    /**
+     * Utilitário para gerar UUIDs versão 4.
+     */
+    declare function $uuid(): string;
+  `;
+
+  // Evitar múltiplos registos se for chamado várias vezes (o que pode causar conflitos no browser)
+  if (!(window as any).__autoyetu_dts_injected) {
+    ts.javascriptDefaults.addExtraLib(dts, "ts:filename/autoyetu-globals.d.ts");
+    (window as any).__autoyetu_dts_injected = true;
+  }
+}
+
+export const JS_EXECUTION_PRESETS = [
+  {
+    id: "js_http_fetch",
+    name: "JS HTTP Fetch & Transform (API Call)",
+    description: "Faz chamada HTTP via $http e processa a resposta em código JS",
+    type: "CODE",
+    config: {
+      code: `// Fazer requisição HTTP e transformar os dados
+const res = await $http({
+  url: "https://api.example.com/data",
+  method: "GET",
+  headers: {
+    "Authorization": "Bearer " + ($credentials.access_token || ""),
+    "Content-Type": "application/json"
+  }
+});
+
+return {
+  status: "success",
+  items: res.data || res,
+  processed_at: new Date().toISOString()
+};`,
+    },
+  },
+  {
+    id: "js_data_transform",
+    name: "JS Data Mapping & Filter",
+    description: "Mapeamento, agregação ou filtragem de dados em memória",
+    type: "CODE",
+    config: {
+      code: `// Manipular ou filtrar dados de entrada ($json)
+const inputData = $json.items || [$json];
+
+const filtered = inputData.filter(item => item.active !== false);
+const mapped = filtered.map(item => ({
+  id: item.id,
+  full_name: (item.first_name || "") + " " + (item.last_name || ""),
+  created_at: item.created_at
+}));
+
+return {
+  total: mapped.length,
+  items: mapped
+};`,
+    },
+  },
+  {
+    id: "js_hmac_signature",
+    name: "JS Auth Signature & Webhook Payload",
+    description: "Montagem de assinaturas personalizadas e payloads de API",
+    type: "CODE",
+    config: {
+      code: `// Exemplo de pré-processamento de requisição com chave de credencial
+const apiKey = $credentials.api_key || "";
+const timestamp = Math.floor(Date.now() / 1000);
+
+return {
+  headers: {
+    "X-Api-Key": apiKey,
+    "X-Timestamp": timestamp
+  },
+  payload: {
+    message: $json.message,
+    sent_by: "Autoyetu Workflow"
+  }
+};`,
+    },
+  },
+];
+```
+
+---
+
+## `frontend/src/features/custom-nodes/utils/template-intellisense.ts`
+
+```typescript
+import type { Monaco } from "@monaco-editor/react";
+
+export const EXECUTION_CONFIG_SCHEMA = {
+  $id: "https://autoyetu.com/schemas/execution-config.json",
+  type: "object",
+  properties: {
+    url: {
+      type: "string",
+      description: "URL do endpoint HTTP a ser chamado.",
+    },
+    method: {
+      type: "string",
+      enum: ["GET", "POST", "PUT", "DELETE", "PATCH"],
+      description: "Método HTTP para a requisição.",
+    },
+    headers: {
+      type: "object",
+      description: "Cabeçalhos HTTP (ex: Authorization, Content-Type).",
+    },
+    body: {
+      description: "Corpo da requisição HTTP (objeto JSON ou template de string).",
+    },
+    script: {
+      type: "string",
+      description: "Script de expressão Go em memória para nós do tipo EXPR.",
+    },
+    timeout: {
+      type: "number",
+      description: "Tempo limite em segundos (padrão: 30).",
+    },
+    retry: {
+      type: "object",
+      properties: {
+        max_attempts: { type: "number" },
+        backoff_ms: { type: "number" },
+      },
+    },
+  },
+};
+
+let completionRegistered = false;
+
+export function registerTemplateIntellisense(monaco: Monaco) {
+  if (completionRegistered) return;
+  completionRegistered = true;
+
+  // Registrar Schema do execution_config
+  monaco.languages.json.jsonDefaults.setDiagnosticsOptions({
+    validate: true,
+    schemas: [
+      {
+        uri: EXECUTION_CONFIG_SCHEMA.$id,
+        fileMatch: ["*"],
+        schema: EXECUTION_CONFIG_SCHEMA,
+      },
+    ],
+  });
+
+  // Completion Provider para sub-expressões de template
+  monaco.languages.registerCompletionItemProvider("json", {
+    triggerCharacters: ["{", "$", "b", "s", "u", "p"],
+    provideCompletionItems: (model: any, position: any) => {
+      const textUntilPosition = model.getValueInRange({
+        startLineNumber: 1,
+        startColumn: 1,
+        endLineNumber: position.lineNumber,
+        endColumn: position.column,
+      });
+
+      // Verificar se estamos dentro de aspas (string JSON)
+      const isInsideString = (textUntilPosition.match(/"/g) || []).length % 2 === 1;
+      if (!isInsideString) {
+        return { suggestions: [] };
+      }
+
+      const word = model.getWordUntilPosition(position);
+      const range = {
+        startLineNumber: position.lineNumber,
+        startColumn: word.startColumn,
+        endLineNumber: position.lineNumber,
+        endColumn: word.endColumn,
+      };
+
+      const suggestions = [
+        {
+          label: "base64UrlEncode",
+          kind: monaco.languages.CompletionItemKind.Function,
+          insertText: 'base64UrlEncode(${1:text})',
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Helper: Encode Base64 URL-Safe",
+          documentation: "Codifica uma string no formato Base64 URL-Safe sem padding (ideal para Gmail Raw API).",
+          range,
+        },
+        {
+          label: "base64UrlDecode",
+          kind: monaco.languages.CompletionItemKind.Function,
+          insertText: 'base64UrlDecode(${1:encoded_str})',
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Helper: Decode Base64 URL-Safe",
+          documentation: "Decodifica uma string formatada em Base64 URL-Safe.",
+          range,
+        },
+        {
+          label: "sprintf",
+          kind: monaco.languages.CompletionItemKind.Function,
+          insertText: 'sprintf("${1:To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s}", ${2:$json.to}, ${3:$json.subject}, ${4:$json.body})',
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Helper: Format string (Go sprintf)",
+          documentation: "Formata textos com placeholders %s, %d, %v e aceita quebras de linha \\r\\n.",
+          range,
+        },
+        {
+          label: "urlEncode",
+          kind: monaco.languages.CompletionItemKind.Function,
+          insertText: 'urlEncode(${1:text})',
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Helper: URL Encode",
+          documentation: "Escapa caracteres especiais para uso seguro em parâmetros URL.",
+          range,
+        },
+        {
+          label: "urlDecode",
+          kind: monaco.languages.CompletionItemKind.Function,
+          insertText: 'urlDecode(${1:text})',
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Helper: URL Decode",
+          documentation: "Decodifica caracteres codificados numa URL.",
+          range,
+        },
+        {
+          label: "$json",
+          kind: monaco.languages.CompletionItemKind.Variable,
+          insertText: '{{$json.${1:property}}}',
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Variável: Dados do Nó Anterior",
+          documentation: "Acede aos dados passados pelo nó anterior no fluxo (ex: $json.email, $json.input).",
+          range,
+        },
+        {
+          label: "$credentials",
+          kind: monaco.languages.CompletionItemKind.Variable,
+          insertText: '{{$credentials.${1:access_token}}}',
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Variável: Credencial do Nó",
+          documentation: "Acede aos tokens ou chaves de API da credencial selecionada (ex: access_token, api_key).",
+          range,
+        },
+        {
+          label: "$env",
+          kind: monaco.languages.CompletionItemKind.Variable,
+          insertText: '{{$env.${1:VAR_NAME}}}',
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Variável: Ambiente do Sistema",
+          documentation: "Acede a variáveis de ambiente configuradas no servidor.",
+          range,
+        },
+        {
+          label: "Gmail Raw Email Template",
+          kind: monaco.languages.CompletionItemKind.Snippet,
+          insertText: '{{base64UrlEncode (sprintf "To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s" $json.${1:to} $json.${2:subject} $json.${3:body})}}',
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: "Snippet: E-mail RFC 2822 para Gmail",
+          documentation: "Gera uma mensagem em formato RFC 2822 codificada em Base64 URL-Safe pronta para a API do Gmail.",
+          range,
+        },
+      ];
+
+      return { suggestions };
+    },
+  });
+}
+
+export const EXECUTION_PRESETS = [
+  {
+    id: "gmail_raw",
+    name: "Gmail Send Email (Raw RFC 2822)",
+    description: "API oficial do Gmail para envio de e-mails codificados em Base64 URL-Safe",
+    type: "HTTP",
+    config: {
+      url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+      method: "POST",
+      headers: {
+        Authorization: "Bearer {{$credentials.access_token}}",
+        "Content-Type": "application/json",
+      },
+      body: {
+        raw: "{{base64UrlEncode (sprintf \"To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s\" $json.to $json.subject $json.body)}}",
+      },
+    },
+  },
+  {
+    id: "http_get",
+    name: "HTTP GET Request (JSON API)",
+    description: "Requisição GET padrão com autenticação por Token Bearer",
+    type: "HTTP",
+    config: {
+      url: "https://api.example.com/v1/resource",
+      method: "GET",
+      headers: {
+        Authorization: "Bearer {{$credentials.access_token}}",
+        "Content-Type": "application/json",
+      },
+    },
+  },
+  {
+    id: "http_post_json",
+    name: "HTTP POST JSON Body",
+    description: "Enviar payload JSON para um endpoint externo",
+    type: "HTTP",
+    config: {
+      url: "https://api.example.com/v1/resource",
+      method: "POST",
+      headers: {
+        Authorization: "Bearer {{$credentials.access_token}}",
+        "Content-Type": "application/json",
+      },
+      body: {
+        data: "{{$json.input}}",
+        status: "active",
+      },
+    },
+  },
+  {
+    id: "expr_transform",
+    name: "Go Expression Data Transform",
+    description: "Script Go em memória para manipular ou transformar dados do fluxo",
+    type: "EXPR",
+    config: {
+      script: 'output := {"result": $json.input * 2, "processed_at": now()}',
+    },
+  },
+];
+```
+
+---
+
 ## `frontend/src/features/custom-nodes/views/custom-nodes-view.tsx`
 
 ```tsx
-import { useCustomNodes } from "@/features/custom-nodes/hooks/use-custom-nodes";
+"use client";
+
+import { useState } from "react";
+import {
+  useCustomNodes,
+  useDeleteCustomNode,
+  useUpdateCustomNode,
+} from "@/features/custom-nodes/hooks/use-custom-nodes";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
-import { Plus, Code2 } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Plus,
+  Code2,
+  Trash2,
+  FolderPlus,
+  Download,
+  Upload,
+  Folder,
+  ChevronRight,
+  Home,
+  FolderInput,
+  Edit2,
+  GlobeIcon,
+  WebhookIcon,
+  ClockIcon,
+  BrainIcon,
+  ZapIcon,
+  SparklesIcon,
+  Layers2,
+  CheckCircle2,
+  AlertCircle,
+  Search,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { useDocumentTitle } from "@/hooks/use-document-title";
+import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { CustomNode } from "../types/custom-node.types";
+import { CustomNodesExportDialog } from "../components/custom-nodes-export-dialog";
+import { CustomNodesImportDialog } from "../components/custom-nodes-import-dialog";
+import { FolderDialog } from "@/features/folders/components/folder-dialog";
+import { Folder as FolderType } from "@/features/folders/types";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { clientFetchApi } from "@/lib/client-api";
+import { deleteFolderAction } from "@/features/folders/actions/folder.actions";
+
+interface FolderBreadcrumb {
+  id: string | null;
+  name: string;
+}
+
+type NodeFilter = "all" | "action" | "trigger";
+
+const NODE_TYPE_META: Record<
+  string,
+  {
+    label: string;
+    icon: React.ElementType;
+    color: string;
+    bg: string;
+    border: string;
+  }
+> = {
+  HTTP: {
+    label: "HTTP",
+    icon: GlobeIcon,
+    color: "text-blue-500",
+    bg: "bg-blue-500/10",
+    border: "border-blue-500/20",
+  },
+  CODE: {
+    label: "JS",
+    icon: Code2,
+    color: "text-yellow-500",
+    bg: "bg-yellow-500/10",
+    border: "border-yellow-500/20",
+  },
+  EXPR: {
+    label: "Go Expr",
+    icon: BrainIcon,
+    color: "text-purple-500",
+    bg: "bg-purple-500/10",
+    border: "border-purple-500/20",
+  },
+  WEBHOOK: {
+    label: "Webhook",
+    icon: WebhookIcon,
+    color: "text-emerald-500",
+    bg: "bg-emerald-500/10",
+    border: "border-emerald-500/20",
+  },
+  POLLING: {
+    label: "Polling",
+    icon: ClockIcon,
+    color: "text-orange-500",
+    bg: "bg-orange-500/10",
+    border: "border-orange-500/20",
+  },
+};
+
+function getNodeTypeMeta(type: string) {
+  return (
+    NODE_TYPE_META[type] ?? {
+      label: type,
+      icon: Code2,
+      color: "text-muted-foreground",
+      bg: "bg-muted",
+      border: "border-border",
+    }
+  );
+}
+
+function isTriggerNode(node: CustomNode) {
+  return (
+    node.type === "WEBHOOK" ||
+    node.type === "POLLING" ||
+    !!(node.descriptor as any)?.isTrigger ||
+    node.descriptor?.category === "trigger" ||
+    node.descriptor?.rootCategoryId === "app_trigger"
+  );
+}
 
 export function CustomNodesView() {
-  useDocumentTitle("Nós Personalizados");
-  const { data: customNodes = [], isLoading } = useCustomNodes();
+  const { data: currentUser } = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: () =>
+      clientFetchApi("/auth/me").then((res: any) => res?.user || res),
+    staleTime: 300000,
+  });
+  const isAdmin = currentUser?.role === "admin";
+
+  const pageTitle = isAdmin ? "Nós Nativos" : "Nós Personalizados";
+  const pageDescription = isAdmin
+    ? "Crie e publique nós nativos globais — actions, webhooks e pollings — disponíveis em todos os workspaces."
+    : "Crie, organize e reutilize nós personalizados de automação nos seus workflows.";
+  const newButtonLabel = isAdmin ? "Novo Nó Nativo" : "Novo Nó";
+
+  useDocumentTitle(pageTitle);
+  const queryClient = useQueryClient();
+  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
+  const [breadcrumbs, setBreadcrumbs] = useState<FolderBreadcrumb[]>([
+    { id: null, name: "Raiz" },
+  ]);
+  const [activeFilter, setActiveFilter] = useState<NodeFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const [showFolderDialog, setShowFolderDialog] = useState(false);
+  const [folderToEdit, setFolderToEdit] = useState<FolderType | null>(null);
+  const [showExportDialog, setShowExportDialog] = useState(false);
+  const [showImportDialog, setShowImportDialog] = useState(false);
+  const [nodeToDelete, setNodeToDelete] = useState<CustomNode | null>(null);
+  const [folderToDelete, setFolderToDelete] = useState<FolderType | null>(null);
+  const [nodeToMove, setNodeToMove] = useState<CustomNode | null>(null);
+
+  const { data: customNodes = [], isLoading: isLoadingNodes } = useCustomNodes(
+    currentFolderId || "root",
+  );
+
+  const { data: foldersRes, isLoading: isLoadingFolders } = useQuery({
+    queryKey: ["folders", "CUSTOM_NODE", currentFolderId],
+    queryFn: async () => {
+      const url = currentFolderId
+        ? `/folders?type=CUSTOM_NODE&parent_id=${currentFolderId}`
+        : "/folders?type=CUSTOM_NODE";
+      return await clientFetchApi(url);
+    },
+  });
+
+  const folders: FolderType[] = Array.isArray(foldersRes?.folders)
+    ? foldersRes.folders
+    : Array.isArray(foldersRes)
+      ? foldersRes
+      : [];
+
+  const { data: allFoldersRes } = useQuery({
+    queryKey: ["folders", "CUSTOM_NODE", "all"],
+    queryFn: async () =>
+      await clientFetchApi("/folders?type=CUSTOM_NODE&all=true"),
+    enabled: !!nodeToMove,
+  });
+
+  const allDestinationFolders: FolderType[] = Array.isArray(
+    allFoldersRes?.folders,
+  )
+    ? allFoldersRes.folders
+    : Array.isArray(allFoldersRes)
+      ? allFoldersRes
+      : [];
+
+  const deleteMutation = useDeleteCustomNode();
+  const updateMutation = useUpdateCustomNode();
+
+  const filteredNodes = customNodes.filter((node) => {
+    const matchesSearch =
+      !searchQuery ||
+      node.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      node.descriptor?.description
+        ?.toLowerCase()
+        .includes(searchQuery.toLowerCase());
+
+    const matchesFilter =
+      activeFilter === "all" ||
+      (activeFilter === "trigger" && isTriggerNode(node)) ||
+      (activeFilter === "action" && !isTriggerNode(node));
+
+    return matchesSearch && matchesFilter;
+  });
+
+  const triggerCount = customNodes.filter(isTriggerNode).length;
+  const actionCount = customNodes.filter((n) => !isTriggerNode(n)).length;
+  const publishedCount = customNodes.filter(
+    (n) => (n.active_version ?? 0) > 0,
+  ).length;
+
+  const handleNavigateToFolder = (folder: FolderType) => {
+    setCurrentFolderId(folder.id);
+    setBreadcrumbs((prev) => [...prev, { id: folder.id, name: folder.name }]);
+  };
+
+  const handleNavigateBreadcrumb = (index: number) => {
+    const target = breadcrumbs[index];
+    setCurrentFolderId(target.id);
+    setBreadcrumbs((prev) => prev.slice(0, index + 1));
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!nodeToDelete) return;
+    try {
+      await deleteMutation.mutateAsync(nodeToDelete.id);
+      toast.success(`Nó "${nodeToDelete.name}" eliminado com sucesso!`);
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao eliminar nó");
+    } finally {
+      setNodeToDelete(null);
+    }
+  };
+
+  const handleDeleteFolderConfirm = async () => {
+    if (!folderToDelete) return;
+    try {
+      const res = await deleteFolderAction(folderToDelete.id);
+      if (res.success) {
+        toast.success(`Pasta "${folderToDelete.name}" eliminada com sucesso!`);
+        queryClient.invalidateQueries({ queryKey: ["folders"] });
+      } else {
+        toast.error(res.error || "Erro ao eliminar pasta");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao eliminar pasta");
+    } finally {
+      setFolderToDelete(null);
+    }
+  };
+
+  const handleMoveNodeConfirm = async (targetFolderId: string | null) => {
+    if (!nodeToMove) return;
+    try {
+      await updateMutation.mutateAsync({
+        id: nodeToMove.id,
+        data: { folder_id: targetFolderId as any },
+      });
+      toast.success(`Nó "${nodeToMove.name}" movido com sucesso!`);
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao mover nó");
+    } finally {
+      setNodeToMove(null);
+    }
+  };
+
+  const currentFolderName = breadcrumbs[breadcrumbs.length - 1]?.name;
+  const isRoot = breadcrumbs.length === 1;
 
   return (
-    <div className="p-4 md:p-8 max-w-6xl mx-auto w-full overflow-y-auto flex-1 space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <Code2 className="w-6 h-6 text-primary" />
-            Nós Personalizados
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Crie e gerencie nós com código JavaScript/TypeScript para estender os seus workflows.
-          </p>
-        </div>
+    <div className="flex flex-col h-full overflow-hidden">
+      {/* ── Premium Header ── */}
+      <div className="shrink-0 border-b bg-card">
+        <div className="p-5 pb-4 max-w-7xl mx-auto w-full">
+          <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+            <div className="space-y-1">
+              <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
+                <span className="size-7 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center">
+                  <SparklesIcon className="size-4 text-primary" />
+                </span>
+                {pageTitle}
+              </h1>
+              <p className="text-xs text-muted-foreground max-w-lg">
+                {pageDescription}
+              </p>
+            </div>
 
-        <Link to="/custom-nodes/new">
-          <Button className="gap-2">
-            <Plus className="w-4 h-4" />
-            Novo Nó Personalizado
-          </Button>
-        </Link>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowExportDialog(true)}
+                className="gap-1.5 text-xs h-8"
+              >
+                <Download className="size-3.5" /> Exportar
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowImportDialog(true)}
+                className="gap-1.5 text-xs h-8"
+              >
+                <Upload className="size-3.5" /> Importar
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setFolderToEdit(null);
+                  setShowFolderDialog(true);
+                }}
+                className="gap-1.5 text-xs h-8"
+              >
+                <FolderPlus className="size-3.5 text-amber-500" /> Nova Pasta
+              </Button>
+              <Link to="/custom-nodes/new">
+                <Button size="sm" className="gap-1.5 text-xs h-8">
+                  <Plus className="size-4" /> {newButtonLabel}
+                </Button>
+              </Link>
+            </div>
+          </div>
+
+          {/* Stats Row */}
+          {customNodes.length > 0 && (
+            <div className="flex items-center gap-4 mt-4 pt-4 border-t flex-wrap">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Layers2 className="size-3.5 text-primary" />
+                <span>
+                  <strong className="text-foreground">
+                    {customNodes.length}
+                  </strong>{" "}
+                  nós
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <CheckCircle2 className="size-3.5 text-emerald-500" />
+                <span>
+                  <strong className="text-foreground">{publishedCount}</strong>{" "}
+                  publicados
+                </span>
+              </div>
+              {triggerCount > 0 && (
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <ZapIcon className="size-3.5 text-amber-500" />
+                  <span>
+                    <strong className="text-foreground">{triggerCount}</strong>{" "}
+                    triggers
+                  </span>
+                </div>
+              )}
+              {actionCount > 0 && (
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Code2 className="size-3.5 text-blue-500" />
+                  <span>
+                    <strong className="text-foreground">{actionCount}</strong>{" "}
+                    actions
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
-      {isLoading ? (
-        <div className="h-64 flex items-center justify-center border rounded-xl animate-pulse bg-muted/20">
-          A carregar nós personalizados...
-        </div>
-      ) : customNodes.length === 0 ? (
-        <div className="border rounded-xl p-12 text-center flex flex-col items-center justify-center space-y-4">
-          <Code2 className="w-12 h-12 text-muted-foreground" />
-          <h3 className="font-semibold text-lg">Nenhum nó personalizado encontrado</h3>
-          <p className="text-sm text-muted-foreground max-w-sm">
-            Crie o seu primeiro nó personalizado para reutilizar lógica em múltiplos workflows.
-          </p>
-          <Link to="/custom-nodes/new">
-            <Button className="gap-2">
-              <Plus className="w-4 h-4" />
-              Criar Nó
-            </Button>
-          </Link>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {customNodes.map((node) => (
-            <Card key={node.id} className="border shadow-xs hover:border-primary transition-colors">
-              <CardHeader>
-                <CardTitle className="text-lg">{node.name}</CardTitle>
-                <CardDescription className="line-clamp-2">
-                  {node.descriptor?.description || "Sem descrição"}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex justify-between items-center">
-                <span className="text-xs font-mono text-muted-foreground bg-muted px-2 py-1 rounded">
-                  {node.type}
-                </span>
-                <Link to="/custom-nodes/$id" params={{ id: node.id }}>
-                  <Button variant="outline" size="sm">
-                    Editar
+      {/* ── Main Content ── */}
+      <div className="flex-1 overflow-y-auto">
+        <div className="p-5 max-w-7xl mx-auto w-full space-y-5">
+          {/* Breadcrumb */}
+          <div className="flex items-center gap-0.5 text-xs text-muted-foreground overflow-x-auto">
+            {breadcrumbs.map((crumb, idx) => (
+              <div
+                key={crumb.id || "root"}
+                className="flex items-center gap-0.5 shrink-0"
+              >
+                {idx > 0 && (
+                  <ChevronRight className="size-3 text-muted-foreground/40 mx-0.5" />
+                )}
+                <button
+                  onClick={() => handleNavigateBreadcrumb(idx)}
+                  className={`hover:text-foreground transition-colors flex items-center gap-1 font-medium px-1.5 py-0.5 rounded hover:bg-muted/60 ${
+                    idx === breadcrumbs.length - 1
+                      ? "text-foreground font-semibold"
+                      : ""
+                  }`}
+                >
+                  {idx === 0 && <Home className="size-3 text-primary" />}
+                  {crumb.name}
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* Toolbar: Search + Filter */}
+          {customNodes.length > 0 && (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <div className="relative flex-1 max-w-xs">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Pesquisar nós..."
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+              <div className="flex items-center gap-0.5 bg-muted/50 border rounded-lg p-0.5">
+                {[
+                  {
+                    id: "all" as NodeFilter,
+                    label: "Todos",
+                    count: customNodes.length,
+                  },
+                  {
+                    id: "action" as NodeFilter,
+                    label: "Actions",
+                    count: actionCount,
+                  },
+                  {
+                    id: "trigger" as NodeFilter,
+                    label: "Triggers",
+                    count: triggerCount,
+                  },
+                ].map(({ id, label, count }) => (
+                  <button
+                    key={id}
+                    onClick={() => setActiveFilter(id)}
+                    className={`px-3 py-1 rounded-md text-xs font-medium transition-all flex items-center gap-1.5 ${
+                      activeFilter === id
+                        ? "bg-background border shadow-xs text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {label}
+                    <span
+                      className={`text-[10px] px-1.5 rounded-full font-bold ${
+                        activeFilter === id
+                          ? "bg-primary/10 text-primary"
+                          : "bg-muted/80 text-muted-foreground"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Content Area */}
+          {isLoadingNodes || isLoadingFolders ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {[...Array(6)].map((_, i) => (
+                <div
+                  key={i}
+                  className="h-32 rounded-xl border bg-muted/30 animate-pulse"
+                />
+              ))}
+            </div>
+          ) : folders.length === 0 && filteredNodes.length === 0 ? (
+            <div className="border border-dashed rounded-xl p-14 text-center flex flex-col items-center justify-center space-y-4">
+              {searchQuery ? (
+                <>
+                  <Search className="size-10 text-muted-foreground/40" />
+                  <div>
+                    <h3 className="font-semibold text-sm">
+                      Nenhum nó encontrado
+                    </h3>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Sem resultados para "<strong>{searchQuery}</strong>".
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSearchQuery("")}
+                    className="text-xs h-8"
+                  >
+                    Limpar pesquisa
                   </Button>
-                </Link>
-              </CardContent>
-            </Card>
-          ))}
+                </>
+              ) : (
+                <>
+                  <div className="size-16 rounded-2xl bg-primary/5 border border-primary/20 flex items-center justify-center">
+                    <SparklesIcon className="size-7 text-primary/60" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-base">
+                      {isRoot ? "Sem nós criados ainda" : "Pasta Vazia"}
+                    </h3>
+                    <p className="text-xs text-muted-foreground mt-1 max-w-xs mx-auto">
+                      {isRoot
+                        ? "Crie o seu primeiro nó ou importe um pacote existente para começar a automatizar."
+                        : "Nenhum nó ou subpasta encontrado neste diretório."}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 pt-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowFolderDialog(true)}
+                      className="gap-1.5 text-xs h-8"
+                    >
+                      <FolderPlus className="size-3.5 text-amber-500" /> Nova
+                      Pasta
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowImportDialog(true)}
+                      className="gap-1.5 text-xs h-8"
+                    >
+                      <Upload className="size-3.5" /> Importar
+                    </Button>
+                    <Link to="/custom-nodes/new">
+                      <Button size="sm" className="gap-1.5 text-xs h-8">
+                        <Plus className="size-4" /> Criar Nó
+                      </Button>
+                    </Link>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-7">
+              {/* Folders */}
+              {folders.length > 0 && (
+                <div className="space-y-2.5">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
+                    <Folder className="size-3.5 text-amber-500" />
+                    Diretórios ({folders.length})
+                  </h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                    {folders.map((folder) => (
+                      <button
+                        key={folder.id}
+                        className="group border rounded-xl p-3.5 flex items-center gap-3 hover:border-amber-500/40 hover:bg-amber-500/5 transition-all text-left bg-card"
+                        onClick={() => handleNavigateToFolder(folder)}
+                      >
+                        <div className="size-9 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
+                          <Folder className="size-4 text-amber-500" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-xs font-semibold truncate group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
+                            {folder.name}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                          <button
+                            className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFolderToEdit(folder);
+                              setShowFolderDialog(true);
+                            }}
+                          >
+                            <Edit2 className="size-3" />
+                          </button>
+                          <button
+                            className="p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFolderToDelete(folder);
+                            }}
+                          >
+                            <Trash2 className="size-3" />
+                          </button>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Nodes */}
+              {filteredNodes.length > 0 && (
+                <div className="space-y-2.5">
+                  <h2 className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
+                    <Code2 className="size-3.5 text-primary" />
+                    {isAdmin ? "Nós Nativos" : "Custom Nodes"} (
+                    {filteredNodes.length})
+                  </h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {filteredNodes.map((node) => {
+                      const meta = getNodeTypeMeta(node.type);
+                      const Icon = meta.icon;
+                      const isPublished = (node.active_version ?? 0) > 0;
+                      const isTrigger = isTriggerNode(node);
+                      return (
+                        <div
+                          key={node.id}
+                          className="group border rounded-xl bg-card flex flex-col hover:border-primary/30 hover:shadow-sm transition-all overflow-hidden"
+                        >
+                          <div className="p-4 flex items-start gap-3 flex-1">
+                            <div
+                              className={`size-9 rounded-lg border flex items-center justify-center shrink-0 ${meta.bg} ${meta.border}`}
+                            >
+                              <Icon className={`size-4 ${meta.color}`} />
+                            </div>
+                            <div className="flex-1 min-w-0 space-y-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-sm font-semibold truncate">
+                                  {node.name}
+                                </span>
+                                {isTrigger && (
+                                  <Badge className="text-[9px] px-1.5 py-0 bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 font-bold uppercase">
+                                    Trigger
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed">
+                                {node.descriptor?.description ||
+                                  "Sem descrição."}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="px-4 pb-3 flex items-center justify-between border-t border-border/50 pt-3">
+                            <div className="flex items-center gap-2">
+                              <Badge
+                                variant="outline"
+                                className={`text-[9px] px-1.5 py-0 font-mono ${meta.color} ${meta.border} ${meta.bg}`}
+                              >
+                                {meta.label}
+                              </Badge>
+                              {isPublished ? (
+                                <div className="flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400">
+                                  <CheckCircle2 className="size-3" />v
+                                  {node.active_version}
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                                  <AlertCircle className="size-3" />
+                                  Rascunho
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setNodeToMove(node)}
+                                className="size-7 text-muted-foreground hover:text-foreground"
+                                title="Mover de pasta"
+                              >
+                                <FolderInput className="size-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setNodeToDelete(node)}
+                                className="size-7 text-destructive hover:bg-destructive/10"
+                                title="Eliminar"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                              <Link
+                                to="/custom-nodes/$id"
+                                params={{ id: node.id }}
+                              >
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 text-xs px-3"
+                                >
+                                  Editar
+                                </Button>
+                              </Link>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      )}
+      </div>
+
+      {/* ── Dialogs ── */}
+      <CustomNodesExportDialog
+        open={showExportDialog}
+        onOpenChange={setShowExportDialog}
+        currentFolderId={currentFolderId}
+        currentFolderName={currentFolderName}
+      />
+      <CustomNodesImportDialog
+        open={showImportDialog}
+        onOpenChange={setShowImportDialog}
+        targetFolderId={currentFolderId}
+      />
+      <FolderDialog
+        open={showFolderDialog}
+        onOpenChange={setShowFolderDialog}
+        folderToEdit={folderToEdit}
+        currentFolderId={currentFolderId}
+        type="CUSTOM_NODE"
+      />
+
+      <AlertDialog
+        open={!!nodeToDelete}
+        onOpenChange={(open) => !open && setNodeToDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {isAdmin ? "Eliminar Nó Nativo?" : "Eliminar Nó Personalizado?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Tem a certeza que deseja eliminar o nó{" "}
+              <strong>"{nodeToDelete?.name}"</strong>?
+              <br />
+              <br />
+              Os workflows que já usam este nó continuarão a funcionar, mas ele
+              deixará de estar disponível no catálogo.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteConfirm}
+              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+            >
+              Eliminar Nó
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={!!folderToDelete}
+        onOpenChange={(open) => !open && setFolderToDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Eliminar Pasta?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tem a certeza que deseja eliminar a pasta{" "}
+              <strong>"{folderToDelete?.name}"</strong>?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteFolderConfirm}
+              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+            >
+              Eliminar Pasta
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={!!nodeToMove}
+        onOpenChange={(open) => !open && setNodeToMove(null)}
+      >
+        <AlertDialogContent className="sm:max-w-100">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Mover Nó de Pasta</AlertDialogTitle>
+            <AlertDialogDescription>
+              Selecione o destino para <strong>"{nodeToMove?.name}"</strong>.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="py-3 space-y-2 max-h-60 overflow-y-auto">
+            <Button
+              variant="outline"
+              onClick={() => handleMoveNodeConfirm(null)}
+              className="w-full justify-start gap-2 text-xs h-9"
+            >
+              <Home className="size-3.5 text-primary" /> Diretório Raiz (Sem
+              pasta)
+            </Button>
+            {allDestinationFolders.map((f) => (
+              <Button
+                key={f.id}
+                variant="outline"
+                onClick={() => handleMoveNodeConfirm(f.id)}
+                className="w-full justify-start gap-2 text-xs h-9"
+              >
+                <Folder className="size-3.5 text-amber-500 fill-amber-500/20" />{" "}
+                {f.name}
+              </Button>
+            ))}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -12300,9 +14970,18 @@ export function EditCustomNodeView({ id }: { id: string }) {
 ```tsx
 import { CustomNodeEditor } from "@/features/custom-nodes/components/custom-node-editor";
 import { useDocumentTitle } from "@/hooks/use-document-title";
+import { useQuery } from "@tanstack/react-query";
+import { clientFetchApi } from "@/lib/client-api";
 
 export function NewCustomNodeView() {
-  useDocumentTitle("Novo Nó Personalizado");
+  const { data: currentUser } = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: () => clientFetchApi("/auth/me").then((res: any) => res?.user || res),
+    staleTime: 300000,
+  });
+  const isAdmin = currentUser?.role === "admin";
+
+  useDocumentTitle(isAdmin ? "Novo Nó Nativo" : "Novo Nó Personalizado");
   return <CustomNodeEditor isNew={true} />;
 }
 ```
@@ -12562,7 +15241,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAppTheme } from "@/lib/theme-store";
 import { setupAutoyetuMonaco, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
-import { JsonView, SchemaView, TableView } from "@/features/executions/components/data-view-panels";
+import { JsonView, SchemaView, TableView, BinaryView, extractBinaryObjects } from "@/features/executions/components/data-view-panels";
 import { useAtomValue } from "jotai";
 import { nodeIODataAtom } from "../store/atoms";
 import {
@@ -12630,6 +15309,14 @@ declare const $workflow: {
 /** Execution metadata */
 declare const $execution: {
     id: string;
+};
+
+/** Standard console API provided by the engine */
+declare const console: {
+    log(...args: any[]): void;
+    info(...args: any[]): void;
+    warn(...args: any[]): void;
+    error(...args: any[]): void;
 };
 `;
 
@@ -12718,8 +15405,19 @@ export function CodeNodeEditor({
   const libUri = "ts:filename/sandbox-context.d.ts";
   const disposableRef = useRef<any>(null);
 
-  const [leftTab, setLeftTab] = useState<"schema" | "table" | "json">("json");
-  const [rightTab, setRightTab] = useState<"schema" | "table" | "json">("json");
+  const hasInputBinary = extractBinaryObjects(inputData).length > 0;
+  const hasOutputBinary = extractBinaryObjects(outputData).length > 0;
+
+  const [leftTab, setLeftTab] = useState<"schema" | "table" | "json" | "binary">(hasInputBinary ? "binary" : "json");
+  const [rightTab, setRightTab] = useState<"schema" | "table" | "json" | "binary">(hasOutputBinary ? "binary" : "json");
+
+  const leftTabs = hasInputBinary
+    ? (["binary", "schema", "table", "json"] as const)
+    : (["schema", "table", "json"] as const);
+
+  const rightTabs = hasOutputBinary
+    ? (["binary", "schema", "table", "json"] as const)
+    : (["schema", "table", "json"] as const);
 
   // Re-generate types ONLY when node names or graph structure actually change,
   // preventing addExtraLib from firing on every keystroke which resets the cursor position.
@@ -12735,16 +15433,23 @@ export function CodeNodeEditor({
     return generateNodeTypes(nodes, nodeIOData);
   }, [nodeSignature]);
 
-  // Handle external value changes safely (e.g. node switching or reset),
-  // avoiding calling setValue when the change originated from local typing.
+  // Update the editor value only if the change came from OUTSIDE (e.g. node switch or undo).
+  // If the editor is focused, the user is typing, so we ignore React state updates to prevent cursor jumps.
+  const lastNodeIdRef = useRef(nodeId);
+
   useEffect(() => {
     if (editorRef.current) {
       const currentValue = editorRef.current.getValue();
       if (value !== currentValue) {
-        editorRef.current.setValue(value);
+        if (lastNodeIdRef.current !== nodeId) {
+          editorRef.current.setValue(value);
+          lastNodeIdRef.current = nodeId;
+        } else if (!editorRef.current.hasTextFocus()) {
+          editorRef.current.setValue(value);
+        }
       }
     }
-  }, [value]);
+  }, [value, nodeId]);
 
   useEffect(() => {
     if (monaco) {
@@ -12762,6 +15467,7 @@ export function CodeNodeEditor({
           target: ts.ScriptTarget?.ES2020 || 7,
           allowNonTsExtensions: true,
           allowJs: true,
+          lib: ["es2020"],
         });
 
         // Limpar typings antigos antes de injetar os novos
@@ -12890,21 +15596,26 @@ export function CodeNodeEditor({
                 Input <ArrowRight className="w-3 h-3 text-muted-foreground" />
               </span>
               <div className="flex gap-1">
-                {["schema", "table", "json"].map((tab) => (
+                {leftTabs.map((tab) => (
                   <button
                     key={tab}
                     type="button"
                     onClick={() => setLeftTab(tab as any)}
                     className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all ${
-                      leftTab === tab ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"
+                      leftTab === tab
+                        ? tab === "binary"
+                          ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                          : "bg-primary/20 text-primary"
+                        : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    {tab}
+                    {tab === "binary" ? "$binary" : tab}
                   </button>
                 ))}
               </div>
             </div>
             <div className="flex-1 relative overflow-hidden bg-background">
+              {leftTab === "binary" && <BinaryView data={inputData} emptyMessage="No input binary files" />}
               {leftTab === "json" && <JsonView data={inputData} emptyMessage="No input data" />}
               {leftTab === "schema" && (
                 <div className="p-3 overflow-y-auto h-full">
@@ -12961,21 +15672,26 @@ export function CodeNodeEditor({
                 Output <ArrowRight className="w-3 h-3 text-muted-foreground rotate-180" />
               </span>
               <div className="flex gap-1">
-                {["schema", "table", "json"].map((tab) => (
+                {rightTabs.map((tab) => (
                   <button
                     key={tab}
                     type="button"
                     onClick={() => setRightTab(tab as any)}
                     className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all ${
-                      rightTab === tab ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"
+                      rightTab === tab
+                        ? tab === "binary"
+                          ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                          : "bg-primary/20 text-primary"
+                        : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    {tab}
+                    {tab === "binary" ? "$binary" : tab}
                   </button>
                 ))}
               </div>
             </div>
             <div className="flex-1 relative overflow-hidden bg-background">
+              {rightTab === "binary" && <BinaryView data={outputData} emptyMessage="No output binary files" />}
               {rightTab === "json" && <JsonView data={outputData} emptyMessage="No output data yet" />}
               {rightTab === "schema" && (
                 <div className="p-3 overflow-y-auto h-full">
@@ -13064,7 +15780,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { PlusIcon, TrashIcon, ChevronDownIcon, BracesIcon } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { Credential } from "@/features/credentials/types/credential.types";
@@ -13084,7 +15799,7 @@ interface DynamicNodeFormProps {
   onSubmit?: () => void;
   formId?: string;
   hideSubmitButton?: boolean;
-  filterGroup?: "parameter" | "setting"; // Only render properties matching this group. If omitted, renders all.
+  filterGroup?: "parameter" | "setting";
   inputData?: any;
   outputData?: any;
   nodeName?: string;
@@ -13095,9 +15810,8 @@ interface DynamicNodeFormProps {
 }
 
 /**
- * DynamicNodeForm renders a form from a NodeDescriptor's properties.
- * Each property type maps to a specific UI component. Supports conditional
- * visibility via displayOptions, nested collections, and key-value pair editors.
+ * DynamicNodeForm renders a syntactic, data-dense form from a NodeDescriptor's properties.
+ * Designed with clean technical aesthetics, clear typography, and subtle component borders.
  */
 export function DynamicNodeForm({
   descriptor,
@@ -13137,6 +15851,12 @@ export function DynamicNodeForm({
     [values, onChange],
   );
 
+  const filteredProperties = descriptor.properties.filter((prop) => {
+    if (!filterGroup) return true;
+    const propGroup = prop.group || "parameter";
+    return propGroup === filterGroup;
+  });
+
   return (
     <form
       id={formId}
@@ -13149,31 +15869,25 @@ export function DynamicNodeForm({
           e.stopPropagation();
         }
       }}
-      className="space-y-4"
+      className="space-y-4.5"
     >
-      {descriptor.properties
-        .filter((prop) => {
-          if (!filterGroup) return true; // No filter — render all
-          const propGroup = prop.group || "parameter"; // Default to "parameter"
-          return propGroup === filterGroup;
-        })
-        .map((prop) => (
-          <PropertyField
-            key={prop.name}
-            property={prop}
-            value={values[prop.name]}
-            allValues={values}
-            onChange={(val) => handleChange(prop.name, val)}
-            credentials={credentials}
-            inputData={inputData}
-            outputData={outputData}
-            nodeName={nodeName || descriptor.displayName}
-            nodeId={nodeId}
-            onExecuteStep={onExecuteStep}
-            isExecuting={isExecuting}
-            isSuccess={isSuccess}
-          />
-        ))}
+      {filteredProperties.map((prop) => (
+        <PropertyField
+          key={prop.name}
+          property={prop}
+          value={values[prop.name]}
+          allValues={values}
+          onChange={(val) => handleChange(prop.name, val)}
+          credentials={credentials}
+          inputData={inputData}
+          outputData={outputData}
+          nodeName={nodeName || descriptor.displayName}
+          nodeId={nodeId}
+          onExecuteStep={onExecuteStep}
+          isExecuting={isExecuting}
+          isSuccess={isSuccess}
+        />
+      ))}
       {onSubmit && !hideSubmitButton && (
         <div className="flex justify-end pt-2">
           <Button type="submit" size="sm">
@@ -13313,26 +16027,34 @@ function StringField({
   onChange: (v: any) => void;
 }) {
   const [editorOpen, setEditorOpen] = useState(false);
+  const isVariableField = property.name === "variableName";
+  const hasInvalidPrefix = isVariableField && /^__/.test(value ?? "");
 
   return (
-    <Field>
-      <div className="flex justify-between items-center mb-1">
-        <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary"
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+          {property.required && (
+            <span className="text-destructive font-mono text-xs">*</span>
+          )}
+        </label>
+        <button
+          type="button"
           onClick={() => setEditorOpen(true)}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono font-medium rounded bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+          title="Open Expression Editor"
         >
-          <BracesIcon size={12} />
-          Expr
-        </Button>
+          <BracesIcon className="w-3 h-3 text-muted-foreground/80" />
+          <span>Expr</span>
+        </button>
       </div>
+
       {property.typeOptions?.rows ? (
         <Textarea
           value={value ?? property.default ?? ""}
           onChange={(e) => {
-            if (property.name === "variableName" && /^__/.test(e.target.value)) {
+            if (isVariableField && /^__/.test(e.target.value)) {
               toast.error("Variáveis não podem começar com '__'");
               return;
             }
@@ -13340,25 +16062,39 @@ function StringField({
           }}
           placeholder={property.placeholder}
           rows={property.typeOptions.rows as number}
-          className={`font-mono text-xs resize-y ${property.name === "variableName" && /^__/.test(value ?? "") ? "border-red-500 focus-visible:ring-red-500" : ""}`}
+          className={`font-mono text-xs bg-muted/15 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60 p-3 min-h-28 resize-y transition-all ${
+            hasInvalidPrefix
+              ? "border-destructive focus-visible:ring-destructive"
+              : ""
+          }`}
         />
       ) : (
         <Input
           value={value ?? property.default ?? ""}
           onChange={(e) => {
-            if (property.name === "variableName" && /^__/.test(e.target.value)) {
+            if (isVariableField && /^__/.test(e.target.value)) {
               toast.error("Variáveis não podem começar com '__'");
               return;
             }
             onChange(e.target.value.replace(/[\r\n]+/g, ""));
           }}
           placeholder={property.placeholder}
-          className={property.name === "variableName" && /^__/.test(value ?? "") ? "border-red-500 focus-visible:ring-red-500" : ""}
+          className={`h-9 bg-muted/15 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60 text-sm transition-all ${
+            isVariableField ? "font-mono text-xs" : ""
+          } ${
+            hasInvalidPrefix
+              ? "border-destructive focus-visible:ring-destructive"
+              : ""
+          }`}
         />
       )}
+
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
+
       <ExpressionEditorModal
         open={editorOpen}
         onOpenChange={setEditorOpen}
@@ -13366,7 +16102,7 @@ function StringField({
         onChange={onChange}
         title={`Expression for ${property.displayName}`}
       />
-    </Field>
+    </div>
   );
 }
 
@@ -13380,18 +16116,26 @@ function NumberField({
   onChange: (v: any) => void;
 }) {
   return (
-    <Field>
-      <FieldLabel>{property.displayName}</FieldLabel>
+    <div className="flex flex-col gap-1.5">
+      <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+        <span>{property.displayName}</span>
+        {property.required && (
+          <span className="text-destructive font-mono text-xs">*</span>
+        )}
+      </label>
       <Input
         type="number"
         value={value ?? property.default ?? 0}
         onChange={(e) => onChange(Number(e.target.value))}
         placeholder={property.placeholder}
+        className="h-9 bg-muted/15 border-input/80 font-mono text-sm focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60"
       />
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -13416,19 +16160,19 @@ function BooleanField({
   const checked = value !== undefined ? Boolean(value) : Boolean(defaultValue);
 
   return (
-    <Field>
-      <div className="flex items-center justify-between py-1">
-        <div>
-          <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
-          {property.description && (
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {property.description}
-            </p>
-          )}
-        </div>
-        <Switch checked={checked} onCheckedChange={onChange} />
+    <div className="flex items-center justify-between p-3 rounded-lg border border-border/60 bg-muted/10 hover:bg-muted/15 transition-colors">
+      <div className="space-y-0.5 pr-4">
+        <span className="text-[12px] font-medium text-foreground leading-snug">
+          {property.displayName}
+        </span>
+        {property.description && (
+          <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+            {property.description}
+          </p>
+        )}
       </div>
-    </Field>
+      <Switch checked={checked} onCheckedChange={onChange} />
+    </div>
   );
 }
 
@@ -13442,11 +16186,17 @@ function OptionsField({
   onChange: (v: any) => void;
 }) {
   const currentValue = String(value ?? property.default ?? "");
+
   return (
-    <Field>
-      <FieldLabel>{property.displayName}</FieldLabel>
+    <div className="flex flex-col gap-1.5">
+      <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+        <span>{property.displayName}</span>
+        {property.required && (
+          <span className="text-destructive font-mono text-xs">*</span>
+        )}
+      </label>
       <Select value={currentValue} onValueChange={onChange}>
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="h-9 w-full bg-muted/15 border-input/80 text-sm focus:ring-1 focus:ring-primary/40 focus:border-primary">
           <SelectValue placeholder={`Select ${property.displayName}`} />
         </SelectTrigger>
         <SelectContent>
@@ -13458,9 +16208,11 @@ function OptionsField({
         </SelectContent>
       </Select>
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -13479,10 +16231,15 @@ function WorkflowSelectField({
   const folderPaths = data?.folder_paths ?? {};
 
   return (
-    <Field>
-      <FieldLabel>{property.displayName}</FieldLabel>
+    <div className="flex flex-col gap-1.5">
+      <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+        <span>{property.displayName}</span>
+        {property.required && (
+          <span className="text-destructive font-mono text-xs">*</span>
+        )}
+      </label>
       <Select value={currentValue} onValueChange={onChange}>
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="h-9 w-full bg-muted/15 border-input/80 text-sm focus:ring-1 focus:ring-primary/40 focus:border-primary">
           <SelectValue
             placeholder={property.placeholder ?? "Select a workflow"}
           />
@@ -13503,9 +16260,11 @@ function WorkflowSelectField({
         </SelectContent>
       </Select>
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -13521,28 +16280,35 @@ function JsonField({
   const [editorOpen, setEditorOpen] = useState(false);
 
   return (
-    <Field>
-      <div className="flex justify-between items-center mb-1">
-        <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary"
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+          {property.required && (
+            <span className="text-destructive font-mono text-xs">*</span>
+          )}
+        </label>
+        <button
+          type="button"
           onClick={() => setEditorOpen(true)}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono font-medium rounded bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+          title="Open Expression Editor"
         >
-          <BracesIcon size={12} />
-          Expr
-        </Button>
+          <BracesIcon className="w-3 h-3 text-muted-foreground/80" />
+          <span>Expr</span>
+        </button>
       </div>
       <Textarea
         value={value ?? property.default ?? ""}
         onChange={(e) => onChange(e.target.value)}
         placeholder={property.placeholder}
-        className="font-mono text-sm resize-y"
+        className="font-mono text-xs bg-muted/15 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60 p-3 min-h-40 resize-y"
         rows={6}
       />
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
       <ExpressionEditorModal
         open={editorOpen}
@@ -13551,7 +16317,7 @@ function JsonField({
         onChange={onChange}
         title={`Expression for ${property.displayName}`}
       />
-    </Field>
+    </div>
   );
 }
 
@@ -13581,9 +16347,11 @@ function JavascriptField({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   return (
-    <Field>
-      <div className="flex justify-between items-center mb-1">
-        <FieldLabel className="mb-0">{property.displayName}</FieldLabel>
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+        </label>
       </div>
       <CodeNodeEditor
         value={value || ""}
@@ -13600,9 +16368,11 @@ function JavascriptField({
         isSuccess={isSuccess}
       />
       {property.description && !isFullscreen && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -13635,49 +16405,63 @@ function KeyValueField({
   };
 
   return (
-    <Field>
-      <FieldLabel>{property.displayName}</FieldLabel>
-      <div className="space-y-2">
-        {pairs.map((pair, i) => (
-          <div key={i} className="flex gap-2 items-center">
-            <Input
-              value={pair.key}
-              onChange={(e) => updatePair(i, "key", e.target.value)}
-              placeholder="Key"
-              className="flex-1"
-            />
-            <Input
-              value={pair.value}
-              onChange={(e) => updatePair(i, "value", e.target.value)}
-              placeholder="Value"
-              className="flex-1"
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => removePair(i)}
-              className="shrink-0 h-9 w-9"
-            >
-              <TrashIcon className="h-3.5 w-3.5 text-muted-foreground" />
-            </Button>
-          </div>
-        ))}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={addPair}
-          className="w-full"
-        >
-          <PlusIcon className="h-3.5 w-3.5 mr-1" />
-          Add {property.displayName}
-        </Button>
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+        </label>
+        <span className="text-[11px] font-mono text-muted-foreground">
+          {pairs.length} {pairs.length === 1 ? "pair" : "pairs"}
+        </span>
       </div>
-      {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+
+      {pairs.length > 0 && (
+        <div className="space-y-2">
+          {pairs.map((pair, i) => (
+            <div key={i} className="flex gap-2 items-center">
+              <Input
+                value={pair.key}
+                onChange={(e) => updatePair(i, "key", e.target.value)}
+                placeholder="Key"
+                className="h-8.5 text-xs font-mono bg-muted/15 flex-1 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary"
+              />
+              <Input
+                value={pair.value}
+                onChange={(e) => updatePair(i, "value", e.target.value)}
+                placeholder="Value"
+                className="h-8.5 text-xs font-mono bg-muted/15 flex-1 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => removePair(i)}
+                className="h-8.5 w-8.5 shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+              >
+                <TrashIcon className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
+        </div>
       )}
-    </Field>
+
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={addPair}
+        className="w-full h-8 text-xs font-medium border-dashed border-border/80 hover:border-primary/60 hover:bg-primary/5 text-muted-foreground hover:text-primary transition-all"
+      >
+        <PlusIcon className="h-3.5 w-3.5 mr-1.5" />
+        Add {property.displayName}
+      </Button>
+
+      {property.description && (
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -13729,50 +16513,60 @@ function CollectionField({
       : property.displayName;
 
     return (
-      <div className="border rounded-lg overflow-hidden">
+      <div className="border border-border/70 rounded-lg overflow-hidden bg-muted/5">
         <button
           type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className="flex items-center justify-between w-full px-3 py-2.5 text-sm font-medium hover:bg-accent/50 transition-colors cursor-pointer bg-muted/30"
+          className="flex items-center justify-between w-full px-3.5 py-2.5 text-xs font-medium hover:bg-muted/20 transition-colors cursor-pointer bg-muted/15"
         >
-          <span className="font-semibold">{property.displayName}</span>
           <div className="flex items-center gap-2">
-            <span className="text-xs bg-muted px-2 py-0.5 rounded-full text-muted-foreground">
-              {items.length} item{items.length !== 1 ? "s" : ""}
+            <span className="font-semibold text-foreground/90">
+              {property.displayName}
             </span>
-            <ChevronDownIcon
-              className={`h-4 w-4 transition-transform ${isOpen ? "rotate-180" : ""}`}
-            />
+            <span className="text-[10px] font-mono bg-muted/60 px-1.5 py-0.5 rounded text-muted-foreground border border-border/40">
+              {items.length} {items.length !== 1 ? "items" : "item"}
+            </span>
           </div>
+          <ChevronDownIcon
+            className={`h-4 w-4 text-muted-foreground transition-transform duration-200 ${
+              isOpen ? "rotate-180" : ""
+            }`}
+          />
         </button>
+
         {isOpen && (
-          <div className="p-3 space-y-4 bg-background">
+          <div className="p-3 space-y-3.5 border-t border-border/50 bg-background/50">
             {items.map((item, index) => {
               const mergedValues = { ...allValues, ...item };
               return (
-                <div key={index} className="p-3 border rounded-md relative bg-accent/10">
-                  <div className="flex items-center justify-between mb-2 pb-1 border-b border-border/40">
-                    <span className="text-xs font-semibold text-primary uppercase tracking-wider">
-                      {singularName} #{index}
+                <div
+                  key={index}
+                  className="p-3 border border-border/60 rounded-md relative bg-muted/10 space-y-3"
+                >
+                  <div className="flex items-center justify-between pb-1.5 border-b border-border/40">
+                    <span className="text-[11px] font-mono font-semibold text-primary uppercase tracking-wider">
+                      {singularName} #{index + 1}
                     </span>
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                      className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                       onClick={() => handleRemoveItem(index)}
                     >
-                      <TrashIcon className="h-4 w-4" />
+                      <TrashIcon className="h-3.5 w-3.5" />
                     </Button>
                   </div>
-                  <div className="space-y-3 mt-1">
+                  <div className="space-y-3">
                     {property.properties?.map((subProp) => (
                       <PropertyField
                         key={subProp.name}
                         property={subProp}
                         value={item[subProp.name]}
                         allValues={mergedValues}
-                        onChange={(val) => handleItemChange(index, subProp.name, val)}
+                        onChange={(val) =>
+                          handleItemChange(index, subProp.name, val)
+                        }
                         credentials={credentials}
                       />
                     ))}
@@ -13785,9 +16579,9 @@ function CollectionField({
               variant="outline"
               size="sm"
               onClick={handleAddItem}
-              className="w-full border-dashed"
+              className="w-full h-8 text-xs font-medium border-dashed border-border/80 hover:border-primary/60 hover:bg-primary/5 text-muted-foreground hover:text-primary transition-all"
             >
-              <PlusIcon className="h-4 w-4 mr-2" />
+              <PlusIcon className="h-3.5 w-3.5 mr-1.5" />
               Add {singularName}
             </Button>
           </div>
@@ -13796,31 +16590,33 @@ function CollectionField({
     );
   }
 
-  // Handle single value (original logic)
+  // Handle single value
   const collectionValues = (value ?? {}) as Record<string, any>;
 
   const handleSubChange = (name: string, val: any) => {
     onChange({ ...collectionValues, [name]: val });
   };
 
-  // Merge collection values into allValues for displayOptions evaluation
   const mergedValues = { ...allValues, ...collectionValues };
 
   return (
-    <div className="border rounded-lg">
+    <div className="border border-border/70 rounded-lg overflow-hidden bg-muted/5">
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center justify-between w-full px-3 py-2.5 text-sm font-medium hover:bg-accent/50 transition-colors rounded-lg cursor-pointer"
+        className="flex items-center justify-between w-full px-3.5 py-2.5 text-xs font-medium hover:bg-muted/20 transition-colors cursor-pointer bg-muted/15"
       >
-        <span>{property.displayName}</span>
+        <span className="font-semibold text-foreground/90">
+          {property.displayName}
+        </span>
         <ChevronDownIcon
-          className={`h-4 w-4 transition-transform ${isOpen ? "rotate-180" : ""}`}
+          className={`h-4 w-4 text-muted-foreground transition-transform duration-200 ${
+            isOpen ? "rotate-180" : ""
+          }`}
         />
       </button>
       {isOpen && (
-        <div className="px-3 pb-3 space-y-3">
-          <Separator />
+        <div className="p-3.5 space-y-3.5 border-t border-border/50 bg-background/50">
           {property.properties?.map((subProp) => (
             <PropertyField
               key={subProp.name}
@@ -13851,29 +16647,43 @@ function CredentialField({
   credentials: Credential[];
 }) {
   return (
-    <Field>
+    <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between">
-        <FieldLabel>{property.displayName}</FieldLabel>
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+          {property.required && (
+            <span className="text-destructive font-mono text-xs">*</span>
+          )}
+        </label>
         <CreateCredentialModal />
       </div>
       <Select
         value={value || ""}
         onValueChange={(v) => onChange(v === "none" ? "" : v)}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="h-9 w-full bg-muted/15 border-input/80 text-sm focus:ring-1 focus:ring-primary/40 focus:border-primary">
           <SelectValue placeholder="Select a credential" />
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="none">None (No Auth)</SelectItem>
           {credentials.map((cred) => {
-            const preset = cred.type === "oauth2" ? getOAuthPresetByApp(cred.provider || cred.name) : null;
+            const preset =
+              cred.type === "oauth2"
+                ? getOAuthPresetByApp(cred.provider || cred.name)
+                : null;
             return (
               <SelectItem key={cred.id} value={cred.id}>
                 <div className="flex items-center gap-2">
-                  {preset && <div className="shrink-0">{preset.logo("w-3.5 h-3.5")}</div>}
+                  {preset && (
+                    <div className="shrink-0">{preset.logo("w-3.5 h-3.5")}</div>
+                  )}
                   <span>{cred.name}</span>
                   <span className="text-muted-foreground text-xs">
-                    ({cred.type === "oauth2" && cred.provider ? `OAuth2: ${cred.provider}` : cred.type})
+                    (
+                    {cred.type === "oauth2" && cred.provider
+                      ? `OAuth2: ${cred.provider}`
+                      : cred.type}
+                    )
                   </span>
                 </div>
               </SelectItem>
@@ -13882,9 +16692,11 @@ function CredentialField({
         </SelectContent>
       </Select>
       {property.description && (
-        <FieldDescription>{property.description}</FieldDescription>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -13950,6 +16762,7 @@ import { toast } from "sonner";
 import { useNodeDescriptors } from "../hooks/use-node-descriptors";
 import type { NodeDescriptor } from "../types/node-descriptor.types";
 import { generateUniqueVariableName } from "../utils/naming";
+import { NodeIcon } from "./node-icon-helper";
 
 type MenuType = "canvas" | "node" | "edge" | null;
 
@@ -14072,12 +16885,14 @@ export const EditorContextMenu = () => {
         y: position.y,
       });
 
+      const currentNodes = getNodes();
+
       if (descriptor.category === "trigger") {
         const triggerTypes = (descriptors ?? [])
           .filter((d) => d.category === "trigger")
           .map((d) => d.type);
-        const hasTrigger = getNodes().some((n) =>
-          triggerTypes.includes(n.type as string),
+        const hasTrigger = currentNodes.some(
+          (n) => triggerTypes.includes(n.type as string) && n.type !== "INITIAL" && n.type !== NodeType.INITIAL,
         );
         if (hasTrigger) {
           toast.error("Já existe um trigger neste workflow");
@@ -14088,21 +16903,45 @@ export const EditorContextMenu = () => {
 
       const hasVariableName = descriptor.properties?.some((p) => p.name === "variableName");
       
-      const nodeData: Record<string, any> = { name: descriptor.displayName };
+      const nodeData: Record<string, any> = {
+        name: descriptor.displayName,
+        version: descriptor.version || 1,
+      };
+
+      // Populate default property values from descriptor
+      descriptor.properties?.forEach((prop) => {
+        if (prop.default !== undefined && !(prop.name in nodeData)) {
+          nodeData[prop.name] = prop.default;
+        }
+      });
+
       if (hasVariableName) {
-        nodeData.variableName = generateUniqueVariableName(descriptor.type, getNodes());
+        const effectiveNodes = currentNodes.filter(
+          (n) => n.type !== "INITIAL" && n.type !== NodeType.INITIAL,
+        );
+        nodeData.variableName = generateUniqueVariableName(descriptor.type, effectiveNodes);
       }
 
-      addNodes({
+      const newNode: Node = {
         id: crypto.randomUUID(),
         type: descriptor.type,
         position: flowPosition,
         data: nodeData,
-      });
+      };
+
+      const hasInitialTrigger = currentNodes.some(
+        (n) => n.type === "INITIAL" || n.type === NodeType.INITIAL,
+      );
+
+      if (hasInitialTrigger) {
+        setNodes([newNode]);
+      } else {
+        addNodes(newNode);
+      }
 
       handleClose();
     },
-    [position, screenToFlowPosition, addNodes, getNodes, descriptors, handleClose]
+    [position, screenToFlowPosition, addNodes, setNodes, getNodes, descriptors, handleClose]
   );
 
   const handleAddNodeFromEdge = useCallback(
@@ -14110,21 +16949,29 @@ export const EditorContextMenu = () => {
       if (!edgeData) return;
       
       const newNodeId = crypto.randomUUID();
-      let variableName;
+      const nodeData: Record<string, any> = {
+        name: descriptor.displayName,
+        version: descriptor.version || 1,
+        status: "initial",
+      };
+
+      // Populate default property values from descriptor
+      descriptor.properties?.forEach((prop) => {
+        if (prop.default !== undefined && !(prop.name in nodeData)) {
+          nodeData[prop.name] = prop.default;
+        }
+      });
+
       if (descriptor.properties?.some((p) => p.name === "variableName")) {
         const allNodes = getNodes();
-        variableName = generateUniqueVariableName(descriptor.type, allNodes);
+        nodeData.variableName = generateUniqueVariableName(descriptor.type, allNodes);
       }
 
       const newNode: Node = {
         id: newNodeId,
         type: descriptor.type,
         position: edgeData.position,
-        data: {
-          name: descriptor.displayName,
-          status: "initial",
-          ...(variableName ? { variableName } : {}),
-        },
+        data: nodeData,
       };
 
       setEdges((edges) => {
@@ -14226,7 +17073,7 @@ export const EditorContextMenu = () => {
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 min-w-[180px] bg-popover border border-border rounded-lg shadow-lg py-1"
+      className="fixed z-50 min-w-45 bg-popover border border-border rounded-lg shadow-lg py-1"
       style={{ left: position.x, top: position.y }}
     >
       {(menuType === "canvas" || menuType === "edge") && (
@@ -14235,19 +17082,13 @@ export const EditorContextMenu = () => {
             Adicionar node
           </div>
           {availableDescriptors.map((desc) => {
-            const IconComp = ICON_MAP[desc.icon] || GlobeIcon;
-            const isImgIcon = desc.icon.startsWith("/");
             return (
               <button
                 key={desc.type}
                 onClick={() => menuType === "canvas" ? addNodeToCanvas(desc) : handleAddNodeFromEdge(desc)}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent transition-colors cursor-pointer"
               >
-                {isImgIcon ? (
-                  <img src={desc.icon} alt={desc.displayName} className="size-4" />
-                ) : (
-                  <IconComp className="size-4" />
-                )}
+                <NodeIcon icon={desc.icon} className="size-4" alt={desc.displayName} />
                 {desc.displayName}
               </button>
             );
@@ -14445,6 +17286,7 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         disabledReason={getDisabledReason()}
       />
       <Button
+        type="button"
         size="sm"
         onClick={handleSave}
         disabled={saveWorkflow.isPending}
@@ -14459,6 +17301,7 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         Guardar
       </Button>
       <Button
+        type="button"
         size="sm"
         onClick={handlePublish}
         disabled={publishWorkflow.isPending}
@@ -14695,7 +17538,7 @@ import SmartEdge from "./smart-edge";
 
 export const EditorLoading = () => {
   return (
-    <div className="flex flex-col items-center justify-center h-full min-h-[300px] w-full gap-2 text-muted-foreground">
+    <div className="flex flex-col items-center justify-center h-full min-h-75 w-full gap-2 text-muted-foreground">
       <Loader2Icon className="w-6 h-6 animate-spin" />
       <p className="text-sm">Loading editor...</p>
     </div>
@@ -14704,7 +17547,7 @@ export const EditorLoading = () => {
 
 export const EditorError = () => {
   return (
-    <div className="flex flex-col items-center justify-center h-full min-h-[300px] w-full gap-2 text-destructive">
+    <div className="flex flex-col items-center justify-center h-full min-h-75 w-full gap-2 text-destructive">
       <AlertCircleIcon className="w-6 h-6" />
       <p className="text-sm font-medium">Error loading editor</p>
     </div>
@@ -14724,11 +17567,10 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   useWorkflowWebSocket();
   useKeyboardShortcuts(workflowId);
 
-  // Build nodeTypes dynamically from descriptors
+  // Build nodeTypes dynamically from descriptors, with fallback for deleted/custom canvas nodes
   const nodeTypes = useMemo(() => {
-    if (!descriptors || descriptors.length === 0) return defaultNodeTypes;
-    return buildNodeTypes(descriptors);
-  }, [descriptors]);
+    return buildNodeTypes(descriptors || [], nodes, edges);
+  }, [descriptors, nodes, edges]);
 
   const loadedWorkflowIdRef = useRef<string | null>(null);
 
@@ -14810,7 +17652,18 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         (p) => p.name === "variableName",
       );
 
-      const nodeData: Record<string, any> = { name: descriptor.displayName };
+      const nodeData: Record<string, any> = {
+        name: descriptor.displayName,
+        version: descriptor.version || 1,
+      };
+
+      // Populate default property values from descriptor
+      descriptor.properties?.forEach((prop) => {
+        if (prop.default !== undefined && !(prop.name in nodeData)) {
+          nodeData[prop.name] = prop.default;
+        }
+      });
+
       if (hasVariableName) {
         const hasInitialTrigger = nodes.some(
           (node: Node) => node.type === NodeType.INITIAL,
@@ -14988,6 +17841,7 @@ export const ExecuteWorkflowButton = ({
   const edges = useAtomValue(edgesAtom);
   const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
   const setEditorMode = useSetAtom(editorModeAtom);
+  const editorMode = useAtomValue(editorModeAtom);
 
   const executeWorkflow = useExecuteWorkflow();
   const testWebhook = useTestWebhook();
@@ -15060,11 +17914,23 @@ export const ExecuteWorkflowButton = ({
     try {
       let res: any;
       if (buttonConfig.mode === "webhook") {
-        res = await testWebhook.mutateAsync({ id: workflowId });
+        setActiveExecutionId(null);
+        setEditorMode("WEBHOOK_LISTENING");
+        return; // Retorna imediatamente, não simula a execução. O frontend agora fica à escuta.
       } else {
+        const pinnedDataMap: Record<string, any> = {};
+        currentNodes.forEach((n) => {
+          if (n.data?.pinnedData !== undefined && n.data?.pinnedData !== null) {
+            pinnedDataMap[n.id] = n.data.pinnedData;
+          }
+        });
+
         res = await executeWorkflow.mutateAsync({
           id: workflowId,
-          options: { test: buttonConfig.isTest },
+          options: {
+            test: buttonConfig.isTest,
+            pinnedData: Object.keys(pinnedDataMap).length > 0 ? pinnedDataMap : undefined,
+          },
         });
       }
 
@@ -15073,7 +17939,7 @@ export const ExecuteWorkflowButton = ({
         setEditorMode("EXECUTION_MODE");
       }
     } catch (err) {
-      console.error("Falha ao iniciar teste:", err);
+      console.error("Falha ao iniciar execução:", err);
     }
   };
 
@@ -15084,6 +17950,7 @@ export const ExecuteWorkflowButton = ({
   return (
     <div className="relative">
       <Button
+        type="button"
         size="sm"
         variant="outline"
         onClick={handleExecute}
@@ -15094,10 +17961,14 @@ export const ExecuteWorkflowButton = ({
       >
         {isPending ? (
           <Loader2 className="size-4 animate-spin" />
+        ) : editorMode === "WEBHOOK_LISTENING" && buttonConfig.mode === "webhook" ? (
+          <Loader2 className="size-4 animate-spin text-amber-500" />
         ) : (
           <IconComponent className="size-4 fill-emerald-600/20 text-emerald-600 disabled:fill-muted-foreground" />
         )}
-        {buttonConfig.label}
+        {editorMode === "WEBHOOK_LISTENING" && buttonConfig.mode === "webhook"
+          ? "À Espera (Use Test URL)"
+          : buttonConfig.label}
       </Button>
       {disabled && showTooltip && disabledReason && (
         <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 px-3 py-2 bg-popover border border-border rounded-lg shadow-lg text-xs text-muted-foreground whitespace-nowrap z-50">
@@ -15126,7 +17997,7 @@ import {
 import { useAtomValue } from "jotai";
 import { nodeIODataAtom, nodesAtom } from "../store/atoms";
 import { Badge } from "@/components/ui/badge";
-import { ScrollArea } from "@/components/ui/scroll-area";
+
 import { ChevronRight, ChevronDown } from "lucide-react";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
@@ -15584,7 +18455,7 @@ export const ExpressionEditorModal = ({
             <div className="p-3 border-b text-xs font-semibold text-muted-foreground uppercase tracking-wider">
               Available Node Variables
             </div>
-            <ScrollArea className="flex-1">
+            <div className="flex-1 overflow-auto">
               <div className="p-2 flex flex-col gap-3">
                 {nodes.length === 0 ? (
                   <div className="text-sm text-muted-foreground p-4 text-center">
@@ -15624,7 +18495,7 @@ export const ExpressionEditorModal = ({
                   })
                 )}
               </div>
-            </ScrollArea>
+            </div>
           </div>
 
           {/* Right Area: Code Editor */}
@@ -15769,7 +18640,7 @@ interface NodeIconProps {
 
 export function NodeIcon({
   icon,
-  className = "size-4",
+  className = "size-5",
   alt = "icon",
   fallbackIcon = Box,
 }: NodeIconProps) {
@@ -15778,8 +18649,25 @@ export function NodeIcon({
     return <Fallback className={className} />;
   }
 
-  // Render <img src={icon} /> if it starts with "/" or "http"
-  if (icon.startsWith("/") || icon.startsWith("http")) {
+  const isUrlOrPath =
+    icon.startsWith("/") ||
+    icon.startsWith("http://") ||
+    icon.startsWith("https://") ||
+    icon.startsWith("data:") ||
+    icon.includes(".svg") ||
+    icon.includes(".png") ||
+    icon.includes(".jpg") ||
+    icon.includes("<svg");
+
+  if (isUrlOrPath) {
+    if (icon.includes("<svg")) {
+      return (
+        <div
+          className={`${className} shrink-0 flex items-center justify-center`}
+          dangerouslySetInnerHTML={{ __html: icon }}
+        />
+      );
+    }
     return (
       <img
         src={icon}
@@ -16152,7 +19040,7 @@ export function NodeSelector({
 
       setNodes((nodes) => {
         const hasInitialTrigger = nodes.some(
-          (node) => node.type === NodeType.INITIAL,
+          (node) => node.type === "INITIAL" || node.type === NodeType.INITIAL,
         );
 
         const centerX = window.innerWidth / 2;
@@ -16167,10 +19055,21 @@ export function NodeSelector({
           (p) => p.name === "variableName",
         );
 
-        const nodeData: Record<string, any> = { name: descriptor.displayName };
+        const nodeData: Record<string, any> = {
+          name: descriptor.displayName,
+          version: descriptor.version || 1,
+        };
+
+        // Populate default property values from descriptor
+        descriptor.properties?.forEach((prop) => {
+          if (prop.default !== undefined && !(prop.name in nodeData)) {
+            nodeData[prop.name] = prop.default;
+          }
+        });
+
         if (hasVariableName) {
           const effectiveNodes = hasInitialTrigger
-            ? nodes.filter((n) => n.type !== NodeType.INITIAL)
+            ? nodes.filter((n) => n.type !== "INITIAL" && n.type !== NodeType.INITIAL)
             : nodes;
           nodeData.variableName = generateUniqueVariableName(
             descriptor.type,
@@ -16307,11 +19206,11 @@ export function NodeSelector({
                   : "slide-in-from-left-6"
               } duration-200 ease-out`}
             >
-              {selectedIntegration.groups.map((group) => (
+              {(selectedIntegration.groups ?? []).map((group) => (
                 <ActionGroupList
                   key={group.id}
                   group={group}
-                  hideHeader={selectedIntegration.groups.length === 1}
+                  hideHeader={(selectedIntegration.groups?.length ?? 0) === 1}
                   onNodeSelect={handleNodeSelect}
                 />
               ))}
@@ -16326,18 +19225,18 @@ export function NodeSelector({
                   : "slide-in-from-left-6"
               } duration-200 ease-out`}
             >
-              {selectedRootCategory.integrations.length > 0 ? (
-                selectedRootCategory.integrations.map((integration) => (
+              {(selectedRootCategory.integrations?.length ?? 0) > 0 ? (
+                selectedRootCategory.integrations!.map((integration) => (
                   <IntegrationSubmenuItem
                     key={integration.id}
                     integration={integration}
                     onClick={() => handleSelectIntegration(integration)}
                   />
                 ))
-              ) : (
+              ) : selectedRootCategory.id === "custom" ? (
                 <div className="p-6 text-center space-y-3 border border-dashed rounded-lg bg-card/40 my-4">
                   <p className="text-xs text-muted-foreground">
-                    Nenhum nó customizado criado nesta organização.
+                    Nenhum nó personalizado criado neste workspace.
                   </p>
                   <Button
                     size="sm"
@@ -16351,6 +19250,12 @@ export function NodeSelector({
                     <Plus className="size-3.5" />
                     Criar Custom Node
                   </Button>
+                </div>
+              ) : (
+                <div className="p-6 text-center space-y-2 border border-dashed rounded-lg bg-card/40 my-4">
+                  <p className="text-xs text-muted-foreground">
+                    Nenhum nó disponível nesta categoria.
+                  </p>
                 </div>
               )}
             </div>
@@ -16436,6 +19341,7 @@ function IntegrationSubmenuItem({
   const isComingSoon = integration.isComingSoon;
   const allNodes = integration.groups?.flatMap((g) => g.nodes) ?? [];
   const singleNode = allNodes.length === 1 ? allNodes[0] : null;
+  const resolvedIcon = integration.icon || allNodes[0]?.icon;
 
   const handleDragStart = (e: React.DragEvent) => {
     if (isComingSoon || !singleNode) return;
@@ -16466,7 +19372,7 @@ function IntegrationSubmenuItem({
     >
       <div className="flex items-center gap-3 min-w-0">
         <div className="p-2 rounded-md bg-muted/60 group-hover:bg-primary/10 transition-colors shrink-0">
-          <NodeIcon icon={integration.icon} className="size-4" alt={integration.displayName} />
+          <NodeIcon icon={resolvedIcon} className="size-4" alt={integration.displayName} />
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -16652,7 +19558,11 @@ import {
   Workflow,
   type LucideIcon,
   FileTextIcon,
+  CheckIcon,
+  PlayIcon,
+  Loader2Icon,
 } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -16745,12 +19655,31 @@ const ICON_MAP: Record<string, LucideIcon> = {
   workflow: Workflow,
 };
 
-function resolveIcon(iconName: string): React.ReactNode {
-  if (iconName.startsWith("/")) {
-    return <img src={iconName} alt="icon" className="w-5 h-5" />;
+function resolveIcon(iconName?: string): React.ReactNode {
+  if (!iconName) return <GlobeIcon className="w-6 h-6" />;
+  const isUrlOrPath =
+    iconName.startsWith("/") ||
+    iconName.startsWith("http://") ||
+    iconName.startsWith("https://") ||
+    iconName.startsWith("data:") ||
+    iconName.includes(".svg") ||
+    iconName.includes(".png") ||
+    iconName.includes(".jpg") ||
+    iconName.includes("<svg");
+
+  if (isUrlOrPath) {
+    if (iconName.includes("<svg")) {
+      return (
+        <div
+          className="w-6 h-6 shrink-0 flex items-center justify-center"
+          dangerouslySetInnerHTML={{ __html: iconName }}
+        />
+      );
+    }
+    return <img src={iconName} alt="icon" className="w-6 h-6 object-contain" />;
   }
-  const Icon = ICON_MAP[iconName] || GlobeIcon;
-  return <Icon className="w-5 h-5" />;
+  const Icon = ICON_MAP[iconName.toLowerCase()] || GlobeIcon;
+  return <Icon className="w-6 h-6" />;
 }
 
 interface NodeSettingsPanelProps {
@@ -16766,7 +19695,7 @@ export function NodeSettingsPanel({
   nodeId,
   descriptor,
 }: NodeSettingsPanelProps) {
-  const { id: workflowId } = useParams({ strict: false }) as { id?: string };
+  const { workflowId } = useParams({ strict: false }) as { workflowId?: string };
   const executeWorkflow = useExecuteWorkflow();
   const saveWorkflow = useUpdateWorkflow();
   const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
@@ -16893,9 +19822,12 @@ export function NodeSettingsPanel({
     (nodeData?.variableName as string) ||
     (isCustomOrHttp ? "httpRequest" : nodeType);
 
+  const isPinned = Boolean(draftValues.pinnedData !== undefined && draftValues.pinnedData !== null);
+  const effectiveOutputData = ioData?.output !== undefined ? ioData.output : (draftValues.pinnedData ?? nodeData.pinnedData);
+
   const visualOutputData = isCleaned
-    ? extractPayload(ioData?.output, variableName, nodeType)
-    : ioData?.output;
+    ? extractPayload(effectiveOutputData, variableName, nodeType)
+    : effectiveOutputData;
 
   let visualInputData = ioData?.input;
   if (Array.isArray(ioData?.input) && ioData.input.length > 0) {
@@ -16925,11 +19857,9 @@ export function NodeSettingsPanel({
     }
   }
 
-  const isCustomNode =
-    descriptor.isCustom || descriptor.type.startsWith("CUSTOM_");
   const { data: publishedVersions } = useCustomNodePublishedVersions(
-    descriptor.type,
-    isCustomNode,
+    descriptor.type || "",
+    !!descriptor.type,
   );
 
   const activeDescriptor = useMemo(() => {
@@ -16985,7 +19915,7 @@ export function NodeSettingsPanel({
           )}
           onValueChange={(val) => handleValuesChange({ version: Number(val) })}
         >
-          <SelectTrigger className="w-[160px] h-8 text-xs bg-background border-primary/30">
+          <SelectTrigger className="w-40 h-8 text-xs bg-background border-primary/30">
             <SelectValue placeholder="Selecione versão" />
           </SelectTrigger>
           <SelectContent>
@@ -17031,14 +19961,27 @@ export function NodeSettingsPanel({
             nodes,
             edges,
           });
+
+          // Coletar pinnedData de todos os nós para enviar na execução
+          const pinnedDataMap: Record<string, any> = {};
+          nodes.forEach((n) => {
+            const pData = n.id === nodeId ? draftValues.pinnedData : n.data?.pinnedData;
+            if (pData !== undefined && pData !== null) {
+              pinnedDataMap[n.id] = pData;
+            }
+          });
+
           const res = await executeWorkflow.mutateAsync({
             id: workflowId,
-            options: { mode, nodeId },
+            options: {
+              mode,
+              nodeId,
+              pinnedData: Object.keys(pinnedDataMap).length > 0 ? pinnedDataMap : undefined,
+            },
           });
           if (res?.execution_id) {
             setActiveExecutionId(res.execution_id);
             setEditorMode("EXECUTION_MODE");
-            // onOpenChange(false); // Mantemos o modal aberto para ver os resultados
             toast.success("Execução iniciada", { id: toastId });
           } else {
             toast.dismiss(toastId);
@@ -17049,22 +19992,46 @@ export function NodeSettingsPanel({
         }
       }}
       onPinData={() => setIsPinDataModalOpen(true)}
+      isPinned={isPinned}
       onDiscard={handleDiscard}
+      hideInput={
+        activeDescriptor.type === "WEBHOOK_TRIGGER" ||
+        activeDescriptor.type === "SCHEDULE_TRIGGER" ||
+        activeDescriptor.type === "INITIAL"
+      }
       settingsContent={
         <div className="space-y-4">
           {versionSelectorElement}
-          {hasSettings ? (
-            <DynamicNodeForm
-              descriptor={activeDescriptor}
-              values={draftValues}
-              onChange={handleValuesChange}
-              onSubmit={handleSubmit}
-              formId={`form-settings-${nodeId}`}
-              hideSubmitButton={true}
-              filterGroup="setting"
+          {activeDescriptor.type === "WEBHOOK_TRIGGER" && (
+            <WebhookNodeHeader 
+              workflowId={workflowId} 
+              path={draftValues["webhookPath"]} 
+              onListen={async () => {
+                if (!workflowId) return;
+                try {
+                  await saveWorkflow.mutateAsync({ id: workflowId, nodes, edges });
+                  toast.success("Workflow guardado. À escuta de eventos de teste...");
+                } catch (err: any) {
+                  toast.error(err.message || "Falha ao guardar antes de escutar.");
+                  throw err;
+                }
+              }}
             />
+          )}
+          {hasSettings ? (
+            <div className="space-y-4">
+              <DynamicNodeForm
+                descriptor={activeDescriptor}
+                values={draftValues}
+                onChange={handleValuesChange}
+                onSubmit={handleSubmit}
+                formId={`form-settings-${nodeId}`}
+                hideSubmitButton={true}
+                filterGroup="setting"
+              />
+            </div>
           ) : !versionSelectorElement ? (
-            <div className="text-sm text-muted-foreground flex items-center justify-center h-20">
+            <div className="text-sm text-muted-foreground flex items-center justify-center h-20 bg-muted/10 rounded-lg border border-dashed border-border/50">
               No settings available for this node.
             </div>
           ) : null}
@@ -17075,31 +20042,26 @@ export function NodeSettingsPanel({
         open={isPinDataModalOpen}
         onOpenChange={setIsPinDataModalOpen}
         nodeId={nodeId}
-        initialData={nodeData.pinnedData}
-        onSave={(data) => handleValuesChange({ pinnedData: data })}
+        isPinned={isPinned}
+        initialData={draftValues.pinnedData ?? nodeData.pinnedData ?? visualOutputData}
+        onSave={(data) => {
+          handleValuesChange({ pinnedData: data });
+          if (data !== undefined && data !== null) {
+            toast.success("Dados fixados (Pinned) com sucesso!");
+          } else {
+            toast.info("Dados desafixados (Unpinned).");
+          }
+        }}
       />
 
-      <div className="mb-4 p-2 bg-muted/30 rounded-md border flex items-center justify-between">
-        <div className="flex flex-col">
-          <span className="text-xs text-muted-foreground uppercase font-semibold">
-            Node ID
-          </span>
-          <span className="font-mono text-xs">{nodeId}</span>
-        </div>
-        <button
-          type="button"
-          className="p-1.5 hover:bg-muted rounded-md text-muted-foreground hover:text-foreground transition-colors"
-          onClick={() => {
-            navigator.clipboard.writeText(nodeId);
-            toast.success("Node ID copiado");
-          }}
-        >
-          <CopyIcon className="w-4 h-4" />
-        </button>
-      </div>
-
       {/* Parameters form — only shows properties with group="parameter" (or no group) */}
-      <div className="space-y-4">
+      <div className="space-y-5">
+        {activeDescriptor.type === "WEBHOOK_TRIGGER" && !hasSettings && (
+          <WebhookNodeHeader
+            workflowId={workflowId}
+            path={draftValues.webhookPath}
+          />
+        )}
         <DynamicNodeForm
           descriptor={activeDescriptor}
           values={draftValues}
@@ -17108,16 +20070,187 @@ export function NodeSettingsPanel({
           formId={`form-${nodeId}`}
           hideSubmitButton={true}
           filterGroup="parameter"
-          inputData={visualInputData}
-          outputData={visualOutputData}
-          nodeName={activeDescriptor.displayName}
-          nodeId={nodeId}
-          onExecuteStep={() => {
-            console.log("Execute Step");
-          }}
         />
       </div>
     </ExecutionNodeDialog>
+  );
+}
+
+function WebhookNodeHeader({ workflowId, path, onListen }: { workflowId?: string; path?: string; onListen?: () => Promise<void> }) {
+  const [copied, setCopied] = useState(false);
+  const [activeTab, setActiveTab] = useState<"test" | "prod">("test");
+  const [listening, setListening] = useState(false);
+  const [timeLeft, setTimeLeft] = useState(120);
+  
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (listening && timeLeft > 0) {
+      interval = setInterval(() => {
+        setTimeLeft((prev) => prev - 1);
+      }, 1000);
+    } else if (timeLeft === 0) {
+      setListening(false);
+    }
+    return () => clearInterval(interval);
+  }, [listening, timeLeft]);
+  
+  if (!workflowId) return null;
+  
+  const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+  const cleanPath = path ? String(path).replace(/^\//, "") : "";
+  
+  const testUrl = cleanPath 
+    ? `${API_BASE}/api/webhook-test/${workflowId}/${cleanPath}` 
+    : `${API_BASE}/api/webhook-test/${workflowId}`;
+    
+  const prodUrl = cleanPath 
+    ? `${API_BASE}/api/webhooks/${workflowId}/${cleanPath}` 
+    : `${API_BASE}/api/webhooks/${workflowId}`;
+
+  const currentUrl = activeTab === "test" ? testUrl : prodUrl;
+    
+  const handleCopy = () => {
+    navigator.clipboard.writeText(currentUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+    toast.success("Webhook URL copiada!");
+  };
+
+  const handleListen = async () => {
+    if (onListen) {
+      setListening(true);
+      setTimeLeft(120);
+      try {
+        await onListen();
+      } catch {
+        setListening(false);
+      }
+    }
+  };
+
+  return (
+    <div className="p-4 rounded-xl bg-linear-to-br from-indigo-500/10 via-purple-500/5 to-transparent border border-indigo-500/20 relative overflow-hidden group mb-4">
+      <div className="absolute -right-4 -top-4 w-24 h-24 bg-indigo-500/10 rounded-full blur-2xl group-hover:bg-indigo-500/20 transition-all duration-500" />
+      <div className="relative z-10 space-y-4">
+        
+        {/* Header Tabs */}
+        <div className="flex items-center justify-between border-b border-indigo-500/10 pb-2">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab("test")}
+              className={`text-xs font-bold uppercase tracking-wider pb-2 -mb-2.25 transition-all border-b-2 ${
+                activeTab === "test" 
+                  ? "text-indigo-600 dark:text-indigo-400 border-indigo-500" 
+                  : "text-muted-foreground border-transparent hover:text-indigo-500"
+              }`}
+            >
+              Test URL
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("prod")}
+              className={`text-xs font-bold uppercase tracking-wider pb-2 -mb-2.25 transition-all border-b-2 ${
+                activeTab === "prod" 
+                  ? "text-indigo-600 dark:text-indigo-400 border-indigo-500" 
+                  : "text-muted-foreground border-transparent hover:text-indigo-500"
+              }`}
+            >
+              Production URL
+            </button>
+          </div>
+          <div className="p-1 bg-indigo-500/20 rounded-md">
+            <WebhookIcon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+          </div>
+        </div>
+
+        {/* URL Area */}
+        <div className="space-y-3">
+          <div className="flex gap-2">
+            <Input 
+              readOnly 
+              value={currentUrl} 
+              className="font-mono text-xs bg-background/60 border-indigo-500/20 focus-visible:ring-indigo-500/30 h-9" 
+            />
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="shrink-0 h-9 w-9 flex items-center justify-center rounded-md bg-background/60 border border-indigo-500/20 hover:bg-indigo-500 hover:text-white transition-all duration-300 text-muted-foreground"
+            >
+              {copied ? <CheckIcon className="w-4 h-4" /> : <CopyIcon className="w-4 h-4" />}
+            </button>
+          </div>
+          
+          {activeTab === "test" ? (
+            <div className="flex items-center justify-between bg-indigo-500/5 p-3 rounded-lg border border-indigo-500/10">
+              <div className="space-y-1">
+                <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  {listening ? `À escuta de eventos... (${timeLeft}s)` : "A aguardar teste..."}
+                </p>
+                <p className="text-[10px] text-muted-foreground">
+                  Envia um request HTTP para a URL acima para simular a execução.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleListen}
+                disabled={listening}
+                className="shrink-0 h-8 px-3 flex items-center gap-1.5 rounded-md bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 text-white text-xs font-semibold transition-all duration-300"
+              >
+                {listening ? (
+                  <>
+                    <Loader2Icon className="w-3.5 h-3.5 animate-spin" /> Escutando
+                  </>
+                ) : (
+                  <>
+                    <PlayIcon className="w-3.5 h-3.5" /> Escutar Teste
+                  </>
+                )}
+              </button>
+            </div>
+          ) : (
+            <div className="bg-amber-500/10 p-3 rounded-lg border border-amber-500/20">
+              <p className="text-[10px] text-amber-700 dark:text-amber-400 leading-relaxed">
+                Esta URL executará a <strong>versão publicada</strong> do workflow em background. Apenas funcionará se o workflow estiver <strong>Ativo</strong>.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Variáveis */}
+        <div className="pt-2 mt-2 border-t border-indigo-500/10">
+          <p className="text-[10px] font-semibold text-indigo-700/80 dark:text-indigo-300/80 uppercase tracking-wider mb-2">
+            Variáveis Injetadas no Contexto
+          </p>
+          <div className="grid grid-cols-2 gap-2 text-[10px]">
+            <div className="flex items-center gap-1.5">
+              <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                {"{{webhook.body}}"}
+              </code>
+              <span className="text-muted-foreground">Payload</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                {"{{webhook.headers}}"}
+              </code>
+              <span className="text-muted-foreground">Cabeçalhos</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                {"{{webhook.method}}"}
+              </code>
+              <span className="text-muted-foreground">Método</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                {"{{webhook.path}}"}
+              </code>
+              <span className="text-muted-foreground">Caminho</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 ```
@@ -17135,8 +20268,8 @@ import { BaseExecutionNode } from "@/features/executions/components/base-executi
 import { BaseTriggerNode } from "@/features/triggers/components/base-trigger-node";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
+import { useNodeDescriptors, findDescriptor } from "../../hooks/use-node-descriptors";
 import type { NodeDescriptor, PortDef } from "../../types/node-descriptor.types";
-import { WebhookTriggerDialog } from "@/features/triggers/components/webhook-trigger/dialog";
 import {
   GlobeIcon,
   MousePointerIcon,
@@ -17171,139 +20304,156 @@ const ICON_MAP: Record<string, LucideIcon> = {
   workflow: Workflow,
 };
 
-/**
- * Resolves an icon from a descriptor to a LucideIcon component or a string path.
- * If the icon starts with "/", it's a path to an image (e.g. "/logos/gemini.svg").
- * Otherwise, look it up in the ICON_MAP; fallback to GlobeIcon.
- */
-function resolveIcon(iconName: string): LucideIcon | string {
-  if (iconName.startsWith("/")) return iconName;
-  return ICON_MAP[iconName] || GlobeIcon;
+function resolveIcon(iconName?: string): LucideIcon | string {
+  if (!iconName) return GlobeIcon;
+  const isUrlOrPath =
+    iconName.startsWith("/") ||
+    iconName.startsWith("http://") ||
+    iconName.startsWith("https://") ||
+    iconName.startsWith("data:") ||
+    iconName.includes(".svg") ||
+    iconName.includes(".png") ||
+    iconName.includes(".jpg") ||
+    iconName.includes("<svg");
+
+  if (isUrlOrPath) return iconName;
+  return ICON_MAP[iconName.toLowerCase()] || GlobeIcon;
 }
 
-interface GenericNodeProps extends NodeProps {
-  descriptor: NodeDescriptor;
-}
+const DEFAULT_FALLBACK_DESCRIPTOR: NodeDescriptor = {
+  type: "CUSTOM_NODE",
+  displayName: "Nó Personalizado",
+  description: "Configuração do nó",
+  icon: "code",
+  category: "action",
+  rootCategoryId: "custom",
+  integrationId: "custom",
+  groupId: "custom",
+  version: 1,
+  isCustom: true,
+  inputs: [{ name: "main", type: "main" }],
+  outputs: [{ name: "main", type: "main" }],
+  properties: [],
+  defaults: {},
+};
 
 /**
  * GenericNode — A single component that renders any node type based on its descriptor.
- * Uses BaseTriggerNode for triggers, BaseExecutionNode for actions.
- * Opens NodeSettingsPanel (dynamic form) on settings/double-click.
- * Special-cases WEBHOOK_TRIGGER to also show its custom dialog.
+ * Dynamically resolves the exact descriptor by node.type from useNodeDescriptors().
  */
-const GenericNodeInner = memo(
-  ({ descriptor, ...props }: GenericNodeProps) => {
-    const [settingsOpen, setSettingsOpen] = useState(false);
-    const [webhookDialogOpen, setWebhookDialogOpen] = useState(false);
+export const GenericNode = memo((props: NodeProps) => {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { data: descriptors } = useNodeDescriptors();
 
-    const nodeData = props.data as Record<string, any>;
-    const nodeName = nodeData?.name || descriptor.displayName;
-    const nodeStatus = (nodeData?.status as NodeStatus) || "initial";
-    const hasWarning = nodeData?.hasWarning === true;
-    const icon = resolveIcon(descriptor.icon);
-
-    // Build description from node data
-    const description = useMemo(() => {
-      if (descriptor.type === "HTTP_REQUEST") {
-        const url = nodeData?.url || nodeData?.endpoint;
-        const method = nodeData?.method || "GET";
-        return url ? `${method}: ${url}` : "Not configured";
-      }
-      if (descriptor.type === "WEBHOOK_TRIGGER") {
-        return "POST webhook";
-      }
-      return descriptor.description;
-    }, [descriptor, nodeData]);
-
-    const handleOpenSettings = () => {
-      if (descriptor.type === "WEBHOOK_TRIGGER") {
-        setWebhookDialogOpen(true);
-      }
-      setSettingsOpen(true);
+  const descriptor = useMemo(() => {
+    const nodeType = props.type;
+    if (descriptors && nodeType) {
+      const found = findDescriptor(descriptors, nodeType);
+      if (found) return found;
+    }
+    const label =
+      (props.data?.name as string) ||
+      (props.data?.label as string) ||
+      props.type ||
+      "Nó";
+    return {
+      ...DEFAULT_FALLBACK_DESCRIPTOR,
+      type: props.type || "CUSTOM_NODE",
+      displayName: label,
     };
+  }, [descriptors, props.type, props.data?.name, props.data?.label]);
 
-    const isTrigger = descriptor.category === "trigger";
-    const isComingSoon = descriptor.comingSoon;
+  const nodeData = props.data as Record<string, any>;
+  const nodeName = nodeData?.name || descriptor.displayName;
+  const nodeStatus = (nodeData?.status as NodeStatus) || "initial";
+  const hasWarning = nodeData?.hasWarning === true;
+  const icon = resolveIcon(descriptor.icon);
 
-    const BaseComponent = isTrigger ? BaseTriggerNode : BaseExecutionNode;
+  // Build description from node data
+  const description = useMemo(() => {
+    if (descriptor.type === "HTTP_REQUEST") {
+      const url = nodeData?.url || nodeData?.endpoint;
+      const method = nodeData?.method || "GET";
+      return url ? `${method}: ${url}` : "Not configured";
+    }
+    if (descriptor.type === "WEBHOOK_TRIGGER") {
+      return "POST webhook";
+    }
+    return descriptor.description;
+  }, [descriptor, nodeData]);
 
-    const outputs = useMemo(() => {
-      if (descriptor.defaults?.hasDynamicOutputs || descriptor.type === "SWITCH") {
-        const rawCases = nodeData?.cases;
-        let casesArray: any[] = [];
-        if (Array.isArray(rawCases)) {
-          casesArray = rawCases;
-        } else if (typeof rawCases === "string") {
-          try {
-            const parsed = JSON.parse(rawCases);
-            if (Array.isArray(parsed)) casesArray = parsed;
-          } catch {}
+  const handleOpenSettings = () => {
+    if (descriptor.type === "MANUAL_TRIGGER") return;
+    setSettingsOpen(true);
+  };
+
+  const isTrigger = descriptor.category === "trigger";
+  const isComingSoon = descriptor.comingSoon;
+
+  const BaseComponent = isTrigger ? BaseTriggerNode : BaseExecutionNode;
+
+  const outputs = useMemo(() => {
+    if (
+      descriptor.defaults?.hasDynamicOutputs ||
+      descriptor.type === "SWITCH"
+    ) {
+      const rawCases = nodeData?.cases;
+      let casesArray: any[] = [];
+      if (Array.isArray(rawCases)) {
+        casesArray = rawCases;
+      } else if (typeof rawCases === "string") {
+        try {
+          const parsed = JSON.parse(rawCases);
+          if (Array.isArray(parsed)) casesArray = parsed;
+        } catch {}
+      }
+      if (casesArray.length === 0) {
+        const casesProp = descriptor.properties?.find(
+          (p) => p.name === "cases",
+        );
+        if (Array.isArray(casesProp?.default)) {
+          casesArray = casesProp.default;
         }
-        if (casesArray.length === 0) {
-          const casesProp = descriptor.properties?.find((p) => p.name === "cases");
-          if (Array.isArray(casesProp?.default)) {
-            casesArray = casesProp.default;
-          }
-        }
+      }
 
-        const dynamicOutputs: PortDef[] = casesArray.map((_: any, index: number) => ({
+      const dynamicOutputs: PortDef[] = casesArray.map(
+        (_: any, index: number) => ({
           name: `case_${index}`,
           type: "main",
-        }));
-        dynamicOutputs.push({ name: "default", type: "main" });
-        return dynamicOutputs;
-      }
-      return descriptor.outputs;
-    }, [descriptor, nodeData?.cases]);
+        }),
+      );
+      dynamicOutputs.push({ name: "default", type: "main" });
+      return dynamicOutputs;
+    }
+    return descriptor.outputs;
+  }, [descriptor, nodeData?.cases]);
 
-    return (
-      <>
-        <NodeSettingsPanel
-          open={settingsOpen}
-          onOpenChange={setSettingsOpen}
-          nodeId={props.id}
-          descriptor={descriptor}
-        />
-        {descriptor.type === "WEBHOOK_TRIGGER" && (
-          <WebhookTriggerDialog
-            open={webhookDialogOpen}
-            onOpenChange={setWebhookDialogOpen}
-            nodeData={nodeData}
-          />
-        )}
-        <BaseComponent
-          {...props}
-          id={props.id}
-          icon={icon}
-          name={isComingSoon ? `${nodeName} (Soon)` : nodeName}
-          status={isComingSoon ? "initial" : nodeStatus}
-          description={description}
-          inputs={descriptor.inputs}
-          outputs={outputs}
-          onSettings={handleOpenSettings}
-          onDoubleClick={handleOpenSettings}
-          hasWarning={hasWarning}
-        />
-      </>
-    );
-  },
-);
+  return (
+    <>
+      <NodeSettingsPanel
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        nodeId={props.id}
+        descriptor={descriptor}
+      />
+      <BaseComponent
+        {...props}
+        id={props.id}
+        icon={icon}
+        name={isComingSoon ? `${nodeName} (Soon)` : nodeName}
+        status={isComingSoon ? "initial" : nodeStatus}
+        description={description}
+        inputs={descriptor.inputs}
+        outputs={outputs}
+        onSettings={handleOpenSettings}
+        onDoubleClick={handleOpenSettings}
+        hasWarning={hasWarning}
+      />
+    </>
+  );
+});
 
-GenericNodeInner.displayName = "GenericNode";
-
-/**
- * createGenericNode — Factory that creates a React component for a given descriptor.
- * Called once per descriptor at registration time.
- */
-export function createGenericNode(
-  descriptor: NodeDescriptor,
-): React.ComponentType<NodeProps> {
-  const Component = memo((props: NodeProps) => (
-    <GenericNodeInner {...props} descriptor={descriptor} />
-  ));
-  Component.displayName = `GenericNode_${descriptor.type}`;
-  return Component;
-}
+GenericNode.displayName = "GenericNode";
 ```
 
 ---
@@ -17411,17 +20561,25 @@ interface PinDataModalProps {
   onOpenChange: (open: boolean) => void;
   nodeId?: string;
   initialData?: any;
+  isPinned?: boolean;
   onSave: (data: any) => void;
 }
 
-export function PinDataModal({ open, onOpenChange, nodeId, initialData, onSave }: PinDataModalProps) {
+export function PinDataModal({
+  open,
+  onOpenChange,
+  nodeId,
+  initialData,
+  isPinned,
+  onSave,
+}: PinDataModalProps) {
   const [value, setValue] = useState("{}");
   const { theme } = useAppTheme();
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      if (initialData) {
+      if (initialData !== undefined && initialData !== null) {
         setValue(JSON.stringify(initialData, null, 2));
       } else {
         setValue("");
@@ -17441,21 +20599,33 @@ export function PinDataModal({ open, onOpenChange, nodeId, initialData, onSave }
       onSave(parsed);
       onOpenChange(false);
     } catch (err: any) {
-      setError(err.message || "Invalid JSON");
+      setError(err.message || "JSON inválido");
     }
+  };
+
+  const handleUnpin = () => {
+    onSave(undefined);
+    onOpenChange(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl h-[70vh] flex flex-col bg-background z-[100]">
+      <DialogContent className="max-w-3xl h-[70vh] flex flex-col bg-background z-100">
         <DialogHeader>
-          <DialogTitle>Pin Data for Node {nodeId}</DialogTitle>
+          <div className="flex items-center gap-2">
+            <DialogTitle>Pin Data do Node {nodeId}</DialogTitle>
+            {isPinned && (
+              <span className="text-[11px] bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-medium">
+                Ativo
+              </span>
+            )}
+          </div>
           <DialogDescription>
-            Enter a valid JSON object or array. This data will be used as the output for this node in future executions. Leave empty to clear.
+            Insira um objeto ou lista JSON. Quando fixado (Pinned), o motor usará diretamente estes dados como saída do nó sem executar a lógica real (útil para testes rápidos e mocks).
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-grow flex flex-col min-h-0 border rounded-md overflow-hidden relative">
+        <div className="grow flex flex-col min-h-0 border rounded-md overflow-hidden relative">
           <Editor
             height="100%"
             language="json"
@@ -17469,19 +20639,33 @@ export function PinDataModal({ open, onOpenChange, nodeId, initialData, onSave }
             }}
           />
           {error && (
-            <div className="absolute bottom-0 left-0 right-0 bg-destructive/90 text-destructive-foreground p-2 text-xs z-[10]">
+            <div className="absolute bottom-0 left-0 right-0 bg-destructive/90 text-destructive-foreground p-2 text-xs z-10">
               {error}
             </div>
           )}
         </div>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button onClick={handleSave}>
-            Save Pinned Data
-          </Button>
+        <DialogFooter className="flex items-center justify-between sm:justify-between w-full">
+          <div>
+            {isPinned && (
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={handleUnpin}
+                type="button"
+              >
+                Desafixar (Unpin)
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              Cancelar
+            </Button>
+            <Button size="sm" onClick={handleSave}>
+              Salvar Pinned Data
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -18080,186 +21264,185 @@ export function WebhookInfoDialog({
   };
 
   const handleTestWebhook = () => {
-    let parsedBody: any = { test: true };
-    try {
-      if (testPayload.trim()) {
-        parsedBody = JSON.parse(testPayload);
-      }
-    } catch {
-      toast.error("Payload JSON inválido. Por favor corrija a sintaxe.");
-      return;
-    }
-
-    startTestTransition(async () => {
-      const res = await testWebhookAction(workflow.id, parsedBody);
-      if (res.success && res.data) {
-        toast.success("Webhook de teste disparado com sucesso!");
-        if (res.data.execution_id) {
-          setActiveExecutionId(res.data.execution_id);
-          setEditorMode("EXECUTION_MODE");
-          onOpenChange(false);
-        }
-      } else {
-        toast.error(res.error || "Erro ao disparar webhook de teste");
-      }
-    });
+    toast.error("O teste via editor foi movido diretamente para as definições do nó Webhook (Test URL).");
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[650px] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Webhook className="w-5 h-5 text-primary" />
-            Endpoints & Segurança de Webhook
-          </DialogTitle>
-          <DialogDescription>
-            Utilize as URLs e o segredo de assinatura para acionar a execução deste workflow a partir de sistemas externos com total segurança.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="grid gap-6 py-4">
-          <div className="space-y-3">
-            <Label className="font-bold text-sm">Default Webhook URL</Label>
-            <div className="flex gap-2">
-              <Input readOnly value={defaultWebhookUrl} className="font-mono text-xs bg-muted/50" />
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => handleCopy(defaultWebhookUrl, defaultWebhookUrl)}
-                className="shrink-0"
-              >
-                {copiedUrl === defaultWebhookUrl ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-              </Button>
-            </div>
-          </div>
-
-          {customWebhookUrls.length > 0 && (
-            <div className="space-y-3 p-4 border rounded-lg bg-muted/30">
-              <Label className="font-bold text-xs">Endpoints de Webhook no Workflow ({customWebhookUrls.length})</Label>
-              <div className="space-y-2">
-                {customWebhookUrls.map((item) => (
-                  <div key={item.id} className="space-y-1 bg-card p-2.5 rounded border">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold">{item.name}</span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        {item.path ? `Path: /${item.path}` : "Default Path"}
-                      </span>
-                    </div>
-                    <div className="flex gap-2 mt-1">
-                      <Input readOnly value={item.url} className="font-mono text-xs h-7 bg-muted/50" />
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        onClick={() => handleCopy(item.url, item.url)}
-                        className="shrink-0 h-7 w-7"
-                      >
-                        {copiedUrl === item.url ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+      <DialogContent className="sm:max-w-[850px] max-h-[90vh] overflow-y-auto p-0 border-none bg-background/95 backdrop-blur-xl shadow-2xl">
+        <div className="bg-gradient-to-br from-indigo-500/10 via-purple-500/5 to-transparent p-6 border-b border-border/50">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-3 text-xl font-bold">
+              <div className="p-2 bg-primary/10 rounded-xl shadow-inner border border-primary/20">
+                <Webhook className="w-6 h-6 text-primary" />
               </div>
-            </div>
-          )}
+              Endpoints & Segurança de Webhook
+            </DialogTitle>
+            <DialogDescription className="text-sm mt-2 opacity-80">
+              Utilize as URLs e o segredo de assinatura para acionar a execução deste workflow a partir de sistemas externos com total segurança.
+            </DialogDescription>
+          </DialogHeader>
+        </div>
 
-          <div className="p-4 border rounded-lg bg-amber-500/5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-amber-600" />
-                <Label className="text-amber-700 font-bold">Segredo de Assinatura (HMAC)</Label>
-              </div>
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={handleRegenerate}
-                disabled={isPending}
-                className="h-7 text-xs border-amber-200 hover:bg-amber-100 text-amber-700"
-              >
-                {isPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <RefreshCw className="w-3 h-3 mr-1" />}
-                Regenerar
-              </Button>
-            </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-0 divide-y md:divide-y-0 md:divide-x divide-border/50 bg-background/50">
+          
+          {/* Coluna Esquerda: Configurações e URLs */}
+          <div className="p-6 space-y-6">
             
-            <div className="flex gap-2">
-              <div className="relative flex-1">
-                <Input 
-                  readOnly 
-                  type={showSecret ? "text" : "password"}
-                  value={webhookSecret} 
-                  className="font-mono text-xs pr-10" 
-                />
+            <div className="space-y-2">
+              <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Default Webhook URL</Label>
+              <div className="flex gap-2 group relative">
+                <div className="absolute inset-0 bg-primary/5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
+                <Input readOnly value={defaultWebhookUrl} className="font-mono text-xs bg-muted/40 border-muted-foreground/20 focus-visible:ring-primary/30 h-9" />
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   size="icon"
-                  className="absolute right-1 top-1 h-7 w-7 text-muted-foreground"
-                  onClick={() => setShowSecret(!showSecret)}
+                  onClick={() => handleCopy(defaultWebhookUrl, defaultWebhookUrl)}
+                  className="shrink-0 h-9 w-9 bg-card hover:bg-primary hover:text-primary-foreground border-muted-foreground/20 transition-all duration-300"
                 >
-                  {showSecret ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                  {copiedUrl === defaultWebhookUrl ? <Check className="w-4 h-4 scale-110" /> : <Copy className="w-4 h-4" />}
                 </Button>
               </div>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => handleCopy(webhookSecret, "secret")}
-                className="shrink-0"
-              >
-                {copiedSecret ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-              </Button>
             </div>
+
+            {customWebhookUrls.length > 0 && (
+              <div className="space-y-3">
+                <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground flex items-center justify-between">
+                  Endpoints Customizados
+                  <span className="bg-primary/10 text-primary px-2 py-0.5 rounded-full text-[10px] font-bold">{customWebhookUrls.length}</span>
+                </Label>
+                <div className="space-y-3">
+                  {customWebhookUrls.map((item) => (
+                    <div key={item.id} className="space-y-2 p-3 rounded-xl border border-border/60 bg-gradient-to-b from-card to-muted/20 shadow-sm relative overflow-hidden group">
+                      <div className="absolute top-0 left-0 w-1 h-full bg-primary/30 group-hover:bg-primary transition-colors" />
+                      <div className="flex items-center justify-between pl-2">
+                        <span className="font-semibold text-sm truncate">{item.name}</span>
+                        <span className="font-mono text-[10px] text-muted-foreground bg-background px-2 py-0.5 rounded-md border border-border/50">
+                          {item.path ? `/${item.path}` : "Default"}
+                        </span>
+                      </div>
+                      <div className="flex gap-2 pl-2 mt-2">
+                        <Input readOnly value={item.url} className="font-mono text-xs h-8 bg-background/80 border-border/50" />
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          onClick={() => handleCopy(item.url, item.url)}
+                          className="shrink-0 h-8 w-8 bg-background/80 hover:bg-primary hover:text-primary-foreground transition-all duration-300"
+                        >
+                          {copiedUrl === item.url ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="p-4 rounded-xl bg-gradient-to-br from-amber-500/10 to-orange-500/5 border border-amber-500/20 relative overflow-hidden">
+              <div className="absolute -right-4 -top-4 w-16 h-16 bg-amber-500/10 rounded-full blur-xl" />
+              <div className="flex items-center justify-between mb-3 relative z-10">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 bg-amber-500/20 rounded-md">
+                    <KeyRound className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  </div>
+                  <Label className="text-amber-800 dark:text-amber-200 font-bold text-xs uppercase tracking-wider">Segredo (HMAC)</Label>
+                </div>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={handleRegenerate}
+                  disabled={isPending}
+                  className="h-7 text-xs border-amber-500/30 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 transition-colors"
+                >
+                  {isPending ? <Loader2 className="w-3 h-3 mr-1.5 animate-spin" /> : <RefreshCw className="w-3 h-3 mr-1.5" />}
+                  Regenerar
+                </Button>
+              </div>
+              
+              <div className="flex gap-2 relative z-10">
+                <div className="relative flex-1 group">
+                  <Input 
+                    readOnly 
+                    type={showSecret ? "text" : "password"}
+                    value={webhookSecret} 
+                    className="font-mono text-xs pr-10 bg-background/60 border-amber-500/20 focus-visible:ring-amber-500/30 h-9" 
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="absolute right-1 top-1 h-7 w-7 text-muted-foreground hover:text-amber-600"
+                    onClick={() => setShowSecret(!showSecret)}
+                  >
+                    {showSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </Button>
+                </div>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => handleCopy(webhookSecret, "secret")}
+                  className="shrink-0 h-9 w-9 bg-background/60 border-amber-500/20 hover:bg-amber-500 hover:text-white transition-all duration-300"
+                >
+                  {copiedSecret ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* Coluna Direita: Teste e cURL */}
+          <div className="p-6 space-y-6 bg-muted/5">
             
-            <div className="text-xs text-amber-700/80 space-y-2">
-              <p>
-                <strong>Assinatura Obrigatória:</strong> Os pedidos que exigem validação devem incluir o cabeçalho <code>X-Autoyetu-Signature</code> contendo o hash <strong>HMAC-SHA256</strong> (hex) do raw body.
-              </p>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground flex items-center gap-2">
+                  <div className="w-2 h-2 rounded-full bg-blue-500" />
+                  Test URL vs Production URL
+                </Label>
+              </div>
+              
+              <div className="p-4 border border-blue-500/20 bg-gradient-to-br from-blue-500/5 to-transparent rounded-xl space-y-4 shadow-sm relative overflow-hidden group">
+                <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/5 rounded-full blur-2xl group-hover:bg-blue-500/10 transition-colors" />
+                <div className="relative z-10 space-y-3 text-[11px] text-muted-foreground leading-relaxed">
+                  <p>
+                    <strong className="text-foreground">Test URL (<code className="text-[10px]">/api/webhook-test/</code>)</strong><br/>
+                    Utilizado para testes. Executa a versão <strong>Draft (Rascunho)</strong> do seu workflow. Para acionar, abra o nó Webhook no canvas e clique em <em>Listen for Test Event</em>.
+                  </p>
+                  <div className="h-px w-full bg-border/50" />
+                  <p>
+                    <strong className="text-foreground">Production URL (<code className="text-[10px]">/api/webhooks/</code>)</strong><br/>
+                    Utilizado em produção. Executa a versão <strong>Ativa (Publicada)</strong> do seu workflow. O editor não precisa estar aberto.
+                  </p>
+                </div>
+              </div>
             </div>
-          </div>
 
-          {/* Test Trigger Section */}
-          <div className="p-4 border border-blue-500/20 bg-blue-500/5 rounded-lg space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-blue-600">Testar Webhook no Editor</span>
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleTestWebhook}
-                disabled={isTesting}
-                className="bg-blue-600 hover:bg-blue-700 text-white text-xs h-8"
-              >
-                {isTesting ? (
-                  <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                ) : (
-                  <Play className="w-3.5 h-3.5 mr-1.5" />
-                )}
-                Enviar Payload de Teste
-              </Button>
+            <div className="space-y-3 pt-2">
+              <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Exemplo de Integração (cURL)</Label>
+              <div className="relative group rounded-xl overflow-hidden border border-border/50 shadow-sm">
+                <div className="absolute top-0 left-0 w-full h-8 bg-muted/80 border-b border-border/50 flex items-center px-3 justify-between z-10">
+                  <div className="flex gap-1.5">
+                    <div className="w-2.5 h-2.5 rounded-full bg-red-500/80" />
+                    <div className="w-2.5 h-2.5 rounded-full bg-amber-500/80" />
+                    <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/80" />
+                  </div>
+                  <span className="text-[10px] font-mono text-muted-foreground font-semibold tracking-widest">bash</span>
+                </div>
+                <pre className="bg-[#0D1117] text-[#C9D1D9] p-4 pt-12 rounded-xl font-mono text-[11px] overflow-x-auto border-none w-full shadow-inner leading-relaxed">
+                  <span className="text-[#79C0FF]">curl</span> <span className="text-[#FF7B72]">-X</span> POST <span className="text-[#A5D6FF]">{defaultWebhookUrl}</span> \
+{"\n"}  <span className="text-[#FF7B72]">-H</span> <span className="text-[#A5D6FF]">"Content-Type: application/json"</span> \
+{"\n"}  <span className="text-[#FF7B72]">-H</span> <span className="text-[#A5D6FF]">"X-Autoyetu-Signature: &lt;hmac-sha256-signature&gt;"</span> \
+{"\n"}  <span className="text-[#FF7B72]">-d</span> <span className="text-[#A5D6FF]">'{testPayload.replace(/\n/g, "")}'</span>
+                </pre>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => handleCopy(curlExample, "curl")}
+                  className="absolute top-10 right-2 h-8 w-8 bg-white/10 hover:bg-white/20 border-white/10 text-white shadow-sm opacity-0 group-hover:opacity-100 transition-all duration-300 z-20"
+                >
+                  {copiedCurl ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </Button>
+              </div>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Dispare um evento de teste direto do editor para validar a execução do workflow e inspecionar a resposta em tempo real.
-            </p>
-            <Textarea
-              value={testPayload}
-              onChange={(e) => setTestPayload(e.target.value)}
-              className="font-mono text-xs h-24 bg-card"
-              placeholder="Digite o payload JSON de teste..."
-            />
-          </div>
 
-          <div className="space-y-2">
-            <Label>Exemplo (cURL)</Label>
-            <div className="relative">
-              <pre className="bg-muted p-4 rounded-lg font-mono text-xs overflow-x-auto text-muted-foreground border">
-                {curlExample}
-              </pre>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => handleCopy(curlExample, "curl")}
-                className="absolute top-2 right-2 h-7 w-7 bg-background/50 hover:bg-background shadow-xs"
-              >
-                {copiedCurl ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-              </Button>
-            </div>
           </div>
         </div>
       </DialogContent>
@@ -18313,7 +21496,7 @@ interface WorkflowImportExportProps {
 export const WorkflowImportExport = ({
   workflowId,
 }: WorkflowImportExportProps) => {
-  const { getNodes, getEdges, addNodes, addEdges } = useReactFlow();
+  const { getNodes, getEdges, setNodes, setEdges } = useReactFlow();
   const { data: workflow } = useSuspenseWorkflow(workflowId);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -18355,43 +21538,6 @@ export const WorkflowImportExport = ({
     toast.success("Workflow exportado como JSON");
   }, [getNodes, getEdges, workflow]);
 
-  const exportAsYAML = useCallback(() => {
-    const currentNodes = getNodes();
-    const currentEdges = getEdges();
-
-    const exportData = {
-      version: "1.0",
-      name: workflow?.name || "Workflow",
-      exportedAt: new Date().toISOString(),
-      nodes: currentNodes.map((n) => ({
-        id: n.id,
-        type: n.type,
-        position: { x: n.position.x, y: n.position.y },
-        data: n.data,
-      })),
-      edges: currentEdges.map((e) => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        sourceHandle: e.sourceHandle,
-        targetHandle: e.targetHandle,
-      })),
-    };
-
-    const yaml = jsonToYaml(exportData);
-    const blob = new Blob([yaml], { type: "text/yaml" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${workflow?.name || "workflow"}.yaml`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-
-    toast.success("Workflow exportado como YAML");
-  }, [getNodes, getEdges, workflow]);
-
   const importFromFile = useCallback(() => {
     fileInputRef.current?.click();
   }, []);
@@ -18403,19 +21549,15 @@ export const WorkflowImportExport = ({
 
       try {
         const text = await file.text();
-        let importData: any;
-
-        if (file.name.endsWith(".json")) {
-          importData = JSON.parse(text);
-        } else if (file.name.endsWith(".yaml") || file.name.endsWith(".yml")) {
-          importData = jsonFromYaml(text);
-        } else {
-          toast.error("Formato não suportado. Use JSON ou YAML.");
+        if (!file.name.endsWith(".json")) {
+          toast.error("Formato não suportado. Utilize um ficheiro .json");
           return;
         }
 
+        const importData = JSON.parse(text);
+
         if (!importData.nodes || !Array.isArray(importData.nodes)) {
-          toast.error("Arquivo inválido: nodes não encontrados");
+          toast.error("Ficheiro inválido: nós não encontrados");
           return;
         }
 
@@ -18434,21 +21576,19 @@ export const WorkflowImportExport = ({
           targetHandle: e.targetHandle,
         }));
 
-        addNodes(newNodes);
-        if (newEdges.length > 0) {
-          addEdges(newEdges);
-        }
+        setNodes(newNodes);
+        setEdges(newEdges);
 
-        toast.success(`${newNodes.length} node(s) importado(s)`);
+        toast.success(`${newNodes.length} nó(s) importado(s) com sucesso!`);
       } catch {
-        toast.error("Erro ao importar arquivo");
+        toast.error("Erro ao ler ou processar o ficheiro JSON");
       }
 
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
     },
-    [addNodes, addEdges]
+    [setNodes, setEdges]
   );
 
   return (
@@ -18457,7 +21597,7 @@ export const WorkflowImportExport = ({
         type="file"
         ref={fileInputRef}
         onChange={handleFileImport}
-        accept=".json,.yaml,.yml"
+        accept=".json,application/json"
         className="hidden"
       />
       <DropdownMenu>
@@ -18467,7 +21607,7 @@ export const WorkflowImportExport = ({
           }
         >
           <DownloadIcon className="size-4 mr-1" />
-          Exportar
+          Exportar / Importar
           <ChevronDownIcon className="size-3 ml-1" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -18475,82 +21615,16 @@ export const WorkflowImportExport = ({
             <DownloadIcon className="size-4 mr-2" />
             Exportar como JSON
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={exportAsYAML} className="cursor-pointer">
-            <DownloadIcon className="size-4 mr-2" />
-            Exportar como YAML
-          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={importFromFile} className="cursor-pointer">
             <UploadIcon className="size-4 mr-2" />
-            Importar arquivo
+            Importar JSON
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </>
   );
 };
-
-// Simple YAML helpers
-function jsonToYaml(obj: any, indent = 0): string {
-  const spaces = "  ".repeat(indent);
-  let yaml = "";
-
-  if (typeof obj === "object" && obj !== null) {
-    if (Array.isArray(obj)) {
-      if (obj.length === 0) return "[]";
-      for (const item of obj) {
-        if (typeof item === "object" && item !== null) {
-          yaml += `${spaces}-\n${jsonToYaml(item, indent + 1)}`;
-        } else {
-          yaml += `${spaces}- ${JSON.stringify(item)}\n`;
-        }
-      }
-    } else {
-      for (const [key, value] of Object.entries(obj)) {
-        if (typeof value === "object" && value !== null) {
-          yaml += `${spaces}${key}:\n${jsonToYaml(value, indent + 1)}`;
-        } else {
-          yaml += `${spaces}${key}: ${JSON.stringify(value)}\n`;
-        }
-      }
-    }
-  } else {
-    yaml = `${spaces}${JSON.stringify(obj)}\n`;
-  }
-
-  return yaml;
-}
-
-function jsonFromYaml(yaml: string): any {
-  const lines = yaml.split("\n");
-  const result: any = {};
-  let currentObj = result;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-
-    const match = trimmed.match(/^(\w[\w\s]*):\s*(.*)$/);
-
-    if (match) {
-      const [, key, value] = match;
-      const cleanKey = key.trim();
-
-      if (value === "" || value === undefined) {
-        currentObj[cleanKey] = {};
-        currentObj = currentObj[cleanKey];
-      } else {
-        try {
-          currentObj[cleanKey] = JSON.parse(value);
-        } catch {
-          currentObj[cleanKey] = value.replace(/^["']|["']$/g, "");
-        }
-      }
-    }
-  }
-
-  return result;
-}
 ```
 
 ---
@@ -18565,26 +21639,31 @@ import {
   NodeType,
 } from "@/features/workflows/types/workflow.types";
 import { InitialNode } from "../components/nodes/initial-node";
-import { createGenericNode } from "../components/nodes/generic-node";
+import { GenericNode } from "../components/nodes/generic-node";
 import type { NodeDescriptor } from "../types/node-descriptor.types";
 
-/**
- * buildNodeTypes — Dynamically builds the React Flow nodeTypes map from descriptors.
- * INITIAL node is always included (it's the placeholder for empty workflows).
- * All other nodes are created via createGenericNode from their descriptor.
- */
-const genericNodeComponentCache = new Map<string, React.ComponentType<any>>();
-
-export function buildNodeTypes(descriptors: NodeDescriptor[]): NodeTypes {
+export function buildNodeTypes(
+  descriptors: NodeDescriptor[],
+  nodes: Node[] = [],
+  _edges: Edge[] = [],
+): NodeTypes {
   const types: Record<string, React.ComponentType<any>> = {
     INITIAL: InitialNode,
   };
+
+  // 1. Register all descriptors from API to GenericNode
   for (const desc of descriptors) {
-    if (!genericNodeComponentCache.has(desc.type)) {
-      genericNodeComponentCache.set(desc.type, createGenericNode(desc));
-    }
-    types[desc.type] = genericNodeComponentCache.get(desc.type)!;
+    types[desc.type] = GenericNode;
   }
+
+  // 2. Register fallback components for nodes present on canvas but missing from descriptors
+  for (const node of nodes) {
+    const nodeType = node.type;
+    if (nodeType && nodeType !== "INITIAL" && !types[nodeType]) {
+      types[nodeType] = GenericNode;
+    }
+  }
+
   return types;
 }
 
@@ -18953,7 +22032,7 @@ export function useKeyboardShortcuts(workflowId: string) {
 ```typescript
 "use client";
 
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { clientFetchApi } from "@/lib/client-api";
 import type {
   HierarchyTree,
@@ -18966,13 +22045,13 @@ import type {
  * Uses React Query with a staleTime since descriptors rarely change at runtime.
  */
 export function useNodeDescriptors() {
-  return useSuspenseQuery<NodeDescriptor[]>({
+  return useQuery<NodeDescriptor[]>({
     queryKey: ["node-types"],
     queryFn: async () => {
       const res = (await clientFetchApi("/node-types")) as NodeTypesResponse;
       return res.nodeTypes ?? [];
     },
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
   });
 }
 
@@ -18989,7 +22068,7 @@ export function useNodeHierarchy() {
         nodeTypes: res.nodeTypes ?? [],
       };
     },
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
   });
 }
 
@@ -19008,7 +22087,7 @@ export function useSearchNodeTypes(searchQuery: string) {
       return res.nodeTypes ?? [];
     },
     enabled: trimmed.length > 0,
-    staleTime: 60 * 1000,
+    staleTime: 0,
   });
 }
 
@@ -19064,6 +22143,9 @@ export function useWorkflowWebSocket() {
   const _setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
   const setEditorMode = useSetAtom(editorModeAtom);
 
+  const editorMode = useAtomValue(editorModeAtom);
+  const editorModeRef = useRef(editorMode);
+
   // Wrapper que actualiza o ref imediatamente (síncrono) E o atom (assíncrono via re-render).
   // Resolve a race condition: eventos WS podem chegar antes do useEffect sincronizar o ref.
   const setActiveExecutionId = useCallback((id: string | null) => {
@@ -19075,6 +22157,10 @@ export function useWorkflowWebSocket() {
   useEffect(() => {
     activeExecutionIdRef.current = activeExecutionId;
   }, [activeExecutionId]);
+
+  useEffect(() => {
+    editorModeRef.current = editorMode;
+  }, [editorMode]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -19113,7 +22199,17 @@ export function useWorkflowWebSocket() {
         data.type === "node-input" ||
         data.type === "node-output"
       ) {
-        const activeId = activeExecutionIdRef.current;
+        let activeId = activeExecutionIdRef.current;
+        const currentMode = editorModeRef.current;
+
+        // Se estamos à escuta de um webhook e chega um evento de node (que contém o executionId)
+        if (currentMode === "WEBHOOK_LISTENING" && !activeId && data.executionId) {
+          console.log(`[WS] First event received while listening for webhook. Locking to ExecutionID: ${data.executionId}`);
+          setActiveExecutionId(data.executionId);
+          setEditorMode("EXECUTION_MODE");
+          activeId = data.executionId;
+        }
+
         // Sem execução de teste activa no editor → ignora qualquer evento de node
         if (!activeId) return;
         // executionId do evento não coincide com a execução activa → ignora
@@ -19239,7 +22335,7 @@ export function useWorkflowWebSocket() {
     let token = "";
     try {
       const res = await fetchApi("/auth/ws-token");
-      token = res.token;
+      token = res?.token || res?.ws_token;
     } catch {
       return;
     }
@@ -19319,7 +22415,7 @@ export const editorAtom = atom<EditorInstance | null>(null);
 export const nodesAtom = atom<Node[]>([]);
 export const edgesAtom = atom<Edge[]>([]);
 
-export type EditorMode = "EDIT_MODE" | "EXECUTION_MODE" | "READ_ONLY_MODE";
+export type EditorMode = "EDIT_MODE" | "EXECUTION_MODE" | "READ_ONLY_MODE" | "WEBHOOK_LISTENING";
 
 export const editorModeAtom = atom<EditorMode>("EDIT_MODE");
 export const activeExecutionIdAtom = atom<string | null>(null);
@@ -19398,6 +22494,8 @@ export interface NodeDescriptor {
   defaults?: Record<string, any>;
   comingSoon?: boolean;
   isCustom?: boolean;
+  isTrigger?: boolean;
+  triggerType?: "webhook" | "polling" | "cron" | string;
 }
 
 export interface PortDef {
@@ -19421,7 +22519,8 @@ export interface NodeProperty {
     | "json"
     | "javascript"
     | "keyValuePairs"
-    | "collection";
+    | "collection"
+    | "credential";
   default?: any;
   required?: boolean;
   description?: string;
@@ -19636,9 +22735,9 @@ export const BaseExecutionNode = memo(
           >
             <BaseNodeContent className="h-full min-h-[inherit] justify-center items-center">
               {typeof Icon === "string" ? (
-                <img src={Icon} alt={name} className="w-4 h-4 object-contain" />
+                <img src={Icon} alt={name} className="size-5.5 object-contain" />
               ) : (
-                <Icon className="size-4 text-muted-foreground" />
+                <Icon className="size-5.5 text-muted-foreground" />
               )}
               {children}
               {safeInputs.map((input, index) => (
@@ -19693,8 +22792,22 @@ BaseExecutionNode.displayName = "BaseExecutionNode";
 
 ```tsx
 import { useState } from "react";
-import { ChevronRightIcon, Maximize2, Minimize2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import {
+  ChevronRightIcon,
+  Maximize2,
+  Minimize2,
+  FileIcon,
+  FileTextIcon,
+  FileArchiveIcon,
+  FileAudioIcon,
+  FileVideoIcon,
+  FileSpreadsheetIcon,
+  ImageIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  HardDriveIcon,
+} from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import Editor from "@monaco-editor/react";
 import { setupAutoyetuMonaco, COMMON_MONACO_OPTIONS } from "@/lib/monaco-theme";
@@ -19705,6 +22818,7 @@ import { useAppTheme } from "@/lib/theme-store";
 interface DataViewProps {
   data: any;
   emptyMessage?: string;
+  executionId?: string;
 }
 
 // ── Helpers ───────────────────────────────────────────────────
@@ -20184,7 +23298,7 @@ function ArrayTable({ rows }: { rows: Record<string, any>[] }) {
             >
               <td className="px-3 py-2 text-muted-foreground font-semibold">{i}</td>
               {allKeys.map((key) => (
-                <td key={key} className="px-3 py-2 text-foreground max-w-[250px] truncate">
+                <td key={key} className="px-3 py-2 text-foreground max-w-62.5 truncate">
                   <CellValue value={row[key]} />
                 </td>
               ))}
@@ -20314,6 +23428,198 @@ function CellValue({ value }: { value: any }) {
   }
 
   return <span>{String(value)}</span>;
+}
+
+// ── Binary View ───────────────────────────────────────────────
+
+export interface BinaryItem {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  fileExtension?: string;
+  fileSize: number;
+  storageType?: string;
+  storagePath?: string;
+  executionId?: string;
+}
+
+export function extractBinaryObjects(data: any): { key: string; binary: BinaryItem }[] {
+  const result: { key: string; binary: BinaryItem }[] = [];
+  if (!data || typeof data !== "object") return result;
+
+  const parsed = parseData(data);
+  if (!parsed || typeof parsed !== "object") return result;
+
+  const checkObject = (obj: any, prefix = "") => {
+    if (!obj || typeof obj !== "object") return;
+
+    if (obj.$binary && typeof obj.$binary === "object") {
+      for (const [k, v] of Object.entries(obj.$binary)) {
+        if (v && typeof v === "object" && (v as any).id) {
+          result.push({
+            key: prefix ? `${prefix}.$binary.${k}` : `$binary.${k}`,
+            binary: v as BinaryItem,
+          });
+        }
+      }
+    }
+
+    if (obj.id && typeof obj.id === "string" && obj.id.startsWith("bin_") && obj.fileName && typeof obj.fileSize === "number") {
+      result.push({
+        key: prefix || "data",
+        binary: obj as BinaryItem,
+      });
+      return;
+    }
+
+    for (const [k, v] of Object.entries(obj)) {
+      if (k !== "$binary" && v && typeof v === "object") {
+        checkObject(v, prefix ? `${prefix}.${k}` : k);
+      }
+    }
+  };
+
+  checkObject(parsed);
+  return result;
+}
+
+function formatBytes(bytes: number, decimals = 2): string {
+  if (!bytes || bytes === 0) return "0 Bytes";
+  const k = 1024;
+  const dm = decimals < 0 ? 0 : decimals;
+  const sizes = ["Bytes", "KB", "MB", "GB", "TB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
+}
+
+function getFileIcon(mimeType: string, extension?: string) {
+  const ext = (extension || "").toLowerCase();
+  const mime = (mimeType || "").toLowerCase();
+
+  if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) {
+    return <ImageIcon className="w-6 h-6 text-emerald-500" />;
+  }
+  if (mime.startsWith("video/") || ["mp4", "webm", "mkv", "mov", "avi"].includes(ext)) {
+    return <FileVideoIcon className="w-6 h-6 text-indigo-500" />;
+  }
+  if (mime.startsWith("audio/") || ["mp3", "wav", "ogg", "flac"].includes(ext)) {
+    return <FileAudioIcon className="w-6 h-6 text-amber-500" />;
+  }
+  if (mime.includes("pdf") || ext === "pdf") {
+    return <FileTextIcon className="w-6 h-6 text-red-500" />;
+  }
+  if (mime.includes("zip") || mime.includes("tar") || mime.includes("compressed") || ["zip", "rar", "tar", "gz", "7z"].includes(ext)) {
+    return <FileArchiveIcon className="w-6 h-6 text-purple-500" />;
+  }
+  if (mime.includes("spreadsheet") || mime.includes("csv") || mime.includes("excel") || ["csv", "xlsx", "xls"].includes(ext)) {
+    return <FileSpreadsheetIcon className="w-6 h-6 text-teal-500" />;
+  }
+  return <FileIcon className="w-6 h-6 text-blue-500" />;
+}
+
+export function BinaryView({ data, emptyMessage, executionId }: DataViewProps) {
+  const binaryEntries = extractBinaryObjects(data);
+
+  if (binaryEntries.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm p-6 gap-2">
+        <HardDriveIcon className="w-8 h-8 opacity-40" />
+        <span>{emptyMessage || "Nenhum arquivo binário ($binary) encontrado nesta etapa."}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 space-y-4 overflow-y-auto h-full">
+      <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+        Arquivos Binários Produzidos ({binaryEntries.length})
+      </div>
+      <div className="grid grid-cols-1 gap-3">
+        {binaryEntries.map(({ key, binary }) => {
+          const fileExecId = binary.executionId || executionId || "exec_direct";
+          const downloadUrl = `/api/executions/${encodeURIComponent(fileExecId)}/binary/${encodeURIComponent(binary.id)}?download=true&filename=${encodeURIComponent(binary.fileName)}&mime=${encodeURIComponent(binary.mimeType)}`;
+          const streamUrl = `/api/executions/${encodeURIComponent(fileExecId)}/binary/${encodeURIComponent(binary.id)}?download=false&filename=${encodeURIComponent(binary.fileName)}&mime=${encodeURIComponent(binary.mimeType)}`;
+
+          const isImage = binary.mimeType.startsWith("image/");
+          const isAudio = binary.mimeType.startsWith("audio/");
+          const isVideo = binary.mimeType.startsWith("video/");
+
+          return (
+            <div
+              key={binary.id}
+              className="bg-card border border-border/80 rounded-lg p-4 shadow-sm hover:border-primary/40 transition-all flex flex-col gap-3"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2 bg-muted/40 rounded-lg shrink-0 border border-border/50">
+                    {getFileIcon(binary.mimeType, binary.fileExtension)}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-foreground truncate" title={binary.fileName}>
+                      {binary.fileName}
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+                      <span className="font-mono bg-muted/50 px-1.5 py-0.5 rounded text-[10px] text-foreground/80">
+                        {key}
+                      </span>
+                      <span>•</span>
+                      <span>{formatBytes(binary.fileSize)}</span>
+                      <span>•</span>
+                      <span className="font-mono text-[10px]">{binary.mimeType}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <a
+                    href={downloadUrl}
+                    download={binary.fileName}
+                    className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-8 gap-1.5 text-xs")}
+                  >
+                    <DownloadIcon className="w-3.5 h-3.5" />
+                    Baixar
+                  </a>
+                  <a
+                    href={streamUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-8 gap-1.5 text-xs")}
+                  >
+                    <ExternalLinkIcon className="w-3.5 h-3.5" />
+                    Abrir
+                  </a>
+                </div>
+              </div>
+
+              {/* Media Previews */}
+              {isImage && (
+                <div className="mt-1 border border-border/60 rounded-md overflow-hidden bg-muted/10 max-h-60 flex items-center justify-center p-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={streamUrl}
+                    alt={binary.fileName}
+                    className="max-h-56 object-contain rounded"
+                  />
+                </div>
+              )}
+
+              {isAudio && (
+                <div className="mt-1 p-2 bg-muted/20 border border-border/50 rounded-md">
+                  <audio controls className="w-full h-8" src={streamUrl} />
+                </div>
+              )}
+
+              {isVideo && (
+                <div className="mt-1 border border-border/60 rounded-md overflow-hidden bg-black/40 max-h-72">
+                  <video controls className="w-full max-h-72" src={streamUrl} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 ```
 
@@ -20801,7 +24107,7 @@ import {
   PinIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { SchemaView, TableView, JsonView } from "./data-view-panels";
+import { SchemaView, TableView, JsonView, BinaryView, extractBinaryObjects } from "./data-view-panels";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20825,12 +24131,14 @@ interface ExecutionNodeDialogProps {
   errorData?: any;
   onExecuteStep?: (mode: "single" | "upto") => void;
   onPinData?: () => void;
+  isPinned?: boolean;
   onDiscard?: () => void;
   children: ReactNode;
   settingsContent?: ReactNode; // Content for the Settings tab
+  hideInput?: boolean;
 }
 
-type ViewTab = "schema" | "table" | "json" | "error";
+type ViewTab = "schema" | "table" | "json" | "binary" | "error";
 
 export const ExecutionNodeDialog = ({
   open,
@@ -20848,12 +24156,25 @@ export const ExecutionNodeDialog = ({
   errorData,
   onExecuteStep,
   onPinData,
+  isPinned,
   onDiscard,
   children,
   settingsContent,
+  hideInput = false,
 }: ExecutionNodeDialogProps) => {
-  const [leftTab, setLeftTab] = useState<ViewTab>("json");
-  const [rightTab, setRightTab] = useState<ViewTab>("json");
+  const hasInputBinary = extractBinaryObjects(inputData).length > 0;
+  const hasOutputBinary = extractBinaryObjects(outputData).length > 0;
+
+  const [leftTab, setLeftTab] = useState<ViewTab>(hasInputBinary ? "binary" : "json");
+  const [rightTab, setRightTab] = useState<ViewTab>(hasOutputBinary ? "binary" : "json");
+
+  const leftTabs: ViewTab[] = hasInputBinary
+    ? ["binary", "schema", "table", "json"]
+    : ["schema", "table", "json"];
+
+  const rightTabs: ViewTab[] = hasOutputBinary
+    ? ["binary", "schema", "table", "json"]
+    : ["schema", "table", "json"];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -20862,7 +24183,8 @@ export const ExecutionNodeDialog = ({
         showCloseButton={false}
       >
         {/* Left Column: Input (28%) */}
-        <aside className="w-[28%] shrink-0 border-r border-border flex flex-col bg-muted/20">
+        {!hideInput && (
+          <aside className="w-[28%] shrink-0 border-r border-border flex flex-col bg-muted/20">
           <div className="p-4 border-b border-border flex justify-between items-center">
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">
@@ -20871,24 +24193,29 @@ export const ExecutionNodeDialog = ({
               <ArrowRightIcon className="w-4 h-4 text-muted-foreground" />
             </div>
             <div className="flex gap-1">
-              {["schema", "table", "json"].map((tab) => (
+              {leftTabs.map((tab) => (
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => setLeftTab(tab as ViewTab)}
+                  onClick={() => setLeftTab(tab)}
                   className={cn(
                     "text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all",
                     leftTab === tab
-                      ? "bg-primary/20 text-primary"
+                      ? tab === "binary"
+                        ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                        : "bg-primary/20 text-primary"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {tab}
+                  {tab === "binary" ? "$binary" : tab}
                 </button>
               ))}
             </div>
           </div>
           <div className="flex-1 relative overflow-hidden bg-background flex flex-col min-h-0">
+            {leftTab === "binary" && (
+              <BinaryView data={inputData} emptyMessage="No input binary files" />
+            )}
             {leftTab === "json" && (
               <JsonView data={inputData} emptyMessage="No input data" />
             )}
@@ -20904,9 +24231,10 @@ export const ExecutionNodeDialog = ({
             )}
           </div>
         </aside>
+        )}
 
         {/* Center Column: Settings */}
-        <main className="flex-grow flex flex-col bg-background min-w-0">
+        <main className="grow flex flex-col bg-background min-w-0">
           <header className="px-6 py-4 border-b border-border flex items-center justify-between bg-muted/10">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded bg-primary/20 flex items-center justify-center text-primary">
@@ -20923,15 +24251,20 @@ export const ExecutionNodeDialog = ({
             </div>
             <div className="flex items-center gap-2">
               <Button
-                variant="outline"
+                variant={isPinned ? "default" : "outline"}
                 size="sm"
                 onClick={onPinData}
-                className="flex items-center gap-2"
+                className={cn(
+                  "flex items-center gap-2 transition-colors",
+                  isPinned
+                    ? "bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40 hover:bg-amber-500/30"
+                    : ""
+                )}
                 type="button"
-                title="Pin Data for this node"
+                title={isPinned ? "Dados fixados (Pinned). Clique para editar ou remover" : "Fixar dados (Mock) para este nó"}
               >
-                <PinIcon className="w-4 h-4" />
-                Pin Data
+                <PinIcon className={cn("w-4 h-4", isPinned && "fill-current")} />
+                <span>{isPinned ? "Pinned Data" : "Pin Data"}</span>
               </Button>
               <div className="flex items-center">
                 <Button
@@ -20985,7 +24318,7 @@ export const ExecutionNodeDialog = ({
 
           <Tabs
             defaultValue="parameters"
-            className="flex-grow flex flex-col overflow-hidden"
+            className="grow flex flex-col overflow-hidden"
           >
             <nav className="flex px-6 border-b border-border bg-muted/10">
               <TabsList
@@ -21006,14 +24339,14 @@ export const ExecutionNodeDialog = ({
                 </TabsTrigger>
               </TabsList>
             </nav>
-            <div className="flex-grow overflow-y-auto p-5 relative">
+            <div className="grow overflow-y-auto p-5 relative">
               <TabsContent
                 value="parameters"
                 className="h-full m-0 border-0 outline-none"
               >
                 <div className="flex flex-col h-full">
                   {children}
-                  <div className=" h-12 w-full flex-shrink-0" />
+                  <div className=" h-12 w-full shrink-0" />
                 </div>
               </TabsContent>
               <TabsContent
@@ -21067,19 +24400,21 @@ export const ExecutionNodeDialog = ({
               )}
             </div>
             <div className="flex gap-1 items-center">
-              {["schema", "table", "json"].map((tab) => (
+              {rightTabs.map((tab) => (
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => setRightTab(tab as ViewTab)}
+                  onClick={() => setRightTab(tab)}
                   className={cn(
                     "text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all",
                     rightTab === tab
-                      ? "bg-primary/20 text-primary"
+                      ? tab === "binary"
+                        ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                        : "bg-primary/20 text-primary"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {tab}
+                  {tab === "binary" ? "$binary" : tab}
                 </button>
               ))}
               <button
@@ -21097,6 +24432,9 @@ export const ExecutionNodeDialog = ({
             </div>
           </div>
           <div className="flex-1 relative overflow-hidden bg-background flex flex-col min-h-0">
+            {rightTab === "binary" && (
+              <BinaryView data={outputData} emptyMessage="No output binary files" />
+            )}
             {rightTab === "json" && (
               <JsonView data={outputData} emptyMessage="No output data yet" />
             )}
@@ -21871,7 +25209,7 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
     let token = "";
     try {
       const res = await fetchApi("/auth/ws-token");
-      token = res.token;
+      token = res?.token || res?.ws_token;
     } catch {
       return;
     }
@@ -22783,13 +26121,17 @@ export function MoveDialog({ open, onOpenChange, item, currentFolderId }: MoveDi
 import { fetchApi } from "@/lib/api";
 import { FolderListResponse } from "../types";
 
-export async function getFolders(parentId?: string | null, all: boolean = false): Promise<FolderListResponse | null> {
+export async function getFolders(
+  parentId?: string | null,
+  all: boolean = false,
+  type: string = "WORKFLOW",
+): Promise<FolderListResponse | null> {
   try {
-    let url = "/folders";
+    let url = `/folders?type=${encodeURIComponent(type)}`;
     if (all) {
-      url += "?all=true";
+      url += "&all=true";
     } else if (parentId) {
-      url += `?parent_id=${parentId}`;
+      url += `&parent_id=${encodeURIComponent(parentId)}`;
     }
     const res = await fetchApi(url);
     return res;
@@ -22799,9 +26141,15 @@ export async function getFolders(parentId?: string | null, all: boolean = false)
   }
 }
 
-export async function createFolderAction(name: string, parentId?: string | null) {
+export async function createFolderAction(
+  name: string,
+  parentId?: string | null,
+  type: string = "WORKFLOW",
+) {
   try {
-    const body = parentId ? { name, parent_folder_id: parentId } : { name };
+    const body = parentId
+      ? { name, parent_folder_id: parentId, type }
+      : { name, type };
     const res = await fetchApi("/folders", {
       method: "POST",
       body: JSON.stringify(body),
@@ -22858,9 +26206,16 @@ interface FolderDialogProps {
   onOpenChange: (open: boolean) => void;
   folderToEdit?: Folder | null;
   currentFolderId?: string | null;
+  type?: "WORKFLOW" | "CUSTOM_NODE";
 }
 
-export function FolderDialog({ open, onOpenChange, folderToEdit, currentFolderId }: FolderDialogProps) {
+export function FolderDialog({
+  open,
+  onOpenChange,
+  folderToEdit,
+  currentFolderId,
+  type = "WORKFLOW",
+}: FolderDialogProps) {
   const [isPending, startTransition] = useTransition();
   const [name, setName] = useState("");
   const queryClient = useQueryClient();
@@ -22880,13 +26235,14 @@ export function FolderDialog({ open, onOpenChange, folderToEdit, currentFolderId
       if (folderToEdit) {
         res = await updateFolderAction(folderToEdit.id, { name: name.trim() });
       } else {
-        res = await createFolderAction(name.trim(), currentFolderId);
+        res = await createFolderAction(name.trim(), currentFolderId, type);
       }
 
       if (res.success) {
         toast.success(folderToEdit ? "Pasta atualizada" : "Pasta criada");
         queryClient.invalidateQueries({ queryKey: ["folders"] });
         queryClient.invalidateQueries({ queryKey: ["workflows"] });
+        queryClient.invalidateQueries({ queryKey: ["custom-nodes"] });
         onOpenChange(false);
       } else {
         toast.error(res.error || "Ocorreu um erro");
@@ -23451,9 +26807,9 @@ export const BaseTriggerNode = memo(
           >
             <BaseNodeContent className="h-full min-h-[inherit] justify-center items-center">
               {typeof Icon === "string" ? (
-                <img src={Icon} alt={name} className="w-4 h-4 object-contain" />
+                <img src={Icon} alt={name} className="size-5.5 object-contain" />
               ) : (
-                <Icon className="size-4 text-muted-foreground" />
+                <Icon className="size-5.5 text-muted-foreground" />
               )}
               {children}
               {outputs.map((output, index) => (
@@ -23648,7 +27004,6 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { CopyIcon, CheckIcon, ShieldCheck, ShieldAlert, Play, Loader2 } from "lucide-react";
 import { useState, useTransition } from "react";
@@ -26284,8 +29639,12 @@ export const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  const workspaceId = Cookies.get("x-workspace-id");
+  const token = Cookies.get("token");
+  if (token && !config.headers["Authorization"]) {
+    config.headers["Authorization"] = `Bearer ${token}`;
+  }
 
+  const workspaceId = Cookies.get("x-workspace-id");
   if (workspaceId && !config.headers["X-Workspace-ID"]) {
     config.headers["X-Workspace-ID"] = workspaceId;
   }
@@ -26667,7 +30026,7 @@ export interface SessionPayload {
 export async function checkAuth(): Promise<any> {
   try {
     const data = await fetchApi('/auth/me');
-    return data.user;
+    return data?.user || data;
   } catch (error) {
     return null;
   }

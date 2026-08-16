@@ -269,3 +269,49 @@ func (h *NodeTypesHandler) ListGroups(c *gin.Context) {
 
 	c.JSON(http.StatusNotFound, gin.H{"error": "integration not found"})
 }
+
+// GetResourceOptions carrega opções dinâmicas de APIs externas (ex: labels do Gmail, drafts, etc.)
+// GET /api/node-types/resources?type=gmail_labels&credentialId=123
+func (h *NodeTypesHandler) GetResourceOptions(c *gin.Context) {
+	resourceType := c.Query("type")
+	credentialID := c.Query("credentialId")
+	workspaceID := c.GetString("workspaceID")
+
+	if resourceType == "" || credentialID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "type e credentialId são obrigatórios"})
+		return
+	}
+
+	// 1. Buscar credencial na BD (com isolamento por workspace)
+	var cred model.Credential
+	if err := h.db.Where("id = ? AND workspace_id = ?", credentialID, workspaceID).First(&cred).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Credencial não encontrada"})
+		return
+	}
+
+	// 2. Buscar o fetcher registrado no ResourceRegistry
+	fetcher, ok := node_definition.GetResourceFetcher(resourceType)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Recurso dinâmico não suportado"})
+		return
+	}
+
+	// 3. Coletar todos os query params para passar ao fetcher (ex: spreadsheetId, sheetName)
+	params := make(map[string]any)
+	for k, v := range c.Request.URL.Query() {
+		if len(v) > 0 {
+			params[k] = v[0]
+		}
+	}
+
+	// 4. Executar a busca na API externa
+	options, err := fetcher(c.Request.Context(), h.db, &cred, params)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("Erro ao buscar recursos: %v", err)})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"options": options})
+}
+
+

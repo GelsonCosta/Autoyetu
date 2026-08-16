@@ -92,6 +92,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	{
 		// Node Catalog
 		auth.GET("/node-types", nodeTypesHandler.List)
+		auth.GET("/node-types/resources", nodeTypesHandler.GetResourceOptions)
 		auth.GET("/node-types/:type", nodeTypesHandler.Get)
 		auth.GET("/node-types/integrations", nodeTypesHandler.ListIntegrations)
 		auth.GET("/node-types/integrations/:integrationId/groups", nodeTypesHandler.ListGroups)

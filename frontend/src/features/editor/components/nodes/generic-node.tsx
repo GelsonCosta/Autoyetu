@@ -163,7 +163,7 @@ export const GenericNode = memo((props: NodeProps) => {
       dynamicOutputs.push({ name: "default", type: "main" });
       return dynamicOutputs;
     }
-    return descriptor.outputs;
+    return descriptor.outputs || [{ name: "main", type: "main" }];
   }, [descriptor, nodeData?.cases]);
 
   return (
@@ -181,14 +181,15 @@ export const GenericNode = memo((props: NodeProps) => {
         name={isComingSoon ? `${nodeName} (Soon)` : nodeName}
         status={isComingSoon ? "initial" : nodeStatus}
         description={description}
-        inputs={descriptor.inputs}
-        outputs={outputs}
+        inputs={descriptor.inputs || []}
+        outputs={outputs || []}
         onSettings={handleOpenSettings}
         onDoubleClick={handleOpenSettings}
         hasWarning={hasWarning}
       />
     </>
   );
+
 });
 
 GenericNode.displayName = "GenericNode";

@@ -171,11 +171,15 @@ var GetDraftDescriptor = node_definition.NodeDescriptor{
 		CredentialProperty,
 		VariableNameProperty("gmailDraft"),
 		{
-			DisplayName: "Draft ID",
+			DisplayName: "Draft",
 			Name:        "draftId",
-			Type:        "string",
+			Type:        "resourceLocator",
 			Required:    true,
-			Placeholder: "{{$json.id}}",
+			Placeholder: "Selecione o Rascunho",
+			LoadOptions: &node_definition.LoadOptions{
+				ResourceType: "gmail_drafts",
+				DependsOn:    map[string]string{"credentialId": "credentialId"},
+			},
 		},
 		{
 			DisplayName: "Format",
@@ -314,14 +318,19 @@ var DeleteDraftDescriptor = node_definition.NodeDescriptor{
 		CredentialProperty,
 		VariableNameProperty("gmailDeleteDraft"),
 		{
-			DisplayName: "Draft ID",
+			DisplayName: "Draft",
 			Name:        "draftId",
-			Type:        "string",
+			Type:        "resourceLocator",
 			Required:    true,
-			Placeholder: "{{$json.id}}",
+			Placeholder: "Selecione o Rascunho",
+			LoadOptions: &node_definition.LoadOptions{
+				ResourceType: "gmail_drafts",
+				DependsOn:    map[string]string{"credentialId": "credentialId"},
+			},
 		},
 	},
 }
+
 
 func DeleteDraftExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	token, err := getOAuthAccessToken(params)

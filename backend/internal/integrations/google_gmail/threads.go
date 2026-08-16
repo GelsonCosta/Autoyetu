@@ -260,11 +260,15 @@ var AddLabelThreadDescriptor = node_definition.NodeDescriptor{
 			Placeholder: "{{$json.threadId}}",
 		},
 		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
+			DisplayName: "Label",
+			Name:        "labelId",
+			Type:        "resourceLocator",
 			Required:    true,
-			Placeholder: "STARRED, IMPORTANT, Label_123",
+			Placeholder: "Selecione o Label",
+			LoadOptions: &node_definition.LoadOptions{
+				ResourceType: "gmail_labels",
+				DependsOn:    map[string]string{"credentialId": "credentialId"},
+			},
 		},
 	},
 }
@@ -276,13 +280,17 @@ func AddLabelThreadExecutor(ctx context.Context, params orchestrator.ExecutorPar
 	}
 
 	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
-	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
-	if threadID == "" || labelIdsRaw == "" {
-		return nil, fmt.Errorf("threadId e labelIds são obrigatórios")
+	labelRaw := getString(params.Data, "labelId", "")
+	if labelRaw == "" {
+		labelRaw = getString(params.Data, "labelIds", "")
+	}
+	labelIdsRendered, _ := template.Render(labelRaw, params.Context)
+	if threadID == "" || labelIdsRendered == "" {
+		return nil, fmt.Errorf("threadId e labelId são obrigatórios")
 	}
 
 	var labelList []string
-	for _, l := range strings.Split(labelIdsRaw, ",") {
+	for _, l := range strings.Split(labelIdsRendered, ",") {
 		l = strings.TrimSpace(l)
 		if l != "" {
 			labelList = append(labelList, l)
@@ -333,11 +341,15 @@ var RemoveLabelThreadDescriptor = node_definition.NodeDescriptor{
 			Placeholder: "{{$json.threadId}}",
 		},
 		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
+			DisplayName: "Label",
+			Name:        "labelId",
+			Type:        "resourceLocator",
 			Required:    true,
-			Placeholder: "UNREAD, SPAM, Label_123",
+			Placeholder: "Selecione o Label",
+			LoadOptions: &node_definition.LoadOptions{
+				ResourceType: "gmail_labels",
+				DependsOn:    map[string]string{"credentialId": "credentialId"},
+			},
 		},
 	},
 }
@@ -349,13 +361,17 @@ func RemoveLabelThreadExecutor(ctx context.Context, params orchestrator.Executor
 	}
 
 	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
-	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
-	if threadID == "" || labelIdsRaw == "" {
-		return nil, fmt.Errorf("threadId e labelIds são obrigatórios")
+	labelRaw := getString(params.Data, "labelId", "")
+	if labelRaw == "" {
+		labelRaw = getString(params.Data, "labelIds", "")
+	}
+	labelIdsRendered, _ := template.Render(labelRaw, params.Context)
+	if threadID == "" || labelIdsRendered == "" {
+		return nil, fmt.Errorf("threadId e labelId são obrigatórios")
 	}
 
 	var labelList []string
-	for _, l := range strings.Split(labelIdsRaw, ",") {
+	for _, l := range strings.Split(labelIdsRendered, ",") {
 		l = strings.TrimSpace(l)
 		if l != "" {
 			labelList = append(labelList, l)
@@ -379,6 +395,7 @@ func RemoveLabelThreadExecutor(ctx context.Context, params orchestrator.Executor
 		varName: result,
 	}, nil
 }
+
 
 // ── 25. TRASH THREAD ───────────────────────────────────────────
 

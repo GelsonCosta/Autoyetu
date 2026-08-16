@@ -44,8 +44,9 @@ export const BaseTriggerNode = memo(
       );
     }, [id, setNodes, setEdges]);
 
-    const maxPorts = outputs.length;
+    const maxPorts = (outputs || []).length;
     const minHeight = maxPorts > 4 ? `${52 + (maxPorts - 4) * 18}px` : undefined;
+
 
     return (
       <WorkflowNode

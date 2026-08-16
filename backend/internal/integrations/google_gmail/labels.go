@@ -134,11 +134,15 @@ var GetLabelDescriptor = node_definition.NodeDescriptor{
 		CredentialProperty,
 		VariableNameProperty("gmailLabel"),
 		{
-			DisplayName: "Label ID",
+			DisplayName: "Label",
 			Name:        "labelId",
-			Type:        "string",
+			Type:        "resourceLocator",
 			Required:    true,
-			Placeholder: "INBOX or Label_123",
+			Placeholder: "Selecione o Label",
+			LoadOptions: &node_definition.LoadOptions{
+				ResourceType: "gmail_labels",
+				DependsOn:    map[string]string{"credentialId": "credentialId"},
+			},
 		},
 	},
 }
@@ -233,11 +237,15 @@ var UpdateLabelDescriptor = node_definition.NodeDescriptor{
 		CredentialProperty,
 		VariableNameProperty("gmailLabel"),
 		{
-			DisplayName: "Label ID",
+			DisplayName: "Label",
 			Name:        "labelId",
-			Type:        "string",
+			Type:        "resourceLocator",
 			Required:    true,
-			Placeholder: "Label_123",
+			Placeholder: "Selecione o Label",
+			LoadOptions: &node_definition.LoadOptions{
+				ResourceType: "gmail_labels",
+				DependsOn:    map[string]string{"credentialId": "credentialId"},
+			},
 		},
 		{
 			DisplayName: "New Name",
@@ -325,14 +333,19 @@ var DeleteLabelDescriptor = node_definition.NodeDescriptor{
 		CredentialProperty,
 		VariableNameProperty("gmailDeleteLabel"),
 		{
-			DisplayName: "Label ID",
+			DisplayName: "Label",
 			Name:        "labelId",
-			Type:        "string",
+			Type:        "resourceLocator",
 			Required:    true,
-			Placeholder: "Label_123",
+			Placeholder: "Selecione o Label",
+			LoadOptions: &node_definition.LoadOptions{
+				ResourceType: "gmail_labels",
+				DependsOn:    map[string]string{"credentialId": "credentialId"},
+			},
 		},
 	},
 }
+
 
 func DeleteLabelExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	token, err := getOAuthAccessToken(params)

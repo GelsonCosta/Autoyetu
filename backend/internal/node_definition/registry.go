@@ -27,6 +27,16 @@ func NewNodeRegistry() *NodeRegistry {
 	}
 }
 
+// injectStandardAIProperties garante que todo nó tenha a propriedade padrão de contexto/instrução para AI Agents.
+func injectStandardAIProperties(desc *NodeDescriptor) {
+	for _, prop := range desc.Properties {
+		if prop.Name == "aiDescription" {
+			return
+		}
+	}
+	desc.Properties = append(desc.Properties, AIDescriptionProperty)
+}
+
 // Register adds a node type with its descriptor and executor.
 // Panics if the type is already registered (catches bugs at startup).
 func (r *NodeRegistry) Register(desc NodeDescriptor, exec orchestrator.Executor) {
@@ -36,6 +46,7 @@ func (r *NodeRegistry) Register(desc NodeDescriptor, exec orchestrator.Executor)
 	if _, exists := r.descriptors[desc.Type]; exists {
 		panic(fmt.Sprintf("node type %q already registered", desc.Type))
 	}
+	injectStandardAIProperties(&desc)
 	r.descriptors[desc.Type] = desc
 	r.builtinTypes[desc.Type] = true
 	if exec != nil {
@@ -46,6 +57,7 @@ func (r *NodeRegistry) Register(desc NodeDescriptor, exec orchestrator.Executor)
 // RegisterComingSoon registers a descriptor without an executor (for "Coming Soon" nodes).
 func (r *NodeRegistry) RegisterComingSoon(desc NodeDescriptor) {
 	desc.ComingSoon = true
+	injectStandardAIProperties(&desc)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.descriptors[desc.Type] = desc
@@ -54,6 +66,7 @@ func (r *NodeRegistry) RegisterComingSoon(desc NodeDescriptor) {
 
 // RegisterCustom registers or updates a custom node type dynamically.
 func (r *NodeRegistry) RegisterCustom(desc NodeDescriptor, exec orchestrator.Executor) {
+	injectStandardAIProperties(&desc)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.descriptors[desc.Type] = desc
@@ -68,6 +81,7 @@ func (r *NodeRegistry) RegisterCustom(desc NodeDescriptor, exec orchestrator.Exe
 		}
 	}
 }
+
 
 // UnregisterCustom removes a custom node type.
 func (r *NodeRegistry) UnregisterCustom(nodeType string) {

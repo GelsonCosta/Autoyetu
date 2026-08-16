@@ -17,7 +17,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { PlusIcon, TrashIcon, ChevronDownIcon, BracesIcon } from "lucide-react";
+import {
+  PlusIcon,
+  TrashIcon,
+  ChevronDownIcon,
+  BracesIcon,
+  Loader2,
+  RefreshCw,
+  SparklesIcon,
+  BotIcon,
+} from "lucide-react";
+
 import { Separator } from "@/components/ui/separator";
 import { Credential } from "@/features/credentials/types/credential.types";
 import { listCredentialsAction } from "@/features/credentials/actions/credential.actions";
@@ -27,7 +37,10 @@ import { ExpressionEditorModal } from "./expression-editor-modal";
 import { CodeNodeEditor } from "./code-node-editor";
 import { useWorkflows } from "@/features/workflows/hooks/use-workflows";
 import { Workflow } from "@/features/workflows/types/workflow.types";
+import { useQuery } from "@tanstack/react-query";
+import { clientFetchApi } from "@/lib/client-api";
 import { toast } from "sonner";
+
 
 interface DynamicNodeFormProps {
   descriptor: NodeDescriptor;
@@ -112,6 +125,7 @@ export function DynamicNodeForm({
         <PropertyField
           key={prop.name}
           property={prop}
+          descriptor={descriptor}
           value={values[prop.name]}
           allValues={values}
           onChange={(val) => handleChange(prop.name, val)}
@@ -125,6 +139,7 @@ export function DynamicNodeForm({
           isSuccess={isSuccess}
         />
       ))}
+
       {onSubmit && !hideSubmitButton && (
         <div className="flex justify-end pt-2">
           <Button type="submit" size="sm">
@@ -140,6 +155,7 @@ export function DynamicNodeForm({
 
 interface PropertyFieldProps {
   property: NodeProperty;
+  descriptor?: NodeDescriptor;
   value: any;
   allValues: Record<string, any>;
   onChange: (value: any) => void;
@@ -155,6 +171,7 @@ interface PropertyFieldProps {
 
 function PropertyField({
   property,
+  descriptor,
   value,
   allValues,
   onChange,
@@ -190,6 +207,32 @@ function PropertyField({
       <WorkflowSelectField
         property={property}
         value={value}
+        onChange={onChange}
+      />
+    );
+  }
+
+  // Special case: AI Context / Tool Description for AI Agents
+  if (property.name === "aiDescription") {
+    return (
+      <AIContextField
+        property={property}
+        baseDescription={descriptor?.description}
+        value={value}
+        onChange={onChange}
+      />
+    );
+  }
+
+
+  // Dynamic resource locator fields (e.g. Gmail labels, Gmail drafts, etc.)
+  if (property.type === "resourceLocator" || property.loadOptions) {
+
+    return (
+      <ResourceLocatorField
+        property={property}
+        value={value}
+        allValues={allValues}
         onChange={onChange}
       />
     );
@@ -505,7 +548,268 @@ function WorkflowSelectField({
   );
 }
 
+function ResourceLocatorField({
+  property,
+  value,
+  allValues,
+  onChange,
+}: {
+  property: NodeProperty;
+  value: any;
+  allValues: Record<string, any>;
+  onChange: (v: any) => void;
+}) {
+  const [editorOpen, setEditorOpen] = useState(false);
+  const loadOptions = property.loadOptions;
+  const resourceType = loadOptions?.resourceType || "";
+
+  // Coleta todas as dependências de dependsOn (ex: { credentialId: "credentialId", spreadsheetId: "spreadsheetId" })
+  const dependsOn = loadOptions?.dependsOn || { credentialId: "credentialId" };
+  const queryParams = new URLSearchParams({ type: resourceType });
+  let missingDepKey: string | null = null;
+
+  for (const [paramKey, fieldKey] of Object.entries(dependsOn)) {
+    const depValue = allValues?.[fieldKey];
+    if (!depValue) {
+      missingDepKey = fieldKey;
+      break;
+    }
+    queryParams.append(paramKey, String(depValue));
+  }
+
+  const credentialId = allValues?.["credentialId"] || allValues?.[dependsOn["credentialId"] || ""] || "";
+
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
+    queryKey: ["node-resource-options", resourceType, queryParams.toString()],
+    queryFn: async () => {
+      if (missingDepKey) return { options: [] };
+      const res = await clientFetchApi(`/node-types/resources?${queryParams.toString()}`);
+      if (res?.error) {
+        throw new Error(res.error);
+      }
+      return res as {
+        options: { name: string; value: any; description?: string }[];
+      };
+    },
+    enabled: Boolean(resourceType && !missingDepKey),
+    staleTime: 1000 * 60 * 5, // 5 minutos de cache
+  });
+
+  const options = data?.options || property.options || [];
+  const currentValue =
+    value !== undefined && value !== null ? String(value) : "";
+  const isExpression =
+    typeof value === "string" && (value.includes("{{") || value.startsWith("="));
+
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+          {property.required && (
+            <span className="text-destructive font-mono text-xs">*</span>
+          )}
+        </label>
+        <div className="flex items-center gap-1">
+          {credentialId && (
+            <button
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium rounded bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/40 transition-colors disabled:opacity-50"
+              title="Recarregar opções da API"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${isFetching ? "animate-spin text-primary" : "text-muted-foreground/80"}`}
+              />
+              <span className="text-[10px]">Atualizar</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setEditorOpen(true)}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono font-medium rounded bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+            title="Open Expression Editor"
+          >
+            <BracesIcon className="w-3 h-3 text-muted-foreground/80" />
+            <span>Expr</span>
+          </button>
+        </div>
+      </div>
+
+      {missingDepKey ? (
+        <div className="flex items-center h-9 px-3 text-xs text-muted-foreground bg-muted/20 border border-dashed border-border rounded-md italic">
+          {missingDepKey === "credentialId"
+            ? "Selecione primeiro a Conta Google acima para carregar as opções"
+            : missingDepKey === "spreadsheetId"
+            ? "Selecione primeiro a Planilha (Document) acima para carregar as opções"
+            : missingDepKey === "sheetName" || missingDepKey === "sheetId"
+            ? "Selecione primeiro a Aba (Sheet) acima para carregar as opções"
+            : `Selecione primeiro o campo '${missingDepKey}' para carregar as opções`}
+        </div>
+      ) : isLoading ? (
+        <div className="flex items-center gap-2 h-9 px-3 text-xs text-muted-foreground bg-muted/20 border border-border rounded-md">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+          <span>A carregar opções...</span>
+        </div>
+      ) : error ? (
+        <div className="flex items-center justify-between h-9 px-3 text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-md">
+          <span className="truncate">
+            {(error as any)?.message || "Erro ao carregar opções"}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => refetch()}
+            className="h-6 px-2 text-[11px]"
+          >
+            Tentar de novo
+          </Button>
+        </div>
+      ) : isExpression ? (
+        <Input
+          value={currentValue}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={property.placeholder ?? `{{ $json.id }}`}
+          className="h-9 bg-muted/15 border-input/80 font-mono text-xs focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary"
+        />
+      ) : (
+        <Select value={currentValue} onValueChange={onChange}>
+          <SelectTrigger className="h-9 w-full bg-muted/15 border-input/80 text-sm focus:ring-1 focus:ring-primary/40 focus:border-primary">
+            <SelectValue
+              placeholder={
+                property.placeholder ?? `Selecione ${property.displayName}`
+              }
+            />
+          </SelectTrigger>
+          <SelectContent>
+            {options.length === 0 ? (
+              <div className="py-3 px-2 text-center text-xs text-muted-foreground">
+                Nenhum item encontrado nesta conta
+              </div>
+            ) : (
+              options.map((opt) => (
+                <SelectItem key={String(opt.value)} value={String(opt.value)}>
+                  {opt.name}
+                  {opt.description && (
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      ({opt.description})
+                    </span>
+                  )}
+                </SelectItem>
+              ))
+            )}
+          </SelectContent>
+        </Select>
+      )}
+
+      {property.description && (
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          {property.description}
+        </p>
+      )}
+
+      <ExpressionEditorModal
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        value={value ?? property.default ?? ""}
+        onChange={onChange}
+        title={`Expression for ${property.displayName}`}
+      />
+    </div>
+  );
+}
+
+function AIContextField({
+  property,
+  baseDescription,
+  value,
+  onChange,
+}: {
+  property: NodeProperty;
+  baseDescription?: string;
+  value: any;
+  onChange: (v: any) => void;
+}) {
+  const [editorOpen, setEditorOpen] = useState(false);
+
+  return (
+    <div className="flex flex-col gap-2.5 p-3.5 rounded-xl border border-primary/25 bg-primary/5 shadow-2xs transition-all">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <div className="p-1 rounded-md bg-primary/15 text-primary">
+            <SparklesIcon className="w-3.5 h-3.5" />
+          </div>
+          <span className="text-[12px] font-semibold text-foreground flex items-center gap-1.5">
+            {property.displayName}
+          </span>
+          <span className="inline-flex items-center px-1.5 py-0.2 rounded-full text-[9.5px] font-medium bg-primary/15 text-primary border border-primary/20">
+            AI Agent Tool
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setEditorOpen(true)}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono font-medium rounded bg-background/80 hover:bg-background text-muted-foreground hover:text-foreground border border-border/50 transition-colors shadow-2xs"
+          title="Open Expression Editor"
+        >
+          <BracesIcon className="w-3 h-3 text-muted-foreground/80" />
+          <span>Expr</span>
+        </button>
+      </div>
+
+      {baseDescription && (
+        <div className="p-2.5 rounded-lg bg-background/70 border border-border/60 text-[11.5px] space-y-1">
+          <span className="font-medium text-foreground/80 flex items-center gap-1 text-[11px]">
+            <BotIcon className="w-3 h-3 text-primary" />
+            Capacidade Padrão (Base Tool Description):
+          </span>
+          <p className="text-muted-foreground italic leading-relaxed pl-4">
+            "{baseDescription}"
+          </p>
+        </div>
+      )}
+
+      <div className="space-y-1">
+        <label className="text-[11.5px] font-medium text-foreground/90">
+          Instruções e Regras de Negócio para o Agente:
+        </label>
+        <Textarea
+          value={value ?? ""}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={
+            property.placeholder ??
+            "Ex: Use esta ferramenta apenas se o total do pedido for superior a 1000 Kz e o cliente for VIP..."
+          }
+          rows={3}
+          className="font-mono text-xs bg-background/90 border-input/80 focus-visible:ring-1 focus-visible:ring-primary/50 focus-visible:border-primary placeholder:text-muted-foreground/60 p-2.5 min-h-20 resize-y transition-all"
+        />
+      </div>
+
+      <p className="text-[11px] text-muted-foreground/90 leading-relaxed flex items-start gap-1.5">
+        <BotIcon className="w-3.5 h-3.5 text-primary shrink-0 mt-0.5" />
+        <span>
+          O Agente de IA recebe a <strong>Capacidade Padrão</strong> combinada com as suas <strong>Instruções do Workflow</strong> para decidir com precisão quando acionar este nó.
+        </span>
+      </p>
+
+      <ExpressionEditorModal
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        value={value ?? ""}
+        onChange={onChange}
+        title={`Expression for ${property.displayName}`}
+      />
+    </div>
+  );
+}
+
+
 function JsonField({
+
+
   property,
   value,
   onChange,

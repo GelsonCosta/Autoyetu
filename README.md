@@ -36,3 +36,6 @@ persistNodeIO continua incondicional — grava IO completo de todo nó, em toda 
 Na primeira execução deve ignorar o snapshot (Polling) Para não gerar falsos positivos.
 DESPUBLICAR VERSÃO DE WORKFLOW
 REFRESH TOKEN NO GMAIL.
+
+Passo 6: Atualizar os Nodes do Gmail para usar resourceLocator
+https://chat.z.ai/c/15a3788b-b814-4354-88d6-9ac61bef84a3

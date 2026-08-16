@@ -702,12 +702,16 @@ var AddLabelMessageDescriptor = node_definition.NodeDescriptor{
 			Placeholder: "{{$json.id}}",
 		},
 		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
+			DisplayName: "Label",
+			Name:        "labelId",
+			Type:        "resourceLocator",
 			Required:    true,
-			Placeholder: "STARRED, IMPORTANT, Label_123",
-			Description: "Comma-separated label IDs to attach to the message.",
+			Placeholder: "Selecione a label",
+			LoadOptions: &node_definition.LoadOptions{
+				ResourceType: "gmail_labels",
+				DependsOn:    map[string]string{"credentialId": "credentialId"},
+			},
+			Description: "Selecione a label a ser aplicada.",
 		},
 	},
 }
@@ -719,13 +723,17 @@ func AddLabelMessageExecutor(ctx context.Context, params orchestrator.ExecutorPa
 	}
 
 	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
-	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
-	if msgID == "" || labelIdsRaw == "" {
-		return nil, fmt.Errorf("messageId e labelIds são obrigatórios")
+	labelRaw := getString(params.Data, "labelId", "")
+	if labelRaw == "" {
+		labelRaw = getString(params.Data, "labelIds", "")
+	}
+	labelIdsRendered, _ := template.Render(labelRaw, params.Context)
+	if msgID == "" || labelIdsRendered == "" {
+		return nil, fmt.Errorf("messageId e labelId são obrigatórios")
 	}
 
 	var labelList []string
-	for _, l := range strings.Split(labelIdsRaw, ",") {
+	for _, l := range strings.Split(labelIdsRendered, ",") {
 		l = strings.TrimSpace(l)
 		if l != "" {
 			labelList = append(labelList, l)
@@ -776,12 +784,16 @@ var RemoveLabelMessageDescriptor = node_definition.NodeDescriptor{
 			Placeholder: "{{$json.id}}",
 		},
 		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
+			DisplayName: "Label",
+			Name:        "labelId",
+			Type:        "resourceLocator",
 			Required:    true,
-			Placeholder: "SPAM, TRASH, Label_123",
-			Description: "Comma-separated label IDs to remove from the message.",
+			Placeholder: "Selecione a label",
+			LoadOptions: &node_definition.LoadOptions{
+				ResourceType: "gmail_labels",
+				DependsOn:    map[string]string{"credentialId": "credentialId"},
+			},
+			Description: "Selecione a label a ser removida.",
 		},
 	},
 }
@@ -793,13 +805,17 @@ func RemoveLabelMessageExecutor(ctx context.Context, params orchestrator.Executo
 	}
 
 	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
-	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
-	if msgID == "" || labelIdsRaw == "" {
-		return nil, fmt.Errorf("messageId e labelIds são obrigatórios")
+	labelRaw := getString(params.Data, "labelId", "")
+	if labelRaw == "" {
+		labelRaw = getString(params.Data, "labelIds", "")
+	}
+	labelIdsRendered, _ := template.Render(labelRaw, params.Context)
+	if msgID == "" || labelIdsRendered == "" {
+		return nil, fmt.Errorf("messageId e labelId são obrigatórios")
 	}
 
 	var labelList []string
-	for _, l := range strings.Split(labelIdsRaw, ",") {
+	for _, l := range strings.Split(labelIdsRendered, ",") {
 		l = strings.TrimSpace(l)
 		if l != "" {
 			labelList = append(labelList, l)
@@ -823,6 +839,7 @@ func RemoveLabelMessageExecutor(ctx context.Context, params orchestrator.Executo
 		varName: result,
 	}, nil
 }
+
 
 // ── Helpers ────────────────────────────────────────────────────
 

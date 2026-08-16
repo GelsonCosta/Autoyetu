@@ -87,16 +87,23 @@ export interface NodeProperty {
     | "javascript"
     | "keyValuePairs"
     | "collection"
-    | "credential";
+    | "credential"
+    | "resourceLocator";
   default?: any;
   required?: boolean;
   description?: string;
   placeholder?: string;
   options?: OptionValue[];
+  loadOptions?: LoadOptions;
   displayOptions?: DisplayRule;
   typeOptions?: Record<string, any>;
   properties?: NodeProperty[]; // For collection (nested)
   group?: "parameter" | "setting"; // Controls which tab renders this field. Default is "parameter".
+}
+
+export interface LoadOptions {
+  resourceType: string;
+  dependsOn?: Record<string, string>;
 }
 
 export interface OptionValue {
@@ -104,6 +111,7 @@ export interface OptionValue {
   value: any;
   description?: string;
 }
+
 
 export interface DisplayRule {
   show?: Record<string, any[]>;

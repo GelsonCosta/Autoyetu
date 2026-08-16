@@ -59,7 +59,17 @@ type NodeProperty struct {
 	DisplayOptions *DisplayRule   `json:"displayOptions,omitempty"` // Conditional visibility
 	Properties     []NodeProperty `json:"properties,omitempty"`     // For type="collection" (nested)
 	Group          string         `json:"group,omitempty"`          // "parameter" (default when empty) | "setting" — controls which tab renders this field
+
+	// NOVO CAMPO PARA RECURSOS DINÂMICOS
+	LoadOptions *LoadOptions `json:"loadOptions,omitempty"`
 }
+
+// LoadOptions diz ao frontend como e onde buscar as opções dinâmicas
+type LoadOptions struct {
+	ResourceType string            `json:"resourceType"`          // ex: "gmail_labels", "gmail_drafts"
+	DependsOn    map[string]string `json:"dependsOn,omitempty"` // ex: {"credentialId": "credentialId"}
+}
+
 
 // OptionValue represents a selectable option.
 type OptionValue struct {
@@ -73,3 +83,57 @@ type DisplayRule struct {
 	Show map[string][]any `json:"show,omitempty"` // Show when: {"method": ["POST","PUT","PATCH"]}
 	Hide map[string][]any `json:"hide,omitempty"` // Hide when
 }
+
+// AIDescriptionProperty defines the standardized property for AI Agent tool context/instruction.
+var AIDescriptionProperty = NodeProperty{
+	DisplayName: "Instruções para o Agente de IA (Tool Context)",
+	Name:        "aiDescription",
+	Type:        "string",
+	TypeOptions: map[string]any{"rows": 3},
+	Placeholder: "Ex: Use esta ferramenta para enviar a notificação após o pedido ser pago...",
+	Description: "Instruções específicas para o Agente de IA entender quando e como acionar este nó. O Agente tem acesso tanto à capacidade técnica padrão do nó quanto a estas instruções.",
+	Group:       "setting",
+}
+
+// AIToolMetadata representa os metadados semânticos completos da Tool para o Agente de IA.
+type AIToolMetadata struct {
+	Type            string `json:"type"`
+	DisplayName     string `json:"displayName"`
+	BaseDescription string `json:"baseDescription"`       // Descrição técnica padrão do nó
+	UserContext     string `json:"userContext,omitempty"` // Instruções e contexto específicos do usuário
+	FullPrompt      string `json:"fullPrompt"`            // Prompt completo formatado para LLMs / AI Agents
+}
+
+// GetAIToolMetadata constrói os metadados enriquecidos para consumo direto por AI Agents.
+func (d NodeDescriptor) GetAIToolMetadata(data map[string]any) AIToolMetadata {
+	userCtx := ""
+	if data != nil {
+		if customDesc, ok := data["aiDescription"].(string); ok {
+			userCtx = customDesc
+		}
+	}
+
+	fullPrompt := d.Description
+	if userCtx != "" {
+		if d.Description != "" {
+			fullPrompt = "Capacidade Padrão: " + d.Description + "\nInstruções do Workflow: " + userCtx
+		} else {
+			fullPrompt = userCtx
+		}
+	}
+
+	return AIToolMetadata{
+		Type:            d.Type,
+		DisplayName:     d.DisplayName,
+		BaseDescription: d.Description,
+		UserContext:     userCtx,
+		FullPrompt:      fullPrompt,
+	}
+}
+
+// GetEffectiveToolDescription retorna o texto de prompt completo consolidando a descrição padrão e o contexto do usuário.
+func (d NodeDescriptor) GetEffectiveToolDescription(data map[string]any) string {
+	return d.GetAIToolMetadata(data).FullPrompt
+}
+
+

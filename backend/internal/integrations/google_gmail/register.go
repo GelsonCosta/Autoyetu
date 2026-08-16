@@ -42,6 +42,9 @@ func Register(r *node_definition.NodeRegistry) {
 	r.Register(RemoveLabelThreadDescriptor, RemoveLabelThreadExecutor)
 	r.Register(TrashThreadDescriptor, TrashThreadExecutor)
 	r.Register(UntrashThreadDescriptor, UntrashThreadExecutor)
+
+	// ── Dynamic Resource Loaders ─────────────────────────────────
+	RegisterResources()
 }
 
 // SetIcon updates the icon URL for all Gmail node descriptors at runtime
