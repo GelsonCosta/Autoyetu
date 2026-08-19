@@ -14,6 +14,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
 	json "github.com/goccy/go-json"
 )
 
@@ -56,7 +57,13 @@ func getOAuthAccessToken(params orchestrator.ExecutorParams) (string, error) {
 
 	if params.DB != nil {
 		var cred model.Credential
-		if err := params.DB.First(&cred, "id = ?", credID).Error; err == nil {
+		if err := params.DB.Unscoped().Where("id = ?", credID).First(&cred).Error; err == nil {
+			// Auto-refresh token if expired using oauthmanager
+			tok, err := oauthmanager.GetValidToken(params.DB, &cred)
+			if err == nil && tok != "" {
+				return tok, nil
+			}
+
 			if cred.AccessToken != nil && *cred.AccessToken != "" {
 				decrypted, err := encryption.Decrypt(*cred.AccessToken)
 				if err == nil && decrypted != "" {

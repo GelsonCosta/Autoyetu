@@ -15,6 +15,7 @@ export function buildNodeTypes(
 ): NodeTypes {
   const types: Record<string, React.ComponentType<any>> = {
     INITIAL: InitialNode,
+    AI_AGENT: GenericNode,
   };
 
   // 1. Register all descriptors from API to GenericNode
@@ -35,10 +36,10 @@ export function buildNodeTypes(
 
 /**
  * Default nodeTypes — used as fallback before descriptors are loaded.
- * Only contains the INITIAL placeholder node.
  */
 export const defaultNodeTypes: NodeTypes = {
   INITIAL: InitialNode,
+  AI_AGENT: GenericNode,
 };
 
 const UUID_REGEX =

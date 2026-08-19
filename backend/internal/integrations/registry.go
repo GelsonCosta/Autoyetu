@@ -1,11 +1,23 @@
 package integrations
 
 import (
+	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_agent"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_documents"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_embeddings"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_memory"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_models"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_tools"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_vector_stores"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/angola_api"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/core"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/discord"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/email"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_calendar"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_drive"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_gmail"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_sheets"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/kamba_sms"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/shopify"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/telegram"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/whatsapp"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
@@ -27,6 +39,21 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	node_definition.SetIntegrationIcon("telegram_trigger", Icons.Telegram)
 	node_definition.SetIntegrationIcon("whatsapp", Icons.WhatsApp)
 	node_definition.SetIntegrationIcon("whatsapp_trigger", Icons.WhatsApp)
+	node_definition.SetIntegrationIcon("discord", Icons.Discord)
+	node_definition.SetIntegrationIcon("discord_trigger", Icons.Discord)
+	node_definition.SetIntegrationIcon("email", Icons.Email)
+	node_definition.SetIntegrationIcon("email_trigger", Icons.Email)
+	node_definition.SetIntegrationIcon("angola_api", Icons.AngolaAPI)
+	node_definition.SetIntegrationIcon("kamba_sms", Icons.KambaSMS)
+	node_definition.SetIntegrationIcon("shopify", Icons.Shopify)
+	node_definition.SetIntegrationIcon("shopify_trigger", Icons.Shopify)
+	node_definition.SetIntegrationIcon("ai_agent", Icons.AIAgent)
+	node_definition.SetIntegrationIcon("ai_models", Icons.OpenAI)
+	node_definition.SetIntegrationIcon("ai_tools", Icons.AITool)
+	node_definition.SetIntegrationIcon("ai_memory", Icons.AIMemory)
+	node_definition.SetIntegrationIcon("ai_embeddings", Icons.AIEmbeddings)
+	node_definition.SetIntegrationIcon("ai_vector_stores", Icons.AIVectorStore)
+	node_definition.SetIntegrationIcon("ai_documents", Icons.AIDocuments)
 	node_definition.SetIntegrationIcon("openai", Icons.OpenAI)
 
 	// 2. Core platform nodes (Triggers, Logic, Sandbox, Data Transform)
@@ -39,7 +66,26 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	google_calendar.RegisterWithIcon(r, Icons.GoogleCalendar)
 	telegram.RegisterWithIcon(r, Icons.Telegram)
 	whatsapp.RegisterWithIcon(r, Icons.WhatsApp)
+	discord.RegisterWithIcon(r, Icons.Discord)
+	email.RegisterWithIcon(r, Icons.Email)
+	angola_api.RegisterWithIcon(r, Icons.AngolaAPI)
+	kamba_sms.RegisterWithIcon(r, Icons.KambaSMS)
+	shopify.RegisterWithIcon(r, Icons.Shopify)
+
+	// 4. Advanced AI Agent & Sub-Nodes
+	ai_agent.RegisterWithIcon(r, Icons.AIAgent)
+	ai_models.RegisterWithIcons(r, Icons.OpenAI, Icons.GoogleGemini, Icons.Anthropic)
+	ai_tools.RegisterWithIcon(r, Icons.AITool)
+	ai_memory.RegisterWithIcon(r, Icons.AIMemory)
+	ai_embeddings.RegisterWithIcon(r, Icons.AIEmbeddings)
+	ai_vector_stores.RegisterWithIcon(r, Icons.AIVectorStore)
+	ai_documents.RegisterWithIcon(r, Icons.AIDocuments)
 }
+
+
+
+
+
 
 
 

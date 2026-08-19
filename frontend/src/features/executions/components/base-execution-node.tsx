@@ -48,8 +48,32 @@ export const BaseExecutionNode = memo(
 
     const safeInputs = inputs ?? [];
     const safeOutputs = outputs ?? [];
-    const maxPorts = Math.max(safeInputs.length, safeOutputs.length);
+
+    // Separate main ports from AI sub-node ports
+    const aiPortNames = ["model", "tools", "tool", "memory", "embedding", "vectorStore", "document"];
+    const mainInputs = safeInputs.filter(
+      (p) => !aiPortNames.includes(p.name) && !p.type.startsWith("ai_"),
+    );
+    const subInputs = safeInputs.filter(
+      (p) => aiPortNames.includes(p.name) || p.type.startsWith("ai_"),
+    );
+
+    const mainOutputs = safeOutputs.filter((p) => !p.type.startsWith("ai_") && !aiPortNames.includes(p.name));
+    const subOutputs = safeOutputs.filter((p) => p.type.startsWith("ai_") || (aiPortNames.includes(p.name) && p.name !== "main"));
+
+    const maxPorts = Math.max(mainInputs.length, mainOutputs.length);
     const minHeight = maxPorts > 4 ? `${52 + (maxPorts - 4) * 18}px` : undefined;
+
+    const getSubPortColor = (name: string, type: string) => {
+      if (name === "model" || type === "ai_languageModel") return "!bg-purple-500 border-purple-600";
+      if (name === "tools" || name === "tool" || type === "ai_tool") return "!bg-amber-500 border-amber-600";
+      if (name === "memory" || type === "ai_memory") return "!bg-blue-500 border-blue-600";
+      if (name === "embedding" || type === "ai_embedding") return "!bg-emerald-500 border-emerald-600";
+      if (name === "vectorStore" || type === "ai_vectorStore") return "!bg-cyan-500 border-cyan-600";
+      if (name === "document" || type === "ai_document") return "!bg-pink-500 border-pink-600";
+      return "!bg-emerald-500 border-emerald-600";
+    };
+
 
     return (
       <WorkflowNode
@@ -73,7 +97,9 @@ export const BaseExecutionNode = memo(
                 <Icon className="size-5.5 text-muted-foreground" />
               )}
               {children}
-              {safeInputs.map((input, index) => (
+
+              {/* Main Inputs (Left) */}
+              {mainInputs.map((input, index) => (
                 <BaseHandle
                   key={`input-${input.name}`}
                   id={input.name}
@@ -82,14 +108,30 @@ export const BaseExecutionNode = memo(
                   title={input.name}
                   style={{
                     top:
-                      safeInputs.length === 1
+                      mainInputs.length === 1
                         ? "50%"
-                        : `${((index + 1) / (safeInputs.length + 1)) * 100}%`,
+                        : `${((index + 1) / (mainInputs.length + 1)) * 100}%`,
                   }}
                 />
               ))}
 
-              {safeOutputs.map((output, index) => {
+              {/* AI Sub-Inputs (Bottom) */}
+              {subInputs.map((input, index) => (
+                <BaseHandle
+                  key={`sub-input-${input.name}`}
+                  id={input.name}
+                  type="target"
+                  position={Position.Bottom}
+                  title={input.name}
+                  className={getSubPortColor(input.name, input.type)}
+                  style={{
+                    left: `${((index + 1) / (subInputs.length + 1)) * 100}%`,
+                  }}
+                />
+              ))}
+
+              {/* Main Outputs (Right) */}
+              {mainOutputs.map((output, index) => {
                 const isError = output.name.toLowerCase() === "error";
                 return (
                   <BaseHandle
@@ -101,18 +143,34 @@ export const BaseExecutionNode = memo(
                     className={isError ? "!bg-destructive border-destructive" : ""}
                     style={{
                       top:
-                        safeOutputs.length === 1
+                        mainOutputs.length === 1
                           ? "50%"
-                          : `${((index + 1) / (safeOutputs.length + 1)) * 100}%`,
+                          : `${((index + 1) / (mainOutputs.length + 1)) * 100}%`,
                     }}
                   />
                 );
               })}
+
+              {/* AI Sub-Outputs (Top) */}
+              {subOutputs.map((output, index) => (
+                <BaseHandle
+                  key={`sub-output-${output.name}`}
+                  id={output.name}
+                  type="source"
+                  position={Position.Top}
+                  title={output.name}
+                  className={getSubPortColor(output.name, output.type)}
+                  style={{
+                    left: `${((index + 1) / (subOutputs.length + 1)) * 100}%`,
+                  }}
+                />
+              ))}
             </BaseNodeContent>
           </BaseNode>
         </NodeStatusIndicator>
       </WorkflowNode>
     );
+
   },
 );
 

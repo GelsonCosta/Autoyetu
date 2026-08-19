@@ -36,6 +36,9 @@ import {
   ArrowLeft,
   Layers,
   Plus,
+  Wrench,
+  Bot,
+  Sparkles,
 } from "lucide-react";
 
 interface NodeSelectorProps {
@@ -64,6 +67,9 @@ export function NodeSelector({
 
   const rootCategories = hierarchyData?.hierarchy?.rootCategories ?? [];
 
+  // Mode toggle: 'all' or 'tools'
+  const [activeTab, setActiveTab] = useState<"all" | "tools">("all");
+
   const handleOpenChange = (isOpen: boolean) => {
     if (!isOpen) {
       // Reset stack on close
@@ -71,6 +77,7 @@ export function NodeSelector({
       setSelectedRootCategory(null);
       setSelectedIntegration(null);
       setNavDirection("forward");
+      setActiveTab("all");
     }
     onOpenChange(isOpen);
   };
@@ -102,7 +109,7 @@ export function NodeSelector({
   };
 
   const handleNodeSelect = useCallback(
-    (descriptor: NodeDescriptor) => {
+    (descriptor: NodeDescriptor, asTool?: boolean) => {
       if (descriptor.comingSoon) {
         toast.info(`O nó "${descriptor.displayName}" estará disponível em breve!`);
         return;
@@ -119,6 +126,13 @@ export function NodeSelector({
           return;
         }
       }
+
+      const isToolNode =
+        asTool ??
+        (activeTab === "tools" ||
+          descriptor.rootCategoryId === "ai_tool" ||
+          descriptor.integrationId === "ai_tools" ||
+          descriptor.type.startsWith("AI_TOOL_"));
 
       setNodes((nodes) => {
         const hasInitialTrigger = nodes.some(
@@ -140,6 +154,7 @@ export function NodeSelector({
         const nodeData: Record<string, any> = {
           name: descriptor.displayName,
           version: descriptor.version || 1,
+          isTool: isToolNode,
         };
 
         // Populate default property values from descriptor
@@ -175,7 +190,7 @@ export function NodeSelector({
 
       handleOpenChange(false);
     },
-    [setNodes, getNodes, screenToFlowPosition],
+    [setNodes, getNodes, screenToFlowPosition, activeTab],
   );
 
   const isSearching = searchQuery.trim().length > 0;
@@ -238,6 +253,35 @@ export function NodeSelector({
               </button>
             )}
           </div>
+
+          {/* Mode Switch: Todos os Nós vs AI Tools */}
+          {!selectedRootCategory && !selectedIntegration && !isSearching && (
+            <div className="flex rounded-lg bg-secondary/60 p-1 border border-border/50 text-xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab("all")}
+                className={`flex-1 py-1 px-2.5 rounded-md font-medium transition-all ${
+                  activeTab === "all"
+                    ? "bg-card text-foreground shadow-sm font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Todos os Nós
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("tools")}
+                className={`flex-1 py-1 px-2.5 rounded-md font-medium flex items-center justify-center gap-1.5 transition-all ${
+                  activeTab === "tools"
+                    ? "bg-amber-500/20 text-amber-500 dark:text-amber-400 border border-amber-500/40 shadow-sm font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                AI Tools
+              </button>
+            </div>
+          )}
         </SheetHeader>
 
         {/* Submenu Content Area */}
@@ -340,6 +384,70 @@ export function NodeSelector({
                   </p>
                 </div>
               )}
+            </div>
+          ) : activeTab === "tools" ? (
+            /* Dedicated AI Tools Mode View */
+            <div className="space-y-4 animate-in fade-in duration-200">
+              <div className="p-3 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-500/30">
+                <div className="flex items-center gap-2 text-amber-500 dark:text-amber-400 font-bold text-xs uppercase tracking-wider">
+                  <Wrench className="size-3.5" />
+                  <span>Ferramentas para o AI Agent</span>
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Selecione ferramentas de IA ou qualquer integração de ação abaixo para o seu Agente utilizar autonomamente.
+                </p>
+              </div>
+
+              {/* 1. Dedicated AI Tools */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold text-muted-foreground uppercase px-2">
+                  Ferramentas Nativas de IA
+                </div>
+                {(descriptors ?? [])
+                  .filter(
+                    (d) =>
+                      d.type.startsWith("AI_TOOL_") ||
+                      d.integrationId === "ai_tools" ||
+                      d.rootCategoryId === "ai_tool",
+                  )
+                  .map((tool) => (
+                    <NodeItem
+                      key={tool.type}
+                      node={tool}
+                      asTool={true}
+                      onClick={() => handleNodeSelect(tool, true)}
+                    />
+                  ))}
+              </div>
+
+              {/* 2. All Action Nodes as Tools */}
+              <div className="space-y-1.5 pt-2 border-t border-border/50">
+                <div className="text-[11px] font-bold text-muted-foreground uppercase px-2 flex items-center justify-between">
+                  <span>Ações & Integrações (como Tool)</span>
+                  <Badge variant="outline" className="text-[10px] text-amber-500 border-amber-500/40">
+                    Auto-Tool
+                  </Badge>
+                </div>
+                {(descriptors ?? [])
+                  .filter(
+                    (d) =>
+                      d.category === "action" &&
+                      !d.type.startsWith("AI_TOOL_") &&
+                      !d.type.startsWith("AI_MODEL_") &&
+                      !d.type.startsWith("AI_MEMORY_") &&
+                      !d.type.startsWith("OPENAI_EMBEDDINGS") &&
+                      !d.type.startsWith("GEMINI_EMBEDDINGS") &&
+                      d.type !== "AI_AGENT",
+                  )
+                  .map((actionNode) => (
+                    <NodeItem
+                      key={actionNode.type}
+                      node={actionNode}
+                      asTool={true}
+                      onClick={() => handleNodeSelect(actionNode, true)}
+                    />
+                  ))}
+              </div>
             </div>
           ) : rootCategories.length > 0 ? (
             /* Level 0 View: Root Categories List */
@@ -526,9 +634,11 @@ function ActionGroupList({
 
 function NodeItem({
   node,
+  asTool,
   onClick,
 }: {
   node: NodeDescriptor;
+  asTool?: boolean;
   onClick: () => void;
 }) {
   const isComingSoon = node.comingSoon;
@@ -539,6 +649,9 @@ function NodeItem({
       return;
     }
     e.dataTransfer.setData("application/reactflow", node.type);
+    if (asTool) {
+      e.dataTransfer.setData("application/reactflow-istool", "true");
+    }
     e.dataTransfer.effectAllowed = "move";
   };
 

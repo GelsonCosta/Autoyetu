@@ -76,6 +76,8 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 		&model.NodeIOData{},
 		&model.CustomNode{},
 		&model.CustomNodeVersion{},
+		&model.ChatMessage{},
+		&model.VectorDocument{},
 		&orchestrator.StepResult{},
 	)
 	if err != nil {

@@ -72,11 +72,33 @@ export default function SmartEdge({
   }
 
   const isActive = hovered || selected;
-  const baseColor = (style as any)?.stroke || "#b1b1b7";
-  const activeColor = "#555555";
+  
+  let computedStroke = (style as any)?.stroke;
+  if (!computedStroke) {
+    if (targetHandleId === "model" || sourceHandleId === "model") {
+      computedStroke = "#8b5cf6";
+    } else if (targetHandleId === "tools" || sourceHandleId === "tool" || sourceHandleId === "tools") {
+      computedStroke = "#f59e0b";
+    } else if (targetHandleId === "memory" || sourceHandleId === "memory") {
+      computedStroke = "#3b82f6";
+    } else if (targetHandleId === "embedding" || sourceHandleId === "embedding") {
+      computedStroke = "#10b981";
+    } else if (targetHandleId === "vectorStore" || sourceHandleId === "vectorStore") {
+      computedStroke = "#06b6d4";
+    } else if (targetHandleId === "document" || sourceHandleId === "document") {
+      computedStroke = "#ec4899";
+    } else {
+      computedStroke = "#b1b1b7";
+    }
+
+  }
+
+  const baseColor = computedStroke;
+  const activeColor = computedStroke !== "#b1b1b7" ? computedStroke : "#555555";
   const strokeWidth = isActive
     ? ((style?.strokeWidth as number) || 2) + 1
     : (style?.strokeWidth as number) || 2;
+
 
   const handleMouseEnter = useCallback(() => setHovered(true), []);
   const handleMouseLeave = useCallback(() => setHovered(false), []);

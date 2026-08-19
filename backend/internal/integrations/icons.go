@@ -10,12 +10,31 @@ type IntegrationIcons struct {
 	GoogleCalendar string
 	Telegram       string
 	WhatsApp       string
+	Discord        string
+	Email          string
+	AIAgent        string
 	OpenAI         string
+	GoogleGemini   string
+	Anthropic      string
+	Nvidia         string
+	DeepSeek       string
+	Mistral        string
+	Ollama         string
+	Redis          string
+	JavaScript     string
+	AITool         string
+	AIMemory       string
+	AIEmbeddings   string
+	AIVectorStore  string
+	AIDocuments    string
 	Slack          string
 	GitHub         string
 	PostgreSQL     string
 	Webhook        string
 	HTTP           string
+	AngolaAPI      string
+	KambaSMS       string
+	Shopify        string
 }
 
 // Icons is the global centralized repository of integration icons.
@@ -26,13 +45,37 @@ var Icons = IntegrationIcons{
 	GoogleCalendar: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-calendar/default.svg",
 	Telegram:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/telegram/default.svg",
 	WhatsApp:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/whatsapp/default.svg",
+	Discord:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/discord/default.svg",
+	Email:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mail/default.svg",
+	AIAgent:        "bot",
 	OpenAI:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg",
+	GoogleGemini:   "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-gemini/default.svg",
+	Anthropic:      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/anthropic/default.svg",
+	Nvidia:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/nvidia/default.svg",
+	DeepSeek:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/deepseek/default.svg",
+	Mistral:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mistral/default.svg",
+	Ollama:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/ollama/default.svg",
+	Redis:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/redis/default.svg",
+	JavaScript:     "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/javascript/default.svg",
+	AITool:         "wrench",
+	AIMemory:       "database",
+	AIEmbeddings:   "sparkles",
+	AIVectorStore:  "database",
+	AIDocuments:    "file-text",
 	Slack:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/slack/default.svg",
 	GitHub:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/github/default.svg",
 	PostgreSQL:     "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/postgresql/default.svg",
 	Webhook:        "webhook",
 	HTTP:           "globe",
+	AngolaAPI:      "https://flagcdn.com/ao.svg",
+	KambaSMS:       "https://kambasms.ao/apple-touch-icon.png",
+	Shopify:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg",
 }
+
+
+
+
+
 
 
 

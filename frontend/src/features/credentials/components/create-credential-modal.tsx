@@ -321,7 +321,11 @@ export function CreateCredentialModal() {
                   onChange={(e) => setType(e.target.value)}
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <option value="OPENAI">OpenAI API Key</option>
+                  <option value="OPENAI">OpenAI API Key (sk-...)</option>
+                  <option value="NVIDIA">NVIDIA NIM API Key (nvapi-...)</option>
+                  <option value="GEMINI">Google Gemini API Key (AIzaSy...)</option>
+                  <option value="ANTHROPIC">Anthropic Claude API Key (sk-ant-...)</option>
+                  <option value="OPENAI_COMPATIBLE">OpenAI-Compatible / Local LLM (Ollama, Groq, OpenRouter)</option>
                   <option value="BEARER">Bearer Token</option>
                   <option value="BASIC">Basic Authentication</option>
                   <option value="API_KEY">API Key Genérica</option>
@@ -332,7 +336,15 @@ export function CreateCredentialModal() {
                 <Input
                   id="value"
                   type="password"
-                  placeholder="sk-..."
+                  placeholder={
+                    type === "NVIDIA"
+                      ? "nvapi-..."
+                      : type === "GEMINI"
+                      ? "AIzaSy..."
+                      : type === "ANTHROPIC"
+                      ? "sk-ant-..."
+                      : "sk-..."
+                  }
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
                   required

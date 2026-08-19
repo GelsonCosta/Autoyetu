@@ -1,0 +1,19 @@
+package ai_documents
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+const (
+	docIconDefault = "file-text"
+)
+
+// RegisterWithIcon registers all AI Document nodes
+func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
+	if icon == "" {
+		icon = docIconDefault
+	}
+
+	r.Register(GetDocumentLoaderDescriptor(icon), ExecuteDocumentLoader)
+	r.Register(GetTextSplitterDescriptor(icon), ExecuteTextSplitter)
+}

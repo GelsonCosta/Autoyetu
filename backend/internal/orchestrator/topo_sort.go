@@ -34,27 +34,39 @@ func isTriggerNode(nodeType string) bool {
     return false
 }
 
-// filterReachableNodes mantém apenas os nodes alcançáveis a partir de nodes trigger.
-// Dois nodes conectados entre si mas desconectados de qualquer trigger
-// são tratados como órfãos e ignorados.
+// isSubConnection returns true if the connection is a semantic sub-node port (e.g., ai_languageModel, ai_tool, ai_memory, ai_embedding, ai_vectorStore, ai_document)
+func isSubConnection(conn ConnectionData) bool {
+    pTo := strings.ToLower(conn.ToPort)
+    pFrom := strings.ToLower(conn.FromPort)
+    return strings.HasPrefix(pTo, "ai_") || strings.HasPrefix(pFrom, "ai_") ||
+        pTo == "model" || pTo == "tools" || pTo == "tool" || pTo == "memory" ||
+        pTo == "embedding" || pTo == "vectorstore" || pTo == "document" || pTo == "outputparser" ||
+        pFrom == "model" || pFrom == "tools" || pFrom == "tool" || pFrom == "memory" ||
+        pFrom == "embedding" || pFrom == "vectorstore" || pFrom == "document" || pFrom == "outputparser"
+}
+
+// filterReachableNodes mantém apenas os nodes alcançáveis a partir de nodes trigger
+// e preserva sub-nodes de IA (modelos, ferramentas, memórias) conectados a nós ativos.
 func filterReachableNodes(nodes []NodeData, connections []ConnectionData) []NodeData {
-    if len(nodes) == 0 || len(connections) == 0 {
+    if len(nodes) == 0 {
+        return nodes
+    }
+    if len(connections) == 0 {
         return nodes
     }
 
     adjacency := make(map[string][]string)
-    inDegree := make(map[string]int)
+    reverseAdj := make(map[string][]string)
     nodeSet := make(map[string]bool)
 
     for _, node := range nodes {
         nodeSet[node.ID] = true
-        inDegree[node.ID] = 0
     }
 
     for _, conn := range connections {
         if nodeSet[conn.FromNodeID] && nodeSet[conn.ToNodeID] {
             adjacency[conn.FromNodeID] = append(adjacency[conn.FromNodeID], conn.ToNodeID)
-            inDegree[conn.ToNodeID]++
+            reverseAdj[conn.ToNodeID] = append(reverseAdj[conn.ToNodeID], conn.FromNodeID)
         }
     }
 
@@ -74,9 +86,18 @@ func filterReachableNodes(nodes []NodeData, connections []ConnectionData) []Node
             continue
         }
         visited[current] = true
+
+        // Forward neighbors
         for _, neighbor := range adjacency[current] {
             if !visited[neighbor] {
                 queue = append(queue, neighbor)
+            }
+        }
+
+        // Sub-nodes connected into current node (models, tools, memories)
+        for _, subNode := range reverseAdj[current] {
+            if !visited[subNode] {
+                queue = append(queue, subNode)
             }
         }
     }

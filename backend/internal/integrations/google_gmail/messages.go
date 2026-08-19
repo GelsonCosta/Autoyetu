@@ -123,13 +123,21 @@ func SendEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 	emailType := getString(params.Data, "emailType", "html")
 
 	var attachments []string
-	if rawAtt := getString(params.Data, "attachments", ""); rawAtt != "" {
+	if rawAtt, ok := params.Data["attachments"].(string); ok && rawAtt != "" {
 		for _, part := range strings.Split(rawAtt, ",") {
 			p := strings.TrimSpace(part)
 			if p != "" {
 				attachments = append(attachments, p)
 			}
 		}
+	} else if rawList, ok := params.Data["attachments"].([]any); ok {
+		for _, item := range rawList {
+			if s, ok := item.(string); ok && s != "" {
+				attachments = append(attachments, strings.TrimSpace(s))
+			}
+		}
+	} else if rawStrList, ok := params.Data["attachments"].([]string); ok {
+		attachments = append(attachments, rawStrList...)
 	}
 
 	rawBase64, err := buildMimeMessage(ctx, EmailMessageOptions{

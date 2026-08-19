@@ -634,7 +634,9 @@ func (e *Engine) ExecuteWithOptions(
 
 	outputCtx := make(WorkflowContext)
 	for k, v := range state.wfContext {
-		if !strings.HasPrefix(k, "__") && k != "item" && k != "index" {
+		if !strings.HasPrefix(k, "__") && k != "item" && k != "index" &&
+			k != "ai_model" && k != "ai_tool_definition" && k != "ai_memory_definition" &&
+			k != "ai_embedding_definition" && k != "ai_vectorstore_definition" {
 			outputCtx[k] = v
 		}
 	}
@@ -717,6 +719,38 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 	}
 
 	node := state.nodeMap[task.NodeID]
+
+	// 0. Executa sub-nós conectados (modelos de IA, tools, memórias, embeddings) se ainda não executados
+	for _, conn := range state.incomingConns[task.NodeID] {
+		if isSubConnection(conn) {
+			if _, alreadyExecuted := state.nodeOutputs[conn.FromNodeID]; !alreadyExecuted {
+				fromNode := state.nodeMap[conn.FromNodeID]
+				if (conn.ToPort == "tools" || conn.ToPort == "tool") && !strings.HasPrefix(fromNode.Type, "AI_TOOL_") {
+					toolName := fromNode.Type
+					if n, ok := fromNode.Data["name"].(string); ok && n != "" {
+						toolName = n
+					}
+					state.nodeOutputs[conn.FromNodeID] = WorkflowContext{
+						"ai_tool_definition": map[string]any{
+							"type":           "action",
+							"name":           toolName,
+							"description":    fmt.Sprintf("Executa a ação '%s' autonomamente.", toolName),
+							"targetNodeType": fromNode.Type,
+							"nodeData":       fromNode.Data,
+						},
+					}
+				} else {
+					subTask := ExecTask{
+						State:     state,
+						NodeID:    conn.FromNodeID,
+						StepOrder: task.StepOrder,
+						FromNode:  "",
+					}
+					e.executeNodeSync(state, subTask)
+				}
+			}
+		}
+	}
 
 	// 1. Mutations (SEM LOCK)
 	runIndex := state.nodeRuns[task.NodeID]
@@ -899,8 +933,16 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 				timeoutMs = int64((waitSecs + 30) * 1000)
 			}
 		}
+		if timeoutMs > 0 && timeoutMs <= 1000 {
+			// Se o valor for pequeno (ex: 30, 60, 180), assume segundos e converte para ms
+			timeoutMs = timeoutMs * 1000
+		}
 		if timeoutMs <= 0 {
-			timeoutMs = 30000
+			if node.Type == "AI_AGENT" || strings.HasPrefix(node.Type, "AI_") {
+				timeoutMs = 180000 // 3 minutos para nós de IA e AI Agent
+			} else {
+				timeoutMs = 30000
+			}
 		}
 		nodeCtx, cancel := context.WithTimeout(nodeTraceCtx, time.Duration(timeoutMs)*time.Millisecond)
 
@@ -910,7 +952,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 			if method != "GET" && method != "HEAD" && method != "OPTIONS" {
 				shouldRetry = getBool(node.Data, "retryOnFail")
 			}
-		} else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" || node.Type == "WAIT" {
+		} else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" || node.Type == "WAIT" || node.Type == "AI_AGENT" {
 			shouldRetry = false
 		}
 
@@ -1171,7 +1213,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 	var nextTasks []ExecTask
 	if !shouldStopHere {
 		for _, conn := range state.connections {
-			if conn.FromNodeID == node.ID {
+			if conn.FromNodeID == node.ID && !isSubConnection(conn) {
 				isActive := false
 				if activePorts == nil {
 					isActive = true

@@ -238,6 +238,36 @@ function PropertyField({
     );
   }
 
+  // JavaScript Code Editor (Monaco)
+  if (
+    property.type === "javascript" ||
+    property.type === "code" ||
+    property.typeOptions?.editor === "javascript" ||
+    (property.name === "code" && (descriptor?.type === "AI_TOOL_CODE" || descriptor?.type === "CODE"))
+  ) {
+    return (
+      <JavascriptField
+        property={property}
+        value={value}
+        onChange={onChange}
+        inputData={inputData}
+        outputData={outputData}
+        nodeName={nodeName}
+        nodeId={nodeId}
+        onExecuteStep={onExecuteStep}
+        isExecuting={isExecuting}
+        isSuccess={isSuccess}
+      />
+    );
+  }
+
+  // JSON Editor
+  if (property.type === "json" || property.typeOptions?.editor === "json") {
+    return (
+      <JsonField property={property} value={value} onChange={onChange} />
+    );
+  }
+
   switch (property.type) {
     case "string":
       return (
@@ -254,25 +284,6 @@ function PropertyField({
     case "options":
       return (
         <OptionsField property={property} value={value} onChange={onChange} />
-      );
-    case "javascript":
-      return (
-        <JavascriptField
-          property={property}
-          value={value}
-          onChange={onChange}
-          inputData={inputData}
-          outputData={outputData}
-          nodeName={nodeName}
-          nodeId={nodeId}
-          onExecuteStep={onExecuteStep}
-          isExecuting={isExecuting}
-          isSuccess={isSuccess}
-        />
-      );
-    case "json":
-      return (
-        <JsonField property={property} value={value} onChange={onChange} />
       );
     case "keyValuePairs":
       return (

@@ -60,7 +60,7 @@ export const EditorError = () => {
 
 export const Editor = ({ workflowId }: { workflowId: string }) => {
   const { data: workflow } = useSuspenseWorkflow(workflowId);
-  const { data: descriptors } = useNodeDescriptors();
+  const { data: descriptors, isLoading: isDescriptorsLoading } = useNodeDescriptors();
   const setEditor = useSetAtom(editorAtom);
   const editor = useAtomValue(editorAtom);
   const [nodes, setNodes] = useAtom(nodesAtom);
@@ -79,15 +79,15 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   const loadedWorkflowIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!workflow) return;
+    if (!workflow || !descriptors || descriptors.length === 0) return;
 
-    // Apenas carrega os nós do backend se mudarmos de workflow (ou primeira carga)
+    // Apenas carrega os nós do backend se mudarmos de workflow (ou primeira carga após descriptors carregados)
     if (loadedWorkflowIdRef.current !== workflow.id) {
       loadedWorkflowIdRef.current = workflow.id;
       setNodes(mapWorkflowNodesToReactFlowNodes(workflow.nodes));
       setEdges(mapWorkflowConnectionsToReactFlowEdges(workflow.connections));
     }
-  }, [workflow, setNodes, setEdges]);
+  }, [workflow, descriptors, setNodes, setEdges]);
 
   const onInit = useCallback(
     (instance: any) => {
@@ -156,9 +156,16 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         (p) => p.name === "variableName",
       );
 
+      const isTool =
+        event.dataTransfer.getData("application/reactflow-istool") === "true" ||
+        descriptor.type.startsWith("AI_TOOL_") ||
+        descriptor.integrationId === "ai_tools" ||
+        descriptor.rootCategoryId === "ai_tool";
+
       const nodeData: Record<string, any> = {
         name: descriptor.displayName,
         version: descriptor.version || 1,
+        isTool,
       };
 
       // Populate default property values from descriptor
@@ -259,6 +266,10 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
       return n;
     });
   }, [nodes]);
+
+  if (isDescriptorsLoading || !descriptors || descriptors.length === 0) {
+    return <EditorLoading />;
+  }
 
   return (
     <div className="w-full h-full flex-1 relative bg-slate-50/80 dark:bg-slate-950/80">

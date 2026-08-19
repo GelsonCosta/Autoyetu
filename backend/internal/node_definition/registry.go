@@ -18,13 +18,37 @@ type NodeRegistry struct {
 	builtinTypes map[string]bool
 }
 
+var (
+	globalRegistry   *NodeRegistry
+	globalRegistryMu sync.RWMutex
+)
+
+// SetGlobalRegistry sets the singleton global node registry
+func SetGlobalRegistry(r *NodeRegistry) {
+	globalRegistryMu.Lock()
+	defer globalRegistryMu.Unlock()
+	globalRegistry = r
+}
+
+// GetGlobalExecutor retrieves the registered executor for any node type globally
+func GetGlobalExecutor(nodeType string) (orchestrator.Executor, bool) {
+	globalRegistryMu.RLock()
+	defer globalRegistryMu.RUnlock()
+	if globalRegistry == nil {
+		return nil, false
+	}
+	return globalRegistry.GetExecutor(nodeType)
+}
+
 // NewNodeRegistry creates a new empty registry.
 func NewNodeRegistry() *NodeRegistry {
-	return &NodeRegistry{
+	r := &NodeRegistry{
 		descriptors:  make(map[string]NodeDescriptor),
 		executors:    make(map[string]orchestrator.Executor),
 		builtinTypes: make(map[string]bool),
 	}
+	SetGlobalRegistry(r)
+	return r
 }
 
 // injectStandardAIProperties garante que todo nó tenha a propriedade padrão de contexto/instrução para AI Agents.

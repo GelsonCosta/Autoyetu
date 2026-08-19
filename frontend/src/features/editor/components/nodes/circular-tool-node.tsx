@@ -1,0 +1,216 @@
+"use client";
+
+import { type NodeProps, Handle, Position } from "@xyflow/react";
+import { memo, useState, useMemo } from "react";
+import { Wrench, Sparkles, Database, FileText, Layers, Cpu } from "lucide-react";
+import { NodeSettingsPanel } from "../node-settings-panel";
+import type { NodeDescriptor } from "../../types/node-descriptor.types";
+import { NodeIcon } from "../node-icon-helper";
+
+interface CircularToolNodeProps extends NodeProps {
+  descriptor: NodeDescriptor;
+}
+
+export const CircularToolNode = memo((props: CircularToolNodeProps) => {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const nodeData = (props.data as Record<string, any>) || {};
+  const nodeName = nodeData.name || props.descriptor?.displayName || "Sub Node";
+  const icon = props.descriptor?.icon || "wrench";
+
+  const nodeType = props.descriptor?.type || props.type || "";
+  const rootCategory = props.descriptor?.rootCategoryId || "";
+  const integrationId = props.descriptor?.integrationId || "";
+
+  const isModel =
+    nodeType.endsWith("_CHAT_MODEL") ||
+    nodeType.startsWith("AI_MODEL_") ||
+    rootCategory === "ai_models" ||
+    integrationId === "ai_models";
+
+  const isMemory =
+    nodeType.startsWith("AI_MEMORY_") ||
+    rootCategory === "ai_memory" ||
+    integrationId === "ai_memory";
+
+  const isVectorStore =
+    nodeType.startsWith("AI_VECTOR_STORE_") ||
+    rootCategory === "ai_vector_stores" ||
+    integrationId === "ai_vector_stores";
+
+  const isEmbedding =
+    nodeType.startsWith("AI_EMBEDDINGS_") ||
+    rootCategory === "ai_embeddings" ||
+    integrationId === "ai_embeddings";
+
+  const isDocumentLoader =
+    nodeType.startsWith("AI_DOCUMENT_LOADER_") ||
+    rootCategory === "ai_documents" ||
+    integrationId === "ai_documents";
+
+  // Dynamic Theme according to AI Sub-node Category
+  const theme = useMemo(() => {
+    if (isModel) {
+      return {
+        handleId: "model",
+        handleBg: "!bg-purple-500",
+        borderClass: "border-purple-500/70 group-hover:border-purple-400",
+        glowClass: "shadow-[0_0_12px_rgba(168,85,247,0.3)] group-hover:shadow-[0_0_18px_rgba(168,85,247,0.45)]",
+        gradientClass: "from-purple-500/15 via-violet-500/5 to-transparent",
+        dotBg: "bg-purple-500",
+        labelBorderHover: "group-hover:border-purple-500/50",
+        DefaultIcon: Sparkles,
+        iconColor: "text-purple-400",
+      };
+    }
+    if (isMemory) {
+      return {
+        handleId: "memory",
+        handleBg: "!bg-blue-500",
+        borderClass: "border-blue-500/70 group-hover:border-blue-400",
+        glowClass: "shadow-[0_0_12px_rgba(59,130,246,0.3)] group-hover:shadow-[0_0_18px_rgba(59,130,246,0.45)]",
+        gradientClass: "from-blue-500/15 via-cyan-500/5 to-transparent",
+        dotBg: "bg-blue-500",
+        labelBorderHover: "group-hover:border-blue-500/50",
+        DefaultIcon: Database,
+        iconColor: "text-blue-400",
+      };
+    }
+    if (isVectorStore) {
+      return {
+        handleId: "vectorStore",
+        handleBg: "!bg-cyan-500",
+        borderClass: "border-cyan-500/70 group-hover:border-cyan-400",
+        glowClass: "shadow-[0_0_12px_rgba(6,182,212,0.3)] group-hover:shadow-[0_0_18px_rgba(6,182,212,0.45)]",
+        gradientClass: "from-cyan-500/15 via-teal-500/5 to-transparent",
+        dotBg: "bg-cyan-500",
+        labelBorderHover: "group-hover:border-cyan-500/50",
+        DefaultIcon: Database,
+        iconColor: "text-cyan-400",
+      };
+    }
+    if (isEmbedding) {
+      return {
+        handleId: "embedding",
+        handleBg: "!bg-emerald-500",
+        borderClass: "border-emerald-500/70 group-hover:border-emerald-400",
+        glowClass: "shadow-[0_0_12px_rgba(16,185,129,0.3)] group-hover:shadow-[0_0_18px_rgba(16,185,129,0.45)]",
+        gradientClass: "from-emerald-500/15 via-green-500/5 to-transparent",
+        dotBg: "bg-emerald-500",
+        labelBorderHover: "group-hover:border-emerald-500/50",
+        DefaultIcon: Sparkles,
+        iconColor: "text-emerald-400",
+      };
+    }
+    if (isDocumentLoader) {
+      return {
+        handleId: "document",
+        handleBg: "!bg-orange-500",
+        borderClass: "border-orange-500/70 group-hover:border-orange-400",
+        glowClass: "shadow-[0_0_12px_rgba(249,115,22,0.3)] group-hover:shadow-[0_0_18px_rgba(249,115,22,0.45)]",
+        gradientClass: "from-orange-500/15 via-amber-500/5 to-transparent",
+        dotBg: "bg-orange-500",
+        labelBorderHover: "group-hover:border-orange-500/50",
+        DefaultIcon: FileText,
+        iconColor: "text-orange-400",
+      };
+    }
+    // Default: Tool
+    return {
+      handleId: "tool",
+      handleBg: "!bg-amber-500",
+      borderClass: "border-amber-500/70 group-hover:border-amber-400",
+      glowClass: "shadow-[0_0_12px_rgba(245,158,11,0.3)] group-hover:shadow-[0_0_18px_rgba(245,158,11,0.45)]",
+      gradientClass: "from-amber-500/15 via-yellow-500/5 to-transparent",
+      dotBg: "bg-amber-500",
+      labelBorderHover: "group-hover:border-amber-500/50",
+      DefaultIcon: Wrench,
+      iconColor: "text-amber-400",
+    };
+  }, [isModel, isMemory, isVectorStore, isEmbedding, isDocumentLoader]);
+
+  const handleOpenSettings = () => {
+    setSettingsOpen(true);
+  };
+
+  const IconComponent = theme.DefaultIcon;
+
+  return (
+    <>
+      <NodeSettingsPanel
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        nodeId={props.id}
+        descriptor={props.descriptor}
+      />
+
+      <div
+        onDoubleClick={handleOpenSettings}
+        className="group relative flex flex-col items-center select-none cursor-pointer"
+      >
+        {/* Top Handle connected to Agent's respective socket */}
+        <Handle
+          type="source"
+          position={Position.Top}
+          id={theme.handleId}
+          isConnectable={true}
+          className={`!w-3.5 !h-3.5 ${theme.handleBg} !border-2 !border-background shadow-md hover:scale-125 transition-transform cursor-crosshair z-30`}
+        />
+
+        {/* Circular Badge (Compact) */}
+        <div
+          className={`relative w-11 h-11 rounded-full bg-card/95 border-2 ${theme.borderClass} ${theme.glowClass} group-hover:scale-105 transition-all duration-150 flex items-center justify-center backdrop-blur-md`}
+        >
+          {/* Subtle Ambient Inner Glow */}
+          <div
+            className={`absolute inset-0.5 rounded-full bg-gradient-to-tr ${theme.gradientClass} pointer-events-none`}
+          />
+
+          {/* Service / Node Icon */}
+          <div className="relative z-10 w-5 h-5 flex items-center justify-center">
+            {icon ? (
+              <NodeIcon icon={icon} className="w-4.5 h-4.5 object-contain" />
+            ) : (
+              <IconComponent className={`w-4 h-4 ${theme.iconColor}`} />
+            )}
+          </div>
+
+          {/* Mini Indicator Dot */}
+          <div
+            className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ${theme.dotBg} border border-card flex items-center justify-center`}
+          >
+            <IconComponent className="w-1.5 h-1.5 text-white" />
+          </div>
+        </div>
+
+        {/* Label Badge below the circle */}
+        <div
+          className={`mt-1 max-w-[105px] px-1.5 py-0.5 rounded bg-card/90 border border-border/80 text-[10px] font-medium text-foreground text-center truncate shadow-sm ${theme.labelBorderHover} transition-colors`}
+        >
+          {nodeName}
+        </div>
+
+        {/* Target Handle for Vector Stores receiving Embeddings */}
+        {isVectorStore && (
+          <Handle
+            type="target"
+            position={Position.Bottom}
+            id="embedding"
+            className="!w-2.5 !h-2.5 !bg-emerald-500 !border-2 !border-background shadow hover:scale-125 transition-transform"
+          />
+        )}
+
+        {/* Sub-inputs handle (e.g. for Vector Retriever tool receiving a vectorStore) */}
+        {props.descriptor?.inputs?.some((p) => p.name === "vectorStore" || p.type === "ai_vectorStore") && (
+          <Handle
+            type="target"
+            position={Position.Bottom}
+            id="vectorStore"
+            className="!w-2.5 !h-2.5 !bg-cyan-500 !border-2 !border-background shadow hover:scale-125 transition-transform"
+          />
+        )}
+      </div>
+    </>
+  );
+});
+
+CircularToolNode.displayName = "CircularToolNode";

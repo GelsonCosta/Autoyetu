@@ -1,9 +1,11 @@
 "use client";
 
-import { type NodeProps } from "@xyflow/react";
+import { type NodeProps, useEdges } from "@xyflow/react";
 import { memo, useState, useMemo } from "react";
 import { BaseExecutionNode } from "@/features/executions/components/base-execution-node";
 import { BaseTriggerNode } from "@/features/triggers/components/base-trigger-node";
+import { AIAgentNode } from "./ai-agent-node";
+import { CircularToolNode } from "./circular-tool-node";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
 import { useNodeDescriptors, findDescriptor } from "../../hooks/use-node-descriptors";
@@ -166,6 +168,55 @@ export const GenericNode = memo((props: NodeProps) => {
     return descriptor.outputs || [{ name: "main", type: "main" }];
   }, [descriptor, nodeData?.cases]);
 
+  // If this node is the AI Agent, render the specialized n8n-style AI Agent node
+  if (descriptor.type === "AI_AGENT" || props.type === "AI_AGENT") {
+    return <AIAgentNode {...props} descriptor={descriptor} />;
+  }
+
+  const edges = useEdges();
+  const isConnectedToTools = useMemo(() => {
+    if (!edges || edges.length === 0) return false;
+    return edges.some(
+      (e) =>
+        (e.source === props.id && (e.targetHandle === "tools" || e.sourceHandle === "tool")) ||
+        (e.target === props.id && (e.sourceHandle === "tools" || e.targetHandle === "tools" || e.targetHandle === "tool")),
+    );
+  }, [edges, props.id]);
+
+  // If this node is an AI Tool (or an action node configured/connected as a tool)
+  const isTool =
+    descriptor?.type.startsWith("AI_TOOL_") ||
+    descriptor?.integrationId === "ai_tools" ||
+    descriptor?.rootCategoryId === "ai_tool" ||
+    descriptor?.rootCategoryId === "ai_tools" ||
+    nodeData?.isTool === true ||
+    nodeData?.isTool === "true" ||
+    isConnectedToTools;
+
+  // If this node is an AI Tool, Model, Memory, Vector Store, Embedding, etc. -> render the circular badge node
+  const isSubNode =
+    isTool ||
+    descriptor?.type.endsWith("_CHAT_MODEL") ||
+    descriptor?.type.startsWith("AI_MODEL_") ||
+    descriptor?.type.startsWith("AI_MEMORY_") ||
+    descriptor?.type.startsWith("AI_VECTOR_STORE_") ||
+    descriptor?.type.startsWith("AI_EMBEDDINGS_") ||
+    descriptor?.type.startsWith("AI_DOCUMENT_LOADER_") ||
+    descriptor?.rootCategoryId === "ai_models" ||
+    descriptor?.rootCategoryId === "ai_memory" ||
+    descriptor?.rootCategoryId === "ai_vector_stores" ||
+    descriptor?.rootCategoryId === "ai_embeddings" ||
+    descriptor?.rootCategoryId === "ai_documents" ||
+    descriptor?.integrationId === "ai_models" ||
+    descriptor?.integrationId === "ai_memory" ||
+    descriptor?.integrationId === "ai_vector_stores" ||
+    descriptor?.integrationId === "ai_embeddings" ||
+    descriptor?.integrationId === "ai_documents";
+
+  if (isSubNode) {
+    return <CircularToolNode {...props} descriptor={descriptor} />;
+  }
+
   return (
     <>
       <NodeSettingsPanel
@@ -189,7 +240,6 @@ export const GenericNode = memo((props: NodeProps) => {
       />
     </>
   );
-
 });
 
 GenericNode.displayName = "GenericNode";

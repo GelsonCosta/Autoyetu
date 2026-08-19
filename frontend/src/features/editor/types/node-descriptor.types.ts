@@ -85,6 +85,7 @@ export interface NodeProperty {
     | "options"
     | "json"
     | "javascript"
+    | "code"
     | "keyValuePairs"
     | "collection"
     | "credential"

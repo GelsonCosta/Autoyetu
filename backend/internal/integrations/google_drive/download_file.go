@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -39,7 +40,7 @@ func GetDownloadFileDescriptor(icon string) node_definition.NodeDescriptor {
 				Name:        "fileId",
 				Type:        "resourceLocator",
 				Required:    true,
-				Description: "Selecione o ficheiro para download.",
+				Description: "Selecione o ficheiro para download ou informe o nome/ID.",
 				LoadOptions: &node_definition.LoadOptions{
 					ResourceType: "google_drive_files",
 					DependsOn:    map[string]string{"credentialId": "credentialId"},
@@ -77,6 +78,24 @@ func ExecuteDownloadFile(ctx context.Context, params orchestrator.ExecutorParams
 	}
 	if binaryProp == "" {
 		binaryProp = "data"
+	}
+
+	// Se fileID for um nome de arquivo (ex: "resumesistema.pdf"), busca o ID correspondente
+	if strings.Contains(fileID, ".") || len(fileID) < 15 {
+		searchParams := url.Values{}
+		searchParams.Set("q", fmt.Sprintf("name = '%s' and trashed = false", strings.ReplaceAll(fileID, "'", "\\'")))
+		searchParams.Set("fields", "files(id, name, mimeType, size)")
+		searchBytes, _, err := driveRequest(ctx, token, "GET", "/files", searchParams, nil)
+		if err == nil {
+			var searchResp struct {
+				Files []struct {
+					ID string `json:"id"`
+				} `json:"files"`
+			}
+			if json.Unmarshal(searchBytes, &searchResp) == nil && len(searchResp.Files) > 0 {
+				fileID = searchResp.Files[0].ID
+			}
+		}
 	}
 
 	// 1. Get file metadata
