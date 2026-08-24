@@ -61,8 +61,12 @@ func (m *CircuitBreakerManager) AllowRequest(rawURL string) bool {
     if cb.state == StateOpen {
         if time.Since(cb.lastFailure) > cb.timeout {
             cb.state = StateHalfOpen
-            return true // Permite um pedido de teste
+            return true // Permite um único pedido de teste
         }
+        return false
+    }
+    if cb.state == StateHalfOpen {
+        // Já existe um pedido de teste em andamento
         return false
     }
     return true

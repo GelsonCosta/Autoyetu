@@ -9,11 +9,13 @@ import (
 	"log"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	json "github.com/goccy/go-json"
@@ -27,11 +29,37 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// Transportes HTTP reutilizados globalmente para manter Keep-Alive e conexões abertas
-var (
-	defaultTransport  = &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 20}
-	insecureTransport = &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 20, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec
-)
+func isPrivateOrMetadataIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
+func newSecureDialer(allowPrivateNetwork bool) *net.Dialer {
+	return &net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(network, address string, c syscall.RawConn) error {
+			if allowPrivateNetwork {
+				return nil
+			}
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				host = address
+			}
+			if host == "169.254.169.254" || host == "metadata.google.internal" || host == "localhost" {
+				return fmt.Errorf("SSRF guard: connection to metadata or local address blocked (%s)", host)
+			}
+			if ip := net.ParseIP(host); ip != nil {
+				if isPrivateOrMetadataIP(ip) {
+					return fmt.Errorf("SSRF guard: connection to private IP blocked (%s)", host)
+				}
+			}
+			return nil
+		},
+	}
+}
 
 // HTTPRequest executes an HTTP request based on the node's data configuration.
 func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
@@ -334,10 +362,15 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			}
 		}
 
-		// ── HTTP Client (Reutiliza conexões TCP/TLS) ─────────────
-		transport := defaultTransport
+		// ── HTTP Client (Com Secure Dialer Anti-SSRF e Keep-Alive) ────────
+		allowPrivateNetwork := getBool(data, "allowPrivateNetwork")
+		transport := &http.Transport{
+			MaxIdleConns:        100,
+			MaxIdleConnsPerHost: 20,
+			DialContext:         newSecureDialer(allowPrivateNetwork).DialContext,
+		}
 		if ignoreSslErrors {
-			transport = insecureTransport
+			transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
 		}
 
 		client := &http.Client{
@@ -349,10 +382,19 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 				return http.ErrUseLastResponse
 			}
-		} else if maxRedirects > 0 {
+		} else {
 			client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-				if len(via) >= maxRedirects {
+				if maxRedirects > 0 && len(via) >= maxRedirects {
 					return fmt.Errorf("max redirects (%d) exceeded", maxRedirects)
+				}
+				if !allowPrivateNetwork {
+					h := req.URL.Hostname()
+					if h == "169.254.169.254" || h == "metadata.google.internal" || h == "localhost" || h == "127.0.0.1" || h == "0.0.0.0" {
+						return fmt.Errorf("SSRF guard: redirect to metadata or local address blocked (%s)", h)
+					}
+					if ip := net.ParseIP(h); ip != nil && isPrivateOrMetadataIP(ip) {
+						return fmt.Errorf("SSRF guard: redirect to private IP blocked (%s)", h)
+					}
 				}
 				return nil
 			}

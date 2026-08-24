@@ -5,7 +5,8 @@ import (
 )
 
 const (
-	docIconDefault = "file-text"
+	docIconDefault      = "file-text"
+	splitterIconDefault = "scissors"
 )
 
 // RegisterWithIcon registers all AI Document nodes
@@ -15,5 +16,5 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	}
 
 	r.Register(GetDocumentLoaderDescriptor(icon), ExecuteDocumentLoader)
-	r.Register(GetTextSplitterDescriptor(icon), ExecuteTextSplitter)
+	r.Register(GetTextSplitterDescriptor(splitterIconDefault), ExecuteTextSplitter)
 }

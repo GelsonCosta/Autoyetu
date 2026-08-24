@@ -48,6 +48,7 @@ var IntegrationsCatalog = map[string]Integration{
 	// App Triggers
 	"google_gmail_trigger": {ID: "google_gmail_trigger", RootCategoryID: "app_trigger", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 0},
 	"shopify_trigger":      {ID: "shopify_trigger", RootCategoryID: "app_trigger", DisplayName: "Shopify Trigger", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg", Color: "#95BF47", Order: 1},
+	"appypay_trigger":      {ID: "appypay_trigger", RootCategoryID: "app_trigger", DisplayName: "AppyPay Trigger", Icon: "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico", Color: "#0066CC", Order: 2},
 
 	// Core
 	"http_request":     {ID: "http_request", RootCategoryID: "core", DisplayName: "HTTP Request", Icon: "globe", Color: "#3B82F6", Order: 0},
@@ -70,8 +71,11 @@ var IntegrationsCatalog = map[string]Integration{
 	"shopify": {
 		ID: "shopify", RootCategoryID: "action", DisplayName: "Shopify", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg", Color: "#95BF47", Order: 12,
 	},
+	"appypay": {
+		ID: "appypay", RootCategoryID: "action", DisplayName: "AppyPay", Icon: "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico", Color: "#0066CC", Order: 13,
+	},
 	"openai": {
-		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 13, IsComingSoon: true,
+		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 14, IsComingSoon: true,
 	},
 
 	// Data Transformation
@@ -92,6 +96,9 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 	// Shopify Trigger Group (em App Triggers)
 	"shopify_triggers": {ID: "shopify_triggers", IntegrationID: "shopify_trigger", DisplayName: "Shopify Triggers", Icon: "zap", Order: 0},
 
+	// AppyPay Trigger Group (em App Triggers)
+	"appypay_triggers": {ID: "appypay_triggers", IntegrationID: "appypay_trigger", DisplayName: "AppyPay Triggers", Icon: "zap", Order: 0},
+
 	// Gmail Action Groups por Recurso (Message, Draft, Attachment, Label, Thread)
 	"gmail_messages":    {ID: "gmail_messages", IntegrationID: "google_gmail", DisplayName: "Message", Icon: "mail", Order: 0},
 	"gmail_drafts":      {ID: "gmail_drafts", IntegrationID: "google_gmail", DisplayName: "Draft", Icon: "file-text", Order: 1},
@@ -111,6 +118,12 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 	// Shopify Action Groups
 	"shopify_orders":   {ID: "shopify_orders", IntegrationID: "shopify", DisplayName: "Orders", Icon: "shopping-bag", Order: 0},
 	"shopify_products": {ID: "shopify_products", IntegrationID: "shopify", DisplayName: "Products", Icon: "box", Order: 1},
+
+	// AppyPay Action Groups
+	"appypay_mcx":        {ID: "appypay_mcx", IntegrationID: "appypay", DisplayName: "Multicaixa Express & QR", Icon: "smartphone", Order: 0},
+	"appypay_ref":        {ID: "appypay_ref", IntegrationID: "appypay", DisplayName: "Referências Multicaixa", Icon: "file-text", Order: 1},
+	"appypay_unitel":     {ID: "appypay_unitel", IntegrationID: "appypay", DisplayName: "Unitel Money", Icon: "credit-card", Order: 2},
+	"appypay_management": {ID: "appypay_management", IntegrationID: "appypay", DisplayName: "Gestão & Estornos", Icon: "sliders", Order: 3},
 
 	// Core / Flow Groups
 	"http_requests":  {ID: "http_requests", IntegrationID: "http_request", DisplayName: "Requests", Icon: "globe", Order: 0},

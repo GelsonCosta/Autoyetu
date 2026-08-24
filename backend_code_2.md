@@ -1,6 +1,6 @@
 # Merged Backend Files
 
-Total files: 138
+Total files: 158
 
 ---
 
@@ -783,6 +783,8 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 		&model.NodeIOData{},
 		&model.CustomNode{},
 		&model.CustomNodeVersion{},
+		&model.ChatMessage{},
+		&model.VectorDocument{},
 		&orchestrator.StepResult{},
 	)
 	if err != nil {
@@ -3754,6 +3756,52 @@ func (h *NodeTypesHandler) ListGroups(c *gin.Context) {
 
 	c.JSON(http.StatusNotFound, gin.H{"error": "integration not found"})
 }
+
+// GetResourceOptions carrega opções dinâmicas de APIs externas (ex: labels do Gmail, drafts, etc.)
+// GET /api/node-types/resources?type=gmail_labels&credentialId=123
+func (h *NodeTypesHandler) GetResourceOptions(c *gin.Context) {
+	resourceType := c.Query("type")
+	credentialID := c.Query("credentialId")
+	workspaceID := c.GetString("workspaceID")
+
+	if resourceType == "" || credentialID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "type e credentialId são obrigatórios"})
+		return
+	}
+
+	// 1. Buscar credencial na BD (com isolamento por workspace)
+	var cred model.Credential
+	if err := h.db.Where("id = ? AND workspace_id = ?", credentialID, workspaceID).First(&cred).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Credencial não encontrada"})
+		return
+	}
+
+	// 2. Buscar o fetcher registrado no ResourceRegistry
+	fetcher, ok := node_definition.GetResourceFetcher(resourceType)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Recurso dinâmico não suportado"})
+		return
+	}
+
+	// 3. Coletar todos os query params para passar ao fetcher (ex: spreadsheetId, sheetName)
+	params := make(map[string]any)
+	for k, v := range c.Request.URL.Query() {
+		if len(v) > 0 {
+			params[k] = v[0]
+		}
+	}
+
+	// 4. Executar a busca na API externa
+	options, err := fetcher(c.Request.Context(), h.db, &cred, params)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("Erro ao buscar recursos: %v", err)})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"options": options})
+}
+
+
 ```
 
 ---
@@ -5454,3517 +5502,6 @@ func (h *WorkspaceHandler) UpdateMemberRole(c *gin.Context) {
 
 ---
 
-## `backend/internal/integrations/core/register.go`
-
-```go
-package core
-
-import (
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
-)
-
-// Register registers all platform core nodes (Triggers, Flow Logic, Code Sandbox, Data Transforms)
-func Register(r *node_definition.NodeRegistry) {
-	// Triggers
-	r.Register(node_definition.ManualTriggerDescriptor, executors.ManualTrigger)
-	r.Register(node_definition.WebhookTriggerDescriptor, executors.WebhookTrigger)
-	r.Register(node_definition.PollingTriggerDescriptor, executors.PollingTrigger)
-	r.Register(node_definition.CronTriggerDescriptor, executors.CronTrigger)
-
-	// Core Actions
-	r.Register(node_definition.HTTPRequestDescriptor, executors.HTTPRequest)
-	r.Register(node_definition.CallWorkflowDescriptor, executors.CallWorkflowExecutor)
-	r.Register(node_definition.WaitNodeDescriptor, executors.WaitExecutor)
-	node_definition.RegisterRespondToWebhookNode(r)
-
-	// Data Transformations & Flow Control
-	r.Register(node_definition.IfNodeDescriptor, executors.IfExecutor)
-	r.Register(node_definition.SwitchNodeDescriptor, executors.SwitchExecutor)
-	r.Register(node_definition.LoopNodeDescriptor, executors.LoopExecutor)
-	r.Register(node_definition.MergeNodeDescriptor, executors.MergeExecutor)
-	r.Register(node_definition.EditFieldsNodeDescriptor, executors.EditFieldsExecutor)
-	r.Register(node_definition.FilterNodeDescriptor, executors.FilterExecutor)
-	r.Register(node_definition.AggregateNodeDescriptor, executors.AggregateExecutor)
-	r.Register(node_definition.SortNodeDescriptor, executors.SortExecutor)
-	r.Register(node_definition.LimitNodeDescriptor, executors.LimitExecutor)
-	r.Register(node_definition.RemoveDuplicatesNodeDescriptor, executors.RemoveDuplicatesExecutor)
-	r.Register(node_definition.DateTimeNodeDescriptor, executors.DateTimeExecutor)
-
-	// Code Sandbox & Aggregation
-	node_definition.RegisterCodeNode(r)
-	node_definition.RegisterCollectNode(r)
-
-	// Human Review
-	r.Register(node_definition.WaitApprovalDescriptor, executors.WaitApprovalExecutor)
-
-	// Coming Soon
-	r.RegisterComingSoon(node_definition.GoogleFormTriggerDescriptor)
-}
-```
-
----
-
-## `backend/internal/integrations/google_gmail/attachments.go`
-
-```go
-package google_gmail
-
-import (
-	"bytes"
-	"context"
-	"encoding/base64"
-	"fmt"
-	"mime"
-	"path/filepath"
-
-	json "github.com/goccy/go-json"
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/storage"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
-	"github.com/google/uuid"
-)
-
-// ── 14. GET ATTACHMENT ─────────────────────────────────────────
-
-var GetAttachmentDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_GET_ATTACHMENT",
-	DisplayName:    "Get Attachment",
-	Description:    "Downloads an email attachment from Gmail and saves it to binary storage",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_attachments",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailAttachment"),
-		{
-			DisplayName: "Message ID",
-			Name:        "messageId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.messageId}}",
-			Description: "ID of the email containing the attachment.",
-		},
-		{
-			DisplayName: "Attachment ID",
-			Name:        "attachmentId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.attachmentId}}",
-			Description: "Specific attachment ID from the email payload.",
-		},
-		{
-			DisplayName: "Binary Property Name",
-			Name:        "propertyName",
-			Type:        "string",
-			Default:     "data",
-			Placeholder: "data",
-			Description: "Name of the binary property under $binary where the file will be saved.",
-		},
-		{
-			DisplayName: "File Name",
-			Name:        "fileName",
-			Type:        "string",
-			Placeholder: "document.pdf",
-			Description: "Optional custom filename for the downloaded attachment.",
-			Group:       "setting",
-		},
-	},
-}
-
-func GetAttachmentExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
-	attID, _ := template.Render(getString(params.Data, "attachmentId", ""), params.Context)
-	propName, _ := template.Render(getString(params.Data, "propertyName", "data"), params.Context)
-	fileName, _ := template.Render(getString(params.Data, "fileName", ""), params.Context)
-
-	if msgID == "" || attID == "" {
-		return nil, fmt.Errorf("messageId e attachmentId são obrigatórios")
-	}
-	if propName == "" {
-		propName = "data"
-	}
-	if fileName == "" {
-		fileName = fmt.Sprintf("attachment_%s.bin", attID[:min(8, len(attID))])
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "GET", fmt.Sprintf("/messages/%s/attachments/%s", msgID, attID), nil, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var attResp map[string]any
-	if err := json.Unmarshal(respBytes, &attResp); err != nil {
-		return nil, fmt.Errorf("falha ao interpretar resposta do anexo: %w", err)
-	}
-
-	dataBase64, _ := attResp["data"].(string)
-	if dataBase64 == "" {
-		return nil, fmt.Errorf("anexo retornado vazio ou sem campo 'data'")
-	}
-
-	// Gmail uses base64url encoding
-	decodedBytes, err := base64.URLEncoding.DecodeString(dataBase64)
-	if err != nil {
-		decodedBytes, err = base64.StdEncoding.DecodeString(dataBase64)
-		if err != nil {
-			return nil, fmt.Errorf("falha ao decodificar base64 do anexo: %w", err)
-		}
-	}
-
-	// Save to Storage Adapter
-	adapter := storage.GetDefaultAdapter()
-	if adapter == nil {
-		return nil, fmt.Errorf("storage adapter não inicializado no backend")
-	}
-
-	fileID := uuid.New().String()
-	storagePath, size, err := adapter.Write(ctx, params.Meta.ExecutionID, fileID, bytes.NewReader(decodedBytes))
-	if err != nil {
-		return nil, fmt.Errorf("falha ao salvar anexo no storage: %w", err)
-	}
-
-	mimeType := mime.TypeByExtension(filepath.Ext(fileName))
-	if mimeType == "" {
-		mimeType = "application/octet-stream"
-	}
-
-	binObj := storage.NewBinaryObject(fileName, mimeType, size, adapter.Name(), storagePath, params.Meta.ExecutionID)
-
-	// Inject into $binary map
-	binMap := make(map[string]any)
-	if existingBin, ok := params.Context["$binary"].(map[string]any); ok {
-		for k, v := range existingBin {
-			binMap[k] = v
-		}
-	}
-	binMap[propName] = binObj
-
-	varName := getString(params.Data, "variableName", "gmailAttachment")
-	return orchestrator.WorkflowContext{
-		"$binary": binMap,
-		varName: map[string]any{
-			"fileName": fileName,
-			"mimeType": mimeType,
-			"fileSize": len(decodedBytes),
-			"saved":    true,
-		},
-	}, nil
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-```
-
----
-
-## `backend/internal/integrations/google_gmail/client.go`
-
-```go
-package google_gmail
-
-import (
-	"bytes"
-	"context"
-	"encoding/base64"
-	"fmt"
-	"io"
-	"mime"
-	"mime/multipart"
-	"net/http"
-	"net/textproto"
-	"net/url"
-	"path/filepath"
-	"strings"
-	"time"
-
-	"github.com/gelsoncosta/autoyetu/internal/model"
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/encryption"
-	"github.com/gelsoncosta/autoyetu/pkg/storage"
-	json "github.com/goccy/go-json"
-)
-
-const (
-	gmailAPIBaseURL = "https://gmail.googleapis.com/gmail/v1/users/me"
-	gmailIcon       = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg"
-)
-
-var gmailHTTPClient = &http.Client{
-	Timeout: 45 * time.Second,
-}
-
-// CredentialProperty is the standard Google Account selector property
-var CredentialProperty = node_definition.NodeProperty{
-	DisplayName: "Google Account",
-	Name:        "credentialId",
-	Type:        "credential",
-	Required:    true,
-	Description: "Select your connected Google OAuth2 account.",
-}
-
-// VariableNameProperty creates a standard Variable Name property
-func VariableNameProperty(defaultName string) node_definition.NodeProperty {
-	return node_definition.NodeProperty{
-		DisplayName: "Variable Name",
-		Name:        "variableName",
-		Type:        "string",
-		Default:     defaultName,
-		Placeholder: fmt.Sprintf("e.g. %s", defaultName),
-		Description: fmt.Sprintf("Reference this node's output in subsequent nodes: {{%s.data}}", defaultName),
-	}
-}
-
-// getOAuthAccessToken retrieves and decrypts the OAuth2 token from the database
-func getOAuthAccessToken(params orchestrator.ExecutorParams) (string, error) {
-	credID, ok := params.Data["credentialId"].(string)
-	if !ok || credID == "" {
-		return "", fmt.Errorf("nenhuma credencial do Google selecionada (credentialId obrigatório)")
-	}
-	if params.DB == nil {
-		return "", fmt.Errorf("conexão com o banco de dados indisponível no executor")
-	}
-
-	var cred model.Credential
-	if err := params.DB.Unscoped().Where("id = ? AND workspace_id = ?", credID, params.WorkspaceID).First(&cred).Error; err != nil {
-		return "", fmt.Errorf("credencial '%s' não encontrada no workspace atual: %w", credID, err)
-	}
-
-	if cred.AccessToken != nil && *cred.AccessToken != "" {
-		decrypted, err := encryption.Decrypt(*cred.AccessToken)
-		if err == nil {
-			return decrypted, nil
-		}
-		return *cred.AccessToken, nil
-	}
-
-	if cred.Value != "" {
-		decrypted, err := encryption.Decrypt(cred.Value)
-		if err == nil {
-			var credData map[string]any
-			if err := json.Unmarshal([]byte(decrypted), &credData); err == nil {
-				if tok, ok := credData["accessToken"].(string); ok && tok != "" {
-					return tok, nil
-				}
-				if tok, ok := credData["token"].(string); ok && tok != "" {
-					return tok, nil
-				}
-			}
-		}
-	}
-
-	return "", fmt.Errorf("a credencial selecionada não possui um token de acesso OAuth2 válido")
-}
-
-// gmailRequest performs an authenticated HTTP request to the Gmail REST API
-func gmailRequest(ctx context.Context, token, method, path string, queryParams url.Values, bodyPayload any) ([]byte, int, error) {
-	fullURL := gmailAPIBaseURL + path
-	if len(queryParams) > 0 {
-		fullURL += "?" + queryParams.Encode()
-	}
-
-	var bodyReader io.Reader
-	if bodyPayload != nil {
-		switch v := bodyPayload.(type) {
-		case []byte:
-			bodyReader = bytes.NewReader(v)
-		case string:
-			bodyReader = strings.NewReader(v)
-		default:
-			jsonBytes, err := json.Marshal(v)
-			if err != nil {
-				return nil, 0, fmt.Errorf("falha ao serializar payload JSON: %w", err)
-			}
-			bodyReader = bytes.NewReader(jsonBytes)
-		}
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
-	if err != nil {
-		return nil, 0, fmt.Errorf("falha ao criar requisição para API do Gmail: %w", err)
-	}
-
-	req.Header.Set("Authorization", "Bearer "+token)
-	if bodyPayload != nil {
-		req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	}
-
-	resp, err := gmailHTTPClient.Do(req)
-	if err != nil {
-		return nil, 0, fmt.Errorf("chamada à API do Gmail falhou: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("falha ao ler resposta da API do Gmail: %w", err)
-	}
-
-	if resp.StatusCode >= 400 {
-		return respBytes, resp.StatusCode, fmt.Errorf("erro da API do Gmail (%d): %s", resp.StatusCode, string(respBytes))
-	}
-
-	return respBytes, resp.StatusCode, nil
-}
-
-// MIME Email Builder options
-type EmailMessageOptions struct {
-	From        string
-	To          string
-	Cc          string
-	Bcc         string
-	Subject     string
-	Body        string
-	IsHTML      bool
-	ThreadID    string
-	InReplyTo   string
-	References  string
-	Attachments []string // Property names under $binary to attach
-	WfContext   orchestrator.WorkflowContext
-}
-
-// buildMimeMessage formats an RFC 2822 email message and returns Base64URL encoded string
-func buildMimeMessage(ctx context.Context, opts EmailMessageOptions) (string, error) {
-	var buf bytes.Buffer
-
-	// Headers
-	if opts.From != "" {
-		buf.WriteString(fmt.Sprintf("From: %s\r\n", opts.From))
-	}
-	buf.WriteString(fmt.Sprintf("To: %s\r\n", opts.To))
-	if opts.Cc != "" {
-		buf.WriteString(fmt.Sprintf("Cc: %s\r\n", opts.Cc))
-	}
-	if opts.Bcc != "" {
-		buf.WriteString(fmt.Sprintf("Bcc: %s\r\n", opts.Bcc))
-	}
-	buf.WriteString(fmt.Sprintf("Subject: %s\r\n", opts.Subject))
-	if opts.InReplyTo != "" {
-		buf.WriteString(fmt.Sprintf("In-Reply-To: %s\r\n", opts.InReplyTo))
-	}
-	if opts.References != "" {
-		buf.WriteString(fmt.Sprintf("References: %s\r\n", opts.References))
-	}
-	buf.WriteString("MIME-Version: 1.0\r\n")
-
-	// Collect attachments from $binary in workflow context
-	var binaryAttachments []storage.BinaryObject
-	if len(opts.Attachments) > 0 && opts.WfContext != nil {
-		for _, propName := range opts.Attachments {
-			propName = strings.TrimSpace(propName)
-			if propName == "" {
-				continue
-			}
-			binObj, found := getBinaryObject(opts.WfContext, propName)
-			if found && binObj.StoragePath != "" {
-				binaryAttachments = append(binaryAttachments, binObj)
-			}
-		}
-	}
-
-	contentType := "text/plain; charset=\"UTF-8\""
-	if opts.IsHTML {
-		contentType = "text/html; charset=\"UTF-8\""
-	}
-
-	if len(binaryAttachments) == 0 {
-		// Simple message without attachments
-		buf.WriteString(fmt.Sprintf("Content-Type: %s\r\n\r\n", contentType))
-		buf.WriteString(opts.Body)
-	} else {
-		// Multipart message with attachments
-		mpWriter := multipart.NewWriter(&buf)
-		buf.WriteString(fmt.Sprintf("Content-Type: multipart/mixed; boundary=%s\r\n\r\n", mpWriter.Boundary()))
-
-		// Text/HTML body part
-		bodyHeader := make(textproto.MIMEHeader)
-		bodyHeader.Set("Content-Type", contentType)
-		bodyHeader.Set("Content-Transfer-Encoding", "7bit")
-		part, err := mpWriter.CreatePart(bodyHeader)
-		if err != nil {
-			return "", fmt.Errorf("falha ao criar parte do corpo MIME: %w", err)
-		}
-		_, _ = part.Write([]byte(opts.Body))
-
-		// Attachment parts
-		adapter := storage.GetDefaultAdapter()
-		for _, binObj := range binaryAttachments {
-			mimeType := binObj.MimeType
-			if mimeType == "" {
-				ext := filepath.Ext(binObj.FileName)
-				mimeType = mime.TypeByExtension(ext)
-				if mimeType == "" {
-					mimeType = "application/octet-stream"
-				}
-			}
-
-			attHeader := make(textproto.MIMEHeader)
-			attHeader.Set("Content-Type", fmt.Sprintf("%s; name=\"%s\"", mimeType, binObj.FileName))
-			attHeader.Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", binObj.FileName))
-			attHeader.Set("Content-Transfer-Encoding", "base64")
-
-			attPart, err := mpWriter.CreatePart(attHeader)
-			if err != nil {
-				continue
-			}
-
-			if adapter != nil {
-				stream, err := adapter.Read(ctx, binObj.StoragePath)
-				if err == nil {
-					fileBytes, _ := io.ReadAll(stream)
-					stream.Close()
-					enc := base64.StdEncoding.EncodeToString(fileBytes)
-					// Split base64 into 76-char lines
-					for i := 0; i < len(enc); i += 76 {
-						end := i + 76
-						if end > len(enc) {
-							end = len(enc)
-						}
-						_, _ = attPart.Write([]byte(enc[i:end] + "\r\n"))
-					}
-				}
-			}
-		}
-		_ = mpWriter.Close()
-	}
-
-	return base64.URLEncoding.EncodeToString(buf.Bytes()), nil
-}
-
-func getBinaryObject(wfCtx orchestrator.WorkflowContext, propName string) (storage.BinaryObject, bool) {
-	if wfCtx == nil {
-		return storage.BinaryObject{}, false
-	}
-	binRaw, ok := wfCtx["$binary"]
-	if !ok || binRaw == nil {
-		return storage.BinaryObject{}, false
-	}
-
-	var binMap map[string]any
-	switch v := binRaw.(type) {
-	case map[string]any:
-		binMap = v
-	case map[string]storage.BinaryObject:
-		if obj, exists := v[propName]; exists {
-			return obj, true
-		}
-		return storage.BinaryObject{}, false
-	default:
-		return storage.BinaryObject{}, false
-	}
-
-	targetRaw, exists := binMap[propName]
-	if !exists || targetRaw == nil {
-		return storage.BinaryObject{}, false
-	}
-
-	if directObj, ok := targetRaw.(storage.BinaryObject); ok {
-		return directObj, true
-	}
-
-	jsonBytes, err := json.Marshal(targetRaw)
-	if err != nil {
-		return storage.BinaryObject{}, false
-	}
-
-	var parsed storage.BinaryObject
-	if err := json.Unmarshal(jsonBytes, &parsed); err != nil {
-		return storage.BinaryObject{}, false
-	}
-
-	return parsed, true
-}
-```
-
----
-
-## `backend/internal/integrations/google_gmail/drafts.go`
-
-```go
-package google_gmail
-
-import (
-	"context"
-	"fmt"
-	"net/url"
-	"strconv"
-	"strings"
-
-	json "github.com/goccy/go-json"
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
-)
-
-// ── 10. CREATE DRAFT ───────────────────────────────────────────
-
-var CreateDraftDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_CREATE_DRAFT",
-	DisplayName:    "Create Draft",
-	Description:    "Creates a new email draft in Gmail without sending it",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_drafts",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailDraft"),
-		{
-			DisplayName: "To",
-			Name:        "to",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "recipient@example.com",
-		},
-		{
-			DisplayName: "Subject",
-			Name:        "subject",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "Draft Subject",
-		},
-		{
-			DisplayName: "Email Type",
-			Name:        "emailType",
-			Type:        "options",
-			Default:     "html",
-			Options: []node_definition.OptionValue{
-				{Name: "HTML", Value: "html"},
-				{Name: "Plain Text", Value: "text"},
-			},
-		},
-		{
-			DisplayName: "Message",
-			Name:        "message",
-			Type:        "string",
-			TypeOptions: map[string]any{"rows": 6},
-			Required:    true,
-			Placeholder: "<p>Hello, this is a draft created by <b>Autoyetu</b>!</p>",
-		},
-		{
-			DisplayName: "CC",
-			Name:        "cc",
-			Type:        "string",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "BCC",
-			Name:        "bcc",
-			Type:        "string",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Thread ID",
-			Name:        "threadId",
-			Type:        "string",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Attachments ($binary properties)",
-			Name:        "attachments",
-			Type:        "string",
-			Group:       "setting",
-		},
-	},
-}
-
-func CreateDraftExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	to, _ := template.Render(getString(params.Data, "to", ""), params.Context)
-	subject, _ := template.Render(getString(params.Data, "subject", ""), params.Context)
-	msgBody, _ := template.Render(getString(params.Data, "message", ""), params.Context)
-	cc, _ := template.Render(getString(params.Data, "cc", ""), params.Context)
-	bcc, _ := template.Render(getString(params.Data, "bcc", ""), params.Context)
-	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
-	emailType := getString(params.Data, "emailType", "html")
-
-	var attachments []string
-	if rawAtt := getString(params.Data, "attachments", ""); rawAtt != "" {
-		for _, part := range strings.Split(rawAtt, ",") {
-			p := strings.TrimSpace(part)
-			if p != "" {
-				attachments = append(attachments, p)
-			}
-		}
-	}
-
-	rawBase64, err := buildMimeMessage(ctx, EmailMessageOptions{
-		To:          to,
-		Cc:          cc,
-		Bcc:         bcc,
-		Subject:     subject,
-		Body:        msgBody,
-		IsHTML:      emailType == "html",
-		ThreadID:    threadID,
-		Attachments: attachments,
-		WfContext:   params.Context,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	msgPayload := map[string]any{"raw": rawBase64}
-	if threadID != "" {
-		msgPayload["threadId"] = threadID
-	}
-
-	draftPayload := map[string]any{
-		"message": msgPayload,
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/drafts", nil, draftPayload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailDraft")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 11. GET DRAFT ──────────────────────────────────────────────
-
-var GetDraftDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_GET_DRAFT",
-	DisplayName:    "Get Draft",
-	Description:    "Retrieves full details of a specific email draft by ID",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_drafts",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailDraft"),
-		{
-			DisplayName: "Draft ID",
-			Name:        "draftId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.id}}",
-		},
-		{
-			DisplayName: "Format",
-			Name:        "format",
-			Type:        "options",
-			Default:     "full",
-			Options: []node_definition.OptionValue{
-				{Name: "Full", Value: "full"},
-				{Name: "Metadata", Value: "metadata"},
-				{Name: "Minimal", Value: "minimal"},
-				{Name: "Raw", Value: "raw"},
-			},
-		},
-	},
-}
-
-func GetDraftExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	draftID, _ := template.Render(getString(params.Data, "draftId", ""), params.Context)
-	if draftID == "" {
-		return nil, fmt.Errorf("draftId é obrigatório")
-	}
-
-	format := getString(params.Data, "format", "full")
-	q := url.Values{"format": []string{format}}
-
-	respBytes, _, err := gmailRequest(ctx, token, "GET", "/drafts/"+draftID, q, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailDraft")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 12. GET MANY DRAFTS ────────────────────────────────────────
-
-var GetManyDraftsDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_GET_MANY_DRAFTS",
-	DisplayName:    "Get Many Drafts",
-	Description:    "Lists saved email drafts in the Gmail account",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_drafts",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailDrafts"),
-		{
-			DisplayName: "Limit",
-			Name:        "limit",
-			Type:        "number",
-			Default:     float64(10),
-		},
-		{
-			DisplayName: "Include Spam and Trash",
-			Name:        "includeSpamTrash",
-			Type:        "boolean",
-			Default:     false,
-			Group:       "setting",
-		},
-	},
-}
-
-func GetManyDraftsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	limit := int(getFloat(params.Data, "limit", 10))
-	if limit <= 0 {
-		limit = 10
-	}
-	if limit > 100 {
-		limit = 100
-	}
-
-	q := url.Values{
-		"maxResults": []string{strconv.Itoa(limit)},
-	}
-	if getBool(params.Data, "includeSpamTrash", false) {
-		q.Set("includeSpamTrash", "true")
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "GET", "/drafts", q, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	drafts, _ := result["drafts"].([]any)
-	varName := getString(params.Data, "variableName", "gmailDrafts")
-
-	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"drafts":             drafts,
-			"resultSizeEstimate": result["resultSizeEstimate"],
-			"nextPageToken":      result["nextPageToken"],
-		},
-	}, nil
-}
-
-// ── 13. DELETE DRAFT ───────────────────────────────────────────
-
-var DeleteDraftDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_DELETE_DRAFT",
-	DisplayName:    "Delete Draft",
-	Description:    "Permanently deletes an email draft by ID",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_drafts",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailDeleteDraft"),
-		{
-			DisplayName: "Draft ID",
-			Name:        "draftId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.id}}",
-		},
-	},
-}
-
-func DeleteDraftExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	draftID, _ := template.Render(getString(params.Data, "draftId", ""), params.Context)
-	if draftID == "" {
-		return nil, fmt.Errorf("draftId é obrigatório")
-	}
-
-	_, _, err = gmailRequest(ctx, token, "DELETE", "/drafts/"+draftID, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	varName := getString(params.Data, "variableName", "gmailDeleteDraft")
-	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"deleted": true,
-			"draftId": draftID,
-		},
-	}, nil
-}
-```
-
----
-
-## `backend/internal/integrations/google_gmail/gmail_test.go`
-
-```go
-package google_gmail
-
-import (
-	"context"
-	"strings"
-	"testing"
-
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/storage"
-)
-
-func TestGmailNodesRegistration(t *testing.T) {
-	registry := node_definition.NewNodeRegistry()
-	Register(registry)
-
-	expectedNodeTypes := []string{
-		// 1 Trigger
-		"GMAIL_TRIGGER",
-
-		// 9 Message Actions
-		"GMAIL_SEND_EMAIL",
-		"GMAIL_REPLY_EMAIL",
-		"GMAIL_GET_MESSAGE",
-		"GMAIL_GET_MANY_MESSAGES",
-		"GMAIL_DELETE_MESSAGE",
-		"GMAIL_MARK_AS_READ",
-		"GMAIL_MARK_AS_UNREAD",
-		"GMAIL_ADD_LABEL_MESSAGE",
-		"GMAIL_REMOVE_LABEL_MESSAGE",
-
-		// 4 Draft Actions
-		"GMAIL_CREATE_DRAFT",
-		"GMAIL_GET_DRAFT",
-		"GMAIL_GET_MANY_DRAFTS",
-		"GMAIL_DELETE_DRAFT",
-
-		// 1 Attachment Action
-		"GMAIL_GET_ATTACHMENT",
-
-		// 5 Label Actions
-		"GMAIL_CREATE_LABEL",
-		"GMAIL_GET_LABEL",
-		"GMAIL_GET_MANY_LABELS",
-		"GMAIL_UPDATE_LABEL",
-		"GMAIL_DELETE_LABEL",
-
-		// 7 Thread Actions
-		"GMAIL_GET_THREAD",
-		"GMAIL_GET_MANY_THREADS",
-		"GMAIL_DELETE_THREAD",
-		"GMAIL_ADD_LABEL_THREAD",
-		"GMAIL_REMOVE_LABEL_THREAD",
-		"GMAIL_TRASH_THREAD",
-		"GMAIL_UNTRASH_THREAD",
-	}
-
-	if len(expectedNodeTypes) != 27 {
-		t.Fatalf("expected exactly 27 Gmail nodes (1 trigger + 26 actions), got %d in test list", len(expectedNodeTypes))
-	}
-
-	for _, nodeType := range expectedNodeTypes {
-		desc, ok := registry.GetDescriptor(nodeType)
-		if !ok {
-			t.Errorf("expected descriptor for node type %q to be registered", nodeType)
-			continue
-		}
-
-		// Ensure every descriptor has an icon, displayName, and group
-		if desc.DisplayName == "" {
-			t.Errorf("node %q missing DisplayName", nodeType)
-		}
-		if desc.Icon == "" {
-			t.Errorf("node %q missing Icon", nodeType)
-		}
-		if desc.GroupID == "" {
-			t.Errorf("node %q missing GroupID", nodeType)
-		}
-
-		// Ensure every Gmail node has the Google Account credential property
-		hasCredProp := false
-		for _, prop := range desc.Properties {
-			if prop.Name == "credentialId" && prop.Type == "credential" {
-				hasCredProp = true
-				break
-			}
-		}
-		if !hasCredProp {
-			t.Errorf("node %q missing credentialId property of type 'credential'", nodeType)
-		}
-
-		// Ensure executor is registered
-		exec, ok := registry.GetExecutor(nodeType)
-		if !ok || exec == nil {
-			t.Errorf("node %q missing Executor function", nodeType)
-		}
-	}
-}
-
-func TestGmailHierarchyTree(t *testing.T) {
-	registry := node_definition.NewNodeRegistry()
-	Register(registry)
-
-	tree := registry.GetHierarchyTree()
-	if len(tree.RootCategories) == 0 {
-		t.Fatalf("expected non-empty hierarchy tree")
-	}
-
-	// Verify app_trigger has google_gmail_trigger
-	foundAppTrigger := false
-	foundActionGmail := false
-
-	for _, rc := range tree.RootCategories {
-		if rc.ID == "app_trigger" {
-			for _, integ := range rc.Integrations {
-				if integ.ID == "google_gmail_trigger" {
-					foundAppTrigger = true
-					if len(integ.Groups) == 0 || len(integ.Groups[0].Nodes) == 0 {
-						t.Errorf("expected nodes inside google_gmail_trigger group")
-					}
-				}
-			}
-		}
-		if rc.ID == "action" {
-			for _, integ := range rc.Integrations {
-				if integ.ID == "google_gmail" {
-					foundActionGmail = true
-					// Should have 5 groups: Message, Draft, Attachment, Label, Thread
-					if len(integ.Groups) < 5 {
-						t.Errorf("expected at least 5 action groups in google_gmail, got %d", len(integ.Groups))
-					}
-				}
-			}
-		}
-	}
-
-	if !foundAppTrigger {
-		t.Errorf("google_gmail_trigger not found in app_trigger root category")
-	}
-	if !foundActionGmail {
-		t.Errorf("google_gmail not found in action root category")
-	}
-}
-
-func TestBuildMimeMessage(t *testing.T) {
-	ctx := context.Background()
-
-	// 1. Text Message without attachments
-	encoded, err := buildMimeMessage(ctx, EmailMessageOptions{
-		To:      "test@example.com",
-		Subject: "Hello Autoyetu",
-		Body:    "This is a test plain text email.",
-		IsHTML:  false,
-	})
-	if err != nil {
-		t.Fatalf("buildMimeMessage failed: %v", err)
-	}
-	if encoded == "" {
-		t.Fatalf("expected non-empty base64 string")
-	}
-
-	// 2. HTML Message with attachment from $binary
-	wfCtx := orchestrator.WorkflowContext{
-		"$binary": map[string]any{
-			"relatorio": storage.BinaryObject{
-				ID:          "bin_test_1",
-				FileName:    "relatorio.pdf",
-				MimeType:    "application/pdf",
-				StoragePath: "test/relatorio.pdf",
-				FileSize:    1024,
-			},
-		},
-	}
-
-	encodedHTML, err := buildMimeMessage(ctx, EmailMessageOptions{
-		To:          "client@example.com",
-		Subject:     "Seu Relatório",
-		Body:        "<h1>Relatório Disponível</h1><p>Segue em anexo.</p>",
-		IsHTML:      true,
-		Attachments: []string{"relatorio"},
-		WfContext:   wfCtx,
-	})
-	if err != nil {
-		t.Fatalf("buildMimeMessage with attachment failed: %v", err)
-	}
-	if encodedHTML == "" {
-		t.Fatalf("expected non-empty base64 string")
-	}
-}
-
-func TestGmailExecutorsMissingCredential(t *testing.T) {
-	ctx := context.Background()
-
-	// Running SendEmail without credentialId should return a clear validation error
-	params := orchestrator.ExecutorParams{
-		Data: map[string]any{
-			"to":      "test@example.com",
-			"subject": "Test",
-			"message": "Body",
-		},
-	}
-
-	_, err := SendEmailExecutor(ctx, params)
-	if err == nil || !strings.Contains(err.Error(), "credentialId obrigatório") {
-		t.Errorf("expected credentialId validation error, got: %v", err)
-	}
-}
-
-func TestParseGmailMessageDetail(t *testing.T) {
-	sampleMsg := map[string]any{
-		"id":       "msg_12345",
-		"threadId": "th_67890",
-		"snippet":  "Hello, this is a test email snippet",
-		"labelIds": []any{"INBOX", "UNREAD"},
-		"payload": map[string]any{
-			"headers": []any{
-				map[string]any{"name": "Subject", "value": "Fatura do Mês"},
-				map[string]any{"name": "From", "value": "financeiro@empresa.com"},
-				map[string]any{"name": "To", "value": "cliente@teste.com"},
-				map[string]any{"name": "Date", "value": "Fri, 14 Aug 2026 15:00:00 +0000"},
-			},
-		},
-	}
-
-	parsed := parseGmailMessageDetail(sampleMsg)
-	if parsed.Subject != "Fatura do Mês" {
-		t.Errorf("expected subject 'Fatura do Mês', got %q", parsed.Subject)
-	}
-	if parsed.From != "financeiro@empresa.com" {
-		t.Errorf("expected from 'financeiro@empresa.com', got %q", parsed.From)
-	}
-	if parsed.ThreadID != "th_67890" {
-		t.Errorf("expected threadId 'th_67890', got %q", parsed.ThreadID)
-	}
-	if len(parsed.Labels) != 2 || parsed.Labels[0] != "INBOX" {
-		t.Errorf("expected 2 labels with INBOX, got %v", parsed.Labels)
-	}
-}
-```
-
----
-
-## `backend/internal/integrations/google_gmail/labels.go`
-
-```go
-package google_gmail
-
-import (
-	"context"
-	"fmt"
-
-	json "github.com/goccy/go-json"
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
-)
-
-// ── 15. CREATE LABEL ───────────────────────────────────────────
-
-var CreateLabelDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_CREATE_LABEL",
-	DisplayName:    "Create Label",
-	Description:    "Creates a new label / folder in the Gmail account",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_labels",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailLabel"),
-		{
-			DisplayName: "Name",
-			Name:        "name",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "Invoices 2026",
-		},
-		{
-			DisplayName: "Label List Visibility",
-			Name:        "labelListVisibility",
-			Type:        "options",
-			Default:     "labelShow",
-			Options: []node_definition.OptionValue{
-				{Name: "Show", Value: "labelShow"},
-				{Name: "Show if Unread", Value: "labelShowIfUnread"},
-				{Name: "Hide", Value: "labelHide"},
-			},
-			Group: "setting",
-		},
-		{
-			DisplayName: "Message List Visibility",
-			Name:        "messageListVisibility",
-			Type:        "options",
-			Default:     "show",
-			Options: []node_definition.OptionValue{
-				{Name: "Show", Value: "show"},
-				{Name: "Hide", Value: "hide"},
-			},
-			Group: "setting",
-		},
-		{
-			DisplayName: "Background Color (Hex)",
-			Name:        "backgroundColor",
-			Type:        "string",
-			Placeholder: "#16a765",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Text Color (Hex)",
-			Name:        "textColor",
-			Type:        "string",
-			Placeholder: "#ffffff",
-			Group:       "setting",
-		},
-	},
-}
-
-func CreateLabelExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	name, _ := template.Render(getString(params.Data, "name", ""), params.Context)
-	if name == "" {
-		return nil, fmt.Errorf("name do label é obrigatório")
-	}
-
-	payload := map[string]any{
-		"name":                  name,
-		"labelListVisibility":   getString(params.Data, "labelListVisibility", "labelShow"),
-		"messageListVisibility": getString(params.Data, "messageListVisibility", "show"),
-	}
-
-	bgColor := getString(params.Data, "backgroundColor", "")
-	textColor := getString(params.Data, "textColor", "")
-	if bgColor != "" || textColor != "" {
-		payload["color"] = map[string]string{
-			"backgroundColor": bgColor,
-			"textColor":       textColor,
-		}
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/labels", nil, payload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailLabel")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 16. GET LABEL ──────────────────────────────────────────────
-
-var GetLabelDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_GET_LABEL",
-	DisplayName:    "Get Label",
-	Description:    "Retrieves details of a specific Gmail label by ID",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_labels",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailLabel"),
-		{
-			DisplayName: "Label ID",
-			Name:        "labelId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "INBOX or Label_123",
-		},
-	},
-}
-
-func GetLabelExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	labelID, _ := template.Render(getString(params.Data, "labelId", ""), params.Context)
-	if labelID == "" {
-		return nil, fmt.Errorf("labelId é obrigatório")
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "GET", "/labels/"+labelID, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailLabel")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 17. GET MANY LABELS ────────────────────────────────────────
-
-var GetManyLabelsDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_GET_MANY_LABELS",
-	DisplayName:    "Get Many Labels",
-	Description:    "Lists all system and user labels in the Gmail account",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_labels",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailLabels"),
-	},
-}
-
-func GetManyLabelsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "GET", "/labels", nil, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	labels, _ := result["labels"].([]any)
-	varName := getString(params.Data, "variableName", "gmailLabels")
-
-	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"labels": labels,
-			"count":  len(labels),
-		},
-	}, nil
-}
-
-// ── 18. UPDATE LABEL ───────────────────────────────────────────
-
-var UpdateLabelDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_UPDATE_LABEL",
-	DisplayName:    "Update Label",
-	Description:    "Updates the name, visibility, or colors of an existing label",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_labels",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailLabel"),
-		{
-			DisplayName: "Label ID",
-			Name:        "labelId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "Label_123",
-		},
-		{
-			DisplayName: "New Name",
-			Name:        "name",
-			Type:        "string",
-			Placeholder: "New Label Name",
-		},
-		{
-			DisplayName: "Label List Visibility",
-			Name:        "labelListVisibility",
-			Type:        "options",
-			Default:     "labelShow",
-			Options: []node_definition.OptionValue{
-				{Name: "Show", Value: "labelShow"},
-				{Name: "Show if Unread", Value: "labelShowIfUnread"},
-				{Name: "Hide", Value: "labelHide"},
-			},
-			Group: "setting",
-		},
-		{
-			DisplayName: "Message List Visibility",
-			Name:        "messageListVisibility",
-			Type:        "options",
-			Default:     "show",
-			Options: []node_definition.OptionValue{
-				{Name: "Show", Value: "show"},
-				{Name: "Hide", Value: "hide"},
-			},
-			Group: "setting",
-		},
-	},
-}
-
-func UpdateLabelExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	labelID, _ := template.Render(getString(params.Data, "labelId", ""), params.Context)
-	name, _ := template.Render(getString(params.Data, "name", ""), params.Context)
-	if labelID == "" {
-		return nil, fmt.Errorf("labelId é obrigatório")
-	}
-
-	payload := map[string]any{
-		"id":                    labelID,
-		"labelListVisibility":   getString(params.Data, "labelListVisibility", "labelShow"),
-		"messageListVisibility": getString(params.Data, "messageListVisibility", "show"),
-	}
-	if name != "" {
-		payload["name"] = name
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "PATCH", "/labels/"+labelID, nil, payload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailLabel")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 19. DELETE LABEL ───────────────────────────────────────────
-
-var DeleteLabelDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_DELETE_LABEL",
-	DisplayName:    "Delete Label",
-	Description:    "Permanently deletes a user label from Gmail",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_labels",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailDeleteLabel"),
-		{
-			DisplayName: "Label ID",
-			Name:        "labelId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "Label_123",
-		},
-	},
-}
-
-func DeleteLabelExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	labelID, _ := template.Render(getString(params.Data, "labelId", ""), params.Context)
-	if labelID == "" {
-		return nil, fmt.Errorf("labelId é obrigatório")
-	}
-
-	_, _, err = gmailRequest(ctx, token, "DELETE", "/labels/"+labelID, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	varName := getString(params.Data, "variableName", "gmailDeleteLabel")
-	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"deleted": true,
-			"labelId": labelID,
-		},
-	}, nil
-}
-```
-
----
-
-## `backend/internal/integrations/google_gmail/messages.go`
-
-```go
-package google_gmail
-
-import (
-	"context"
-	"fmt"
-	"net/url"
-	"strconv"
-	"strings"
-
-	json "github.com/goccy/go-json"
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
-)
-
-// ── 1. SEND EMAIL ──────────────────────────────────────────────
-
-var SendEmailDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_SEND_EMAIL",
-	DisplayName:    "Send Email",
-	Description:    "Sends a new email message via Google Gmail API",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_messages",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailSend"),
-		{
-			DisplayName: "To",
-			Name:        "to",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "recipient@example.com",
-			Description: "Email address of the recipient. Accepts comma-separated emails or {{expressions}}.",
-		},
-		{
-			DisplayName: "Subject",
-			Name:        "subject",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "Important notification",
-		},
-		{
-			DisplayName: "Email Type",
-			Name:        "emailType",
-			Type:        "options",
-			Default:     "html",
-			Options: []node_definition.OptionValue{
-				{Name: "HTML", Value: "html"},
-				{Name: "Plain Text", Value: "text"},
-			},
-		},
-		{
-			DisplayName: "Message",
-			Name:        "message",
-			Type:        "string",
-			TypeOptions: map[string]any{"rows": 6},
-			Required:    true,
-			Placeholder: "<p>Hello, this is an automated message from <b>Autoyetu</b>!</p>",
-		},
-		{
-			DisplayName: "CC",
-			Name:        "cc",
-			Type:        "string",
-			Placeholder: "colleague@example.com",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "BCC",
-			Name:        "bcc",
-			Type:        "string",
-			Placeholder: "archive@example.com",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Send As (Alias)",
-			Name:        "sendAs",
-			Type:        "string",
-			Placeholder: "support@mycompany.com",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Thread ID",
-			Name:        "threadId",
-			Type:        "string",
-			Placeholder: "18a123...",
-			Description: "Associate the message with an existing conversation thread.",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Attachments ($binary properties)",
-			Name:        "attachments",
-			Type:        "string",
-			Placeholder: "data, invoice, attachment_1",
-			Description: "Comma-separated names of binary items in $binary to attach to the email.",
-			Group:       "setting",
-		},
-	},
-}
-
-func SendEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	to, _ := template.Render(getString(params.Data, "to", ""), params.Context)
-	subject, _ := template.Render(getString(params.Data, "subject", ""), params.Context)
-	msgBody, _ := template.Render(getString(params.Data, "message", ""), params.Context)
-	if msgBody == "" {
-		msgBody, _ = template.Render(getString(params.Data, "body", ""), params.Context)
-	}
-	cc, _ := template.Render(getString(params.Data, "cc", ""), params.Context)
-	bcc, _ := template.Render(getString(params.Data, "bcc", ""), params.Context)
-	sendAs, _ := template.Render(getString(params.Data, "sendAs", ""), params.Context)
-	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
-	emailType := getString(params.Data, "emailType", "html")
-
-	var attachments []string
-	if rawAtt := getString(params.Data, "attachments", ""); rawAtt != "" {
-		for _, part := range strings.Split(rawAtt, ",") {
-			p := strings.TrimSpace(part)
-			if p != "" {
-				attachments = append(attachments, p)
-			}
-		}
-	}
-
-	rawBase64, err := buildMimeMessage(ctx, EmailMessageOptions{
-		From:        sendAs,
-		To:          to,
-		Cc:          cc,
-		Bcc:         bcc,
-		Subject:     subject,
-		Body:        msgBody,
-		IsHTML:      emailType == "html",
-		ThreadID:    threadID,
-		Attachments: attachments,
-		WfContext:   params.Context,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("falha ao formatar mensagem de email: %w", err)
-	}
-
-	payload := map[string]any{"raw": rawBase64}
-	if threadID != "" {
-		payload["threadId"] = threadID
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/send", nil, payload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailSend")
-	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"status":   "sent",
-			"id":       result["id"],
-			"threadId": result["threadId"],
-			"to":       to,
-			"subject":  subject,
-			"raw":      result,
-		},
-	}, nil
-}
-
-// ── 2. REPLY TO EMAIL ──────────────────────────────────────────
-
-var ReplyEmailDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_REPLY_EMAIL",
-	DisplayName:    "Reply to Email",
-	Description:    "Replies to an existing email message while maintaining the conversation thread",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_messages",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailReply"),
-		{
-			DisplayName: "Message ID",
-			Name:        "messageId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.id}}",
-			Description: "The ID of the email message to reply to.",
-		},
-		{
-			DisplayName: "Thread ID",
-			Name:        "threadId",
-			Type:        "string",
-			Placeholder: "{{$json.threadId}}",
-			Description: "Optional conversation Thread ID.",
-		},
-		{
-			DisplayName: "Email Type",
-			Name:        "emailType",
-			Type:        "options",
-			Default:     "html",
-			Options: []node_definition.OptionValue{
-				{Name: "HTML", Value: "html"},
-				{Name: "Plain Text", Value: "text"},
-			},
-		},
-		{
-			DisplayName: "Message",
-			Name:        "message",
-			Type:        "string",
-			TypeOptions: map[string]any{"rows": 6},
-			Required:    true,
-			Placeholder: "<p>Thank you for your email! Here is our reply...</p>",
-		},
-		{
-			DisplayName: "CC",
-			Name:        "cc",
-			Type:        "string",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "BCC",
-			Name:        "bcc",
-			Type:        "string",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Attachments ($binary properties)",
-			Name:        "attachments",
-			Type:        "string",
-			Group:       "setting",
-		},
-	},
-}
-
-func ReplyEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
-	if msgID == "" {
-		return nil, fmt.Errorf("messageId é obrigatório para responder ao e-mail")
-	}
-
-	// Fetch original message to get subject, sender, and thread
-	origBytes, _, err := gmailRequest(ctx, token, "GET", "/messages/"+msgID+"?format=metadata", nil, nil)
-	if err != nil {
-		return nil, fmt.Errorf("falha ao obter mensagem original: %w", err)
-	}
-
-	var origMsg map[string]any
-	_ = json.Unmarshal(origBytes, &origMsg)
-
-	origThreadID, _ := origMsg["threadId"].(string)
-	origTo := ""
-	origSubject := ""
-	origMsgIDHeader := ""
-
-	if payload, ok := origMsg["payload"].(map[string]any); ok {
-		if headers, ok := payload["headers"].([]any); ok {
-			for _, h := range headers {
-				if hm, ok := h.(map[string]any); ok {
-					name, _ := hm["name"].(string)
-					val, _ := hm["value"].(string)
-					if strings.EqualFold(name, "From") {
-						origTo = val
-					} else if strings.EqualFold(name, "Subject") {
-						origSubject = val
-					} else if strings.EqualFold(name, "Message-ID") {
-						origMsgIDHeader = val
-					}
-				}
-			}
-		}
-	}
-
-	replySubject := origSubject
-	if !strings.HasPrefix(strings.ToLower(replySubject), "re:") {
-		replySubject = "Re: " + replySubject
-	}
-
-	replyBody, _ := template.Render(getString(params.Data, "message", ""), params.Context)
-	cc, _ := template.Render(getString(params.Data, "cc", ""), params.Context)
-	bcc, _ := template.Render(getString(params.Data, "bcc", ""), params.Context)
-	emailType := getString(params.Data, "emailType", "html")
-
-	rawBase64, err := buildMimeMessage(ctx, EmailMessageOptions{
-		To:          origTo,
-		Cc:          cc,
-		Bcc:         bcc,
-		Subject:     replySubject,
-		Body:        replyBody,
-		IsHTML:      emailType == "html",
-		InReplyTo:   origMsgIDHeader,
-		References:  origMsgIDHeader,
-		WfContext:   params.Context,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	sendPayload := map[string]any{
-		"raw":      rawBase64,
-		"threadId": origThreadID,
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/send", nil, sendPayload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailReply")
-	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"status":   "replied",
-			"id":       result["id"],
-			"threadId": result["threadId"],
-			"to":       origTo,
-			"subject":  replySubject,
-		},
-	}, nil
-}
-
-// ── 3. GET MESSAGE ─────────────────────────────────────────────
-
-var GetMessageDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_GET_MESSAGE",
-	DisplayName:    "Get Message",
-	Description:    "Retrieves full details of a specific email message by ID",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_messages",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailMessage"),
-		{
-			DisplayName: "Message ID",
-			Name:        "messageId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.id}}",
-		},
-		{
-			DisplayName: "Format",
-			Name:        "format",
-			Type:        "options",
-			Default:     "full",
-			Options: []node_definition.OptionValue{
-				{Name: "Full (All data)", Value: "full"},
-				{Name: "Metadata (Headers only)", Value: "metadata"},
-				{Name: "Minimal (IDs and labels)", Value: "minimal"},
-				{Name: "Raw (RFC 2822 base64)", Value: "raw"},
-			},
-		},
-	},
-}
-
-func GetMessageExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
-	if msgID == "" {
-		return nil, fmt.Errorf("messageId é obrigatório")
-	}
-
-	format := getString(params.Data, "format", "full")
-	q := url.Values{"format": []string{format}}
-
-	respBytes, _, err := gmailRequest(ctx, token, "GET", "/messages/"+msgID, q, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailMessage")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 4. GET MANY MESSAGES ───────────────────────────────────────
-
-var GetManyMessagesDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_GET_MANY_MESSAGES",
-	DisplayName:    "Get Many Messages",
-	Description:    "Searches and lists email messages matching specific criteria",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_messages",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailMessages"),
-		{
-			DisplayName: "Search Query",
-			Name:        "searchQuery",
-			Type:        "string",
-			Placeholder: "is:unread from:orders@store.com",
-			Description: "Standard Gmail search query (e.g. from:user@test.com subject:invoice).",
-		},
-		{
-			DisplayName: "Limit",
-			Name:        "limit",
-			Type:        "number",
-			Default:     float64(10),
-			Description: "Max number of messages to return.",
-		},
-		{
-			DisplayName: "Include Spam and Trash",
-			Name:        "includeSpamTrash",
-			Type:        "boolean",
-			Default:     false,
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
-			Placeholder: "INBOX, UNREAD",
-			Group:       "setting",
-		},
-	},
-}
-
-func GetManyMessagesExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	searchQuery, _ := template.Render(getString(params.Data, "searchQuery", ""), params.Context)
-	limit := int(getFloat(params.Data, "limit", 10))
-	if limit <= 0 {
-		limit = 10
-	}
-	if limit > 100 {
-		limit = 100
-	}
-
-	q := url.Values{
-		"maxResults": []string{strconv.Itoa(limit)},
-	}
-	if searchQuery != "" {
-		q.Set("q", searchQuery)
-	}
-	if getBool(params.Data, "includeSpamTrash", false) {
-		q.Set("includeSpamTrash", "true")
-	}
-	if labelIds := getString(params.Data, "labelIds", ""); labelIds != "" {
-		for _, lid := range strings.Split(labelIds, ",") {
-			lid = strings.TrimSpace(lid)
-			if lid != "" {
-				q.Add("labelIds", lid)
-			}
-		}
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "GET", "/messages", q, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	messages, _ := result["messages"].([]any)
-	varName := getString(params.Data, "variableName", "gmailMessages")
-
-	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"messages":           messages,
-			"resultSizeEstimate": result["resultSizeEstimate"],
-			"nextPageToken":      result["nextPageToken"],
-		},
-	}, nil
-}
-
-// ── 5. DELETE MESSAGE ──────────────────────────────────────────
-
-var DeleteMessageDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_DELETE_MESSAGE",
-	DisplayName:    "Delete Message",
-	Description:    "Permanently deletes an email message from Gmail",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_messages",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailDelete"),
-		{
-			DisplayName: "Message ID",
-			Name:        "messageId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.id}}",
-		},
-	},
-}
-
-func DeleteMessageExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
-	if msgID == "" {
-		return nil, fmt.Errorf("messageId é obrigatório")
-	}
-
-	_, _, err = gmailRequest(ctx, token, "DELETE", "/messages/"+msgID, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	varName := getString(params.Data, "variableName", "gmailDelete")
-	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"deleted":   true,
-			"messageId": msgID,
-		},
-	}, nil
-}
-
-// ── 6. MARK AS READ ────────────────────────────────────────────
-
-var MarkAsReadDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_MARK_AS_READ",
-	DisplayName:    "Mark as Read",
-	Description:    "Marks an unread email message as read",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_messages",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailMarkRead"),
-		{
-			DisplayName: "Message ID",
-			Name:        "messageId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.id}}",
-		},
-	},
-}
-
-func MarkAsReadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
-	if msgID == "" {
-		return nil, fmt.Errorf("messageId é obrigatório")
-	}
-
-	payload := map[string]any{
-		"removeLabelIds": []string{"UNREAD"},
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/"+msgID+"/modify", nil, payload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailMarkRead")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 7. MARK AS UNREAD ──────────────────────────────────────────
-
-var MarkAsUnreadDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_MARK_AS_UNREAD",
-	DisplayName:    "Mark as Unread",
-	Description:    "Marks a read email message as unread",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_messages",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailMarkUnread"),
-		{
-			DisplayName: "Message ID",
-			Name:        "messageId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.id}}",
-		},
-	},
-}
-
-func MarkAsUnreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
-	if msgID == "" {
-		return nil, fmt.Errorf("messageId é obrigatório")
-	}
-
-	payload := map[string]any{
-		"addLabelIds": []string{"UNREAD"},
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/"+msgID+"/modify", nil, payload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailMarkUnread")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 8. ADD LABEL TO MESSAGE ────────────────────────────────────
-
-var AddLabelMessageDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_ADD_LABEL_MESSAGE",
-	DisplayName:    "Add Label to Message",
-	Description:    "Adds one or more labels/tags to a Gmail message",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_messages",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailAddLabel"),
-		{
-			DisplayName: "Message ID",
-			Name:        "messageId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.id}}",
-		},
-		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "STARRED, IMPORTANT, Label_123",
-			Description: "Comma-separated label IDs to attach to the message.",
-		},
-	},
-}
-
-func AddLabelMessageExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
-	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
-	if msgID == "" || labelIdsRaw == "" {
-		return nil, fmt.Errorf("messageId e labelIds são obrigatórios")
-	}
-
-	var labelList []string
-	for _, l := range strings.Split(labelIdsRaw, ",") {
-		l = strings.TrimSpace(l)
-		if l != "" {
-			labelList = append(labelList, l)
-		}
-	}
-
-	payload := map[string]any{
-		"addLabelIds": labelList,
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/"+msgID+"/modify", nil, payload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailAddLabel")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 9. REMOVE LABEL FROM MESSAGE ───────────────────────────────
-
-var RemoveLabelMessageDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_REMOVE_LABEL_MESSAGE",
-	DisplayName:    "Remove Label from Message",
-	Description:    "Removes one or more labels/tags from a Gmail message",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_messages",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailRemoveLabel"),
-		{
-			DisplayName: "Message ID",
-			Name:        "messageId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.id}}",
-		},
-		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "SPAM, TRASH, Label_123",
-			Description: "Comma-separated label IDs to remove from the message.",
-		},
-	},
-}
-
-func RemoveLabelMessageExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	msgID, _ := template.Render(getString(params.Data, "messageId", ""), params.Context)
-	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
-	if msgID == "" || labelIdsRaw == "" {
-		return nil, fmt.Errorf("messageId e labelIds são obrigatórios")
-	}
-
-	var labelList []string
-	for _, l := range strings.Split(labelIdsRaw, ",") {
-		l = strings.TrimSpace(l)
-		if l != "" {
-			labelList = append(labelList, l)
-		}
-	}
-
-	payload := map[string]any{
-		"removeLabelIds": labelList,
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/messages/"+msgID+"/modify", nil, payload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailRemoveLabel")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── Helpers ────────────────────────────────────────────────────
-
-func getString(data map[string]any, key, def string) string {
-	if v, ok := data[key].(string); ok {
-		return v
-	}
-	return def
-}
-
-func getFloat(data map[string]any, key string, def float64) float64 {
-	if v, ok := data[key].(float64); ok {
-		return v
-	}
-	if v, ok := data[key].(int); ok {
-		return float64(v)
-	}
-	return def
-}
-
-func getBool(data map[string]any, key string, def bool) bool {
-	if v, ok := data[key].(bool); ok {
-		return v
-	}
-	return def
-}
-```
-
----
-
-## `backend/internal/integrations/google_gmail/register.go`
-
-```go
-package google_gmail
-
-import "github.com/gelsoncosta/autoyetu/internal/node_definition"
-
-// Register registers all 26 Google Gmail actions and 1 trigger in the central NodeRegistry
-func Register(r *node_definition.NodeRegistry) {
-	// ── Trigger (App Triggers -> Google Gmail) ───────────────────
-	r.Register(GmailTriggerDescriptor, GmailTriggerExecutor)
-
-	// ── Message Actions (9) ──────────────────────────────────────
-	r.Register(SendEmailDescriptor, SendEmailExecutor)
-	r.Register(ReplyEmailDescriptor, ReplyEmailExecutor)
-	r.Register(GetMessageDescriptor, GetMessageExecutor)
-	r.Register(GetManyMessagesDescriptor, GetManyMessagesExecutor)
-	r.Register(DeleteMessageDescriptor, DeleteMessageExecutor)
-	r.Register(MarkAsReadDescriptor, MarkAsReadExecutor)
-	r.Register(MarkAsUnreadDescriptor, MarkAsUnreadExecutor)
-	r.Register(AddLabelMessageDescriptor, AddLabelMessageExecutor)
-	r.Register(RemoveLabelMessageDescriptor, RemoveLabelMessageExecutor)
-
-	// ── Draft Actions (4) ────────────────────────────────────────
-	r.Register(CreateDraftDescriptor, CreateDraftExecutor)
-	r.Register(GetDraftDescriptor, GetDraftExecutor)
-	r.Register(GetManyDraftsDescriptor, GetManyDraftsExecutor)
-	r.Register(DeleteDraftDescriptor, DeleteDraftExecutor)
-
-	// ── Attachment Actions (1) ───────────────────────────────────
-	r.Register(GetAttachmentDescriptor, GetAttachmentExecutor)
-
-	// ── Label Actions (5) ────────────────────────────────────────
-	r.Register(CreateLabelDescriptor, CreateLabelExecutor)
-	r.Register(GetLabelDescriptor, GetLabelExecutor)
-	r.Register(GetManyLabelsDescriptor, GetManyLabelsExecutor)
-	r.Register(UpdateLabelDescriptor, UpdateLabelExecutor)
-	r.Register(DeleteLabelDescriptor, DeleteLabelExecutor)
-
-	// ── Thread Actions (7) ───────────────────────────────────────
-	r.Register(GetThreadDescriptor, GetThreadExecutor)
-	r.Register(GetManyThreadsDescriptor, GetManyThreadsExecutor)
-	r.Register(DeleteThreadDescriptor, DeleteThreadExecutor)
-	r.Register(AddLabelThreadDescriptor, AddLabelThreadExecutor)
-	r.Register(RemoveLabelThreadDescriptor, RemoveLabelThreadExecutor)
-	r.Register(TrashThreadDescriptor, TrashThreadExecutor)
-	r.Register(UntrashThreadDescriptor, UntrashThreadExecutor)
-}
-
-// SetIcon updates the icon URL for all Gmail node descriptors at runtime
-func SetIcon(icon string) {
-	if icon == "" {
-		return
-	}
-	GmailTriggerDescriptor.Icon = icon
-	SendEmailDescriptor.Icon = icon
-	ReplyEmailDescriptor.Icon = icon
-	GetMessageDescriptor.Icon = icon
-	GetManyMessagesDescriptor.Icon = icon
-	DeleteMessageDescriptor.Icon = icon
-	MarkAsReadDescriptor.Icon = icon
-	MarkAsUnreadDescriptor.Icon = icon
-	AddLabelMessageDescriptor.Icon = icon
-	RemoveLabelMessageDescriptor.Icon = icon
-	CreateDraftDescriptor.Icon = icon
-	GetDraftDescriptor.Icon = icon
-	GetManyDraftsDescriptor.Icon = icon
-	DeleteDraftDescriptor.Icon = icon
-	GetAttachmentDescriptor.Icon = icon
-	CreateLabelDescriptor.Icon = icon
-	GetLabelDescriptor.Icon = icon
-	GetManyLabelsDescriptor.Icon = icon
-	UpdateLabelDescriptor.Icon = icon
-	DeleteLabelDescriptor.Icon = icon
-	GetThreadDescriptor.Icon = icon
-	GetManyThreadsDescriptor.Icon = icon
-	DeleteThreadDescriptor.Icon = icon
-	AddLabelThreadDescriptor.Icon = icon
-	RemoveLabelThreadDescriptor.Icon = icon
-	TrashThreadDescriptor.Icon = icon
-	UntrashThreadDescriptor.Icon = icon
-}
-
-// RegisterWithIcon sets the custom icon and registers all Gmail nodes in NodeRegistry
-func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
-	if icon != "" {
-		SetIcon(icon)
-	}
-	Register(r)
-}
-```
-
----
-
-## `backend/internal/integrations/google_gmail/send_email.go`
-
-```go
-package google_gmail
-
-// Note: SendEmail action is defined in messages.go along with the other Message resource actions.
-```
-
----
-
-## `backend/internal/integrations/google_gmail/threads.go`
-
-```go
-package google_gmail
-
-import (
-	"context"
-	"fmt"
-	"net/url"
-	"strconv"
-	"strings"
-
-	json "github.com/goccy/go-json"
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
-)
-
-// ── 20. GET THREAD ─────────────────────────────────────────────
-
-var GetThreadDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_GET_THREAD",
-	DisplayName:    "Get Thread",
-	Description:    "Retrieves full conversation thread with all its messages by ID",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_threads",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailThread"),
-		{
-			DisplayName: "Thread ID",
-			Name:        "threadId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.threadId}}",
-		},
-		{
-			DisplayName: "Format",
-			Name:        "format",
-			Type:        "options",
-			Default:     "full",
-			Options: []node_definition.OptionValue{
-				{Name: "Full", Value: "full"},
-				{Name: "Metadata", Value: "metadata"},
-				{Name: "Minimal", Value: "minimal"},
-			},
-		},
-	},
-}
-
-func GetThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
-	if threadID == "" {
-		return nil, fmt.Errorf("threadId é obrigatório")
-	}
-
-	format := getString(params.Data, "format", "full")
-	q := url.Values{"format": []string{format}}
-
-	respBytes, _, err := gmailRequest(ctx, token, "GET", "/threads/"+threadID, q, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailThread")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 21. GET MANY THREADS ───────────────────────────────────────
-
-var GetManyThreadsDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_GET_MANY_THREADS",
-	DisplayName:    "Get Many Threads",
-	Description:    "Searches and lists email conversation threads",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_threads",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailThreads"),
-		{
-			DisplayName: "Search Query",
-			Name:        "searchQuery",
-			Type:        "string",
-			Placeholder: "is:unread from:support",
-			Description: "Gmail search query (e.g. from:user@test.com).",
-		},
-		{
-			DisplayName: "Limit",
-			Name:        "limit",
-			Type:        "number",
-			Default:     float64(10),
-		},
-		{
-			DisplayName: "Include Spam and Trash",
-			Name:        "includeSpamTrash",
-			Type:        "boolean",
-			Default:     false,
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
-			Placeholder: "INBOX, IMPORTANT",
-			Group:       "setting",
-		},
-	},
-}
-
-func GetManyThreadsExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	searchQuery, _ := template.Render(getString(params.Data, "searchQuery", ""), params.Context)
-	limit := int(getFloat(params.Data, "limit", 10))
-	if limit <= 0 {
-		limit = 10
-	}
-	if limit > 100 {
-		limit = 100
-	}
-
-	q := url.Values{
-		"maxResults": []string{strconv.Itoa(limit)},
-	}
-	if searchQuery != "" {
-		q.Set("q", searchQuery)
-	}
-	if getBool(params.Data, "includeSpamTrash", false) {
-		q.Set("includeSpamTrash", "true")
-	}
-	if labelIds := getString(params.Data, "labelIds", ""); labelIds != "" {
-		for _, lid := range strings.Split(labelIds, ",") {
-			lid = strings.TrimSpace(lid)
-			if lid != "" {
-				q.Add("labelIds", lid)
-			}
-		}
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "GET", "/threads", q, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	threads, _ := result["threads"].([]any)
-	varName := getString(params.Data, "variableName", "gmailThreads")
-
-	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"threads":            threads,
-			"resultSizeEstimate": result["resultSizeEstimate"],
-			"nextPageToken":      result["nextPageToken"],
-		},
-	}, nil
-}
-
-// ── 22. DELETE THREAD ──────────────────────────────────────────
-
-var DeleteThreadDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_DELETE_THREAD",
-	DisplayName:    "Delete Thread",
-	Description:    "Permanently deletes an entire conversation thread from Gmail",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_threads",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailDeleteThread"),
-		{
-			DisplayName: "Thread ID",
-			Name:        "threadId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.threadId}}",
-		},
-	},
-}
-
-func DeleteThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
-	if threadID == "" {
-		return nil, fmt.Errorf("threadId é obrigatório")
-	}
-
-	_, _, err = gmailRequest(ctx, token, "DELETE", "/threads/"+threadID, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	varName := getString(params.Data, "variableName", "gmailDeleteThread")
-	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"deleted":  true,
-			"threadId": threadID,
-		},
-	}, nil
-}
-
-// ── 23. ADD LABEL TO THREAD ────────────────────────────────────
-
-var AddLabelThreadDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_ADD_LABEL_THREAD",
-	DisplayName:    "Add Label to Thread",
-	Description:    "Adds one or more labels to all messages in a thread",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_threads",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailAddLabelThread"),
-		{
-			DisplayName: "Thread ID",
-			Name:        "threadId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.threadId}}",
-		},
-		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "STARRED, IMPORTANT, Label_123",
-		},
-	},
-}
-
-func AddLabelThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
-	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
-	if threadID == "" || labelIdsRaw == "" {
-		return nil, fmt.Errorf("threadId e labelIds são obrigatórios")
-	}
-
-	var labelList []string
-	for _, l := range strings.Split(labelIdsRaw, ",") {
-		l = strings.TrimSpace(l)
-		if l != "" {
-			labelList = append(labelList, l)
-		}
-	}
-
-	payload := map[string]any{
-		"addLabelIds": labelList,
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/threads/"+threadID+"/modify", nil, payload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailAddLabelThread")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 24. REMOVE LABEL FROM THREAD ───────────────────────────────
-
-var RemoveLabelThreadDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_REMOVE_LABEL_THREAD",
-	DisplayName:    "Remove Label from Thread",
-	Description:    "Removes one or more labels from all messages in a thread",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_threads",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailRemoveLabelThread"),
-		{
-			DisplayName: "Thread ID",
-			Name:        "threadId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.threadId}}",
-		},
-		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "UNREAD, SPAM, Label_123",
-		},
-	},
-}
-
-func RemoveLabelThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
-	labelIdsRaw, _ := template.Render(getString(params.Data, "labelIds", ""), params.Context)
-	if threadID == "" || labelIdsRaw == "" {
-		return nil, fmt.Errorf("threadId e labelIds são obrigatórios")
-	}
-
-	var labelList []string
-	for _, l := range strings.Split(labelIdsRaw, ",") {
-		l = strings.TrimSpace(l)
-		if l != "" {
-			labelList = append(labelList, l)
-		}
-	}
-
-	payload := map[string]any{
-		"removeLabelIds": labelList,
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/threads/"+threadID+"/modify", nil, payload)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailRemoveLabelThread")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 25. TRASH THREAD ───────────────────────────────────────────
-
-var TrashThreadDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_TRASH_THREAD",
-	DisplayName:    "Trash Thread",
-	Description:    "Moves an entire conversation thread to the Trash",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_threads",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailTrashThread"),
-		{
-			DisplayName: "Thread ID",
-			Name:        "threadId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.threadId}}",
-		},
-	},
-}
-
-func TrashThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
-	if threadID == "" {
-		return nil, fmt.Errorf("threadId é obrigatório")
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/threads/"+threadID+"/trash", nil, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailTrashThread")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-
-// ── 26. UNTRASH THREAD ─────────────────────────────────────────
-
-var UntrashThreadDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_UNTRASH_THREAD",
-	DisplayName:    "Restore Thread from Trash",
-	Description:    "Restores a conversation thread from the Trash",
-	Icon:           gmailIcon,
-	Category:       "action",
-	RootCategoryID: "action",
-	IntegrationID:  "google_gmail",
-	GroupID:        "gmail_threads",
-	Version:        1,
-	Inputs:         []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailUntrashThread"),
-		{
-			DisplayName: "Thread ID",
-			Name:        "threadId",
-			Type:        "string",
-			Required:    true,
-			Placeholder: "{{$json.threadId}}",
-		},
-	},
-}
-
-func UntrashThreadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
-	if threadID == "" {
-		return nil, fmt.Errorf("threadId é obrigatório")
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "POST", "/threads/"+threadID+"/untrash", nil, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	_ = json.Unmarshal(respBytes, &result)
-
-	varName := getString(params.Data, "variableName", "gmailUntrashThread")
-	return orchestrator.WorkflowContext{
-		varName: result,
-	}, nil
-}
-```
-
----
-
-## `backend/internal/integrations/google_gmail/trigger.go`
-
-```go
-package google_gmail
-
-import (
-	"bytes"
-	"context"
-	"encoding/base64"
-	"fmt"
-	"mime"
-	"net/url"
-	"path/filepath"
-	"strings"
-	"time"
-
-	json "github.com/goccy/go-json"
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/internal/redis"
-	"github.com/gelsoncosta/autoyetu/pkg/storage"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
-	"github.com/google/uuid"
-)
-
-// ── GMAIL TRIGGER ──────────────────────────────────────────────
-
-var GmailTriggerDescriptor = node_definition.NodeDescriptor{
-	Type:           "GMAIL_TRIGGER",
-	DisplayName:    "Gmail Trigger",
-	Description:    "Triggers the workflow when new matching emails are received in Gmail",
-	Icon:           gmailIcon,
-	Category:       "trigger",
-	RootCategoryID: "app_trigger",
-	IntegrationID:  "google_gmail_trigger",
-	GroupID:        "gmail_triggers",
-	Version:        1,
-	IsTrigger:      true,
-	TriggerType:    "polling",
-	Inputs:         []node_definition.PortDef{},
-	Outputs:        []node_definition.PortDef{{Name: "main", Type: "main"}},
-	Credentials:    []node_definition.CredentialRef{{Name: "googleOAuth", Required: true}},
-	Properties: []node_definition.NodeProperty{
-		CredentialProperty,
-		VariableNameProperty("gmailTrigger"),
-		{
-			DisplayName: "Poll Interval",
-			Name:        "pollInterval",
-			Type:        "options",
-			Default:     "1m",
-			Description: "How often Autoyetu checks for new incoming emails.",
-			Options: []node_definition.OptionValue{
-				{Name: "Every minute", Value: "1m"},
-				{Name: "Every 5 minutes", Value: "5m"},
-				{Name: "Every 15 minutes", Value: "15m"},
-				{Name: "Every hour", Value: "1h"},
-			},
-		},
-		{
-			DisplayName: "Search Query",
-			Name:        "searchQuery",
-			Type:        "string",
-			Placeholder: "from:boss@example.com subject:urgent",
-			Description: "Standard Gmail search query to filter incoming messages.",
-		},
-		{
-			DisplayName: "Read Status",
-			Name:        "readStatus",
-			Type:        "options",
-			Default:     "unread",
-			Options: []node_definition.OptionValue{
-				{Name: "Unread Only", Value: "unread"},
-				{Name: "Read Only", Value: "read"},
-				{Name: "Both (All Messages)", Value: "both"},
-			},
-		},
-		{
-			DisplayName: "Label IDs",
-			Name:        "labelIds",
-			Type:        "string",
-			Placeholder: "INBOX",
-			Description: "Comma-separated list of label IDs to filter messages.",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Include Spam and Trash",
-			Name:        "includeSpamTrash",
-			Type:        "boolean",
-			Default:     false,
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Download Attachments",
-			Name:        "downloadAttachments",
-			Type:        "boolean",
-			Default:     false,
-			Description: "Automatically download and store attachments in $binary.",
-			Group:       "setting",
-		},
-		{
-			DisplayName: "Attachment Prefix",
-			Name:        "attachmentPrefix",
-			Type:        "string",
-			Default:     "attachment_",
-			Description: "Prefix for binary property names under $binary.",
-			DisplayOptions: &node_definition.DisplayRule{
-				Show: map[string][]any{"downloadAttachments": {true}},
-			},
-			Group: "setting",
-		},
-	},
-}
-
-func GmailTriggerExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
-	token, err := getOAuthAccessToken(params)
-	if err != nil {
-		return nil, err
-	}
-
-	searchQuery, _ := template.Render(getString(params.Data, "searchQuery", ""), params.Context)
-	readStatus := getString(params.Data, "readStatus", "unread")
-	includeSpamTrash := getBool(params.Data, "includeSpamTrash", false)
-	labelIdsRaw := getString(params.Data, "labelIds", "")
-	downloadAttachments := getBool(params.Data, "downloadAttachments", false)
-	attachmentPrefix := getString(params.Data, "attachmentPrefix", "attachment_")
-	varName := getString(params.Data, "variableName", "gmailTrigger")
-
-	qTerms := []string{}
-	if searchQuery != "" {
-		qTerms = append(qTerms, searchQuery)
-	}
-	if readStatus == "unread" {
-		qTerms = append(qTerms, "is:unread")
-	} else if readStatus == "read" {
-		qTerms = append(qTerms, "is:read")
-	}
-
-	q := url.Values{
-		"maxResults": []string{"20"},
-	}
-	if len(qTerms) > 0 {
-		q.Set("q", strings.Join(qTerms, " "))
-	}
-	if includeSpamTrash {
-		q.Set("includeSpamTrash", "true")
-	}
-	if labelIdsRaw != "" {
-		for _, lid := range strings.Split(labelIdsRaw, ",") {
-			lid = strings.TrimSpace(lid)
-			if lid != "" {
-				q.Add("labelIds", lid)
-			}
-		}
-	}
-
-	respBytes, _, err := gmailRequest(ctx, token, "GET", "/messages", q, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var listResult struct {
-		Messages []struct {
-			ID       string `json:"id"`
-			ThreadID string `json:"threadId"`
-		} `json:"messages"`
-		ResultSizeEstimate int `json:"resultSizeEstimate"`
-	}
-	_ = json.Unmarshal(respBytes, &listResult)
-
-	// Is this a manual "Test Node" execution in the editor UI?
-	isTestExecution := params.Meta.IsTest || params.WorkflowID == ""
-
-	// Redis deduplication state key for this workflow trigger node
-	pollStateKey := fmt.Sprintf("wf:poll_gmail:%s:%s", params.WorkflowID, params.NodeID)
-
-	var seenMap map[string]bool
-	if redis.Client != nil && !isTestExecution {
-		seenList, err := redis.Client.SMembers(ctx, pollStateKey).Result()
-		if err == nil && len(seenList) > 0 {
-			seenMap = make(map[string]bool, len(seenList))
-			for _, sid := range seenList {
-				seenMap[sid] = true
-			}
-		}
-	}
-
-	// Filter only unseen / new messages
-	var newMessages []struct {
-		ID       string `json:"id"`
-		ThreadID string `json:"threadId"`
-	}
-
-	for _, msg := range listResult.Messages {
-		if seenMap == nil || !seenMap[msg.ID] {
-			newMessages = append(newMessages, msg)
-		}
-	}
-
-	// If no new messages were received:
-	// In production polling mode, return empty activePorts to prevent downstream node activation!
-	if len(newMessages) == 0 {
-		if !isTestExecution {
-			return orchestrator.WorkflowContext{
-				"__activePorts": []string{}, // Do not activate downstream nodes!
-				"__no_items":    true,
-				varName: map[string]any{
-					"count":    0,
-					"messages": []any{},
-				},
-			}, nil
-		}
-
-		// In test mode with 0 emails, return sample empty payload
-		if len(listResult.Messages) == 0 {
-			return orchestrator.WorkflowContext{
-				varName: map[string]any{
-					"count":    0,
-					"messages": []any{},
-				},
-			}, nil
-		}
-		// If test mode and no new unseen messages, pick the latest available message for preview
-		newMessages = listResult.Messages[:1]
-	}
-
-	// Fetch detail of the newest message
-	targetMsgID := newMessages[0].ID
-	detailBytes, _, err := gmailRequest(ctx, token, "GET", "/messages/"+targetMsgID+"?format=full", nil, nil)
-	if err != nil {
-		return nil, fmt.Errorf("falha ao obter detalhes da mensagem %s: %w", targetMsgID, err)
-	}
-
-	var msgDetail map[string]any
-	_ = json.Unmarshal(detailBytes, &msgDetail)
-
-	parsedEmail := parseGmailMessageDetail(msgDetail)
-
-	// Download attachments if requested
-	binMap := make(map[string]any)
-	if downloadAttachments {
-		adapter := storage.GetDefaultAdapter()
-		if adapter != nil {
-			downloadGmailAttachments(ctx, token, targetMsgID, msgDetail, adapter, params.Meta.ExecutionID, attachmentPrefix, binMap)
-		}
-	}
-
-	// Mark newly processed message IDs as seen in Redis
-	if redis.Client != nil && !isTestExecution && len(newMessages) > 0 {
-		var idsToAdd []any
-		for _, nm := range newMessages {
-			idsToAdd = append(idsToAdd, nm.ID)
-		}
-		_ = redis.Client.SAdd(ctx, pollStateKey, idsToAdd...).Err()
-		_ = redis.Client.Expire(ctx, pollStateKey, 14*24*time.Hour).Err()
-	}
-
-	resultContext := orchestrator.WorkflowContext{
-		"__activePorts": []string{"main"},
-		varName: map[string]any{
-			"id":            targetMsgID,
-			"threadId":      parsedEmail.ThreadID,
-			"subject":       parsedEmail.Subject,
-			"from":          parsedEmail.From,
-			"to":            parsedEmail.To,
-			"cc":            parsedEmail.Cc,
-			"date":          parsedEmail.Date,
-			"snippet":       parsedEmail.Snippet,
-			"bodyText":      parsedEmail.BodyText,
-			"bodyHtml":      parsedEmail.BodyHTML,
-			"labels":        parsedEmail.Labels,
-			"newCount":      len(newMessages),
-			"messages":      newMessages,
-			"latestMessage": msgDetail,
-		},
-	}
-
-	if len(binMap) > 0 {
-		resultContext["$binary"] = binMap
-	}
-
-	return resultContext, nil
-}
-
-type parsedGmailData struct {
-	ThreadID string
-	Subject  string
-	From     string
-	To       string
-	Cc       string
-	Date     string
-	Snippet  string
-	BodyText string
-	BodyHTML string
-	Labels   []string
-}
-
-func parseGmailMessageDetail(msg map[string]any) parsedGmailData {
-	data := parsedGmailData{}
-
-	if tid, ok := msg["threadId"].(string); ok {
-		data.ThreadID = tid
-	}
-	if snip, ok := msg["snippet"].(string); ok {
-		data.Snippet = snip
-	}
-	if lbls, ok := msg["labelIds"].([]any); ok {
-		for _, l := range lbls {
-			if s, ok := l.(string); ok {
-				data.Labels = append(data.Labels, s)
-			}
-		}
-	}
-
-	payload, _ := msg["payload"].(map[string]any)
-	if payload == nil {
-		return data
-	}
-
-	if headers, ok := payload["headers"].([]any); ok {
-		for _, hAny := range headers {
-			h, ok := hAny.(map[string]any)
-			if !ok {
-				continue
-			}
-			name := strings.ToLower(fmt.Sprintf("%v", h["name"]))
-			val := fmt.Sprintf("%v", h["value"])
-			switch name {
-			case "subject":
-				data.Subject = val
-			case "from":
-				data.From = val
-			case "to":
-				data.To = val
-			case "cc":
-				data.Cc = val
-			case "date":
-				data.Date = val
-			}
-		}
-	}
-
-	extractGmailBody(payload, &data)
-	return data
-}
-
-func extractGmailBody(payload map[string]any, out *parsedGmailData) {
-	mimeType, _ := payload["mimeType"].(string)
-
-	if body, ok := payload["body"].(map[string]any); ok {
-		if rawData, ok := body["data"].(string); ok && rawData != "" {
-			decoded, err := base64.URLEncoding.DecodeString(rawData)
-			if err == nil {
-				if strings.HasPrefix(mimeType, "text/html") {
-					out.BodyHTML = string(decoded)
-				} else if strings.HasPrefix(mimeType, "text/plain") {
-					out.BodyText = string(decoded)
-				}
-			}
-		}
-	}
-
-	if parts, ok := payload["parts"].([]any); ok {
-		for _, partAny := range parts {
-			if part, ok := partAny.(map[string]any); ok {
-				extractGmailBody(part, out)
-			}
-		}
-	}
-}
-
-func downloadGmailAttachments(ctx context.Context, token, msgID string, msgDetail map[string]any, adapter storage.StorageAdapter, execID, prefix string, binMap map[string]any) {
-	payload, _ := msgDetail["payload"].(map[string]any)
-	if payload == nil {
-		return
-	}
-
-	parts, _ := payload["parts"].([]any)
-	attachIdx := 0
-
-	for _, partAny := range parts {
-		part, ok := partAny.(map[string]any)
-		if !ok {
-			continue
-		}
-
-		fileName, _ := part["filename"].(string)
-		if fileName == "" {
-			continue
-		}
-
-		body, _ := part["body"].(map[string]any)
-		if body == nil {
-			continue
-		}
-
-		attachmentID, _ := body["attachmentId"].(string)
-		if attachmentID == "" {
-			continue
-		}
-
-		// Fetch attachment data from Gmail API
-		respBytes, _, err := gmailRequest(ctx, token, "GET", fmt.Sprintf("/messages/%s/attachments/%s", msgID, attachmentID), nil, nil)
-		if err != nil {
-			continue
-		}
-
-		var attachResp struct {
-			Data string `json:"data"`
-			Size int    `json:"size"`
-		}
-		_ = json.Unmarshal(respBytes, &attachResp)
-
-		decodedBytes, err := base64.URLEncoding.DecodeString(attachResp.Data)
-		if err != nil {
-			continue
-		}
-
-		fileID := uuid.New().String()
-		storagePath, size, err := adapter.Write(ctx, execID, fileID, bytes.NewReader(decodedBytes))
-		if err != nil {
-			continue
-		}
-
-		mimeType := mime.TypeByExtension(filepath.Ext(fileName))
-		if mimeType == "" {
-			mimeType = "application/octet-stream"
-		}
-
-		binObj := storage.NewBinaryObject(fileName, mimeType, size, adapter.Name(), storagePath, execID)
-		propKey := fmt.Sprintf("%s%d", prefix, attachIdx)
-		if attachIdx == 0 {
-			propKey = "attachment_0"
-		}
-		binMap[propKey] = binObj
-		attachIdx++
-	}
-}
-```
-
----
-
-## `backend/internal/integrations/icons.go`
-
-```go
-package integrations
-
-// IntegrationIcons defines the centralized struct containing icons for all integrations in Autoyetu.
-// Whenever an icon URL or SVG path needs to be updated, editing it here updates both the
-// integration catalog (Root Categories / App Triggers / Actions) and all individual node descriptors.
-type IntegrationIcons struct {
-	GoogleGmail string
-	OpenAI      string
-	Slack       string
-	GitHub      string
-	PostgreSQL  string
-	Webhook     string
-	HTTP        string
-}
-
-// Icons is the global centralized repository of integration icons.
-var Icons = IntegrationIcons{
-	GoogleGmail: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg",
-	OpenAI:      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg",
-	Slack:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/slack/default.svg",
-	GitHub:      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/github/default.svg",
-	PostgreSQL:  "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/postgresql/default.svg",
-	Webhook:     "webhook",
-	HTTP:        "globe",
-}
-```
-
----
-
-## `backend/internal/integrations/icons_test.go`
-
-```go
-package integrations
-
-import (
-	"testing"
-
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-)
-
-func TestIntegrationIconsCentralRegistry(t *testing.T) {
-	if Icons.GoogleGmail == "" {
-		t.Fatalf("Icons.GoogleGmail must not be empty")
-	}
-	if Icons.OpenAI == "" {
-		t.Fatalf("Icons.OpenAI must not be empty")
-	}
-
-	registry := node_definition.NewNodeRegistry()
-	RegisterAll(registry)
-
-	// Verify catalog icons were synchronized from Icons struct
-	if integ, ok := node_definition.IntegrationsCatalog["google_gmail"]; !ok || integ.Icon != Icons.GoogleGmail {
-		t.Errorf("expected catalog icon for google_gmail to match Icons.GoogleGmail (%s), got %s", Icons.GoogleGmail, integ.Icon)
-	}
-	if integ, ok := node_definition.IntegrationsCatalog["google_gmail_trigger"]; !ok || integ.Icon != Icons.GoogleGmail {
-		t.Errorf("expected catalog icon for google_gmail_trigger to match Icons.GoogleGmail (%s), got %s", Icons.GoogleGmail, integ.Icon)
-	}
-
-	// Verify node descriptor icons were synchronized from Icons struct
-	desc, ok := registry.GetDescriptor("GMAIL_SEND_EMAIL")
-	if !ok || desc.Icon != Icons.GoogleGmail {
-		t.Errorf("expected GMAIL_SEND_EMAIL icon to match Icons.GoogleGmail, got %s", desc.Icon)
-	}
-	descTrigger, ok := registry.GetDescriptor("GMAIL_TRIGGER")
-	if !ok || descTrigger.Icon != Icons.GoogleGmail {
-		t.Errorf("expected GMAIL_TRIGGER icon to match Icons.GoogleGmail, got %s", descTrigger.Icon)
-	}
-}
-```
-
----
-
-## `backend/internal/integrations/registry.go`
-
-```go
-package integrations
-
-import (
-	"github.com/gelsoncosta/autoyetu/internal/integrations/core"
-	"github.com/gelsoncosta/autoyetu/internal/integrations/google_gmail"
-	"github.com/gelsoncosta/autoyetu/internal/node_definition"
-)
-
-// RegisterAll registers all built-in native integration packages into the central NodeRegistry.
-// All integration icons are synchronized from the centralized Icons struct.
-func RegisterAll(r *node_definition.NodeRegistry) {
-	// 1. Sync global integration catalog icons from the central Icons struct
-	node_definition.SetIntegrationIcon("google_gmail", Icons.GoogleGmail)
-	node_definition.SetIntegrationIcon("google_gmail_trigger", Icons.GoogleGmail)
-	node_definition.SetIntegrationIcon("openai", Icons.OpenAI)
-
-	// 2. Core platform nodes (Triggers, Logic, Sandbox, Data Transform)
-	core.Register(r)
-
-	// 3. App Integrations (propagating centralized icon from Icons)
-	google_gmail.RegisterWithIcon(r, Icons.GoogleGmail)
-}
-```
-
----
-
 ## `backend/internal/logger/logger.go`
 
 ```go
@@ -9278,6 +5815,32 @@ func WorkspaceResolver(db *gorm.DB) gin.HandlerFunc {
         c.Set("workspaceRole", member.Role)
         c.Next()
     }
+}
+```
+
+---
+
+## `backend/internal/model/chat_message.go`
+
+```go
+package model
+
+import (
+	"time"
+
+	"gorm.io/datatypes"
+)
+
+// ChatMessage represents a single message in an AI conversation thread or session.
+type ChatMessage struct {
+	ID         string         `json:"id" gorm:"type:uuid;primaryKey"`
+	SessionID  string         `json:"session_id" gorm:"size:255;index:idx_chat_session_created;not null"`
+	UserID     uint           `json:"user_id" gorm:"index"`
+	WorkflowID string         `json:"workflow_id" gorm:"size:255;index"`
+	Role       string         `json:"role" gorm:"size:50;not null"` // "user", "assistant", "system"
+	Content    string         `json:"content" gorm:"type:text;not null"`
+	Metadata   datatypes.JSON `json:"metadata,omitempty" gorm:"type:jsonb"`
+	CreatedAt  time.Time      `json:"created_at" gorm:"index:idx_chat_session_created"`
 }
 ```
 
@@ -9666,6 +6229,32 @@ func (u *User) AfterCreate(tx *gorm.DB) (err error) {
         return err
     }
     return nil
+}
+```
+
+---
+
+## `backend/internal/model/vector_document.go`
+
+```go
+package model
+
+import (
+	"time"
+
+	"gorm.io/datatypes"
+)
+
+// VectorDocument stores chunked text content along with its dense vector embedding for semantic search.
+type VectorDocument struct {
+	ID         string         `json:"id" gorm:"type:uuid;primaryKey"`
+	Collection string         `json:"collection" gorm:"size:255;index:idx_vector_coll_user;not null"`
+	UserID     uint           `json:"user_id" gorm:"index:idx_vector_coll_user"`
+	WorkflowID string         `json:"workflow_id" gorm:"size:255;index"`
+	Content    string         `json:"content" gorm:"type:text;not null"`
+	Embedding  datatypes.JSON `json:"embedding" gorm:"type:jsonb;not null"` // Array of float64
+	Metadata   datatypes.JSON `json:"metadata,omitempty" gorm:"type:jsonb"`
+	CreatedAt  time.Time      `json:"created_at"`
 }
 ```
 
@@ -11286,10 +7875,11 @@ var GoogleFormTriggerDescriptor = NodeDescriptor{
 	Type:           "GOOGLE_FORM_TRIGGER",
 	DisplayName:    "Form Submitted",
 	Description:    "Runs the flow when a Google Form is submitted",
-	Icon:           "/logos/googleform.svg",
+	Icon:           "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-forms/default.svg",
 	Category:       "trigger",
 	RootCategoryID: "triggers",
 	IntegrationID:  "google_forms",
+
 	GroupID:        "google_forms_triggers",
 	Version:        1,
 	Inputs:         []PortDef{},
@@ -11308,32 +7898,44 @@ package node_definition
 
 // === CATÁLOGO NÍVEL 0 (Categorias Raiz) ===
 var RootCategoriesCatalog = map[string]RootCategory{
+	"ai": {
+		ID: "ai", DisplayName: "AI", Icon: "bot", Order: 0,
+	},
 	"triggers": {
-		ID: "triggers", DisplayName: "Triggers", Icon: "zap", Order: 0,
+		ID: "triggers", DisplayName: "Triggers", Icon: "zap", Order: 1,
 	},
 	"app_trigger": {
-		ID: "app_trigger", DisplayName: "App Triggers", Icon: "zap", Order: 1,
+		ID: "app_trigger", DisplayName: "App Triggers", Icon: "zap", Order: 2,
 	},
 	"core": {
-		ID: "core", DisplayName: "Core", Icon: "cpu", Order: 2,
+		ID: "core", DisplayName: "Core", Icon: "cpu", Order: 3,
 	},
 	"action": {
-		ID: "action", DisplayName: "Actions", Icon: "box", Order: 3,
+		ID: "action", DisplayName: "Actions", Icon: "box", Order: 4,
 	},
 	"data_transformation": {
-		ID: "data_transformation", DisplayName: "Data Transformation", Icon: "shuffle", Order: 4,
+		ID: "data_transformation", DisplayName: "Data Transformation", Icon: "shuffle", Order: 5,
 	},
 	"human_review": {
-		ID: "human_review", DisplayName: "Human Review", Icon: "user-check", Order: 5,
+		ID: "human_review", DisplayName: "Human Review", Icon: "user-check", Order: 6,
 	},
 	"custom": {
-		ID: "custom", DisplayName: "Custom Nodes", Icon: "sparkles", Order: 6,
+		ID: "custom", DisplayName: "Custom Nodes", Icon: "sparkles", Order: 7,
 	},
 }
 
 // === CATÁLOGO NÍVEL 1 (Integrações) ===
 // Adicionado o campo RootCategoryID em cada uma
 var IntegrationsCatalog = map[string]Integration{
+	// AI (Categoria Zero)
+	"ai_agent":         {ID: "ai_agent", RootCategoryID: "ai", DisplayName: "Agents", Icon: "bot", Color: "#8B5CF6", Order: 0},
+	"ai_models":        {ID: "ai_models", RootCategoryID: "ai", DisplayName: "Language Models", Icon: "sparkles", Color: "#8B5CF6", Order: 1},
+	"ai_tools":         {ID: "ai_tools", RootCategoryID: "ai", DisplayName: "Tools", Icon: "wrench", Color: "#F59E0B", Order: 2},
+	"ai_memory":        {ID: "ai_memory", RootCategoryID: "ai", DisplayName: "Memory", Icon: "database", Color: "#3B82F6", Order: 3},
+	"ai_embeddings":    {ID: "ai_embeddings", RootCategoryID: "ai", DisplayName: "Embeddings", Icon: "sparkles", Color: "#10B981", Order: 4},
+	"ai_vector_stores": {ID: "ai_vector_stores", RootCategoryID: "ai", DisplayName: "Vector Stores", Icon: "database", Color: "#06B6D4", Order: 5},
+	"ai_documents":     {ID: "ai_documents", RootCategoryID: "ai", DisplayName: "Document Loaders", Icon: "file-text", Color: "#EC4899", Order: 6},
+
 	// Triggers
 	"webhook_trigger": {ID: "webhook_trigger", RootCategoryID: "triggers", DisplayName: "Webhook", Icon: "webhook", Color: "#F59E0B", Order: 0},
 	"schedule":        {ID: "schedule", RootCategoryID: "triggers", DisplayName: "Schedule", Icon: "clock", Color: "#F59E0B", Order: 1},
@@ -11341,6 +7943,8 @@ var IntegrationsCatalog = map[string]Integration{
 
 	// App Triggers
 	"google_gmail_trigger": {ID: "google_gmail_trigger", RootCategoryID: "app_trigger", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 0},
+	"shopify_trigger":      {ID: "shopify_trigger", RootCategoryID: "app_trigger", DisplayName: "Shopify Trigger", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg", Color: "#95BF47", Order: 1},
+	"appypay_trigger":      {ID: "appypay_trigger", RootCategoryID: "app_trigger", DisplayName: "AppyPay Trigger", Icon: "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico", Color: "#0066CC", Order: 2},
 
 	// Core
 	"http_request":     {ID: "http_request", RootCategoryID: "core", DisplayName: "HTTP Request", Icon: "globe", Color: "#3B82F6", Order: 0},
@@ -11348,12 +7952,26 @@ var IntegrationsCatalog = map[string]Integration{
 	"core_flow":        {ID: "core_flow", RootCategoryID: "core", DisplayName: "Core Flow", Icon: "git-branch", Color: "#3B82F6", Order: 2},
 	"core_subroutines": {ID: "core_subroutines", RootCategoryID: "core", DisplayName: "Core Subroutines", Icon: "workflow", Color: "#3B82F6", Order: 3},
 
+
+
 	// Actions (Integrações de IA, APIs, etc)
 	"google_gmail": {
 		ID: "google_gmail", RootCategoryID: "action", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 9,
 	},
+	"angola_api": {
+		ID: "angola_api", RootCategoryID: "action", DisplayName: "Angola API", Icon: "https://flagcdn.com/ao.svg", Color: "#DC2626", Order: 10,
+	},
+	"kamba_sms": {
+		ID: "kamba_sms", RootCategoryID: "action", DisplayName: "KambaSMS", Icon: "https://kambasms.ao/apple-touch-icon.png", Color: "#F59E0B", Order: 11,
+	},
+	"shopify": {
+		ID: "shopify", RootCategoryID: "action", DisplayName: "Shopify", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg", Color: "#95BF47", Order: 12,
+	},
+	"appypay": {
+		ID: "appypay", RootCategoryID: "action", DisplayName: "AppyPay", Icon: "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico", Color: "#0066CC", Order: 13,
+	},
 	"openai": {
-		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 11, IsComingSoon: true,
+		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 14, IsComingSoon: true,
 	},
 
 	// Data Transformation
@@ -11365,10 +7983,17 @@ var IntegrationsCatalog = map[string]Integration{
 	"approvals": {ID: "approvals", RootCategoryID: "human_review", DisplayName: "Approvals", Icon: "user-check", Color: "#EC4899", Order: 0},
 }
 
+
 // === CATÁLOGO NÍVEL 2 (Action Groups) ===
 var ActionGroupsCatalog = map[string]ActionGroup{
 	// Gmail Trigger Group (em App Triggers)
 	"gmail_triggers": {ID: "gmail_triggers", IntegrationID: "google_gmail_trigger", DisplayName: "Gmail Trigger", Icon: "zap", Order: 0},
+
+	// Shopify Trigger Group (em App Triggers)
+	"shopify_triggers": {ID: "shopify_triggers", IntegrationID: "shopify_trigger", DisplayName: "Shopify Triggers", Icon: "zap", Order: 0},
+
+	// AppyPay Trigger Group (em App Triggers)
+	"appypay_triggers": {ID: "appypay_triggers", IntegrationID: "appypay_trigger", DisplayName: "AppyPay Triggers", Icon: "zap", Order: 0},
 
 	// Gmail Action Groups por Recurso (Message, Draft, Attachment, Label, Thread)
 	"gmail_messages":    {ID: "gmail_messages", IntegrationID: "google_gmail", DisplayName: "Message", Icon: "mail", Order: 0},
@@ -11377,6 +8002,24 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 	"gmail_labels":      {ID: "gmail_labels", IntegrationID: "google_gmail", DisplayName: "Label", Icon: "tag", Order: 3},
 	"gmail_threads":     {ID: "gmail_threads", IntegrationID: "google_gmail", DisplayName: "Thread", Icon: "message-square", Order: 4},
 	"gmail_actions":     {ID: "gmail_actions", IntegrationID: "google_gmail", DisplayName: "Actions", Icon: "mail", Order: 5},
+
+	// Angola API Groups (Validação, Finanças/BNA, Geografia/Divisão Territorial)
+	"angola_validation": {ID: "angola_validation", IntegrationID: "angola_api", DisplayName: "Validação de Documentos", Icon: "check-circle", Order: 0},
+	"angola_finance":    {ID: "angola_finance", IntegrationID: "angola_api", DisplayName: "Finanças & Câmbio BNA", Icon: "dollar-sign", Order: 1},
+	"angola_geography":  {ID: "angola_geography", IntegrationID: "angola_api", DisplayName: "Geografia & Localidades", Icon: "map-pin", Order: 2},
+
+	// KambaSMS Groups
+	"kamba_messages": {ID: "kamba_messages", IntegrationID: "kamba_sms", DisplayName: "Mensagens & SMS", Icon: "message-square", Order: 0},
+
+	// Shopify Action Groups
+	"shopify_orders":   {ID: "shopify_orders", IntegrationID: "shopify", DisplayName: "Orders", Icon: "shopping-bag", Order: 0},
+	"shopify_products": {ID: "shopify_products", IntegrationID: "shopify", DisplayName: "Products", Icon: "box", Order: 1},
+
+	// AppyPay Action Groups
+	"appypay_mcx":        {ID: "appypay_mcx", IntegrationID: "appypay", DisplayName: "Multicaixa Express & QR", Icon: "smartphone", Order: 0},
+	"appypay_ref":        {ID: "appypay_ref", IntegrationID: "appypay", DisplayName: "Referências Multicaixa", Icon: "file-text", Order: 1},
+	"appypay_unitel":     {ID: "appypay_unitel", IntegrationID: "appypay", DisplayName: "Unitel Money", Icon: "credit-card", Order: 2},
+	"appypay_management": {ID: "appypay_management", IntegrationID: "appypay", DisplayName: "Gestão & Estornos", Icon: "sliders", Order: 3},
 
 	// Core / Flow Groups
 	"http_requests":  {ID: "http_requests", IntegrationID: "http_request", DisplayName: "Requests", Icon: "globe", Order: 0},
@@ -11678,7 +8321,17 @@ type NodeProperty struct {
 	DisplayOptions *DisplayRule   `json:"displayOptions,omitempty"` // Conditional visibility
 	Properties     []NodeProperty `json:"properties,omitempty"`     // For type="collection" (nested)
 	Group          string         `json:"group,omitempty"`          // "parameter" (default when empty) | "setting" — controls which tab renders this field
+
+	// NOVO CAMPO PARA RECURSOS DINÂMICOS
+	LoadOptions *LoadOptions `json:"loadOptions,omitempty"`
 }
+
+// LoadOptions diz ao frontend como e onde buscar as opções dinâmicas
+type LoadOptions struct {
+	ResourceType string            `json:"resourceType"`          // ex: "gmail_labels", "gmail_drafts"
+	DependsOn    map[string]string `json:"dependsOn,omitempty"` // ex: {"credentialId": "credentialId"}
+}
+
 
 // OptionValue represents a selectable option.
 type OptionValue struct {
@@ -11692,6 +8345,60 @@ type DisplayRule struct {
 	Show map[string][]any `json:"show,omitempty"` // Show when: {"method": ["POST","PUT","PATCH"]}
 	Hide map[string][]any `json:"hide,omitempty"` // Hide when
 }
+
+// AIDescriptionProperty defines the standardized property for AI Agent tool context/instruction.
+var AIDescriptionProperty = NodeProperty{
+	DisplayName: "Instruções para o Agente de IA (Tool Context)",
+	Name:        "aiDescription",
+	Type:        "string",
+	TypeOptions: map[string]any{"rows": 3},
+	Placeholder: "Ex: Use esta ferramenta para enviar a notificação após o pedido ser pago...",
+	Description: "Instruções específicas para o Agente de IA entender quando e como acionar este nó. O Agente tem acesso tanto à capacidade técnica padrão do nó quanto a estas instruções.",
+	Group:       "setting",
+}
+
+// AIToolMetadata representa os metadados semânticos completos da Tool para o Agente de IA.
+type AIToolMetadata struct {
+	Type            string `json:"type"`
+	DisplayName     string `json:"displayName"`
+	BaseDescription string `json:"baseDescription"`       // Descrição técnica padrão do nó
+	UserContext     string `json:"userContext,omitempty"` // Instruções e contexto específicos do usuário
+	FullPrompt      string `json:"fullPrompt"`            // Prompt completo formatado para LLMs / AI Agents
+}
+
+// GetAIToolMetadata constrói os metadados enriquecidos para consumo direto por AI Agents.
+func (d NodeDescriptor) GetAIToolMetadata(data map[string]any) AIToolMetadata {
+	userCtx := ""
+	if data != nil {
+		if customDesc, ok := data["aiDescription"].(string); ok {
+			userCtx = customDesc
+		}
+	}
+
+	fullPrompt := d.Description
+	if userCtx != "" {
+		if d.Description != "" {
+			fullPrompt = "Capacidade Padrão: " + d.Description + "\nInstruções do Workflow: " + userCtx
+		} else {
+			fullPrompt = userCtx
+		}
+	}
+
+	return AIToolMetadata{
+		Type:            d.Type,
+		DisplayName:     d.DisplayName,
+		BaseDescription: d.Description,
+		UserContext:     userCtx,
+		FullPrompt:      fullPrompt,
+	}
+}
+
+// GetEffectiveToolDescription retorna o texto de prompt completo consolidando a descrição padrão e o contexto do usuário.
+func (d NodeDescriptor) GetEffectiveToolDescription(data map[string]any) string {
+	return d.GetAIToolMetadata(data).FullPrompt
+}
+
+
 ```
 
 ---
@@ -11719,13 +8426,47 @@ type NodeRegistry struct {
 	builtinTypes map[string]bool
 }
 
+var (
+	globalRegistry   *NodeRegistry
+	globalRegistryMu sync.RWMutex
+)
+
+// SetGlobalRegistry sets the singleton global node registry
+func SetGlobalRegistry(r *NodeRegistry) {
+	globalRegistryMu.Lock()
+	defer globalRegistryMu.Unlock()
+	globalRegistry = r
+}
+
+// GetGlobalExecutor retrieves the registered executor for any node type globally
+func GetGlobalExecutor(nodeType string) (orchestrator.Executor, bool) {
+	globalRegistryMu.RLock()
+	defer globalRegistryMu.RUnlock()
+	if globalRegistry == nil {
+		return nil, false
+	}
+	return globalRegistry.GetExecutor(nodeType)
+}
+
 // NewNodeRegistry creates a new empty registry.
 func NewNodeRegistry() *NodeRegistry {
-	return &NodeRegistry{
+	r := &NodeRegistry{
 		descriptors:  make(map[string]NodeDescriptor),
 		executors:    make(map[string]orchestrator.Executor),
 		builtinTypes: make(map[string]bool),
 	}
+	SetGlobalRegistry(r)
+	return r
+}
+
+// injectStandardAIProperties garante que todo nó tenha a propriedade padrão de contexto/instrução para AI Agents.
+func injectStandardAIProperties(desc *NodeDescriptor) {
+	for _, prop := range desc.Properties {
+		if prop.Name == "aiDescription" {
+			return
+		}
+	}
+	desc.Properties = append(desc.Properties, AIDescriptionProperty)
 }
 
 // Register adds a node type with its descriptor and executor.
@@ -11737,6 +8478,7 @@ func (r *NodeRegistry) Register(desc NodeDescriptor, exec orchestrator.Executor)
 	if _, exists := r.descriptors[desc.Type]; exists {
 		panic(fmt.Sprintf("node type %q already registered", desc.Type))
 	}
+	injectStandardAIProperties(&desc)
 	r.descriptors[desc.Type] = desc
 	r.builtinTypes[desc.Type] = true
 	if exec != nil {
@@ -11747,6 +8489,7 @@ func (r *NodeRegistry) Register(desc NodeDescriptor, exec orchestrator.Executor)
 // RegisterComingSoon registers a descriptor without an executor (for "Coming Soon" nodes).
 func (r *NodeRegistry) RegisterComingSoon(desc NodeDescriptor) {
 	desc.ComingSoon = true
+	injectStandardAIProperties(&desc)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.descriptors[desc.Type] = desc
@@ -11755,6 +8498,7 @@ func (r *NodeRegistry) RegisterComingSoon(desc NodeDescriptor) {
 
 // RegisterCustom registers or updates a custom node type dynamically.
 func (r *NodeRegistry) RegisterCustom(desc NodeDescriptor, exec orchestrator.Executor) {
+	injectStandardAIProperties(&desc)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.descriptors[desc.Type] = desc
@@ -11769,6 +8513,7 @@ func (r *NodeRegistry) RegisterCustom(desc NodeDescriptor, exec orchestrator.Exe
 		}
 	}
 }
+
 
 // UnregisterCustom removes a custom node type.
 func (r *NodeRegistry) UnregisterCustom(nodeType string) {
@@ -12092,6 +8837,47 @@ func (r *NodeRegistry) SearchNodesForWorkspace(query string, workspaceID string)
 
 ---
 
+## `backend/internal/node_definition/resource_registry.go`
+
+```go
+package node_definition
+
+import (
+	"context"
+	"sync"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"gorm.io/gorm"
+)
+
+// ResourceFetcher é a função que busca opções dinâmicas na API externa
+type ResourceFetcher func(ctx context.Context, db *gorm.DB, credential *model.Credential, params map[string]any) ([]OptionValue, error)
+
+var resourceRegistry = struct {
+	mu       sync.RWMutex
+	fetchers map[string]ResourceFetcher
+}{
+	fetchers: make(map[string]ResourceFetcher),
+}
+
+// RegisterResourceFetcher registra uma função de busca para um tipo de recurso
+func RegisterResourceFetcher(resourceType string, fetcher ResourceFetcher) {
+	resourceRegistry.mu.Lock()
+	defer resourceRegistry.mu.Unlock()
+	resourceRegistry.fetchers[resourceType] = fetcher
+}
+
+// GetResourceFetcher obtém a função de busca
+func GetResourceFetcher(resourceType string) (ResourceFetcher, bool) {
+	resourceRegistry.mu.RLock()
+	defer resourceRegistry.mu.RUnlock()
+	fetcher, ok := resourceRegistry.fetchers[resourceType]
+	return fetcher, ok
+}
+```
+
+---
+
 ## `backend/internal/node_definition/respond_webhook.go`
 
 ```go
@@ -12277,6 +9063,9 @@ func (al *AsyncLogger) processLogs() {
 				batch = batch[:0]
 			}
 		case <-al.quit:
+			if len(batch) > 0 {
+				al.insertLogBatch(batch)
+			}
 			return
 		}
 	}
@@ -12343,6 +9132,9 @@ func (al *AsyncLogger) processNodeIOs() {
 				batch = batch[:0]
 			}
 		case <-al.quit:
+			if len(batch) > 0 {
+				al.insertIOBatch(batch)
+			}
 			return
 		}
 	}
@@ -12409,6 +9201,9 @@ func (al *AsyncLogger) processStepResults() {
 				batch = batch[:0]
 			}
 		case <-al.quit:
+			if len(batch) > 0 {
+				al.insertStepBatch(batch)
+			}
 			return
 		}
 	}
@@ -12511,8 +9306,12 @@ func (m *CircuitBreakerManager) AllowRequest(rawURL string) bool {
     if cb.state == StateOpen {
         if time.Since(cb.lastFailure) > cb.timeout {
             cb.state = StateHalfOpen
-            return true // Permite um pedido de teste
+            return true // Permite um único pedido de teste
         }
+        return false
+    }
+    if cb.state == StateHalfOpen {
+        // Já existe um pedido de teste em andamento
         return false
     }
     return true
@@ -12556,6 +9355,4644 @@ func getHost(rawURL string) string {
         return ""
     }
     return u.Host
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_agent/agent.go`
+
+```go
+package ai_agent
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+
+const (
+	agentIconDefault = "bot"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for AI Agent
+// -----------------------------------------------------------------------------
+
+func GetAIAgentDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_AGENT",
+		DisplayName:    "AI Agent",
+		Description:    "Agente autônomo de inteligência artificial com ciclo de raciocínio e execução dinâmica de ferramentas (Tools).",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_agent",
+		GroupID:        "agents",
+		Tags:           []string{"ai", "agent", "llm", "tools", "react", "openai", "gemini", "nvidia"},
+		Version:        1,
+		Inputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+			{Name: "model", Type: "ai_languageModel"},
+			{Name: "tools", Type: "ai_tool"},
+			{Name: "memory", Type: "ai_memory"},
+		},
+		Outputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "System Instructions / Persona",
+				Name:        "systemMessage",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 4},
+				Default:     "Você é um assistente autônomo inteligente e prestativo. Use as ferramentas disponíveis para responder às solicitações dos usuários com precisão.",
+				Description: "Diretrizes e personalidade do agente.",
+			},
+			{
+				DisplayName: "User Prompt / Message",
+				Name:        "userPrompt",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 3},
+				Required:    true,
+				Default:     "{{ $json.text || $json.message || $json.body || $json.prompt }}",
+				Placeholder: "e.g. Analise os dados de vendas e envie um resumo para o Telegram...",
+				Description: "Mensagem ou comando que o agente irá processar.",
+			},
+			{
+				DisplayName: "Max Iterations",
+				Name:        "maxIterations",
+				Type:        "number",
+				Default:     10,
+				Description: "Número máximo de passos de raciocínio e chamadas a ferramentas por execução.",
+			},
+			{
+				DisplayName: "Return Intermediate Steps",
+				Name:        "returnIntermediateSteps",
+				Type:        "boolean",
+				Default:     true,
+				Description: "Se ativado, inclui o histórico detalhado de ferramentas chamadas na saída do nó.",
+			},
+			{
+				DisplayName: "Timeout (Segundos)",
+				Name:        "timeout",
+				Type:        "number",
+				Default:     300,
+				Description: "Tempo limite em segundos para todo o ciclo de raciocínio do AI Agent (padrão: 300s / 5min).",
+			},
+			{
+				DisplayName: "Variable Name",
+				Name:        "variableName",
+				Type:        "string",
+				Default:     "aiAgent",
+				Placeholder: "e.g. aiAgent",
+				Description: "Referencie a resposta deste nó em nós subsequentes: {{aiAgent.output}}",
+			},
+		},
+	}
+}
+
+func getString(data map[string]any, key, def string) string {
+	if v, ok := data[key].(string); ok {
+		return v
+	}
+	return def
+}
+
+func getBool(data map[string]any, key string, def bool) bool {
+	if v, ok := data[key].(bool); ok {
+		return v
+	}
+	return def
+}
+
+func getFloat(data map[string]any, key string, def float64) float64 {
+	if v, ok := data[key].(float64); ok {
+		return v
+	}
+	if v, ok := data[key].(int); ok {
+		return float64(v)
+	}
+	return def
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_agent/register.go`
+
+```go
+package ai_agent
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+// RegisterWithIcon registers the AI Agent node into the central registry
+func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
+	if icon == "" {
+		icon = agentIconDefault
+	}
+
+	r.Register(GetAIAgentDescriptor(icon), ExecuteAIAgent)
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_agent/runtime.go`
+
+```go
+package ai_agent
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/internal/redis"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+	json "github.com/goccy/go-json"
+	"github.com/google/uuid"
+)
+
+// ToolDefinition defines the metadata and execution spec of an agent tool
+type ToolDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Type        string         `json:"type"` // "custom", "code", "http", "workflow", "retriever", "action"
+	TargetNode  string         `json:"targetNodeType,omitempty"`
+	Code        string         `json:"code,omitempty"`
+	URL         string         `json:"url,omitempty"`
+	Method      string         `json:"method,omitempty"`
+	Headers     string         `json:"headers,omitempty"`
+	QueryParams string         `json:"queryParams,omitempty"`
+	Body        string         `json:"body,omitempty"`
+	WorkflowID  string         `json:"workflowId,omitempty"`
+	NodeData    map[string]any `json:"nodeData,omitempty"`
+}
+
+type IntermediateStep struct {
+	Iteration int    `json:"iteration"`
+	Tool      string `json:"tool"`
+	Input     any    `json:"input"`
+	Output    any    `json:"output"`
+	Timestamp string `json:"timestamp"`
+}
+
+// ChatTurn represents a single conversational turn in history
+type ChatTurn struct {
+	Role    string `json:"role"` // "user" or "assistant"
+	Content string `json:"content"`
+}
+
+// ExecuteAIAgent is the main executor function for AI_AGENT
+func ExecuteAIAgent(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	// 0. Set execution timeout from node property (default: 300s / 5min)
+	timeoutSec := int(getFloat(params.Data, "timeout", 300))
+	if timeoutSec <= 0 {
+		timeoutSec = 300
+	}
+	agentCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+	defer cancel()
+
+	systemPrompt, _ := template.Render(getString(params.Data, "systemMessage", "Você é um assistente autônomo inteligente e prestativo."), params.Context)
+	userPromptTpl := getString(params.Data, "userPrompt", "{{ $json.text || $json.message || $json.prompt }}")
+	userPrompt, _ := template.Render(userPromptTpl, params.Context)
+	maxIterations := int(getFloat(params.Data, "maxIterations", 10))
+	if maxIterations <= 0 {
+		maxIterations = 10
+	}
+	returnSteps := getBool(params.Data, "returnIntermediateSteps", true)
+
+	if userPrompt == "" {
+		if rawText, ok := params.Context["text"].(string); ok && rawText != "" {
+			userPrompt = rawText
+		} else if rawPrompt, ok := params.Context["prompt"].(string); ok && rawPrompt != "" {
+			userPrompt = rawPrompt
+		} else if rawMsg, ok := params.Context["message"].(string); ok && rawMsg != "" {
+			userPrompt = rawMsg
+		}
+	}
+
+	if userPrompt == "" {
+		userPrompt = "Olá! Como posso ajudar você hoje?"
+	}
+
+	// 1. Resolve connected AI Model
+	modelConfig := resolveConnectedModel(params)
+	if modelConfig == nil {
+		return nil, fmt.Errorf("nenhum nó de modelo de linguagem (OpenAI, Gemini ou NVIDIA) está conectado à porta 'model' do AI Agent")
+	}
+
+	// 2. Resolve connected Tools
+	tools := resolveConnectedTools(params)
+
+	// 3. Resolve connected Memory & Load History
+	memoryDef := resolveConnectedMemory(params)
+	var chatHistory []ChatTurn
+	if memoryDef != nil {
+		chatHistory = loadChatHistory(agentCtx, memoryDef, params)
+	}
+
+	log.Printf("[AI Agent] [%s] Starting execution | Model: %v | MaxIterations: %d | Tools: %d | Prompt: %q", params.NodeID, modelConfig["model"], maxIterations, len(tools), userPrompt)
+
+	// 4. Execute the Autonomous Reasoning Loop with History
+	finalAnswer, completed, steps, usageStats, loopErr := runAgentLoop(agentCtx, modelConfig, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)
+
+	log.Printf("[AI Agent] [%s] Completed execution in %d iterations | Success: %v", params.NodeID, len(steps)+1, completed)
+
+	// 5. Save Current Turn to Memory ONLY if completed successfully
+	if memoryDef != nil && finalAnswer != "" && loopErr == nil && completed {
+		saveChatTurn(context.Background(), memoryDef, userPrompt, finalAnswer, params)
+	}
+
+	result := map[string]any{
+		"output":          finalAnswer,
+		"text":            finalAnswer,
+		"iterations":      len(steps) + 1,
+		"model":           modelConfig["model"],
+		"provider":        modelConfig["provider"],
+		"historyIncluded": len(chatHistory),
+		"usage":           usageStats,
+	}
+
+	if returnSteps {
+		result["intermediateSteps"] = steps
+	}
+
+	if loopErr != nil {
+		result["error"] = loopErr.Error()
+		result["success"] = false
+		return orchestrator.WorkflowContext(result), loopErr
+	}
+
+	if !completed {
+		result["error"] = "Limite de iterações atingido sem resposta conclusiva"
+		result["success"] = false
+		return orchestrator.WorkflowContext(result), fmt.Errorf("limite de iterações atingido sem resposta final")
+	}
+
+	result["success"] = true
+	return orchestrator.WorkflowContext(result), nil
+}
+
+// resolveConnectedMemory checks if a memory definition was passed from sub-nodes
+func resolveConnectedMemory(params orchestrator.ExecutorParams) map[string]any {
+	if m, ok := params.Context["ai_memory_definition"].(map[string]any); ok && m != nil {
+		return m
+	}
+	for _, item := range params.InputItems {
+		if m, ok := item["ai_memory_definition"].(map[string]any); ok && m != nil {
+			return m
+		}
+	}
+	return nil
+}
+
+// resolveConnectedModel checks if a model config was passed in context or params
+func resolveConnectedModel(params orchestrator.ExecutorParams) map[string]any {
+	if m, ok := params.Context["ai_model"].(map[string]any); ok && m != nil {
+		return m
+	}
+	for _, item := range params.InputItems {
+		if m, ok := item["ai_model"].(map[string]any); ok && m != nil {
+			return m
+		}
+	}
+	return nil
+}
+
+// resolveConnectedTools collects all tool definitions passed from connected tool sub-nodes or action nodes
+func resolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition {
+	var tools []ToolDefinition
+
+	addTool := func(raw map[string]any) {
+		if tDef, ok := raw["ai_tool_definition"].(map[string]any); ok && tDef != nil {
+			name, _ := tDef["name"].(string)
+			desc, _ := tDef["description"].(string)
+			tType, _ := tDef["type"].(string)
+			if name != "" {
+				targetNode, _ := tDef["targetNodeType"].(string)
+				code, _ := tDef["code"].(string)
+				urlStr, _ := tDef["url"].(string)
+				method, _ := tDef["method"].(string)
+				headers, _ := tDef["headers"].(string)
+				queryParams, _ := tDef["queryParams"].(string)
+				body, _ := tDef["body"].(string)
+				wfID, _ := tDef["workflowId"].(string)
+				nodeData, _ := tDef["nodeData"].(map[string]any)
+
+				tools = append(tools, ToolDefinition{
+					Name:        name,
+					Description: desc,
+					Type:        tType,
+					TargetNode:  targetNode,
+					Code:        code,
+					URL:         urlStr,
+					Method:      method,
+					Headers:     headers,
+					QueryParams: queryParams,
+					Body:        body,
+					WorkflowID:  wfID,
+					NodeData:    nodeData,
+				})
+			}
+		} else if isTool, ok := raw["isTool"].(bool); ok && isTool {
+			nodeName, _ := raw["name"].(string)
+			if nodeName == "" {
+				nodeName = "action_tool"
+			}
+			sanitizedName := sanitizeToolName(nodeName)
+			desc := fmt.Sprintf("Executes the '%s' integration action autonomously.", nodeName)
+
+			tools = append(tools, ToolDefinition{
+				Name:        sanitizedName,
+				Description: desc,
+				Type:        "action",
+				TargetNode:  nodeName,
+				NodeData:    raw,
+			})
+		}
+	}
+
+	if params.Context != nil {
+		addTool(params.Context)
+	}
+	for _, item := range params.InputItems {
+		addTool(item)
+	}
+
+	return tools
+}
+
+// runAgentLoop executes the multi-turn function calling cycle
+func runAgentLoop(
+	ctx context.Context,
+	modelCfg map[string]any,
+	systemPrompt, userPrompt string,
+	chatHistory []ChatTurn,
+	tools []ToolDefinition,
+	maxIterations int,
+	params orchestrator.ExecutorParams,
+) (string, bool, []IntermediateStep, map[string]any, error) {
+	provider, _ := modelCfg["provider"].(string)
+
+	switch provider {
+	case "gemini":
+		return runGeminiLoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)
+	case "anthropic":
+		return "", false, nil, nil, fmt.Errorf("o provedor Anthropic (Claude) foi descontinuado. Por favor, conecte um modelo OpenAI, Gemini, NVIDIA ou compatível na porta 'model'")
+	case "openai", "nvidia", "custom_openai":
+		return runOpenAILoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)
+	default:
+		return runOpenAILoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)
+	}
+}
+
+func sanitizeToolName(name string) string {
+	var sb strings.Builder
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			sb.WriteRune(r)
+		} else if r == ' ' || r == '.' || r == '/' || r == '(' || r == ')' || r == ':' {
+			sb.WriteRune('_')
+		}
+	}
+	res := strings.Trim(sb.String(), "_")
+	for strings.Contains(res, "__") {
+		res = strings.ReplaceAll(res, "__", "_")
+	}
+	if len(res) > 64 {
+		res = res[:64]
+	}
+	if res == "" {
+		return "tool_func"
+	}
+	return res
+}
+
+func truncateToolOutput(raw string, maxRunes int) string {
+	runes := []rune(raw)
+	if len(runes) <= maxRunes {
+		return raw
+	}
+	return string(runes[:maxRunes]) + "\n... [output truncado]"
+}
+
+// -----------------------------------------------------------------------------
+// OpenAI Function Calling Loop (OpenAI, NVIDIA, Local/Custom Models)
+// -----------------------------------------------------------------------------
+
+func runOpenAILoop(
+	ctx context.Context,
+	modelCfg map[string]any,
+	systemPrompt, userPrompt string,
+	chatHistory []ChatTurn,
+	tools []ToolDefinition,
+	maxIterations int,
+	params orchestrator.ExecutorParams,
+) (string, bool, []IntermediateStep, map[string]any, error) {
+	apiKey, _ := modelCfg["apiKey"].(string)
+	modelName, _ := modelCfg["model"].(string)
+	temperature, _ := modelCfg["temperature"].(float64)
+	baseURL, _ := modelCfg["baseUrl"].(string)
+	if baseURL == "" {
+		baseURL = "https://api.openai.com/v1"
+	}
+
+	effectiveSystemPrompt := systemPrompt
+	if len(tools) > 0 {
+		effectiveSystemPrompt += "\n\nVocê tem acesso a ferramentas/funções especializadas. Quando a solicitação do usuário exigir execução de código, envio de emails, consultas HTTP ou ações externas, execute a ferramenta correspondente."
+	}
+
+	messages := []map[string]any{
+		{"role": "system", "content": effectiveSystemPrompt},
+	}
+	for _, turn := range chatHistory {
+		messages = append(messages, map[string]any{
+			"role":    turn.Role,
+			"content": turn.Content,
+		})
+	}
+	messages = append(messages, map[string]any{
+		"role":    "user",
+		"content": userPrompt,
+	})
+
+	openAITools := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
+		sanitizedName := sanitizeToolName(t.Name)
+		var props map[string]any
+		var reqFields []string
+
+		if t.Type == "code" {
+			props = map[string]any{
+				"code": map[string]any{
+					"type":        "string",
+					"description": "O código JavaScript a ser executado. O script DEVE conter 'return' com o resultado final (ex: 'const arr = []; for(let i=1; i<=10; i++) { arr.push({ texto: \"sucesso\", numero: i }); } return arr;').",
+				},
+				"args": map[string]any{
+					"type":        "object",
+					"description": "Objeto JSON opcional com parâmetros de entrada para o script.",
+				},
+			}
+			reqFields = []string{"code"}
+		} else if strings.Contains(strings.ToLower(t.TargetNode), "email") || strings.Contains(strings.ToLower(t.Name), "email") || strings.Contains(strings.ToLower(t.TargetNode), "gmail") || strings.Contains(strings.ToLower(t.Name), "gmail") {
+			props = map[string]any{
+				"to": map[string]any{
+					"type":        "string",
+					"description": "Endereço de email do destinatário (ex: usuario@email.com).",
+				},
+				"subject": map[string]any{
+					"type":        "string",
+					"description": "Assunto do email.",
+				},
+				"message": map[string]any{
+					"type":        "string",
+					"description": "Corpo ou conteúdo da mensagem do email em texto ou HTML.",
+				},
+			}
+			reqFields = []string{"to", "subject", "message"}
+		} else if strings.Contains(strings.ToLower(t.TargetNode), "telegram") || strings.Contains(strings.ToLower(t.TargetNode), "whatsapp") {
+			props = map[string]any{
+				"to": map[string]any{
+					"type":        "string",
+					"description": "Chat ID ou número do destinatário.",
+				},
+				"message": map[string]any{
+					"type":        "string",
+					"description": "Texto da mensagem.",
+				},
+			}
+			reqFields = []string{"to", "message"}
+		} else if t.Type == "http" {
+			props = map[string]any{
+				"query": map[string]any{
+					"type":        "string",
+					"description": "Termo de busca ou parâmetro para a requisição HTTP.",
+				},
+				"input": map[string]any{
+					"type":        "object",
+					"description": "Parâmetros adicionais para a requisição HTTP.",
+				},
+			}
+		} else {
+			props = map[string]any{
+				"query": map[string]any{
+					"type":        "string",
+					"description": "Parâmetro principal para a ferramenta.",
+				},
+				"to": map[string]any{
+					"type":        "string",
+					"description": "Destinatário (se aplicável).",
+				},
+				"subject": map[string]any{
+					"type":        "string",
+					"description": "Assunto (se aplicável).",
+				},
+				"message": map[string]any{
+					"type":        "string",
+					"description": "Mensagem (se aplicável).",
+				},
+				"input": map[string]any{
+					"type":        "object",
+					"description": "Dados estruturados em JSON.",
+				},
+			}
+		}
+
+		paramsObj := map[string]any{
+			"type":       "object",
+			"properties": props,
+		}
+		if len(reqFields) > 0 {
+			paramsObj["required"] = reqFields
+		}
+
+		openAITools = append(openAITools, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        sanitizedName,
+				"description": t.Description,
+				"parameters":  paramsObj,
+			},
+		})
+	}
+
+	var steps []IntermediateStep
+	usageStats := map[string]any{
+		"promptTokens":     0,
+		"completionTokens": 0,
+		"totalTokens":      0,
+	}
+
+	client := &http.Client{Timeout: 60 * time.Second}
+	endpoint := strings.TrimRight(baseURL, "/") + "/chat/completions"
+
+	for i := 0; i < maxIterations; i++ {
+		select {
+		case <-ctx.Done():
+			return "Tempo limite de execução atingido pelo AI Agent.", false, steps, usageStats, ctx.Err()
+		default:
+		}
+
+		log.Printf("[AI Agent] [Loop %d/%d] Requesting reasoning from model '%s'...", i+1, maxIterations, modelName)
+
+		maxTokens := 2048
+		if mt, ok := modelCfg["maxTokens"].(int); ok && mt > 0 {
+			maxTokens = mt
+		} else if mtF, ok := modelCfg["maxTokens"].(float64); ok && mtF > 0 {
+			maxTokens = int(mtF)
+		}
+
+		reqBody := map[string]any{
+			"model":       modelName,
+			"messages":    messages,
+			"temperature": temperature,
+			"max_tokens":  maxTokens,
+			"stream":      false,
+		}
+		if len(openAITools) > 0 {
+			reqBody["tools"] = openAITools
+			reqBody["tool_choice"] = "auto"
+			reqBody["parallel_tool_calls"] = false
+		}
+
+		reqJSON, err := json.Marshal(reqBody)
+		if err != nil {
+			return "", false, steps, usageStats, err
+		}
+
+		var resp *http.Response
+		var respBytes []byte
+		var reqErr error
+
+		for attempt := 0; attempt < 3; attempt++ {
+			if attempt > 0 {
+				select {
+				case <-ctx.Done():
+					return "", false, steps, usageStats, ctx.Err()
+				case <-time.After(time.Duration(attempt*1500) * time.Millisecond):
+				}
+			}
+
+			httpReq, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(reqJSON))
+			if err != nil {
+				return "", false, steps, usageStats, err
+			}
+			httpReq.Header.Set("Content-Type", "application/json")
+			httpReq.Header.Set("Accept", "application/json")
+			httpReq.Header.Set("User-Agent", "Autoyetu-Agent/1.0")
+			if apiKey != "" {
+				httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+			}
+
+			if rawHeaders, ok := modelCfg["customHeaders"].(string); ok && strings.TrimSpace(rawHeaders) != "" {
+				var hdrMap map[string]string
+				if err := json.Unmarshal([]byte(rawHeaders), &hdrMap); err == nil {
+					for hk, hv := range hdrMap {
+						if !strings.EqualFold(hk, "authorization") {
+							httpReq.Header.Set(hk, hv)
+						}
+					}
+				}
+			}
+
+			resp, reqErr = client.Do(httpReq)
+			if reqErr != nil {
+				log.Printf("[AI Agent] [Loop %d] Attempt %d to model '%s' failed: %v", i+1, attempt+1, modelName, reqErr)
+				continue
+			}
+
+			respBytes, _ = io.ReadAll(resp.Body)
+			resp.Body.Close()
+
+			if resp.StatusCode == 503 || resp.StatusCode == 429 {
+				log.Printf("[AI Agent] [Loop %d] Server returned %d. Retrying...", i+1, resp.StatusCode)
+				continue
+			}
+			break
+		}
+
+		if reqErr != nil {
+			if strings.Contains(reqErr.Error(), "context deadline exceeded") || strings.Contains(reqErr.Error(), "Client.Timeout") {
+				return "", false, steps, usageStats, fmt.Errorf("o servidor do modelo '%s' demorou para responder (timeout). Recomendamos usar 'meta/llama-3.3-70b-instruct' que possui alocação de GPUs dedicadas de alta velocidade", modelName)
+			}
+			return "", false, steps, usageStats, fmt.Errorf("falha ao chamar a API do modelo: %w", reqErr)
+		}
+		if resp != nil && resp.StatusCode >= 400 {
+			errStr := string(respBytes)
+			if strings.Contains(errStr, "DEGRADED function cannot be invoked") {
+				return "", false, steps, usageStats, fmt.Errorf("o modelo '%s' está temporariamente em manutenção ou indisponível no cluster da NVIDIA (DEGRADED function). Altere para 'meta/llama-3.3-70b-instruct' ou conecte o Google Gemini", modelName)
+			}
+			if strings.Contains(errStr, "Not found for account") {
+				return "", false, steps, usageStats, fmt.Errorf("o modelo '%s' requer permissões especiais de conta na NVIDIA NIM. Por favor, utilize os modelos da família Meta Llama (como 'meta/llama-3.3-70b-instruct' ou 'meta/llama-3.1-70b-instruct') que estão liberados para todas as contas", modelName)
+			}
+			return "", false, steps, usageStats, fmt.Errorf("erro da API do modelo (%d): %s", resp.StatusCode, errStr)
+		}
+
+		var openAIResp struct {
+			Choices []struct {
+				FinishReason string `json:"finish_reason"`
+				Message      struct {
+					Role      string `json:"role"`
+					Content   string `json:"content"`
+					ToolCalls []struct {
+						ID       string `json:"id"`
+						Type     string `json:"type"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"message"`
+			} `json:"choices"`
+			Usage struct {
+				PromptTokens     int `json:"prompt_tokens"`
+				CompletionTokens int `json:"completion_tokens"`
+				TotalTokens      int `json:"total_tokens"`
+			} `json:"usage"`
+		}
+
+		if err := json.Unmarshal(respBytes, &openAIResp); err != nil {
+			return "", false, steps, usageStats, fmt.Errorf("erro ao decodificar resposta da OpenAI: %w", err)
+		}
+
+		if openAIResp.Usage.TotalTokens > 0 {
+			usageStats["promptTokens"] = usageStats["promptTokens"].(int) + openAIResp.Usage.PromptTokens
+			usageStats["completionTokens"] = usageStats["completionTokens"].(int) + openAIResp.Usage.CompletionTokens
+			usageStats["totalTokens"] = usageStats["totalTokens"].(int) + openAIResp.Usage.TotalTokens
+		}
+
+		if len(openAIResp.Choices) == 0 {
+			return "", false, steps, usageStats, fmt.Errorf("OpenAI retornou choices vazio")
+		}
+
+		choice := openAIResp.Choices[0]
+		msg := choice.Message
+
+		toolCallsToRun := msg.ToolCalls
+		if len(toolCallsToRun) == 0 {
+			// Fallback para modelos (como Llama 3.1 no NVIDIA NIM ou Ollama) que geram tool calls como texto JSON
+			syntheticCalls := extractTextToolCalls(msg.Content, tools)
+			if len(syntheticCalls) > 0 {
+				toolCallsToRun = syntheticCalls
+			} else {
+				log.Printf("[AI Agent] [Loop %d] Final response generated: %s", i+1, msg.Content)
+				return msg.Content, true, steps, usageStats, nil
+			}
+		}
+
+		if len(toolCallsToRun) > 1 && (strings.Contains(strings.ToLower(baseURL), "nvidia") || strings.Contains(strings.ToLower(modelName), "llama") || strings.Contains(strings.ToLower(modelName), "mistral")) {
+			toolCallsToRun = toolCallsToRun[:1]
+		}
+
+		messages = append(messages, map[string]any{
+			"role":       "assistant",
+			"content":    msg.Content,
+			"tool_calls": toolCallsToRun,
+		})
+
+		for _, tc := range toolCallsToRun {
+			log.Printf("[AI Agent] [Loop %d] Invoking tool '%s' with args: %s", i+1, tc.Function.Name, tc.Function.Arguments)
+			toolResult, execErr := executeToolByName(ctx, tc.Function.Name, tc.Function.Arguments, tools, params)
+
+			resultStr := ""
+			if execErr != nil {
+				resultStr = fmt.Sprintf("Erro ao executar ferramenta %s: %v", tc.Function.Name, execErr)
+				log.Printf("[AI Agent] [Loop %d] Tool '%s' returned error: %v", i+1, tc.Function.Name, execErr)
+			} else {
+				rb, _ := json.Marshal(toolResult)
+				resultStr = string(rb)
+				log.Printf("[AI Agent] [Loop %d] Tool '%s' finished -> Output: %s", i+1, tc.Function.Name, resultStr)
+			}
+
+			// Trunca resultados grandes de forma segura contra corte de runes UTF-8
+			resultStr = truncateToolOutput(resultStr, 8192)
+
+			steps = append(steps, IntermediateStep{
+				Iteration: i + 1,
+				Tool:      tc.Function.Name,
+				Input:     tc.Function.Arguments,
+				Output:    toolResult,
+				Timestamp: time.Now().Format(time.RFC3339),
+			})
+
+			messages = append(messages, map[string]any{
+				"role":         "tool",
+				"tool_call_id": tc.ID,
+				"name":         tc.Function.Name,
+				"content":      resultStr,
+			})
+		}
+	}
+
+	return "Limite de iterações atingido sem resposta final.", false, steps, usageStats, nil
+}
+
+// -----------------------------------------------------------------------------
+// Google Gemini Function Calling Loop (Usando Headers e SystemInstruction)
+// -----------------------------------------------------------------------------
+
+func runGeminiLoop(
+	ctx context.Context,
+	modelCfg map[string]any,
+	systemPrompt, userPrompt string,
+	chatHistory []ChatTurn,
+	tools []ToolDefinition,
+	maxIterations int,
+	params orchestrator.ExecutorParams,
+) (string, bool, []IntermediateStep, map[string]any, error) {
+	apiKey, _ := modelCfg["apiKey"].(string)
+	modelName, _ := modelCfg["model"].(string)
+	if modelName == "" {
+		modelName = "gemini-2.0-flash"
+	}
+
+	client := &http.Client{Timeout: 90 * time.Second}
+	urlStr := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", modelName)
+
+	var steps []IntermediateStep
+	usageStats := map[string]any{
+		"promptTokens":     0,
+		"completionTokens": 0,
+		"totalTokens":      0,
+	}
+
+	contents := make([]map[string]any, 0, len(chatHistory)+1)
+	for _, turn := range chatHistory {
+		role := "user"
+		if turn.Role == "assistant" {
+			role = "model"
+		}
+		contents = append(contents, map[string]any{
+			"role": role,
+			"parts": []any{
+				map[string]any{"text": turn.Content},
+			},
+		})
+	}
+	contents = append(contents, map[string]any{
+		"role": "user",
+		"parts": []any{
+			map[string]any{"text": userPrompt},
+		},
+	})
+
+	for i := 0; i < maxIterations; i++ {
+		select {
+		case <-ctx.Done():
+			return "Tempo limite de execução atingido pelo AI Agent.", false, steps, usageStats, ctx.Err()
+		default:
+		}
+
+		log.Printf("[AI Agent] [Gemini Loop %d/%d] Requesting reasoning from model '%s'...", i+1, maxIterations, modelName)
+
+		reqBody := map[string]any{
+			"contents": contents,
+		}
+
+		if systemPrompt != "" {
+			reqBody["systemInstruction"] = map[string]any{
+				"parts": []any{
+					map[string]any{"text": systemPrompt},
+				},
+			}
+		}
+
+		if len(tools) > 0 {
+			var funcDecls []map[string]any
+			for _, t := range tools {
+				sanitizedName := sanitizeToolName(t.Name)
+				funcDecls = append(funcDecls, map[string]any{
+					"name":        sanitizedName,
+					"description": t.Description,
+					"parameters": map[string]any{
+						"type": "OBJECT",
+						"properties": map[string]any{
+							"query": map[string]any{
+								"type":        "STRING",
+								"description": "Texto ou parâmetro de consulta para a ferramenta.",
+							},
+						},
+					},
+				})
+			}
+			reqBody["tools"] = []map[string]any{
+				{"function_declarations": funcDecls},
+			}
+		}
+
+		reqJSON, err := json.Marshal(reqBody)
+		if err != nil {
+			return "", false, steps, usageStats, err
+		}
+
+		var resp *http.Response
+		var respBytes []byte
+		var reqErr error
+
+		for attempt := 0; attempt < 3; attempt++ {
+			if attempt > 0 {
+				select {
+				case <-ctx.Done():
+					return "", false, steps, usageStats, ctx.Err()
+				case <-time.After(time.Duration(attempt*1500) * time.Millisecond):
+				}
+			}
+
+			httpReq, err := http.NewRequestWithContext(ctx, "POST", urlStr, bytes.NewReader(reqJSON))
+			if err != nil {
+				return "", false, steps, usageStats, err
+			}
+			httpReq.Header.Set("Content-Type", "application/json")
+			httpReq.Header.Set("x-goog-api-key", apiKey)
+			httpReq.Header.Set("User-Agent", "Autoyetu-Agent/1.0")
+
+			resp, reqErr = client.Do(httpReq)
+			if reqErr != nil {
+				continue
+			}
+
+			respBytes, _ = io.ReadAll(resp.Body)
+			resp.Body.Close()
+
+			if resp.StatusCode == 503 || resp.StatusCode == 429 {
+				continue
+			}
+			break
+		}
+
+		if reqErr != nil {
+			return "", false, steps, usageStats, fmt.Errorf("falha ao chamar Gemini API: %w", reqErr)
+		}
+		if resp != nil && resp.StatusCode >= 400 {
+			return "", false, steps, usageStats, fmt.Errorf("erro da Gemini API (%d): %s", resp.StatusCode, string(respBytes))
+		}
+
+		var geminiResp struct {
+			Candidates []struct {
+				Content struct {
+					Role  string `json:"role"`
+					Parts []struct {
+						Text         string `json:"text"`
+						FunctionCall *struct {
+							Name string         `json:"name"`
+							Args map[string]any `json:"args"`
+						} `json:"functionCall"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+			UsageMetadata struct {
+				PromptTokenCount     int `json:"promptTokenCount"`
+				CandidatesTokenCount int `json:"candidatesTokenCount"`
+				TotalTokenCount      int `json:"totalTokenCount"`
+			} `json:"usageMetadata"`
+		}
+
+		if err := json.Unmarshal(respBytes, &geminiResp); err != nil {
+			return "", false, steps, usageStats, fmt.Errorf("falha ao decodificar resposta do Gemini: %w", err)
+		}
+
+		if geminiResp.UsageMetadata.TotalTokenCount > 0 {
+			usageStats["promptTokens"] = usageStats["promptTokens"].(int) + geminiResp.UsageMetadata.PromptTokenCount
+			usageStats["completionTokens"] = usageStats["completionTokens"].(int) + geminiResp.UsageMetadata.CandidatesTokenCount
+			usageStats["totalTokens"] = usageStats["totalTokens"].(int) + geminiResp.UsageMetadata.TotalTokenCount
+		}
+
+		if len(geminiResp.Candidates) == 0 || len(geminiResp.Candidates[0].Content.Parts) == 0 {
+			return "", false, steps, usageStats, fmt.Errorf("Gemini retornou resposta vazia")
+		}
+
+		candidateContent := geminiResp.Candidates[0].Content
+		parts := candidateContent.Parts
+
+		modelParts := make([]any, 0, len(parts))
+		var functionCallsToExecute []struct {
+			Name string
+			Args map[string]any
+		}
+
+		for _, p := range parts {
+			if p.FunctionCall != nil {
+				modelParts = append(modelParts, map[string]any{
+					"functionCall": map[string]any{
+						"name": p.FunctionCall.Name,
+						"args": p.FunctionCall.Args,
+					},
+				})
+				functionCallsToExecute = append(functionCallsToExecute, struct {
+					Name string
+					Args map[string]any
+				}{
+					Name: p.FunctionCall.Name,
+					Args: p.FunctionCall.Args,
+				})
+			} else if p.Text != "" {
+				modelParts = append(modelParts, map[string]any{
+					"text": p.Text,
+				})
+			}
+		}
+
+		contents = append(contents, map[string]any{
+			"role":  "model",
+			"parts": modelParts,
+		})
+
+		if len(functionCallsToExecute) == 0 {
+			var sb strings.Builder
+			for _, p := range parts {
+				if p.Text != "" {
+					sb.WriteString(p.Text)
+				}
+			}
+			finalText := sb.String()
+			log.Printf("[AI Agent] [Gemini Loop %d] Final response generated: %s", i+1, finalText)
+			return finalText, true, steps, usageStats, nil
+		}
+
+		// Agrupa TODAS as respostas de função em um único turno com partes consecutivas
+		var functionResponseParts []any
+		for _, fc := range functionCallsToExecute {
+			argsJSON, _ := json.Marshal(fc.Args)
+			log.Printf("[AI Agent] [Gemini Loop %d] Invoking tool '%s' with args: %s", i+1, fc.Name, string(argsJSON))
+			toolResult, execErr := executeToolByName(ctx, fc.Name, string(argsJSON), tools, params)
+
+			steps = append(steps, IntermediateStep{
+				Iteration: i + 1,
+				Tool:      fc.Name,
+				Input:     fc.Args,
+				Output:    toolResult,
+				Timestamp: time.Now().Format(time.RFC3339),
+			})
+
+			// Trunca de forma consistente e assegura que a resposta seja sempre um Objeto JSON
+			var resMap map[string]any
+			if execErr != nil {
+				resMap = map[string]any{"error": execErr.Error()}
+				log.Printf("[AI Agent] [Gemini Loop %d] Tool '%s' returned error: %v", i+1, fc.Name, execErr)
+			} else {
+				rawBytes, _ := json.Marshal(toolResult)
+				truncatedStr := truncateToolOutput(string(rawBytes), 8192)
+				var reParsed any
+				if err := json.Unmarshal([]byte(truncatedStr), &reParsed); err == nil {
+					if m, ok := reParsed.(map[string]any); ok {
+						resMap = m
+					} else {
+						resMap = map[string]any{"result": reParsed}
+					}
+				} else {
+					resMap = map[string]any{"result": truncatedStr}
+				}
+				log.Printf("[AI Agent] [Gemini Loop %d] Tool '%s' finished -> Output: %s", i+1, fc.Name, truncatedStr)
+			}
+
+			functionResponseParts = append(functionResponseParts, map[string]any{
+				"functionResponse": map[string]any{
+					"name":     fc.Name,
+					"response": resMap,
+				},
+			})
+		}
+
+		contents = append(contents, map[string]any{
+			"role":  "function",
+			"parts": functionResponseParts,
+		})
+	}
+
+	return "Limite de iterações do Gemini atingido.", false, steps, usageStats, nil
+}
+
+// -----------------------------------------------------------------------------
+// Memory Loader & Saver
+// -----------------------------------------------------------------------------
+
+func loadChatHistory(ctx context.Context, memoryDef map[string]any, params orchestrator.ExecutorParams) []ChatTurn {
+	var history []ChatTurn
+	sessionID, _ := memoryDef["sessionId"].(string)
+	if sessionID == "" {
+		return history
+	}
+
+	limit := 10
+	if l, ok := memoryDef["contextWindowLength"].(int); ok && l > 0 {
+		limit = l
+	} else if lF, ok := memoryDef["contextWindowLength"].(float64); ok && lF > 0 {
+		limit = int(lF)
+	}
+
+	mType, _ := memoryDef["type"].(string)
+
+	// Redis Strategy
+	if mType == "redis" && redis.Client != nil {
+		key := "chat:session:" + sessionID
+		vals, err := redis.Client.LRange(ctx, key, -int64(limit*2), -1).Result()
+		if err == nil {
+			for _, v := range vals {
+				var turn ChatTurn
+				if err := json.Unmarshal([]byte(v), &turn); err == nil {
+					history = append(history, turn)
+				}
+			}
+			return history
+		}
+	}
+
+	// PostgreSQL Strategy
+	if params.DB != nil {
+		var dbMsgs []model.ChatMessage
+		err := params.DB.Where("session_id = ?", sessionID).
+			Order("created_at desc").
+			Limit(limit * 2).
+			Find(&dbMsgs).Error
+		if err == nil {
+			for i := len(dbMsgs) - 1; i >= 0; i-- {
+				history = append(history, ChatTurn{
+					Role:    dbMsgs[i].Role,
+					Content: dbMsgs[i].Content,
+				})
+			}
+		}
+	}
+
+	return history
+}
+
+func saveChatTurn(ctx context.Context, memoryDef map[string]any, userPrompt, finalAnswer string, params orchestrator.ExecutorParams) {
+	sessionID, _ := memoryDef["sessionId"].(string)
+	if sessionID == "" {
+		return
+	}
+
+	mType, _ := memoryDef["type"].(string)
+
+	ttlSec := 86400
+	if t, ok := memoryDef["sessionTtl"].(int); ok && t > 0 {
+		ttlSec = t
+	} else if tF, ok := memoryDef["sessionTtl"].(float64); ok && tF > 0 {
+		ttlSec = int(tF)
+	}
+
+	// Save to Redis
+	if mType == "redis" && redis.Client != nil {
+		key := "chat:session:" + sessionID
+		uTurn, _ := json.Marshal(ChatTurn{Role: "user", Content: userPrompt})
+		aTurn, _ := json.Marshal(ChatTurn{Role: "assistant", Content: finalAnswer})
+
+		pipe := redis.Client.Pipeline()
+		pipe.RPush(ctx, key, string(uTurn), string(aTurn))
+		pipe.Expire(ctx, key, time.Duration(ttlSec)*time.Second)
+		_, _ = pipe.Exec(ctx)
+		return
+	}
+
+	// Save to PostgreSQL com ordenação cronológica estrita
+	if params.DB != nil {
+		now := time.Now()
+		userMsg := model.ChatMessage{
+			ID:         uuid.New().String(),
+			SessionID:  sessionID,
+			UserID:     params.UserID,
+			WorkflowID: params.WorkflowID,
+			Role:       "user",
+			Content:    userPrompt,
+			CreatedAt:  now,
+		}
+		asstMsg := model.ChatMessage{
+			ID:         uuid.New().String(),
+			SessionID:  sessionID,
+			UserID:     params.UserID,
+			WorkflowID: params.WorkflowID,
+			Role:       "assistant",
+			Content:    finalAnswer,
+			CreatedAt:  now.Add(2 * time.Millisecond),
+		}
+		_ = params.DB.Create(&[]model.ChatMessage{userMsg, asstMsg}).Error
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Tool Dispatcher — Delegando para os Executores Centrais Oficiais
+// -----------------------------------------------------------------------------
+
+func matchTool(t ToolDefinition, toolName string) bool {
+	norm := func(s string) string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		s = strings.ReplaceAll(s, "_", "")
+		s = strings.ReplaceAll(s, "-", "")
+		s = strings.ReplaceAll(s, " ", "")
+		return s
+	}
+
+	target := norm(toolName)
+	if norm(t.Name) == target || norm(sanitizeToolName(t.Name)) == target || norm(t.TargetNode) == target {
+		return true
+	}
+	if t.Type == "code" && (strings.Contains(target, "code") || strings.Contains(target, "javascript") || strings.Contains(target, "js")) {
+		return true
+	}
+	if t.Type == "http" && (strings.Contains(target, "http") || strings.Contains(target, "fetch") || strings.Contains(target, "api")) {
+		return true
+	}
+	return false
+}
+
+func repairMalformedToolJSON(raw string) string {
+	queryIdx := strings.Index(raw, `"query":`)
+	if queryIdx == -1 {
+		queryIdx = strings.Index(raw, `"code":`)
+	}
+	if queryIdx != -1 {
+		// Localiza o início da string após a chave
+		sub := raw[queryIdx+7:]
+		firstQuote := strings.Index(sub, `"`)
+		if firstQuote != -1 {
+			valStart := queryIdx + 7 + firstQuote + 1
+			// Localiza o final do valor (antes de outro campo ou fechamento de objeto)
+			valEnd := -1
+			markers := []string{`", "`, `","`, `",\n`, `",\r`, `"\n}`, `"\r\n}`, `"}`}
+			for _, m := range markers {
+				if idx := strings.Index(raw[valStart:], m); idx != -1 {
+					if valEnd == -1 || idx < valEnd {
+						valEnd = idx
+					}
+				}
+			}
+			if valEnd != -1 {
+				innerContent := raw[valStart : valStart+valEnd]
+				var sb strings.Builder
+				for i := 0; i < len(innerContent); i++ {
+					if innerContent[i] == '"' && (i == 0 || innerContent[i-1] != '\\') {
+						sb.WriteByte('\'')
+					} else {
+						sb.WriteByte(innerContent[i])
+					}
+				}
+				raw = raw[:valStart] + sb.String() + raw[valStart+valEnd:]
+			}
+		}
+	}
+	return raw
+}
+
+func extractTextToolCalls(content string, tools []ToolDefinition) []struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+} {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return nil
+	}
+
+	// Remove formatação de bloco de código markdown (```json ... ```)
+	if strings.HasPrefix(trimmed, "```") {
+		lines := strings.Split(trimmed, "\n")
+		if len(lines) >= 2 {
+			if strings.HasPrefix(lines[0], "```") {
+				lines = lines[1:]
+			}
+			if len(lines) > 0 && strings.HasPrefix(lines[len(lines)-1], "```") {
+				lines = lines[:len(lines)-1]
+			}
+			trimmed = strings.TrimSpace(strings.Join(lines, "\n"))
+		}
+	}
+
+	// Remove tags XML (<tool_call>...</tool_call>)
+	if strings.Contains(trimmed, "<tool_call>") {
+		start := strings.Index(trimmed, "<tool_call>") + len("<tool_call>")
+		end := strings.Index(trimmed, "</tool_call>")
+		if end > start {
+			trimmed = strings.TrimSpace(trimmed[start:end])
+		}
+	}
+
+	type rawCall struct {
+		Name        string         `json:"name"`
+		Tool        string         `json:"tool"`
+		Action      string         `json:"action"`
+		Function    string         `json:"function"`
+		Parameters  map[string]any `json:"parameters"`
+		Arguments   map[string]any `json:"arguments"`
+		Args        map[string]any `json:"args"`
+		Input       map[string]any `json:"input"`
+		ActionInput map[string]any `json:"action_input"`
+	}
+
+	var parsed rawCall
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		repaired := repairMalformedToolJSON(trimmed)
+		_ = json.Unmarshal([]byte(repaired), &parsed)
+	}
+
+	targetName := parsed.Name
+	if targetName == "" {
+		targetName = parsed.Tool
+	}
+	if targetName == "" {
+		targetName = parsed.Action
+	}
+	if targetName == "" {
+		targetName = parsed.Function
+	}
+
+		if targetName != "" {
+			var argsObj map[string]any
+			if parsed.Parameters != nil {
+				argsObj = parsed.Parameters
+			} else if parsed.Arguments != nil {
+				argsObj = parsed.Arguments
+			} else if parsed.Args != nil {
+				argsObj = parsed.Args
+			} else if parsed.Input != nil {
+				argsObj = parsed.Input
+			} else if parsed.ActionInput != nil {
+				argsObj = parsed.ActionInput
+			} else {
+				var rootMap map[string]any
+				if err := json.Unmarshal([]byte(trimmed), &rootMap); err == nil {
+					delete(rootMap, "name")
+					delete(rootMap, "tool")
+					delete(rootMap, "action")
+					delete(rootMap, "function")
+					argsObj = rootMap
+				}
+			}
+
+			argsBytes, _ := json.Marshal(argsObj)
+			return []struct {
+				ID       string `json:"id"`
+				Type     string `json:"type"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			}{
+				{
+					ID:   "call_synthetic_0",
+					Type: "function",
+					Function: struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					}{
+						Name:      targetName,
+						Arguments: string(argsBytes),
+					},
+				},
+			}
+		}
+
+	return nil
+}
+
+func executeToolByName(
+	ctx context.Context,
+	toolName string,
+	argsRaw string,
+	tools []ToolDefinition,
+	params orchestrator.ExecutorParams,
+) (any, error) {
+	var targetTool *ToolDefinition
+	for i := range tools {
+		if matchTool(tools[i], toolName) {
+			targetTool = &tools[i]
+			break
+		}
+	}
+
+	if targetTool == nil {
+		return nil, fmt.Errorf("ferramenta '%s' não encontrada", toolName)
+	}
+
+	var parsedArgs map[string]any
+	_ = json.Unmarshal([]byte(argsRaw), &parsedArgs)
+	if parsedArgs == nil {
+		parsedArgs = map[string]any{"raw": argsRaw}
+	}
+
+	switch targetTool.Type {
+	case "code":
+		// Reutiliza o executor oficial do CODE (QuickJS sandbox pool, timeouts, limits)
+		execFn, exists := node_definition.GetGlobalExecutor("CODE")
+		if exists && execFn != nil {
+			mergedContext := make(orchestrator.WorkflowContext)
+			for k, v := range params.Context {
+				mergedContext[k] = v
+			}
+			for k, v := range parsedArgs {
+				mergedContext[k] = v
+			}
+			mergedContext["args"] = parsedArgs
+			mergedContext["json"] = parsedArgs
+			mergedContext["$json"] = parsedArgs
+
+			codeToRun := targetTool.Code
+			if dynCode, ok := parsedArgs["code"].(string); ok && strings.TrimSpace(dynCode) != "" {
+				codeToRun = dynCode
+			} else if dynCode, ok := parsedArgs["script"].(string); ok && strings.TrimSpace(dynCode) != "" {
+				codeToRun = dynCode
+			} else if dynCode, ok := parsedArgs["query"].(string); ok && strings.TrimSpace(dynCode) != "" {
+				codeToRun = dynCode
+			} else if rawStr, ok := parsedArgs["raw"].(string); ok && strings.TrimSpace(rawStr) != "" && (strings.Contains(rawStr, ";") || strings.Contains(rawStr, "return") || strings.Contains(rawStr, "let ") || strings.Contains(rawStr, "const ") || strings.Contains(rawStr, "var ") || strings.Contains(rawStr, "function") || strings.Contains(rawStr, "for (") || strings.Contains(rawStr, "=>") || strings.Contains(rawStr, "{")) {
+				codeToRun = rawStr
+			}
+
+			// Se o script é o placeholder de calculadora padrão e o modelo não enviou nenhum código
+			if strings.Contains(codeToRun, "operation === 'add'") && parsedArgs["code"] == nil && parsedArgs["query"] == nil && parsedArgs["script"] == nil && parsedArgs["a"] == nil {
+				return map[string]any{
+					"error": "Nenhum código JavaScript foi fornecido. Por favor, forneça o script completo no campo 'code' com a instrução 'return'.",
+				}, nil
+			}
+
+			trimmedCode := strings.TrimSpace(codeToRun)
+			if !strings.Contains(trimmedCode, "return ") && !strings.Contains(trimmedCode, "return\n") && !strings.Contains(trimmedCode, "return;") && !strings.Contains(trimmedCode, "return\r\n") {
+				if strings.Contains(trimmedCode, "arr") {
+					codeToRun = trimmedCode + "\nreturn arr;"
+				} else if strings.Contains(trimmedCode, "result") {
+					codeToRun = trimmedCode + "\nreturn result;"
+				} else if strings.Contains(trimmedCode, "data") {
+					codeToRun = trimmedCode + "\nreturn data;"
+				} else if strings.Contains(trimmedCode, "items") {
+					codeToRun = trimmedCode + "\nreturn items;"
+				} else if strings.Contains(trimmedCode, "output") {
+					codeToRun = trimmedCode + "\nreturn output;"
+				}
+			}
+
+			codeParams := orchestrator.ExecutorParams{
+				NodeID:      params.NodeID,
+				NodeType:    "CODE",
+				WorkflowID:  params.WorkflowID,
+				UserID:      params.UserID,
+				WorkspaceID: params.WorkspaceID,
+				Data: map[string]any{
+					"code": codeToRun,
+					"mode": "runOnceForAllItems",
+				},
+				InputItems: []orchestrator.WorkflowContext{
+					parsedArgs,
+					{"args": parsedArgs, "json": parsedArgs},
+				},
+				Context: mergedContext,
+				DB:      params.DB,
+				Meta:    params.Meta,
+			}
+
+			resCtx, err := execFn(ctx, codeParams)
+			if err != nil {
+				return nil, fmt.Errorf("erro no Code Tool: %w", err)
+			}
+			if items, ok := resCtx["items"].([]map[string]any); ok && len(items) > 0 {
+				return items[0], nil
+			}
+			if itemsAny, ok := resCtx["items"].([]any); ok && len(itemsAny) > 0 {
+				return itemsAny[0], nil
+			}
+			return resCtx, nil
+		}
+		return parsedArgs, nil
+
+	case "http":
+		// Reutiliza o executor oficial HTTP_REQUEST (com SSRF dialer, DNS check, timeout, retry e headers)
+		execFn, exists := node_definition.GetGlobalExecutor("HTTP_REQUEST")
+		if exists && execFn != nil {
+			mergedContext := make(orchestrator.WorkflowContext)
+			for k, v := range params.Context {
+				mergedContext[k] = v
+			}
+			for k, v := range parsedArgs {
+				mergedContext[k] = v
+			}
+			mergedContext["args"] = parsedArgs
+			mergedContext["json"] = parsedArgs
+			mergedContext["$json"] = parsedArgs
+			if qVal, ok := parsedArgs["query"]; ok {
+				mergedContext["query"] = qVal
+			}
+
+			httpParams := orchestrator.ExecutorParams{
+				NodeID:      params.NodeID,
+				NodeType:    "HTTP_REQUEST",
+				WorkflowID:  params.WorkflowID,
+				UserID:      params.UserID,
+				WorkspaceID: params.WorkspaceID,
+				Data: map[string]any{
+					"url":            targetTool.URL,
+					"method":         targetTool.Method,
+					"headers":        targetTool.Headers,
+					"queryParams":    targetTool.QueryParams,
+					"body":           targetTool.Body,
+					"responseFormat": "json",
+					"timeout":        15,
+				},
+				Context: mergedContext,
+				DB:      params.DB,
+				Meta:    params.Meta,
+			}
+
+			resCtx, err := execFn(ctx, httpParams)
+			if err != nil {
+				return nil, fmt.Errorf("erro no HTTP Tool: %w", err)
+			}
+			return resCtx, nil
+		}
+		return nil, fmt.Errorf("executor de HTTP_REQUEST não disponível")
+
+	case "workflow":
+		wfID := targetTool.WorkflowID
+		if wfID == "" {
+			if id, ok := parsedArgs["workflowId"].(string); ok {
+				wfID = id
+			}
+		}
+		if params.DB != nil && wfID != "" {
+			var wf model.Workflow
+			if err := params.DB.Where("id = ?", wfID).First(&wf).Error; err != nil {
+				return nil, fmt.Errorf("workflow '%s' associado à ferramenta não foi encontrado", wfID)
+			}
+
+			currDepth := 0
+			if d, ok := params.Context["__agentDepth"].(int); ok {
+				currDepth = d
+			}
+			if currDepth >= 5 {
+				return nil, fmt.Errorf("limite de recursão de workflows atingido (máx 5 níveis)")
+			}
+
+			mergedContext := make(orchestrator.WorkflowContext)
+			for k, v := range params.Context {
+				mergedContext[k] = v
+			}
+			for k, v := range parsedArgs {
+				mergedContext[k] = v
+			}
+			mergedContext["args"] = parsedArgs
+			mergedContext["json"] = parsedArgs
+			mergedContext["$json"] = parsedArgs
+			mergedContext["__agentDepth"] = currDepth + 1
+
+			execFn, exists := node_definition.GetGlobalExecutor("CALL_WORKFLOW")
+			if exists && execFn != nil {
+				wfParams := orchestrator.ExecutorParams{
+					NodeID:      params.NodeID,
+					NodeType:    "CALL_WORKFLOW",
+					WorkflowID:  params.WorkflowID,
+					UserID:      params.UserID,
+					WorkspaceID: params.WorkspaceID,
+					Data: map[string]any{
+						"workflowId": wf.ID,
+					},
+					Context: mergedContext,
+					DB:      params.DB,
+					Meta:    params.Meta,
+				}
+				resCtx, err := execFn(ctx, wfParams)
+				if err != nil {
+					return nil, fmt.Errorf("erro ao invocar sub-workflow '%s': %w", wf.Name, err)
+				}
+				return resCtx, nil
+			}
+
+			return map[string]any{
+				"workflowId":   wf.ID,
+				"workflowName": wf.Name,
+				"status":       "dispatched",
+				"args":         parsedArgs,
+			}, nil
+		}
+		return nil, fmt.Errorf("ID de workflow não especificado ou banco de dados indisponível")
+
+	case "retriever":
+		collection := "knowledge_base"
+		if coll, ok := targetTool.NodeData["collection"].(string); ok && coll != "" {
+			collection = coll
+		}
+		if params.DB != nil {
+			var docs []model.VectorDocument
+			queryText := strings.TrimSpace(fmt.Sprint(parsedArgs["query"]))
+			if queryText == "" || queryText == "<nil>" {
+				queryText = strings.TrimSpace(argsRaw)
+			}
+
+			if queryText != "" && queryText != "{}" {
+				params.DB.Where("collection = ? AND (content ILIKE ? OR metadata::text ILIKE ?)", collection, "%"+queryText+"%", "%"+queryText+"%").Limit(5).Find(&docs)
+				if len(docs) == 0 {
+					words := strings.Fields(queryText)
+					if len(words) > 0 {
+						params.DB.Where("collection = ? AND content ILIKE ?", collection, "%"+words[0]+"%").Limit(5).Find(&docs)
+					}
+				}
+			} else {
+				params.DB.Where("collection = ?", collection).Limit(5).Find(&docs)
+			}
+
+			results := make([]map[string]any, 0, len(docs))
+			for _, d := range docs {
+				results = append(results, map[string]any{
+					"content":    d.Content,
+					"collection": d.Collection,
+				})
+			}
+			return map[string]any{
+				"collection": collection,
+				"query":      queryText,
+				"documents":  results,
+			}, nil
+		}
+		return map[string]any{
+			"collection": collection,
+			"documents":  []any{},
+		}, nil
+
+	default: // Universal integration action node (ex: GOOGLE_GMAIL_SEND_EMAIL, TELEGRAM_SEND_MESSAGE, etc.)
+		targetNodeType := targetTool.TargetNode
+		if targetNodeType == "" {
+			targetNodeType = targetTool.Name
+		}
+		execFn, exists := node_definition.GetGlobalExecutor(targetNodeType)
+		if exists && execFn != nil {
+			mergedData := make(map[string]any)
+			for k, v := range targetTool.NodeData {
+				mergedData[k] = v
+			}
+			for k, v := range parsedArgs {
+				mergedData[k] = v
+			}
+			if inputStr, ok := parsedArgs["input"].(string); ok && strings.HasPrefix(strings.TrimSpace(inputStr), "{") {
+				var nestedInput map[string]any
+				if err := json.Unmarshal([]byte(inputStr), &nestedInput); err == nil {
+					for nk, nv := range nestedInput {
+						mergedData[nk] = nv
+					}
+				}
+			} else if inputObj, ok := parsedArgs["input"].(map[string]any); ok {
+				for nk, nv := range inputObj {
+					mergedData[nk] = nv
+				}
+			}
+
+			if attVal, ok := parsedArgs["attachments"]; ok && attVal != nil {
+				mergedData["attachments"] = attVal
+			}
+			if toVal, ok := parsedArgs["to"].(string); ok && toVal != "" {
+				mergedData["to"] = toVal
+			}
+			if subjVal, ok := parsedArgs["subject"].(string); ok && subjVal != "" {
+				mergedData["subject"] = subjVal
+			}
+			if msgVal, ok := parsedArgs["message"].(string); ok && msgVal != "" {
+				mergedData["message"] = msgVal
+				mergedData["body"] = msgVal
+				mergedData["text"] = msgVal
+			}
+			if fileVal, ok := parsedArgs["fileId"].(string); ok && fileVal != "" {
+				mergedData["fileId"] = fileVal
+			} else if fileVal, ok := parsedArgs["file_id"].(string); ok && fileVal != "" {
+				mergedData["fileId"] = fileVal
+			} else if fileVal, ok := parsedArgs["id"].(string); ok && fileVal != "" {
+				mergedData["fileId"] = fileVal
+			} else if qVal, ok := parsedArgs["query"].(string); ok && qVal != "" {
+				if _, exists := mergedData["fileId"]; !exists || mergedData["fileId"] == "" {
+					mergedData["fileId"] = qVal
+				}
+			}
+
+			toolParams := orchestrator.ExecutorParams{
+				NodeID:      params.NodeID,
+				NodeType:    targetNodeType,
+				WorkflowID:  params.WorkflowID,
+				UserID:      params.UserID,
+				WorkspaceID: params.WorkspaceID,
+				Data:        mergedData,
+				Context:     params.Context,
+				DB:          params.DB,
+				Meta:        params.Meta,
+			}
+
+			resCtx, err := execFn(ctx, toolParams)
+			if err != nil {
+				return nil, fmt.Errorf("falha ao executar ação %s: %w", targetNodeType, err)
+			}
+
+			if binData, ok := resCtx["$binary"]; ok && binData != nil {
+				if params.Context == nil {
+					params.Context = make(orchestrator.WorkflowContext)
+				}
+				var targetBinMap map[string]any
+				if currBin, exists := params.Context["$binary"].(map[string]any); exists {
+					targetBinMap = currBin
+				} else {
+					targetBinMap = make(map[string]any)
+					params.Context["$binary"] = targetBinMap
+				}
+				if newBinMap, ok := binData.(map[string]any); ok {
+					for k, v := range newBinMap {
+						targetBinMap[k] = v
+					}
+				}
+			}
+
+			return resCtx, nil
+		}
+
+		return map[string]any{
+			"tool":    targetTool.Name,
+			"action":  targetNodeType,
+			"args":    parsedArgs,
+			"success": true,
+		}, nil
+	}
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_documents/document_loader.go`
+
+```go
+package ai_documents
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/storage"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+	json "github.com/goccy/go-json"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Document Loader
+// -----------------------------------------------------------------------------
+
+func GetDocumentLoaderDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_DOCUMENT_LOADER",
+		DisplayName:    "Document Loader (from $binary / Text)",
+		Description:    "Carrega e extrai o texto de arquivos armazenados no $binary (PDF, TXT, CSV, Markdown) para processamento em RAG.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_documents",
+		GroupID:        "documents",
+		Tags:           []string{"ai", "document", "loader", "pdf", "text", "binary", "rag"},
+		Version:        1,
+		Inputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+		},
+		Outputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+			{Name: "document", Type: "ai_document"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Binary Property Name",
+				Name:        "binaryProperty",
+				Type:        "string",
+				Default:     "data",
+				Placeholder: "e.g. data ou attachment_1",
+				Description: "Nome do campo em $binary onde o arquivo está armazenado.",
+			},
+			{
+				DisplayName: "Custom Text Input (Fallback)",
+				Name:        "text",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 4},
+				Placeholder: "Ou insira o texto diretamente aqui...",
+			},
+			{
+				DisplayName: "Variable Name",
+				Name:        "variableName",
+				Type:        "string",
+				Default:     "documentLoader",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Document Loader
+// -----------------------------------------------------------------------------
+
+func ExecuteDocumentLoader(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	binKey := getString(params.Data, "binaryProperty", "data")
+	customText, _ := template.Render(getString(params.Data, "text", ""), params.Context)
+	varName := getString(params.Data, "variableName", "documentLoader")
+
+	extractedText := customText
+	fileName := "document.txt"
+
+	if binMap, ok := params.Context["$binary"].(map[string]any); ok && binMap != nil {
+		if rawBin, exists := binMap[binKey]; exists {
+			adapter := storage.GetDefaultAdapter()
+			if adapter != nil {
+				binBytes, _ := json.Marshal(rawBin)
+				var binObj storage.BinaryObject
+				_ = json.Unmarshal(binBytes, &binObj)
+
+				if binObj.StoragePath != "" {
+					reader, err := adapter.Read(ctx, binObj.StoragePath)
+					if err == nil {
+						defer reader.Close()
+						b, _ := io.ReadAll(reader)
+						extractedText = string(b)
+						if binObj.FileName != "" {
+							fileName = binObj.FileName
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if strings.TrimSpace(extractedText) == "" {
+		return nil, fmt.Errorf("nenhum conteúdo de texto ou arquivo encontrado para carregar")
+	}
+
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"text":     extractedText,
+			"content":  extractedText,
+			"fileName": fileName,
+			"length":   len(extractedText),
+		},
+		"ai_document": map[string]any{
+			"content":  extractedText,
+			"fileName": fileName,
+		},
+	}, nil
+}
+
+func getString(data map[string]any, key, def string) string {
+	if v, ok := data[key].(string); ok {
+		return v
+	}
+	return def
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_documents/register.go`
+
+```go
+package ai_documents
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+const (
+	docIconDefault      = "file-text"
+	splitterIconDefault = "scissors"
+)
+
+// RegisterWithIcon registers all AI Document nodes
+func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
+	if icon == "" {
+		icon = docIconDefault
+	}
+
+	r.Register(GetDocumentLoaderDescriptor(icon), ExecuteDocumentLoader)
+	r.Register(GetTextSplitterDescriptor(splitterIconDefault), ExecuteTextSplitter)
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_documents/text_splitter.go`
+
+```go
+package ai_documents
+
+import (
+	"context"
+	"strings"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Text Splitter
+// -----------------------------------------------------------------------------
+
+func GetTextSplitterDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_TEXT_SPLITTER",
+		DisplayName:    "Recursive Text Splitter",
+		Description:    "Divide textos extensos em trechos (chunks) semânticos com sobreposição para indexação precisa em Vector Stores.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_documents",
+		GroupID:        "documents",
+		Tags:           []string{"ai", "text", "splitter", "chunk", "rag", "overlap"},
+		Version:        1,
+		Inputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+		},
+		Outputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Text to Split",
+				Name:        "text",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 4},
+				Default:     "{{ $json.text || $json.content }}",
+				Placeholder: "e.g. {{ $json.text }}",
+				Required:    true,
+			},
+			{
+				DisplayName: "Chunk Size (Caracteres)",
+				Name:        "chunkSize",
+				Type:        "number",
+				Default:     1000,
+				Description: "Tamanho máximo aproximado de cada pedaço de texto.",
+			},
+			{
+				DisplayName: "Chunk Overlap (Sobreposição)",
+				Name:        "chunkOverlap",
+				Type:        "number",
+				Default:     200,
+				Description: "Caracteres repetidos entre chunks consecutivos para preservar coerência semântica.",
+			},
+			{
+				DisplayName: "Variable Name",
+				Name:        "variableName",
+				Type:        "string",
+				Default:     "textSplitter",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Text Splitter
+// -----------------------------------------------------------------------------
+
+func ExecuteTextSplitter(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	textRaw := getString(params.Data, "text", "{{ $json.text || $json.content }}")
+	text, _ := template.Render(textRaw, params.Context)
+	chunkSize := int(getFloat(params.Data, "chunkSize", 1000))
+	chunkOverlap := int(getFloat(params.Data, "chunkOverlap", 200))
+	varName := getString(params.Data, "variableName", "textSplitter")
+
+	if chunkSize <= 0 {
+		chunkSize = 1000
+	}
+	if chunkOverlap < 0 || chunkOverlap >= chunkSize {
+		chunkOverlap = 200
+	}
+
+	chunks := recursiveSplit(text, chunkSize, chunkOverlap)
+	items := make([]map[string]any, 0, len(chunks))
+	for i, c := range chunks {
+		items = append(items, map[string]any{
+			"index":   i,
+			"content": c,
+			"text":    c,
+			"length":  len(c),
+		})
+	}
+
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"items":      items,
+			"total":      len(chunks),
+			"chunkSize":  chunkSize,
+			"overlap":    chunkOverlap,
+		},
+		"items": items,
+	}, nil
+}
+
+func recursiveSplit(text string, chunkSize, overlap int) []string {
+	if len(text) <= chunkSize {
+		return []string{text}
+	}
+
+	var chunks []string
+	step := chunkSize - overlap
+	if step <= 0 {
+		step = chunkSize
+	}
+
+	for i := 0; i < len(text); i += step {
+		end := i + chunkSize
+		if end > len(text) {
+			end = len(text)
+		}
+		chunk := strings.TrimSpace(text[i:end])
+		if chunk != "" {
+			chunks = append(chunks, chunk)
+		}
+		if end == len(text) {
+			break
+		}
+	}
+	return chunks
+}
+
+func getFloat(data map[string]any, key string, def float64) float64 {
+	if v, ok := data[key].(float64); ok {
+		return v
+	}
+	if v, ok := data[key].(int); ok {
+		return float64(v)
+	}
+	return def
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_embeddings/custom_openai_embeddings.go`
+
+```go
+package ai_embeddings
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Universal Custom OpenAI-Compatible Embeddings
+// -----------------------------------------------------------------------------
+
+func GetCustomOpenAIEmbeddingsDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "CUSTOM_OPENAI_EMBEDDINGS",
+		DisplayName:    "OpenAI-Compatible Embeddings / Custom",
+		Description:    "Gera embeddings vetoriais com qualquer servidor local ou provedor compatível com OpenAI (Ollama, LM Studio, vLLM, TEI, etc.).",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_embeddings",
+		GroupID:        "embeddings",
+		Tags:           []string{"ai", "embeddings", "vector", "custom", "local", "ollama", "lmstudio", "vllm", "rag", "search"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "embedding", Type: "ai_embedding"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Base URL (Endpoint do Servidor)",
+				Name:        "baseUrl",
+				Type:        "string",
+				Required:    true,
+				Default:     "http://localhost:11434/v1",
+				Placeholder: "http://localhost:11434/v1 ou http://localhost:1234/v1",
+				Description: "URL base do endpoint de embeddings (ex: Ollama http://localhost:11434/v1).",
+			},
+			{
+				DisplayName: "Model Name",
+				Name:        "model",
+				Type:        "string",
+				Required:    true,
+				Default:     "nomic-embed-text",
+				Placeholder: "ex: nomic-embed-text, all-minilm, bge-large-en-v1.5",
+				Description: "Nome do modelo de embeddings configurado no seu servidor.",
+			},
+			{
+				DisplayName: "Credential (Opcional)",
+				Name:        "credentialId",
+				Type:        "credential",
+				Description: "Selecione uma credencial ou deixe em branco para servidores locais sem autenticação.",
+			},
+			{
+				DisplayName: "Dimensions (Dimensões do Vetor)",
+				Name:        "dimensions",
+				Type:        "number",
+				Default:     1536,
+				Description: "Número de dimensões do vetor gerado pelo modelo.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Custom OpenAI-Compatible Embeddings
+// -----------------------------------------------------------------------------
+
+func ExecuteCustomOpenAIEmbeddings(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	apiKey := resolveApiKey(params)
+
+	baseURL, _ := template.Render(getString(params.Data, "baseUrl", "http://localhost:11434/v1"), params.Context)
+	if baseURL == "" {
+		baseURL = "http://localhost:11434/v1"
+	}
+
+	modelName, _ := template.Render(getString(params.Data, "model", "nomic-embed-text"), params.Context)
+	if modelName == "" {
+		modelName = "nomic-embed-text"
+	}
+
+	dimensions := int(getFloat(params.Data, "dimensions", 1536))
+
+	return orchestrator.WorkflowContext{
+		"ai_embedding_model": map[string]any{
+			"provider":   "openai",
+			"apiKey":     apiKey,
+			"model":      modelName,
+			"dimensions": dimensions,
+			"baseUrl":    baseURL,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_embeddings/gemini_embeddings.go`
+
+```go
+package ai_embeddings
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Google Gemini Embeddings Model
+// -----------------------------------------------------------------------------
+
+func GetGeminiEmbeddingsDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "GEMINI_EMBEDDINGS",
+		DisplayName:    "Google Gemini Embeddings",
+		Description:    "Gera vetores de embeddings utilizando o modelo text-embedding-004 do Google Gemini.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_embeddings",
+		GroupID:        "embeddings",
+		Tags:           []string{"ai", "embeddings", "vector", "google", "gemini", "rag"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "embedding", Type: "ai_embedding"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Google Gemini Credential",
+				Name:        "credentialId",
+				Type:        "credential",
+				Required:    true,
+				Description: "Selecione a sua credencial do Google AI Studio.",
+			},
+			{
+				DisplayName: "Model",
+				Name:        "model",
+				Type:        "options",
+				Default:     "text-embedding-004",
+				Required:    true,
+				Options: []node_definition.OptionValue{
+					{Name: "text-embedding-004 (768 dimensões)", Value: "text-embedding-004"},
+				},
+				Description: "Modelo de embeddings do Gemini a utilizar.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Google Gemini Embeddings
+// -----------------------------------------------------------------------------
+
+func ExecuteGeminiEmbeddings(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	apiKey := resolveApiKey(params)
+	if apiKey == "" {
+		return nil, fmt.Errorf("API Key do Google Gemini não encontrada na credencial selecionada")
+	}
+
+	modelName := getString(params.Data, "model", "text-embedding-004")
+
+	return orchestrator.WorkflowContext{
+		"ai_embedding_model": map[string]any{
+			"provider": "gemini",
+			"apiKey":   apiKey,
+			"model":    modelName,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_embeddings/nvidia_embeddings.go`
+
+```go
+package ai_embeddings
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for NVIDIA NIM Embeddings Model
+// -----------------------------------------------------------------------------
+
+func GetNvidiaEmbeddingsDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "NVIDIA_EMBEDDINGS",
+		DisplayName:    "NVIDIA NIM Embeddings",
+		Description:    "Gera embeddings densos acelerados para RAG e busca semântica através da NVIDIA NIM API.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_embeddings",
+		GroupID:        "embeddings",
+		Tags:           []string{"ai", "embeddings", "vector", "nvidia", "nim", "rag", "search"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "embedding", Type: "ai_embedding"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "NVIDIA API Credential",
+				Name:        "credentialId",
+				Type:        "credential",
+				Required:    true,
+				Description: "Selecione a sua credencial da NVIDIA NIM.",
+			},
+			{
+				DisplayName: "Model",
+				Name:        "model",
+				Type:        "options",
+				Default:     "nvidia/nv-embedqa-e5-v5",
+				Required:    true,
+				Options: []node_definition.OptionValue{
+					{Name: "NVIDIA NV-EmbedQA E5 v5 (1024 dim)", Value: "nvidia/nv-embedqa-e5-v5"},
+					{Name: "BAAI BGE-M3 Multilingual (1024 dim)", Value: "baai/bge-m3"},
+					{Name: "Snowflake Arctic Embed L (1024 dim)", Value: "snowflake/arctic-embed-l"},
+				},
+				Description: "Modelo de embeddings no catálogo da NVIDIA.",
+			},
+			{
+				DisplayName: "Base URL",
+				Name:        "baseUrl",
+				Type:        "string",
+				Default:     "https://integrate.api.nvidia.com/v1",
+			},
+			{
+				DisplayName: "Dimensions",
+				Name:        "dimensions",
+				Type:        "number",
+				Default:     1024,
+				Description: "Dimensões do vetor gerado.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for NVIDIA NIM Embeddings
+// -----------------------------------------------------------------------------
+
+func ExecuteNvidiaEmbeddings(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	apiKey := resolveApiKey(params)
+	if apiKey == "" {
+		return nil, fmt.Errorf("API Key da NVIDIA NIM não encontrada na credencial selecionada")
+	}
+
+	modelName := getString(params.Data, "model", "nvidia/nv-embedqa-e5-v5")
+	dimensions := int(getFloat(params.Data, "dimensions", 1024))
+	baseURL := getString(params.Data, "baseUrl", "https://integrate.api.nvidia.com/v1")
+
+	return orchestrator.WorkflowContext{
+		"ai_embedding_model": map[string]any{
+			"provider":   "openai", // NVIDIA uses standard OpenAI compatible embeddings endpoint
+			"apiKey":     apiKey,
+			"model":      modelName,
+			"dimensions": dimensions,
+			"baseUrl":    baseURL,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_embeddings/openai_embeddings.go`
+
+```go
+package ai_embeddings
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	json "github.com/goccy/go-json"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for OpenAI Embeddings Model
+// -----------------------------------------------------------------------------
+
+func GetOpenAIEmbeddingsDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "OPENAI_EMBEDDINGS",
+		DisplayName:    "OpenAI Embeddings",
+		Description:    "Gera embeddings vetoriais densos para busca semântica e RAG utilizando os modelos da OpenAI.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_embeddings",
+		GroupID:        "embeddings",
+		Tags:           []string{"ai", "embeddings", "vector", "openai", "rag", "search"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "embedding", Type: "ai_embedding"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "OpenAI Credential",
+				Name:        "credentialId",
+				Type:        "credential",
+				Required:    true,
+				Description: "Selecione a sua credencial da OpenAI.",
+			},
+			{
+				DisplayName: "Model",
+				Name:        "model",
+				Type:        "options",
+				Default:     "text-embedding-3-small",
+				Required:    true,
+				Options: []node_definition.OptionValue{
+					{Name: "text-embedding-3-small (Rápido, econômico, 1536 dim)", Value: "text-embedding-3-small"},
+					{Name: "text-embedding-3-large (Maior precisão, 3072 dim)", Value: "text-embedding-3-large"},
+					{Name: "text-embedding-ada-002 (Legado)", Value: "text-embedding-ada-002"},
+				},
+				Description: "Modelo de embeddings a utilizar.",
+			},
+			{
+				DisplayName: "Dimensions (Opcional)",
+				Name:        "dimensions",
+				Type:        "number",
+				Default:     1536,
+				Description: "Dimensões do vetor de saída (suportado nos modelos text-embedding-3).",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for OpenAI Embeddings
+// -----------------------------------------------------------------------------
+
+func ExecuteOpenAIEmbeddings(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	apiKey := resolveApiKey(params)
+	if apiKey == "" {
+		return nil, fmt.Errorf("API Key da OpenAI não encontrada na credencial selecionada")
+	}
+
+	modelName := getString(params.Data, "model", "text-embedding-3-small")
+	dimensions := int(getFloat(params.Data, "dimensions", 1536))
+
+	return orchestrator.WorkflowContext{
+		"ai_embedding_model": map[string]any{
+			"provider":   "openai",
+			"apiKey":     apiKey,
+			"model":      modelName,
+			"dimensions": dimensions,
+		},
+	}, nil
+}
+
+func resolveApiKey(params orchestrator.ExecutorParams) string {
+	credID, ok := params.Data["credentialId"].(string)
+	if !ok || credID == "" {
+		return ""
+	}
+
+	if params.DB != nil {
+		var cred model.Credential
+		if err := params.DB.First(&cred, "id = ?", credID).Error; err == nil {
+			if cred.AccessToken != nil && *cred.AccessToken != "" {
+				decrypted, err := encryption.Decrypt(*cred.AccessToken)
+				if err == nil && decrypted != "" {
+					return strings.TrimSpace(decrypted)
+				}
+			}
+			if cred.Value != "" {
+				decrypted, err := encryption.Decrypt(cred.Value)
+				if err == nil && decrypted != "" {
+					var credData map[string]any
+					if err := json.Unmarshal([]byte(decrypted), &credData); err == nil {
+						for _, k := range []string{"apiKey", "token", "accessToken", "key"} {
+							if val, ok := credData[k].(string); ok && val != "" {
+								return strings.TrimSpace(val)
+							}
+						}
+					}
+					return strings.TrimSpace(decrypted)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func getString(data map[string]any, key, def string) string {
+	if v, ok := data[key].(string); ok {
+		return v
+	}
+	return def
+}
+
+func getFloat(data map[string]any, key string, def float64) float64 {
+	if v, ok := data[key].(float64); ok {
+		return v
+	}
+	if v, ok := data[key].(int); ok {
+		return float64(v)
+	}
+	return def
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_embeddings/register.go`
+
+```go
+package ai_embeddings
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+const (
+	embeddingsIconDefault = "sparkles"
+	openaiIconDefault     = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg"
+	geminiIconDefault     = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gemini/default.svg"
+	nvidiaIconDefault     = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/nvidia/default.svg"
+)
+
+// RegisterWithIcon registers all Embeddings Model nodes
+func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
+	if icon == "" {
+		icon = embeddingsIconDefault
+	}
+
+	r.Register(GetOpenAIEmbeddingsDescriptor(openaiIconDefault), ExecuteOpenAIEmbeddings)
+	r.Register(GetGeminiEmbeddingsDescriptor(geminiIconDefault), ExecuteGeminiEmbeddings)
+	r.Register(GetNvidiaEmbeddingsDescriptor(nvidiaIconDefault), ExecuteNvidiaEmbeddings)
+	r.Register(GetCustomOpenAIEmbeddingsDescriptor(icon), ExecuteCustomOpenAIEmbeddings)
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_memory/postgres_memory.go`
+
+```go
+package ai_memory
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for PostgreSQL Chat Memory
+// -----------------------------------------------------------------------------
+
+func GetPostgresMemoryDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_MEMORY_POSTGRES_CHAT",
+		DisplayName:    "PostgreSQL Chat Memory",
+		Description:    "Armazena permanentemente o histórico de mensagens de chat no banco de dados PostgreSQL.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_memory",
+		GroupID:        "memory",
+		Tags:           []string{"ai", "memory", "chat", "history", "postgres", "sql", "database"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "memory", Type: "ai_memory"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Session ID",
+				Name:        "sessionId",
+				Type:        "string",
+				Required:    true,
+				Default:     "{{ $json.chat_id || $json.from || $json.sessionId || $json.sender || $json.userId }}",
+				Placeholder: "e.g. {{ $json.chat_id }}",
+				Description: "Chave identificadora da sessão de conversa (ex: ID do chat do Telegram ou número do WhatsApp).",
+			},
+			{
+				DisplayName: "Context Window Length",
+				Name:        "contextWindowLength",
+				Type:        "number",
+				Default:     20,
+				Description: "Número máximo de mensagens mais recentes a carregar no contexto.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for PostgreSQL Chat Memory
+// -----------------------------------------------------------------------------
+
+func ExecutePostgresMemory(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	sessionIDRaw := getString(params.Data, "sessionId", "{{ $json.chat_id || $json.from || $json.sessionId || $json.sender }}")
+	sessionID, _ := template.Render(sessionIDRaw, params.Context)
+	if sessionID == "" {
+		sessionID = "default_session"
+	}
+	windowLength := int(getFloat(params.Data, "contextWindowLength", 20))
+	if windowLength <= 0 {
+		windowLength = 20
+	}
+
+	return orchestrator.WorkflowContext{
+		"ai_memory_definition": map[string]any{
+			"type":                "postgres",
+			"sessionId":           sessionID,
+			"contextWindowLength": windowLength,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_memory/redis_memory.go`
+
+```go
+package ai_memory
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Redis Chat Memory
+// -----------------------------------------------------------------------------
+
+func GetRedisMemoryDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_MEMORY_REDIS_CHAT",
+		DisplayName:    "Redis Chat Memory",
+		Description:    "Persiste o histórico de conversas no Redis com suporte a expiração (TTL) e alto desempenho.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_memory",
+		GroupID:        "memory",
+		Tags:           []string{"ai", "memory", "chat", "history", "redis", "fast", "ttl"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "memory", Type: "ai_memory"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Session ID",
+				Name:        "sessionId",
+				Type:        "string",
+				Required:    true,
+				Default:     "{{ $json.chat_id || $json.from || $json.sessionId || $json.sender || $json.userId }}",
+				Placeholder: "e.g. {{ $json.chat_id }}",
+				Description: "Chave identificadora da sessão de conversa (ex: ID do chat do Telegram ou número do WhatsApp).",
+			},
+			{
+				DisplayName: "Session TTL (Segundos)",
+				Name:        "sessionTtl",
+				Type:        "number",
+				Default:     86400,
+				Description: "Tempo de expiração do histórico da conversa em segundos (padrão: 86400 = 24 horas).",
+			},
+			{
+				DisplayName: "Context Window Length",
+				Name:        "contextWindowLength",
+				Type:        "number",
+				Default:     20,
+				Description: "Número máximo de mensagens mais recentes a recuperar para o modelo.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Redis Chat Memory
+// -----------------------------------------------------------------------------
+
+func ExecuteRedisMemory(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	sessionIDRaw := getString(params.Data, "sessionId", "{{ $json.chat_id || $json.from || $json.sessionId || $json.sender }}")
+	sessionID, _ := template.Render(sessionIDRaw, params.Context)
+	if sessionID == "" {
+		sessionID = "default_session"
+	}
+	ttl := int(getFloat(params.Data, "sessionTtl", 86400))
+	if ttl <= 0 {
+		ttl = 86400
+	}
+	windowLength := int(getFloat(params.Data, "contextWindowLength", 20))
+	if windowLength <= 0 {
+		windowLength = 20
+	}
+
+	return orchestrator.WorkflowContext{
+		"ai_memory_definition": map[string]any{
+			"type":                "redis",
+			"sessionId":           sessionID,
+			"sessionTtl":          ttl,
+			"contextWindowLength": windowLength,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_memory/register.go`
+
+```go
+package ai_memory
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+const (
+	memoryIconDefault = "database"
+	redisIcon         = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/redis/default.svg"
+	postgresIcon      = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/postgresql/default.svg"
+)
+
+// RegisterWithIcon registers all AI Memory nodes
+func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
+	if icon == "" {
+		icon = memoryIconDefault
+	}
+
+	r.Register(GetWindowMemoryDescriptor(icon), ExecuteWindowMemory)
+	r.Register(GetRedisMemoryDescriptor(redisIcon), ExecuteRedisMemory)
+	r.Register(GetPostgresMemoryDescriptor(postgresIcon), ExecutePostgresMemory)
+	r.Register(GetSummaryMemoryDescriptor(icon), ExecuteSummaryMemory)
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_memory/summary_memory.go`
+
+```go
+package ai_memory
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Conversation Summary Memory
+// -----------------------------------------------------------------------------
+
+func GetSummaryMemoryDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_MEMORY_SUMMARIZER",
+		DisplayName:    "Conversation Summary Memory",
+		Description:    "Mantém um resumo dinâmico e inteligente das mensagens antigas, economizando tokens e preservando contexto de longo prazo.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_memory",
+		GroupID:        "memory",
+		Tags:           []string{"ai", "memory", "chat", "history", "summary", "tokens"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "memory", Type: "ai_memory"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Session ID",
+				Name:        "sessionId",
+				Type:        "string",
+				Required:    true,
+				Default:     "{{ $json.chat_id || $json.from || $json.sessionId || $json.sender || $json.userId }}",
+				Placeholder: "e.g. {{ $json.chat_id }}",
+				Description: "Chave identificadora da sessão de conversa.",
+			},
+			{
+				DisplayName: "Max Messages Before Summary",
+				Name:        "maxMessagesBeforeSummary",
+				Type:        "number",
+				Default:     10,
+				Description: "Quantidade de mensagens a partir da qual o histórico antigo será sumarizado.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Conversation Summary Memory
+// -----------------------------------------------------------------------------
+
+func ExecuteSummaryMemory(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	sessionIDRaw := getString(params.Data, "sessionId", "{{ $json.chat_id || $json.from || $json.sessionId || $json.sender }}")
+	sessionID, _ := template.Render(sessionIDRaw, params.Context)
+	if sessionID == "" {
+		sessionID = "default_session"
+	}
+	maxBeforeSummary := int(getFloat(params.Data, "maxMessagesBeforeSummary", 10))
+	if maxBeforeSummary <= 0 {
+		maxBeforeSummary = 10
+	}
+
+	return orchestrator.WorkflowContext{
+		"ai_memory_definition": map[string]any{
+			"type":                     "summary",
+			"sessionId":                sessionID,
+			"maxMessagesBeforeSummary": maxBeforeSummary,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_memory/window_memory.go`
+
+```go
+package ai_memory
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Window Buffer Memory
+// -----------------------------------------------------------------------------
+
+func GetWindowMemoryDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_MEMORY_WINDOW_BUFFER",
+		DisplayName:    "Window Buffer Memory",
+		Description:    "Mantém na memória as últimas N mensagens da conversa para dar contexto contínuo ao AI Agent.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_memory",
+		GroupID:        "memory",
+		Tags:           []string{"ai", "memory", "chat", "history", "window", "buffer"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "memory", Type: "ai_memory"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Session ID",
+				Name:        "sessionId",
+				Type:        "string",
+				Required:    true,
+				Default:     "{{ $json.chat_id || $json.from || $json.sessionId || $json.sender || $json.userId }}",
+				Placeholder: "e.g. {{ $json.chat_id }}",
+				Description: "Chave identificadora da sessão de conversa (ex: ID do chat do Telegram ou número do WhatsApp).",
+			},
+			{
+				DisplayName: "Context Window Length (Mensagens)",
+				Name:        "contextWindowLength",
+				Type:        "number",
+				Default:     10,
+				Description: "Número máximo de mensagens anteriores a incluir no contexto do modelo.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Window Buffer Memory
+// -----------------------------------------------------------------------------
+
+func ExecuteWindowMemory(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	sessionIDRaw := getString(params.Data, "sessionId", "{{ $json.chat_id || $json.from || $json.sessionId || $json.sender }}")
+	sessionID, _ := template.Render(sessionIDRaw, params.Context)
+	if sessionID == "" {
+		sessionID = "default_session"
+	}
+	windowLength := int(getFloat(params.Data, "contextWindowLength", 10))
+	if windowLength <= 0 {
+		windowLength = 10
+	}
+
+	return orchestrator.WorkflowContext{
+		"ai_memory_definition": map[string]any{
+			"type":                "window",
+			"sessionId":           sessionID,
+			"contextWindowLength": windowLength,
+		},
+	}, nil
+}
+
+func getString(data map[string]any, key, def string) string {
+	if v, ok := data[key].(string); ok {
+		return v
+	}
+	return def
+}
+
+func getFloat(data map[string]any, key string, def float64) float64 {
+	if v, ok := data[key].(float64); ok {
+		return v
+	}
+	if v, ok := data[key].(int); ok {
+		return float64(v)
+	}
+	return def
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_models/custom_openai_model.go`
+
+```go
+package ai_models
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Universal Custom OpenAI-Compatible Model (LM Studio, Ollama, Groq, OpenRouter, vLLM, DeepSeek, etc.)
+// -----------------------------------------------------------------------------
+
+func GetCustomOpenAIChatModelDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "CUSTOM_OPENAI_CHAT_MODEL",
+		DisplayName:    "OpenAI-Compatible / Custom AI Provider",
+		Description:    "Conecte qualquer provedor ou servidor LLM compatível com a API OpenAI (LM Studio, Ollama, OpenRouter, Groq, DeepSeek, vLLM, LocalAI, etc.).",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_models",
+		GroupID:        "llm_providers",
+		Tags:           []string{"ai", "llm", "custom", "local", "lmstudio", "ollama", "openrouter", "groq", "deepseek", "vllm", "openai", "model", "chat"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "model", Type: "ai_languageModel"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Provider Preset (Preenchimento Rápido)",
+				Name:        "preset",
+				Type:        "options",
+				Default:     "lm_studio",
+				Options: []node_definition.OptionValue{
+					{Name: "LM Studio (http://localhost:1234/v1)", Value: "lm_studio"},
+					{Name: "Ollama (http://localhost:11434/v1)", Value: "ollama"},
+					{Name: "LocalAI (http://localhost:8080/v1)", Value: "localai"},
+					{Name: "vLLM / TGI (http://localhost:8000/v1)", Value: "vllm"},
+					{Name: "OpenRouter (https://openrouter.ai/api/v1)", Value: "openrouter"},
+					{Name: "Groq Cloud (https://api.groq.com/openai/v1)", Value: "groq"},
+					{Name: "DeepSeek (https://api.deepseek.com/v1)", Value: "deepseek"},
+					{Name: "Together AI (https://api.together.xyz/v1)", Value: "together"},
+					{Name: "Mistral AI (https://api.mistral.ai/v1)", Value: "mistral"},
+					{Name: "Custom URL (Servidor Próprio / IP Remoto)", Value: "custom"},
+				},
+				Description: "Escolha um preset conhecido ou use uma URL customizada.",
+			},
+			{
+				DisplayName: "Base URL (Endpoint da API)",
+				Name:        "baseUrl",
+				Type:        "string",
+				Required:    true,
+				Default:     "http://localhost:1234/v1",
+				Placeholder: "http://localhost:1234/v1 ou https://openrouter.ai/api/v1",
+				Description: "URL base do servidor (ex: http://localhost:1234/v1 para LM Studio).",
+			},
+			{
+				DisplayName: "Model Name (Identificador do Modelo)",
+				Name:        "model",
+				Type:        "string",
+				Required:    true,
+				Default:     "local-model",
+				Placeholder: "ex: qwen2.5-coder-32b, meta-llama-3.1-8b, deepseek-chat, llama3.2:latest",
+				Description: "Nome ou ID exato do modelo carregado no seu servidor / provedor.",
+			},
+			{
+				DisplayName: "Credential (Opcional)",
+				Name:        "credentialId",
+				Type:        "credential",
+				Description: "Selecione uma credencial salva ou deixe em branco se o servidor for local (LM Studio / Ollama).",
+			},
+			{
+				DisplayName: "Custom Headers (JSON Template Opcional)",
+				Name:        "customHeaders",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 3, "editor": "json"},
+				Placeholder: "{\n  \"HTTP-Referer\": \"https://autoyetu.com\",\n  \"X-Title\": \"Autoyetu Agent\"\n}",
+				Description: "Cabeçalhos HTTP adicionais para provedores como OpenRouter.",
+			},
+			{
+				DisplayName: "Temperature",
+				Name:        "temperature",
+				Type:        "number",
+				Default:     0.7,
+				Description: "Criatividade da resposta (0.0 = preciso, 1.0 = criativo).",
+			},
+			{
+				DisplayName: "Max Tokens",
+				Name:        "maxTokens",
+				Type:        "number",
+				Default:     4096,
+				Description: "Limite máximo de tokens gerados.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Custom OpenAI-Compatible Model
+// -----------------------------------------------------------------------------
+
+func ExecuteCustomOpenAIChatModel(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	apiKey := resolveApiKey(params)
+
+	preset := getString(params.Data, "preset", "custom")
+	baseURL := getString(params.Data, "baseUrl", "")
+
+	if baseURL == "" {
+		switch preset {
+		case "lm_studio":
+			baseURL = "http://localhost:1234/v1"
+		case "ollama":
+			baseURL = "http://localhost:11434/v1"
+		case "localai":
+			baseURL = "http://localhost:8080/v1"
+		case "vllm":
+			baseURL = "http://localhost:8000/v1"
+		case "openrouter":
+			baseURL = "https://openrouter.ai/api/v1"
+		case "groq":
+			baseURL = "https://api.groq.com/openai/v1"
+		case "deepseek":
+			baseURL = "https://api.deepseek.com/v1"
+		case "together":
+			baseURL = "https://api.together.xyz/v1"
+		case "mistral":
+			baseURL = "https://api.mistral.ai/v1"
+		default:
+			baseURL = "http://localhost:1234/v1"
+		}
+	}
+
+	renderedBaseURL, _ := template.Render(baseURL, params.Context)
+	if renderedBaseURL != "" {
+		baseURL = renderedBaseURL
+	}
+
+	modelName, _ := template.Render(getString(params.Data, "model", "local-model"), params.Context)
+	if modelName == "" {
+		modelName = "default"
+	}
+
+	temperature := getFloat(params.Data, "temperature", 0.7)
+	maxTokens := int(getFloat(params.Data, "maxTokens", 4096))
+	customHeaders := getString(params.Data, "customHeaders", "")
+
+	return orchestrator.WorkflowContext{
+		"ai_model": map[string]any{
+			"provider":      "openai", // Uses universal OpenAI chat completions format
+			"apiKey":        apiKey,
+			"model":         modelName,
+			"temperature":   temperature,
+			"maxTokens":     maxTokens,
+			"baseUrl":       baseURL,
+			"customHeaders": customHeaders,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_models/gemini_model.go`
+
+```go
+package ai_models
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Google Gemini Chat Model
+// -----------------------------------------------------------------------------
+
+func GetGeminiChatModelDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "GEMINI_CHAT_MODEL",
+		DisplayName:    "Google Gemini Chat Model",
+		Description:    "Conecta os modelos Google Gemini (Gemini 2.0 Flash, 1.5 Pro) ao AI Agent.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_models",
+		GroupID:        "llm_providers",
+		Tags:           []string{"ai", "llm", "google", "gemini", "model", "chat"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "model", Type: "ai_languageModel"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Google Gemini Credential",
+				Name:        "credentialId",
+				Type:        "credential",
+				Required:    true,
+				Description: "Selecione a sua credencial com a API Key do Google AI Studio.",
+			},
+			{
+				DisplayName: "Model",
+				Name:        "model",
+				Type:        "options",
+				Default:     "gemini-2.0-flash",
+				Required:    true,
+				Options: []node_definition.OptionValue{
+					{Name: "Gemini 2.0 Flash (Última geração, ultra rápido)", Value: "gemini-2.0-flash"},
+					{Name: "Gemini 1.5 Pro (Raciocínio complexo e contexto longo)", Value: "gemini-1.5-pro"},
+					{Name: "Gemini 1.5 Flash (Equilibrado e rápido)", Value: "gemini-1.5-flash"},
+				},
+				Description: "Modelo do Google Gemini a utilizar.",
+			},
+			{
+				DisplayName: "Temperature",
+				Name:        "temperature",
+				Type:        "number",
+				Default:     0.7,
+				Description: "Criatividade da resposta (0.0 a 1.0).",
+			},
+			{
+				DisplayName: "Max Tokens",
+				Name:        "maxTokens",
+				Type:        "number",
+				Default:     4096,
+				Description: "Limite máximo de tokens gerados.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Google Gemini Chat Model
+// -----------------------------------------------------------------------------
+
+func ExecuteGeminiChatModel(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	apiKey := resolveApiKey(params)
+	if apiKey == "" {
+		return nil, fmt.Errorf("API Key do Google Gemini não encontrada na credencial selecionada")
+	}
+
+	modelName := getString(params.Data, "model", "gemini-2.0-flash")
+	temperature := getFloat(params.Data, "temperature", 0.7)
+	maxTokens := int(getFloat(params.Data, "maxTokens", 4096))
+
+	return orchestrator.WorkflowContext{
+		"ai_model": map[string]any{
+			"provider":    "gemini",
+			"apiKey":      apiKey,
+			"model":       modelName,
+			"temperature": temperature,
+			"maxTokens":   maxTokens,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_models/nvidia_model.go`
+
+```go
+package ai_models
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for NVIDIA NIM Chat Model (build.nvidia.com)
+// -----------------------------------------------------------------------------
+
+func GetNvidiaChatModelDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "NVIDIA_CHAT_MODEL",
+		DisplayName:    "NVIDIA NIM Chat Model",
+		Description:    "Conecta os modelos de ponta acelerados da NVIDIA NIM (Llama 3.3, DeepSeek R1, Nemotron, Mistral) ao AI Agent.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_models",
+		GroupID:        "llm_providers",
+		Tags:           []string{"ai", "llm", "nvidia", "nim", "llama", "deepseek", "nemotron", "model", "chat"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "model", Type: "ai_languageModel"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "NVIDIA API Credential",
+				Name:        "credentialId",
+				Type:        "credential",
+				Required:    true,
+				Description: "Selecione a sua credencial com a API Key da NVIDIA NIM (nvapi-...).",
+			},
+			{
+				DisplayName: "Model",
+				Name:        "model",
+				Type:        "options",
+				Default:     "meta/llama-3.3-70b-instruct",
+				Required:    true,
+				Options: []node_definition.OptionValue{
+					// Meta Llama Series (100% Públicos e Liberados para todas as contas)
+					{Name: "Meta Llama 3.3 70B Instruct [⭐ Recomendado - 100% Liberado]", Value: "meta/llama-3.3-70b-instruct"},
+					{Name: "Meta Llama 3.1 70B Instruct [100% Liberado - Suporta Tools]", Value: "meta/llama-3.1-70b-instruct"},
+					{Name: "Meta Llama 3.1 8B Instruct [100% Liberado - Ultra Rápido]", Value: "meta/llama-3.1-8b-instruct"},
+					{Name: "Meta Llama 3.1 405B Instruct [100% Liberado - Maior Modelo]", Value: "meta/llama-3.1-405b-instruct"},
+					{Name: "Meta Llama 3.2 3B Instruct [100% Liberado - Compacto]", Value: "meta/llama-3.2-3b-instruct"},
+					{Name: "Meta Llama 3.2 1B Instruct [100% Liberado - Micro]", Value: "meta/llama-3.2-1b-instruct"},
+
+					// NVIDIA Nemotron Series
+					{Name: "NVIDIA Llama 3.1 Nemotron 70B Instruct", Value: "nvidia/llama-3.1-nemotron-70b-instruct"},
+					{Name: "NVIDIA Llama 3.3 Nemotron Super 49B v1", Value: "nvidia/llama-3.3-nemotron-super-49b-v1"},
+					{Name: "NVIDIA Nemotron-4 340B Instruct", Value: "nvidia/nemotron-4-340b-instruct"},
+
+					// Mistral AI (Pode exigir permissões extras na conta NVIDIA)
+					{Name: "Mistral Large 2 Instruct (123B) [Requer permissão de conta]", Value: "mistralai/mistral-large-2-instruct"},
+					{Name: "Mistral NeMo 12B Instruct [Requer permissão de conta]", Value: "mistralai/mistral-nemo-12b-instruct"},
+					{Name: "Mistral 7B Instruct v0.3 [Requer permissão de conta]", Value: "mistralai/mistral-7b-instruct-v0.3"},
+					{Name: "Mixtral 8x7B Instruct v0.1 [Requer permissão de conta]", Value: "mistralai/mixtral-8x7b-instruct-v0.1"},
+					{Name: "Mixtral 8x22B Instruct v0.1 [Requer permissão de conta]", Value: "mistralai/mixtral-8x22b-instruct-v0.1"},
+
+					// DeepSeek Series
+					{Name: "DeepSeek R1 [Raciocínio / Chain of Thought]", Value: "deepseek-ai/deepseek-r1"},
+					{Name: "DeepSeek V3 [671B MoE Chat]", Value: "deepseek-ai/deepseek-v3"},
+
+					// Qwen Series
+					{Name: "Qwen 2.5 72B Instruct", Value: "qwen/qwen2.5-72b-instruct"},
+					{Name: "Qwen 2.5 Coder 32B Instruct", Value: "qwen/qwen2.5-coder-32b-instruct"},
+					{Name: "Qwen 2.5 7B Instruct", Value: "qwen/qwen2.5-7b-instruct"},
+
+					// Custom
+					{Name: "Modelo Personalizado (Digitar ID do Catálogo build.nvidia.com)", Value: "custom"},
+				},
+				Description: "Selecione um modelo da NVIDIA NIM. Os modelos Meta Llama são 100% liberados publicamente para qualquer conta NVIDIA.",
+			},
+			{
+				DisplayName: "Custom Model Name",
+				Name:        "customModel",
+				Type:        "string",
+				Placeholder: "ex: meta/llama-3.2-3b-instruct",
+				Description: "Nome do identificador do modelo se escolheu 'Modelo Personalizado'.",
+				DisplayOptions: &node_definition.DisplayRule{
+					Show: map[string][]any{
+						"model": {"custom"},
+					},
+				},
+			},
+			{
+				DisplayName: "Temperature",
+				Name:        "temperature",
+				Type:        "number",
+				Default:     0.6,
+				Description: "Criatividade da resposta (0.0 = determinístico, 1.0 = criativo).",
+			},
+			{
+				DisplayName: "Max Tokens",
+				Name:        "maxTokens",
+				Type:        "number",
+				Default:     4096,
+				Description: "Limite máximo de tokens na resposta.",
+			},
+			{
+				DisplayName: "Base URL",
+				Name:        "baseUrl",
+				Type:        "string",
+				Default:     "https://integrate.api.nvidia.com/v1",
+				Description: "Endpoint da API compatível da NVIDIA NIM.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for NVIDIA NIM Chat Model
+// -----------------------------------------------------------------------------
+
+func ExecuteNvidiaChatModel(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	apiKey := resolveApiKey(params)
+	if apiKey == "" {
+		return nil, fmt.Errorf("API Key da NVIDIA NIM não encontrada na credencial selecionada")
+	}
+
+	modelName := getString(params.Data, "model", "meta/llama-3.3-70b-instruct")
+	if modelName == "custom" {
+		custom := getString(params.Data, "customModel", "")
+		if custom != "" {
+			modelName = custom
+		}
+	}
+
+	temperature := getFloat(params.Data, "temperature", 0.6)
+	maxTokens := int(getFloat(params.Data, "maxTokens", 4096))
+	baseURL, _ := template.Render(getString(params.Data, "baseUrl", "https://integrate.api.nvidia.com/v1"), params.Context)
+	if baseURL == "" {
+		baseURL = "https://integrate.api.nvidia.com/v1"
+	}
+
+	return orchestrator.WorkflowContext{
+		"ai_model": map[string]any{
+			"provider":    "openai", // NVIDIA NIM uses 100% standard OpenAI API format
+			"apiKey":      apiKey,
+			"model":       modelName,
+			"temperature": temperature,
+			"maxTokens":   maxTokens,
+			"baseUrl":     baseURL,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_models/openai_model.go`
+
+```go
+package ai_models
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+	json "github.com/goccy/go-json"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for OpenAI Chat Model
+// -----------------------------------------------------------------------------
+
+func GetOpenAIChatModelDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "OPENAI_CHAT_MODEL",
+		DisplayName:    "OpenAI Chat Model",
+		Description:    "Conecta os modelos de linguagem da OpenAI (GPT-4o, GPT-4o-mini, o3-mini) ao AI Agent.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_models",
+		GroupID:        "llm_providers",
+		Tags:           []string{"ai", "llm", "openai", "gpt4", "model", "chat"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "model", Type: "ai_languageModel"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "OpenAI Credential",
+				Name:        "credentialId",
+				Type:        "credential",
+				Required:    true,
+				Description: "Selecione a sua credencial com a API Key da OpenAI.",
+			},
+			{
+				DisplayName: "Model",
+				Name:        "model",
+				Type:        "options",
+				Default:     "gpt-4o-mini",
+				Required:    true,
+				Options: []node_definition.OptionValue{
+					{Name: "GPT-4o (Mais inteligente e rápido)", Value: "gpt-4o"},
+					{Name: "GPT-4o-mini (Econômico e ágil)", Value: "gpt-4o-mini"},
+					{Name: "o3-mini (Raciocínio Avançado)", Value: "o3-mini"},
+					{Name: "GPT-4 Turbo", Value: "gpt-4-turbo"},
+				},
+				Description: "Modelo de linguagem da OpenAI a utilizar.",
+			},
+			{
+				DisplayName: "Temperature",
+				Name:        "temperature",
+				Type:        "number",
+				Default:     0.7,
+				Description: "Criatividade da resposta (0.0 = preciso e determinístico, 1.0 = criativo).",
+			},
+			{
+				DisplayName: "Max Tokens",
+				Name:        "maxTokens",
+				Type:        "number",
+				Default:     4096,
+				Description: "Limite máximo de tokens gerados na resposta.",
+			},
+			{
+				DisplayName: "Base URL (Opcional)",
+				Name:        "baseUrl",
+				Type:        "string",
+				Placeholder: "https://api.openai.com/v1",
+				Description: "URL base alternativa (ex: OpenRouter, LM Studio, Azure OpenAI).",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for OpenAI Chat Model
+// -----------------------------------------------------------------------------
+
+func ExecuteOpenAIChatModel(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	apiKey := resolveApiKey(params)
+	if apiKey == "" {
+		return nil, fmt.Errorf("API Key da OpenAI não encontrada na credencial selecionada")
+	}
+
+	modelName := getString(params.Data, "model", "gpt-4o-mini")
+	temperature := getFloat(params.Data, "temperature", 0.7)
+	maxTokens := int(getFloat(params.Data, "maxTokens", 4096))
+	baseURL, _ := template.Render(getString(params.Data, "baseUrl", "https://api.openai.com/v1"), params.Context)
+	if baseURL == "" {
+		baseURL = "https://api.openai.com/v1"
+	}
+
+	return orchestrator.WorkflowContext{
+		"ai_model": map[string]any{
+			"provider":    "openai",
+			"apiKey":      apiKey,
+			"model":       modelName,
+			"temperature": temperature,
+			"maxTokens":   maxTokens,
+			"baseUrl":     baseURL,
+		},
+	}, nil
+}
+
+func resolveApiKey(params orchestrator.ExecutorParams) string {
+	credID, ok := params.Data["credentialId"].(string)
+	if !ok || credID == "" {
+		return ""
+	}
+
+	if params.DB != nil {
+		var cred model.Credential
+		if err := params.DB.First(&cred, "id = ?", credID).Error; err == nil {
+			if cred.AccessToken != nil && *cred.AccessToken != "" {
+				decrypted, err := encryption.Decrypt(*cred.AccessToken)
+				if err == nil && decrypted != "" {
+					return strings.TrimSpace(decrypted)
+				}
+			}
+			if cred.Value != "" {
+				decrypted, err := encryption.Decrypt(cred.Value)
+				if err == nil && decrypted != "" {
+					var credData map[string]any
+					if err := json.Unmarshal([]byte(decrypted), &credData); err == nil {
+						for _, k := range []string{"apiKey", "token", "accessToken", "key"} {
+							if val, ok := credData[k].(string); ok && val != "" {
+								return strings.TrimSpace(val)
+							}
+						}
+					}
+					return strings.TrimSpace(decrypted)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func getString(data map[string]any, key, def string) string {
+	if v, ok := data[key].(string); ok {
+		return v
+	}
+	return def
+}
+
+func getFloat(data map[string]any, key string, def float64) float64 {
+	if v, ok := data[key].(float64); ok {
+		return v
+	}
+	if v, ok := data[key].(int); ok {
+		return float64(v)
+	}
+	return def
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_models/register.go`
+
+```go
+package ai_models
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+const (
+	openaiIconDefault   = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg"
+	geminiIconDefault   = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gemini/default.svg"
+	nvidiaIconDefault   = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/nvidia/default.svg"
+	customAiIconDefault = "cpu"
+)
+
+// RegisterWithIcons registers all AI Chat Model nodes (OpenAI, Gemini, Nvidia, Custom/Local)
+func RegisterWithIcons(r *node_definition.NodeRegistry, openaiIcon, geminiIcon string) {
+	if openaiIcon == "" {
+		openaiIcon = openaiIconDefault
+	}
+	if geminiIcon == "" {
+		geminiIcon = geminiIconDefault
+	}
+
+	r.Register(GetOpenAIChatModelDescriptor(openaiIcon), ExecuteOpenAIChatModel)
+	r.Register(GetGeminiChatModelDescriptor(geminiIcon), ExecuteGeminiChatModel)
+	r.Register(GetNvidiaChatModelDescriptor(nvidiaIconDefault), ExecuteNvidiaChatModel)
+	r.Register(GetCustomOpenAIChatModelDescriptor(customAiIconDefault), ExecuteCustomOpenAIChatModel)
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_tools/code_tool.go`
+
+```go
+package ai_tools
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Code / Calculator Tool
+// -----------------------------------------------------------------------------
+
+func GetCodeToolDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_TOOL_CODE",
+		DisplayName:    "Code Tool (JavaScript)",
+		Description:    "Permite ao AI Agent executar scripts e transformações personalizadas em JavaScript sob demanda.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_tools",
+		GroupID:        "tools",
+		Tags:           []string{"ai", "tool", "code", "javascript", "script"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "tool", Type: "ai_tool"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Tool Name",
+				Name:        "name",
+				Type:        "string",
+				Required:    true,
+				Default:     "execute_code",
+				Placeholder: "execute_code",
+			},
+			{
+				DisplayName: "Tool Description",
+				Name:        "description",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 2},
+				Required:    true,
+				Default:     "Executes a calculation or JavaScript code snippet with the given input arguments.",
+			},
+			{
+				DisplayName: "JavaScript Code",
+				Name:        "code",
+				Type:        "javascript",
+				Required:    true,
+				Default:     "// args is provided by the AI Agent\nconst { a, b, operation } = args;\nif (operation === 'add') return a + b;\nif (operation === 'multiply') return a * b;\nreturn { result: a + b };",
+				Description: "Script JavaScript executado em sandbox rápida (recebe `args` como parâmetros do LLM).",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Code Tool
+// -----------------------------------------------------------------------------
+
+func ExecuteCodeTool(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	name, _ := template.Render(getString(params.Data, "name", "execute_code"), params.Context)
+	desc, _ := template.Render(getString(params.Data, "description", ""), params.Context)
+	code := getString(params.Data, "code", "")
+
+	return orchestrator.WorkflowContext{
+		"ai_tool_definition": map[string]any{
+			"type":        "code",
+			"name":        name,
+			"description": desc,
+			"code":        code,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_tools/custom_tool.go`
+
+```go
+package ai_tools
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Custom Node as Tool
+// -----------------------------------------------------------------------------
+
+func GetCustomToolDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_TOOL_CUSTOM",
+		DisplayName:    "Custom Tool (Node as Tool)",
+		Description:    "Disponibiliza qualquer ação ou nó existente do Autoyetu como uma ferramenta acionável pelo AI Agent.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_tools",
+		GroupID:        "tools",
+		Tags:           []string{"ai", "tool", "custom", "action", "function"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "tool", Type: "ai_tool"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Tool Name",
+				Name:        "name",
+				Type:        "string",
+				Required:    true,
+				Placeholder: "e.g. send_telegram_alert ou fetch_sales_data",
+				Description: "Identificador da ferramenta para o modelo de IA (apenas letras, números e underlines).",
+			},
+			{
+				DisplayName: "Tool Description / Instructions",
+				Name:        "description",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 3},
+				Required:    true,
+				Placeholder: "Descreva com clareza o que esta ferramenta faz e quando o agente deve usá-la...",
+				Description: "Instruções que o LLM lerá para decidir se e quando acionar esta ferramenta.",
+			},
+			{
+				DisplayName: "Target Action Node Type",
+				Name:        "targetNodeType",
+				Type:        "string",
+				Placeholder: "e.g. TELEGRAM_SEND_MESSAGE ou GOOGLE_SHEETS_APPEND_ROW",
+				Description: "Tipo do nó do Autoyetu que será executado quando o agente chamar esta ferramenta.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Custom Tool
+// -----------------------------------------------------------------------------
+
+func ExecuteCustomTool(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	name, _ := template.Render(getString(params.Data, "name", "custom_tool"), params.Context)
+	desc, _ := template.Render(getString(params.Data, "description", ""), params.Context)
+	targetType := getString(params.Data, "targetNodeType", "")
+
+	return orchestrator.WorkflowContext{
+		"ai_tool_definition": map[string]any{
+			"type":           "custom",
+			"name":           name,
+			"description":    desc,
+			"targetNodeType": targetType,
+			"nodeData":       params.Data,
+		},
+	}, nil
+}
+
+func getString(data map[string]any, key, def string) string {
+	if v, ok := data[key].(string); ok {
+		return v
+	}
+	return def
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_tools/http_tool.go`
+
+```go
+package ai_tools
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Dynamic HTTP Tool
+// -----------------------------------------------------------------------------
+
+func GetHTTPToolDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_TOOL_HTTP",
+		DisplayName:    "HTTP Request Tool",
+		Description:    "Permite ao AI Agent realizar consultas e chamadas HTTP REST a APIs externas com base em parâmetros gerados pela IA.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_tools",
+		GroupID:        "tools",
+		Tags:           []string{"ai", "tool", "http", "api", "rest", "fetch"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "tool", Type: "ai_tool"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Tool Name",
+				Name:        "name",
+				Type:        "string",
+				Required:    true,
+				Default:     "fetch_api_data",
+				Placeholder: "fetch_api_data",
+			},
+			{
+				DisplayName: "Tool Description",
+				Name:        "description",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 2},
+				Required:    true,
+				Default:     "Queries external API endpoint and returns JSON response for the given query parameter.",
+			},
+			{
+				DisplayName: "Base URL / Endpoint Template",
+				Name:        "url",
+				Type:        "string",
+				Required:    true,
+				Placeholder: "https://api.example.com/v1/search?q={{ query }}",
+				Description: "URL da API. Pode conter variáveis como `{{ query }}` ou `{{ id }}` que o LLM preencherá.",
+			},
+			{
+				DisplayName: "HTTP Method",
+				Name:        "method",
+				Type:        "options",
+				Default:     "GET",
+				Options: []node_definition.OptionValue{
+					{Name: "GET", Value: "GET"},
+					{Name: "POST", Value: "POST"},
+					{Name: "PUT", Value: "PUT"},
+					{Name: "DELETE", Value: "DELETE"},
+					{Name: "PATCH", Value: "PATCH"},
+				},
+			},
+			{
+				DisplayName: "Headers (JSON Template)",
+				Name:        "headers",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 3, "editor": "json"},
+				Default:     "{\n  \"Content-Type\": \"application/json\"\n}",
+				Description: "Cabeçalhos HTTP opcionais (ex: Authorization). Suporta `{{ variaveis }}`.",
+			},
+			{
+				DisplayName: "Query Parameters (JSON Template)",
+				Name:        "queryParams",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 2, "editor": "json"},
+				Placeholder: "{\n  \"q\": \"{{ query }}\"\n}",
+				Description: "Parâmetros de URL adicionais preenchidos dinamicamente pela IA.",
+			},
+			{
+				DisplayName: "Request Body (JSON Template)",
+				Name:        "body",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 4, "editor": "json"},
+				Placeholder: "{\n  \"query\": \"{{ search_query }}\"\n}",
+				Description: "Corpo da requisição JSON para métodos POST/PUT/PATCH.",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Dynamic HTTP Tool
+// -----------------------------------------------------------------------------
+
+func ExecuteHTTPTool(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	name, _ := template.Render(getString(params.Data, "name", "fetch_api_data"), params.Context)
+	desc, _ := template.Render(getString(params.Data, "description", ""), params.Context)
+	urlTemplate := getString(params.Data, "url", "")
+	method := getString(params.Data, "method", "GET")
+	headers := getString(params.Data, "headers", "")
+	queryParams := getString(params.Data, "queryParams", "")
+	body := getString(params.Data, "body", "")
+
+	return orchestrator.WorkflowContext{
+		"ai_tool_definition": map[string]any{
+			"type":        "http",
+			"name":        name,
+			"description": desc,
+			"url":         urlTemplate,
+			"method":      method,
+			"headers":     headers,
+			"queryParams": queryParams,
+			"body":        body,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_tools/register.go`
+
+```go
+package ai_tools
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+const (
+	customToolIconDefault = "wrench"
+	jsIconDefault         = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/javascript/default.svg"
+	httpIconDefault       = "globe"
+	workflowIconDefault   = "workflow"
+	retrieverIconDefault  = "search"
+)
+
+// RegisterWithIcon registers all AI Tool nodes
+func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
+	if icon == "" {
+		icon = customToolIconDefault
+	}
+
+	r.Register(GetCustomToolDescriptor(icon), ExecuteCustomTool)
+	r.Register(GetCodeToolDescriptor(jsIconDefault), ExecuteCodeTool)
+	r.Register(GetHTTPToolDescriptor(httpIconDefault), ExecuteHTTPTool)
+	r.Register(GetWorkflowToolDescriptor(workflowIconDefault), ExecuteWorkflowTool)
+	r.Register(GetVectorRetrieverToolDescriptor(retrieverIconDefault), ExecuteVectorRetrieverTool)
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_tools/vector_retriever_tool.go`
+
+```go
+package ai_tools
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Vector Store Retriever Tool
+// -----------------------------------------------------------------------------
+
+func GetVectorRetrieverToolDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_TOOL_VECTOR_STORE_RETRIEVER",
+		DisplayName:    "Vector Store Retriever Tool",
+		Description:    "Disponibiliza um banco vetorial ou base de conhecimento como ferramenta de consulta semântica para o AI Agent.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_tools",
+		GroupID:        "tools",
+		Tags:           []string{"ai", "tool", "retriever", "rag", "vector", "search", "knowledge"},
+		Version:        1,
+		Inputs: []node_definition.PortDef{
+			{Name: "vectorStore", Type: "ai_vectorStore"},
+		},
+		Outputs: []node_definition.PortDef{
+			{Name: "tool", Type: "ai_tool"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Tool Name",
+				Name:        "name",
+				Type:        "string",
+				Required:    true,
+				Default:     "knowledge_retriever",
+				Placeholder: "knowledge_retriever",
+			},
+			{
+				DisplayName: "Tool Description",
+				Name:        "description",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 2},
+				Required:    true,
+				Default:     "Retrieves relevant document excerpts and factual knowledge for a given semantic search query.",
+			},
+			{
+				DisplayName: "Collection Name",
+				Name:        "collectionName",
+				Type:        "string",
+				Default:     "knowledge_base",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Vector Store Retriever Tool
+// -----------------------------------------------------------------------------
+
+func ExecuteVectorRetrieverTool(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	name, _ := template.Render(getString(params.Data, "name", "knowledge_retriever"), params.Context)
+	desc, _ := template.Render(getString(params.Data, "description", ""), params.Context)
+	collection, _ := template.Render(getString(params.Data, "collectionName", "knowledge_base"), params.Context)
+
+	return orchestrator.WorkflowContext{
+		"ai_tool_definition": map[string]any{
+			"type":        "retriever",
+			"name":        name,
+			"description": desc,
+			"collection":  collection,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_tools/workflow_tool.go`
+
+```go
+package ai_tools
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Sub-Workflow as Tool
+// -----------------------------------------------------------------------------
+
+func GetWorkflowToolDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_TOOL_WORKFLOW",
+		DisplayName:    "Sub-Workflow as Tool",
+		Description:    "Permite ao AI Agent disparar outro workflow completo como uma função e receber seu resultado.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_tools",
+		GroupID:        "tools",
+		Tags:           []string{"ai", "tool", "workflow", "subworkflow", "call"},
+		Version:        1,
+		Inputs:         []node_definition.PortDef{},
+		Outputs: []node_definition.PortDef{
+			{Name: "tool", Type: "ai_tool"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Tool Name",
+				Name:        "name",
+				Type:        "string",
+				Required:    true,
+				Placeholder: "execute_approval_flow",
+			},
+			{
+				DisplayName: "Tool Description",
+				Name:        "description",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 2},
+				Required:    true,
+				Placeholder: "Executes the internal approval workflow when a purchase exceeds budget...",
+			},
+			{
+				DisplayName: "Workflow ID",
+				Name:        "workflowId",
+				Type:        "string",
+				Required:    true,
+				Placeholder: "UUID do workflow alvo",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Sub-Workflow as Tool
+// -----------------------------------------------------------------------------
+
+func ExecuteWorkflowTool(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	name, _ := template.Render(getString(params.Data, "name", "execute_workflow"), params.Context)
+	desc, _ := template.Render(getString(params.Data, "description", ""), params.Context)
+	wfID := getString(params.Data, "workflowId", "")
+
+	return orchestrator.WorkflowContext{
+		"ai_tool_definition": map[string]any{
+			"type":        "workflow",
+			"name":        name,
+			"description": desc,
+			"workflowId":  wfID,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_vector_stores/in_memory_store.go`
+
+```go
+package ai_vector_stores
+
+import (
+	"context"
+	"sort"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for In-Memory Vector Store
+// -----------------------------------------------------------------------------
+
+func GetInMemoryStoreDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_VECTOR_STORE_IN_MEMORY",
+		DisplayName:    "In-Memory Vector Store",
+		Description:    "Banco vetorial temporário em memória para análise e busca semântica em documentos dentro do fluxo.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_vector_stores",
+		GroupID:        "vector_stores",
+		Tags:           []string{"ai", "vector", "memory", "ephemeral", "rag", "search"},
+		Version:        1,
+		Inputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+			{Name: "embedding", Type: "ai_embedding"},
+		},
+		Outputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+			{Name: "vectorStore", Type: "ai_vectorStore"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Search Query",
+				Name:        "query",
+				Type:        "string",
+				Placeholder: "e.g. {{ $json.text || $json.prompt }}",
+			},
+			{
+				DisplayName: "Top K",
+				Name:        "topK",
+				Type:        "number",
+				Default:     4,
+			},
+			{
+				DisplayName: "Variable Name",
+				Name:        "variableName",
+				Type:        "string",
+				Default:     "inMemoryVectorStore",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for In-Memory Vector Store
+// -----------------------------------------------------------------------------
+
+func ExecuteInMemoryStore(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	query, _ := template.Render(getString(params.Data, "query", "{{ $json.text || $json.prompt }}"), params.Context)
+	topK := int(getFloat(params.Data, "topK", 4))
+	varName := getString(params.Data, "variableName", "inMemoryVectorStore")
+
+	embModel := resolveEmbeddingModel(params)
+
+	var results []map[string]any
+
+	if query != "" && embModel != nil {
+		queryVec, err := generateEmbeddingVector(ctx, query, embModel)
+		if err == nil {
+			type itemWithScore struct {
+				content string
+				score   float64
+			}
+			var scored []itemWithScore
+			for _, item := range params.InputItems {
+				if content, ok := item["content"].(string); ok && content != "" {
+					itemVec, err := generateEmbeddingVector(ctx, content, embModel)
+					if err == nil {
+						sim := cosineSimilarity(queryVec, itemVec)
+						scored = append(scored, itemWithScore{content: content, score: sim})
+					}
+				}
+			}
+
+			sort.Slice(scored, func(i, j int) bool {
+				return scored[i].score > scored[j].score
+			})
+
+			if len(scored) > topK {
+				scored = scored[:topK]
+			}
+
+			for _, s := range scored {
+				results = append(results, map[string]any{
+					"content": s.content,
+					"score":   s.score,
+				})
+			}
+		}
+	}
+
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"query": query,
+			"items": results,
+			"count": len(results),
+		},
+		"ai_vector_store_definition": map[string]any{
+			"type": "in_memory",
+			"topK": topK,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_vector_stores/pgvector_store.go`
+
+```go
+package ai_vector_stores
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"sort"
+	"time"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+	json "github.com/goccy/go-json"
+	"github.com/google/uuid"
+	"gorm.io/datatypes"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for PostgreSQL / PGVector Vector Store
+// -----------------------------------------------------------------------------
+
+func GetPGVectorStoreDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_VECTOR_STORE_PGVECTOR",
+		DisplayName:    "PostgreSQL Vector Store (PGVector)",
+		Description:    "Armazena e realiza buscas semânticas por similaridade de cosseno em documentos diretamente no PostgreSQL.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_vector_stores",
+		GroupID:        "vector_stores",
+		Tags:           []string{"ai", "vector", "pgvector", "postgres", "rag", "search", "embeddings"},
+		Version:        1,
+		Inputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+			{Name: "embedding", Type: "ai_embedding"},
+		},
+		Outputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+			{Name: "vectorStore", Type: "ai_vectorStore"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Operation",
+				Name:        "operation",
+				Type:        "options",
+				Default:     "search",
+				Required:    true,
+				Options: []node_definition.OptionValue{
+					{Name: "Search / Retrieve (Busca Semântica)", Value: "search"},
+					{Name: "Insert Documents (Indexar Documentos)", Value: "insert"},
+				},
+				Description: "Selecione se deseja buscar trechos relevantes ou inserir novos documentos.",
+			},
+			{
+				DisplayName: "Collection Name",
+				Name:        "collectionName",
+				Type:        "string",
+				Required:    true,
+				Default:     "knowledge_base",
+				Placeholder: "e.g. faq, manuals, contracts",
+				Description: "Nome da coleção ou partição de documentos.",
+			},
+			{
+				DisplayName: "Search Query",
+				Name:        "query",
+				Type:        "string",
+				Placeholder: "e.g. {{ $json.text || $json.prompt }}",
+				Description: "Texto de consulta para a busca semântica.",
+				DisplayOptions: &node_definition.DisplayRule{
+					Show: map[string][]any{"operation": {"search"}},
+				},
+			},
+			{
+				DisplayName: "Top K (Resultados mais próximos)",
+				Name:        "topK",
+				Type:        "number",
+				Default:     4,
+				Description: "Quantidade de documentos mais similares a retornar.",
+				DisplayOptions: &node_definition.DisplayRule{
+					Show: map[string][]any{"operation": {"search"}},
+				},
+			},
+			{
+				DisplayName: "Document Content to Insert",
+				Name:        "documentText",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 4},
+				Placeholder: "e.g. {{ $json.text || $json.content }}",
+				Description: "Texto do documento ou chunk a indexar.",
+				DisplayOptions: &node_definition.DisplayRule{
+					Show: map[string][]any{"operation": {"insert"}},
+				},
+			},
+			{
+				DisplayName: "Metadata (JSON)",
+				Name:        "metadata",
+				Type:        "json",
+				Placeholder: "{\"source\": \"manual.pdf\", \"page\": 1}",
+				Description: "Metadados opcionais associados ao documento.",
+				DisplayOptions: &node_definition.DisplayRule{
+					Show: map[string][]any{"operation": {"insert"}},
+				},
+			},
+			{
+				DisplayName: "Variable Name",
+				Name:        "variableName",
+				Type:        "string",
+				Default:     "vectorStore",
+				Placeholder: "e.g. vectorStore",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for PostgreSQL Vector Store
+// -----------------------------------------------------------------------------
+
+func ExecutePGVectorStore(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	operation := getString(params.Data, "operation", "search")
+	collection, _ := template.Render(getString(params.Data, "collectionName", "knowledge_base"), params.Context)
+	varName := getString(params.Data, "variableName", "vectorStore")
+
+	if collection == "" {
+		collection = "knowledge_base"
+	}
+
+	embModel := resolveEmbeddingModel(params)
+
+	if operation == "insert" {
+		docTextRaw := getString(params.Data, "documentText", "{{ $json.text || $json.content }}")
+		docText, _ := template.Render(docTextRaw, params.Context)
+		if docText == "" {
+			return nil, fmt.Errorf("o conteúdo do documento ('documentText') é obrigatório para inserção")
+		}
+
+		if embModel == nil {
+			return nil, fmt.Errorf("um modelo de Embeddings (OpenAI ou Gemini) precisa estar conectado à porta 'embedding'")
+		}
+
+		vec, err := generateEmbeddingVector(ctx, docText, embModel)
+		if err != nil {
+			return nil, fmt.Errorf("falha ao gerar embedding: %w", err)
+		}
+
+		vecJSON, _ := json.Marshal(vec)
+		metaJSON := datatypes.JSON([]byte("{}"))
+		if metaRaw, ok := params.Data["metadata"]; ok && metaRaw != nil {
+			if mb, err := json.Marshal(metaRaw); err == nil {
+				metaJSON = datatypes.JSON(mb)
+			}
+		}
+
+		docRecord := model.VectorDocument{
+			ID:         uuid.New().String(),
+			Collection: collection,
+			UserID:     params.UserID,
+			WorkflowID: params.WorkflowID,
+			Content:    docText,
+			Embedding:  datatypes.JSON(vecJSON),
+			Metadata:   metaJSON,
+			CreatedAt:  time.Now(),
+		}
+
+		if params.DB != nil {
+			if err := params.DB.Create(&docRecord).Error; err != nil {
+				return nil, fmt.Errorf("falha ao salvar documento vetorial no banco de dados: %w", err)
+			}
+		}
+
+		return orchestrator.WorkflowContext{
+			varName: map[string]any{
+				"id":         docRecord.ID,
+				"collection": collection,
+				"inserted":   true,
+				"dimensions": len(vec),
+			},
+			"ai_vector_store_definition": map[string]any{
+				"type":       "pgvector",
+				"collection": collection,
+			},
+		}, nil
+	}
+
+	// Search / Retrieve Mode
+	queryRaw := getString(params.Data, "query", "{{ $json.text || $json.prompt }}")
+	query, _ := template.Render(queryRaw, params.Context)
+	topK := int(getFloat(params.Data, "topK", 4))
+	if topK <= 0 {
+		topK = 4
+	}
+
+	if query == "" {
+		if q, ok := params.Context["query"].(string); ok {
+			query = q
+		} else if p, ok := params.Context["prompt"].(string); ok {
+			query = p
+		}
+	}
+
+	var results []map[string]any
+
+	if query != "" && embModel != nil && params.DB != nil {
+		queryVec, err := generateEmbeddingVector(ctx, query, embModel)
+		if err == nil {
+			var docs []model.VectorDocument
+			params.DB.Where("collection = ?", collection).Find(&docs)
+
+			type scoredDoc struct {
+				doc   model.VectorDocument
+				score float64
+			}
+			scored := make([]scoredDoc, 0, len(docs))
+			for _, d := range docs {
+				var docVec []float64
+				if err := json.Unmarshal([]byte(d.Embedding), &docVec); err == nil {
+					sim := cosineSimilarity(queryVec, docVec)
+					scored = append(scored, scoredDoc{doc: d, score: sim})
+				}
+			}
+
+			sort.Slice(scored, func(i, j int) bool {
+				return scored[i].score > scored[j].score
+			})
+
+			if len(scored) > topK {
+				scored = scored[:topK]
+			}
+
+			for _, s := range scored {
+				results = append(results, map[string]any{
+					"id":         s.doc.ID,
+					"content":    s.doc.Content,
+					"score":      s.score,
+					"collection": s.doc.Collection,
+					"metadata":   s.doc.Metadata,
+				})
+			}
+		}
+	}
+
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"collection": collection,
+			"query":      query,
+			"items":      results,
+			"count":      len(results),
+		},
+		"ai_vector_store_definition": map[string]any{
+			"type":       "pgvector",
+			"collection": collection,
+			"topK":       topK,
+		},
+	}, nil
+}
+
+// resolveEmbeddingModel resolves embedding config from context or input items
+func resolveEmbeddingModel(params orchestrator.ExecutorParams) map[string]any {
+	if m, ok := params.Context["ai_embedding_model"].(map[string]any); ok && m != nil {
+		return m
+	}
+	for _, item := range params.InputItems {
+		if m, ok := item["ai_embedding_model"].(map[string]any); ok && m != nil {
+			return m
+		}
+	}
+	return nil
+}
+
+// generateEmbeddingVector calls OpenAI or Gemini Embeddings API to produce a []float64 vector
+func generateEmbeddingVector(ctx context.Context, text string, embModel map[string]any) ([]float64, error) {
+	provider, _ := embModel["provider"].(string)
+	apiKey, _ := embModel["apiKey"].(string)
+	modelName, _ := embModel["model"].(string)
+
+	client := &http.Client{Timeout: 30 * time.Second}
+
+	if provider == "gemini" {
+		if modelName == "" {
+			modelName = "text-embedding-004"
+		}
+		url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:embedContent?key=%s", modelName, apiKey)
+		reqBody := map[string]any{
+			"model": "models/" + modelName,
+			"content": map[string]any{
+				"parts": []any{
+					map[string]any{"text": text},
+				},
+			},
+		}
+		b, _ := json.Marshal(reqBody)
+		httpReq, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(b))
+		httpReq.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		respBytes, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode >= 400 {
+			return nil, fmt.Errorf("erro da Gemini Embeddings API (%d): %s", resp.StatusCode, string(respBytes))
+		}
+		var geminiResp struct {
+			Embedding struct {
+				Values []float64 `json:"values"`
+			} `json:"embedding"`
+		}
+		if err := json.Unmarshal(respBytes, &geminiResp); err != nil {
+			return nil, err
+		}
+		return geminiResp.Embedding.Values, nil
+	}
+
+	// Default: OpenAI
+	if modelName == "" {
+		modelName = "text-embedding-3-small"
+	}
+	reqBody := map[string]any{
+		"model": modelName,
+		"input": text,
+	}
+	b, _ := json.Marshal(reqBody)
+	httpReq, _ := http.NewRequestWithContext(ctx, "POST", "https://api.openai.com/v1/embeddings", bytes.NewReader(b))
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	respBytes, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("erro da OpenAI Embeddings API (%d): %s", resp.StatusCode, string(respBytes))
+	}
+	var openAIResp struct {
+		Data []struct {
+			Embedding []float64 `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(respBytes, &openAIResp); err != nil {
+		return nil, err
+	}
+	if len(openAIResp.Data) == 0 {
+		return nil, fmt.Errorf("OpenAI retornou embeddings vazio")
+	}
+	return openAIResp.Data[0].Embedding, nil
+}
+
+// cosineSimilarity computes cosine similarity between two vector slices
+func cosineSimilarity(a, b []float64) float64 {
+	if len(a) != len(b) || len(a) == 0 {
+		return 0.0
+	}
+	var dot, normA, normB float64
+	for i := range a {
+		dot += a[i] * b[i]
+		normA += a[i] * a[i]
+		normB += b[i] * b[i]
+	}
+	if normA == 0 || normB == 0 {
+		return 0.0
+	}
+	return dot / (math.Sqrt(normA) * math.Sqrt(normB))
+}
+
+func getString(data map[string]any, key, def string) string {
+	if v, ok := data[key].(string); ok {
+		return v
+	}
+	return def
+}
+
+func getFloat(data map[string]any, key string, def float64) float64 {
+	if v, ok := data[key].(float64); ok {
+		return v
+	}
+	if v, ok := data[key].(int); ok {
+		return float64(v)
+	}
+	return def
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_vector_stores/pinecone_store.go`
+
+```go
+package ai_vector_stores
+
+import (
+	"context"
+
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
+)
+
+// -----------------------------------------------------------------------------
+// Descriptor for Pinecone Vector Store
+// -----------------------------------------------------------------------------
+
+func GetPineconeStoreDescriptor(icon string) node_definition.NodeDescriptor {
+	return node_definition.NodeDescriptor{
+		Type:           "AI_VECTOR_STORE_PINECONE",
+		DisplayName:    "Pinecone Vector Store",
+		Description:    "Conecta ao banco vetorial em nuvem Pinecone para busca semântica em grande escala.",
+		Icon:           icon,
+		Category:       "action",
+		RootCategoryID: "ai",
+		IntegrationID:  "ai_vector_stores",
+		GroupID:        "vector_stores",
+		Tags:           []string{"ai", "vector", "pinecone", "cloud", "rag", "search"},
+		Version:        1,
+		Inputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+			{Name: "embedding", Type: "ai_embedding"},
+		},
+		Outputs: []node_definition.PortDef{
+			{Name: "main", Type: "main"},
+			{Name: "vectorStore", Type: "ai_vectorStore"},
+		},
+		Properties: []node_definition.NodeProperty{
+			{
+				DisplayName: "Pinecone Credential",
+				Name:        "credentialId",
+				Type:        "credential",
+				Required:    true,
+				Description: "Selecione sua credencial do Pinecone com API Key.",
+			},
+			{
+				DisplayName: "Index Name",
+				Name:        "indexName",
+				Type:        "string",
+				Required:    true,
+				Placeholder: "e.g. autoyetu-knowledge",
+			},
+			{
+				DisplayName: "Namespace (Opcional)",
+				Name:        "namespace",
+				Type:        "string",
+				Placeholder: "e.g. prod, staging",
+			},
+			{
+				DisplayName: "Top K",
+				Name:        "topK",
+				Type:        "number",
+				Default:     4,
+			},
+			{
+				DisplayName: "Search Query",
+				Name:        "query",
+				Type:        "string",
+				Placeholder: "e.g. {{ $json.text || $json.prompt }}",
+			},
+			{
+				DisplayName: "Variable Name",
+				Name:        "variableName",
+				Type:        "string",
+				Default:     "pinecone",
+			},
+		},
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Executor for Pinecone Vector Store
+// -----------------------------------------------------------------------------
+
+func ExecutePineconeStore(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
+	indexName, _ := template.Render(getString(params.Data, "indexName", ""), params.Context)
+	namespace, _ := template.Render(getString(params.Data, "namespace", ""), params.Context)
+	query, _ := template.Render(getString(params.Data, "query", "{{ $json.text || $json.prompt }}"), params.Context)
+	topK := int(getFloat(params.Data, "topK", 4))
+	varName := getString(params.Data, "variableName", "pinecone")
+
+	return orchestrator.WorkflowContext{
+		varName: map[string]any{
+			"index":     indexName,
+			"namespace": namespace,
+			"query":     query,
+			"topK":      topK,
+		},
+		"ai_vector_store_definition": map[string]any{
+			"type":      "pinecone",
+			"indexName": indexName,
+			"namespace": namespace,
+			"topK":      topK,
+		},
+	}, nil
+}
+```
+
+---
+
+## `backend/internal/orchestrator/core/ai/ai_vector_stores/register.go`
+
+```go
+package ai_vector_stores
+
+import (
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+)
+
+const (
+	vectorStoreIconDefault = "database"
+	postgresIcon           = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/postgresql/default.svg"
+	pineconeIcon           = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/pinecone/mono.svg"
+	inMemoryIcon           = "hard-drive"
+)
+
+// RegisterWithIcon registers all Vector Store nodes
+func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
+	r.Register(GetPGVectorStoreDescriptor(postgresIcon), ExecutePGVectorStore)
+	r.Register(GetPineconeStoreDescriptor(pineconeIcon), ExecutePineconeStore)
+	r.Register(GetInMemoryStoreDescriptor(inMemoryIcon), ExecuteInMemoryStore)
 }
 ```
 
@@ -13200,7 +14637,9 @@ func (e *Engine) ExecuteWithOptions(
 
 	outputCtx := make(WorkflowContext)
 	for k, v := range state.wfContext {
-		if !strings.HasPrefix(k, "__") && k != "item" && k != "index" {
+		if !strings.HasPrefix(k, "__") && k != "item" && k != "index" &&
+			k != "ai_model" && k != "ai_tool_definition" && k != "ai_memory_definition" &&
+			k != "ai_embedding_definition" && k != "ai_vectorstore_definition" {
 			outputCtx[k] = v
 		}
 	}
@@ -13283,6 +14722,38 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 	}
 
 	node := state.nodeMap[task.NodeID]
+
+	// 0. Executa sub-nós conectados (modelos de IA, tools, memórias, embeddings) se ainda não executados
+	for _, conn := range state.incomingConns[task.NodeID] {
+		if isSubConnection(conn) {
+			if _, alreadyExecuted := state.nodeOutputs[conn.FromNodeID]; !alreadyExecuted {
+				fromNode := state.nodeMap[conn.FromNodeID]
+				if (conn.ToPort == "tools" || conn.ToPort == "tool") && !strings.HasPrefix(fromNode.Type, "AI_TOOL_") {
+					toolName := fromNode.Type
+					if n, ok := fromNode.Data["name"].(string); ok && n != "" {
+						toolName = n
+					}
+					state.nodeOutputs[conn.FromNodeID] = WorkflowContext{
+						"ai_tool_definition": map[string]any{
+							"type":           "action",
+							"name":           toolName,
+							"description":    fmt.Sprintf("Executa a ação '%s' autonomamente.", toolName),
+							"targetNodeType": fromNode.Type,
+							"nodeData":       fromNode.Data,
+						},
+					}
+				} else {
+					subTask := ExecTask{
+						State:     state,
+						NodeID:    conn.FromNodeID,
+						StepOrder: task.StepOrder,
+						FromNode:  "",
+					}
+					e.executeNodeSync(state, subTask)
+				}
+			}
+		}
+	}
 
 	// 1. Mutations (SEM LOCK)
 	runIndex := state.nodeRuns[task.NodeID]
@@ -13465,8 +14936,16 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 				timeoutMs = int64((waitSecs + 30) * 1000)
 			}
 		}
+		if timeoutMs > 0 && timeoutMs <= 1000 {
+			// Se o valor for pequeno (ex: 30, 60, 180), assume segundos e converte para ms
+			timeoutMs = timeoutMs * 1000
+		}
 		if timeoutMs <= 0 {
-			timeoutMs = 30000
+			if node.Type == "AI_AGENT" || strings.HasPrefix(node.Type, "AI_") {
+				timeoutMs = 300000 // 5 minutos para nós de IA e AI Agent
+			} else {
+				timeoutMs = 30000
+			}
 		}
 		nodeCtx, cancel := context.WithTimeout(nodeTraceCtx, time.Duration(timeoutMs)*time.Millisecond)
 
@@ -13476,7 +14955,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 			if method != "GET" && method != "HEAD" && method != "OPTIONS" {
 				shouldRetry = getBool(node.Data, "retryOnFail")
 			}
-		} else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" || node.Type == "WAIT" {
+		} else if node.Type == "LOOP" || node.Type == "IF" || node.Type == "SWITCH" || node.Type == "MERGE" || node.Type == "WAIT_APPROVAL" || node.Type == "CALL_WORKFLOW" || node.Type == "WAIT" || node.Type == "AI_AGENT" {
 			shouldRetry = false
 		}
 
@@ -13737,7 +15216,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 	var nextTasks []ExecTask
 	if !shouldStopHere {
 		for _, conn := range state.connections {
-			if conn.FromNodeID == node.ID {
+			if conn.FromNodeID == node.ID && !isSubConnection(conn) {
 				isActive := false
 				if activePorts == nil {
 					isActive = true
@@ -15722,11 +17201,13 @@ import (
 	"log"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	json "github.com/goccy/go-json"
@@ -15740,11 +17221,37 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// Transportes HTTP reutilizados globalmente para manter Keep-Alive e conexões abertas
-var (
-	defaultTransport  = &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 20}
-	insecureTransport = &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 20, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec
-)
+func isPrivateOrMetadataIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
+func newSecureDialer(allowPrivateNetwork bool) *net.Dialer {
+	return &net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(network, address string, c syscall.RawConn) error {
+			if allowPrivateNetwork {
+				return nil
+			}
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				host = address
+			}
+			if host == "169.254.169.254" || host == "metadata.google.internal" || host == "localhost" {
+				return fmt.Errorf("SSRF guard: connection to metadata or local address blocked (%s)", host)
+			}
+			if ip := net.ParseIP(host); ip != nil {
+				if isPrivateOrMetadataIP(ip) {
+					return fmt.Errorf("SSRF guard: connection to private IP blocked (%s)", host)
+				}
+			}
+			return nil
+		},
+	}
+}
 
 // HTTPRequest executes an HTTP request based on the node's data configuration.
 func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
@@ -16047,10 +17554,15 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			}
 		}
 
-		// ── HTTP Client (Reutiliza conexões TCP/TLS) ─────────────
-		transport := defaultTransport
+		// ── HTTP Client (Com Secure Dialer Anti-SSRF e Keep-Alive) ────────
+		allowPrivateNetwork := getBool(data, "allowPrivateNetwork")
+		transport := &http.Transport{
+			MaxIdleConns:        100,
+			MaxIdleConnsPerHost: 20,
+			DialContext:         newSecureDialer(allowPrivateNetwork).DialContext,
+		}
 		if ignoreSslErrors {
-			transport = insecureTransport
+			transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
 		}
 
 		client := &http.Client{
@@ -16062,10 +17574,19 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 				return http.ErrUseLastResponse
 			}
-		} else if maxRedirects > 0 {
+		} else {
 			client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-				if len(via) >= maxRedirects {
+				if maxRedirects > 0 && len(via) >= maxRedirects {
 					return fmt.Errorf("max redirects (%d) exceeded", maxRedirects)
+				}
+				if !allowPrivateNetwork {
+					h := req.URL.Hostname()
+					if h == "169.254.169.254" || h == "metadata.google.internal" || h == "localhost" || h == "127.0.0.1" || h == "0.0.0.0" {
+						return fmt.Errorf("SSRF guard: redirect to metadata or local address blocked (%s)", h)
+					}
+					if ip := net.ParseIP(h); ip != nil && isPrivateOrMetadataIP(ip) {
+						return fmt.Errorf("SSRF guard: redirect to private IP blocked (%s)", h)
+					}
 				}
 				return nil
 			}
@@ -16594,10 +18115,11 @@ func TestHTTPBinaryDownloadAndUpload(t *testing.T) {
 			"__executionId": execID,
 		},
 		Data: map[string]any{
-			"method":             "GET",
-			"url":                ts.URL,
-			"responseFormat":     "binary",
-			"binaryPropertyName": "documento",
+			"method":              "GET",
+			"url":                 ts.URL,
+			"responseFormat":      "binary",
+			"binaryPropertyName":  "documento",
+			"allowPrivateNetwork": true,
 		},
 	}
 
@@ -16653,6 +18175,7 @@ func TestHTTPBinaryDownloadAndUpload(t *testing.T) {
 			"sendBody":             true,
 			"contentType":          "binary",
 			"binaryPropertyToSend": "documento",
+			"allowPrivateNetwork":  true,
 		},
 	}
 
@@ -20318,27 +21841,39 @@ func isTriggerNode(nodeType string) bool {
     return false
 }
 
-// filterReachableNodes mantém apenas os nodes alcançáveis a partir de nodes trigger.
-// Dois nodes conectados entre si mas desconectados de qualquer trigger
-// são tratados como órfãos e ignorados.
+// isSubConnection returns true if the connection is a semantic sub-node port (e.g., ai_languageModel, ai_tool, ai_memory, ai_embedding, ai_vectorStore, ai_document)
+func isSubConnection(conn ConnectionData) bool {
+    pTo := strings.ToLower(conn.ToPort)
+    pFrom := strings.ToLower(conn.FromPort)
+    return strings.HasPrefix(pTo, "ai_") || strings.HasPrefix(pFrom, "ai_") ||
+        pTo == "model" || pTo == "tools" || pTo == "tool" || pTo == "memory" ||
+        pTo == "embedding" || pTo == "vectorstore" || pTo == "document" || pTo == "outputparser" ||
+        pFrom == "model" || pFrom == "tools" || pFrom == "tool" || pFrom == "memory" ||
+        pFrom == "embedding" || pFrom == "vectorstore" || pFrom == "document" || pFrom == "outputparser"
+}
+
+// filterReachableNodes mantém apenas os nodes alcançáveis a partir de nodes trigger
+// e preserva sub-nodes de IA (modelos, ferramentas, memórias) conectados a nós ativos.
 func filterReachableNodes(nodes []NodeData, connections []ConnectionData) []NodeData {
-    if len(nodes) == 0 || len(connections) == 0 {
+    if len(nodes) == 0 {
+        return nodes
+    }
+    if len(connections) == 0 {
         return nodes
     }
 
     adjacency := make(map[string][]string)
-    inDegree := make(map[string]int)
+    reverseAdj := make(map[string][]string)
     nodeSet := make(map[string]bool)
 
     for _, node := range nodes {
         nodeSet[node.ID] = true
-        inDegree[node.ID] = 0
     }
 
     for _, conn := range connections {
         if nodeSet[conn.FromNodeID] && nodeSet[conn.ToNodeID] {
             adjacency[conn.FromNodeID] = append(adjacency[conn.FromNodeID], conn.ToNodeID)
-            inDegree[conn.ToNodeID]++
+            reverseAdj[conn.ToNodeID] = append(reverseAdj[conn.ToNodeID], conn.FromNodeID)
         }
     }
 
@@ -20358,9 +21893,18 @@ func filterReachableNodes(nodes []NodeData, connections []ConnectionData) []Node
             continue
         }
         visited[current] = true
+
+        // Forward neighbors
         for _, neighbor := range adjacency[current] {
             if !visited[neighbor] {
                 queue = append(queue, neighbor)
+            }
+        }
+
+        // Sub-nodes connected into current node (models, tools, memories)
+        for _, subNode := range reverseAdj[current] {
+            if !visited[subNode] {
+                queue = append(queue, subNode)
             }
         }
     }
@@ -21473,6 +23017,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	{
 		// Node Catalog
 		auth.GET("/node-types", nodeTypesHandler.List)
+		auth.GET("/node-types/resources", nodeTypesHandler.GetResourceOptions)
 		auth.GET("/node-types/:type", nodeTypesHandler.Get)
 		auth.GET("/node-types/integrations", nodeTypesHandler.ListIntegrations)
 		auth.GET("/node-types/integrations/:integrationId/groups", nodeTypesHandler.ListGroups)

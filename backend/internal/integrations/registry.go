@@ -1,14 +1,15 @@
 package integrations
 
 import (
-	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_agent"
-	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_documents"
-	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_embeddings"
-	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_memory"
-	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_models"
-	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_tools"
-	"github.com/gelsoncosta/autoyetu/internal/integrations/ai_vector_stores"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_agent"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_documents"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_embeddings"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_memory"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_models"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_tools"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_vector_stores"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/angola_api"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/appypay"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/core"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/discord"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/email"
@@ -47,6 +48,8 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	node_definition.SetIntegrationIcon("kamba_sms", Icons.KambaSMS)
 	node_definition.SetIntegrationIcon("shopify", Icons.Shopify)
 	node_definition.SetIntegrationIcon("shopify_trigger", Icons.Shopify)
+	node_definition.SetIntegrationIcon("appypay", Icons.AppyPay)
+	node_definition.SetIntegrationIcon("appypay_trigger", Icons.AppyPay)
 	node_definition.SetIntegrationIcon("ai_agent", Icons.AIAgent)
 	node_definition.SetIntegrationIcon("ai_models", Icons.OpenAI)
 	node_definition.SetIntegrationIcon("ai_tools", Icons.AITool)
@@ -55,6 +58,8 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	node_definition.SetIntegrationIcon("ai_vector_stores", Icons.AIVectorStore)
 	node_definition.SetIntegrationIcon("ai_documents", Icons.AIDocuments)
 	node_definition.SetIntegrationIcon("openai", Icons.OpenAI)
+	node_definition.SetIntegrationIcon("google_gemini", Icons.GoogleGemini)
+	node_definition.SetIntegrationIcon("pinecone", Icons.Pinecone)
 
 	// 2. Core platform nodes (Triggers, Logic, Sandbox, Data Transform)
 	core.Register(r)
@@ -71,10 +76,11 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	angola_api.RegisterWithIcon(r, Icons.AngolaAPI)
 	kamba_sms.RegisterWithIcon(r, Icons.KambaSMS)
 	shopify.RegisterWithIcon(r, Icons.Shopify)
+	appypay.RegisterWithIcon(r, Icons.AppyPay)
 
 	// 4. Advanced AI Agent & Sub-Nodes
 	ai_agent.RegisterWithIcon(r, Icons.AIAgent)
-	ai_models.RegisterWithIcons(r, Icons.OpenAI, Icons.GoogleGemini, Icons.Anthropic)
+	ai_models.RegisterWithIcons(r, Icons.OpenAI, Icons.GoogleGemini)
 	ai_tools.RegisterWithIcon(r, Icons.AITool)
 	ai_memory.RegisterWithIcon(r, Icons.AIMemory)
 	ai_embeddings.RegisterWithIcon(r, Icons.AIEmbeddings)

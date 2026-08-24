@@ -939,7 +939,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 		}
 		if timeoutMs <= 0 {
 			if node.Type == "AI_AGENT" || strings.HasPrefix(node.Type, "AI_") {
-				timeoutMs = 180000 // 3 minutos para nós de IA e AI Agent
+				timeoutMs = 300000 // 5 minutos para nós de IA e AI Agent
 			} else {
 				timeoutMs = 30000
 			}

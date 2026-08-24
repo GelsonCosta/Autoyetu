@@ -67,10 +67,11 @@ func TestHTTPBinaryDownloadAndUpload(t *testing.T) {
 			"__executionId": execID,
 		},
 		Data: map[string]any{
-			"method":             "GET",
-			"url":                ts.URL,
-			"responseFormat":     "binary",
-			"binaryPropertyName": "documento",
+			"method":              "GET",
+			"url":                 ts.URL,
+			"responseFormat":      "binary",
+			"binaryPropertyName":  "documento",
+			"allowPrivateNetwork": true,
 		},
 	}
 
@@ -126,6 +127,7 @@ func TestHTTPBinaryDownloadAndUpload(t *testing.T) {
 			"sendBody":             true,
 			"contentType":          "binary",
 			"binaryPropertyToSend": "documento",
+			"allowPrivateNetwork":  true,
 		},
 	}
 

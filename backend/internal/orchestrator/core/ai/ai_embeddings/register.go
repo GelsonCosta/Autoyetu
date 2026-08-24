@@ -7,7 +7,7 @@ import (
 const (
 	embeddingsIconDefault = "sparkles"
 	openaiIconDefault     = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg"
-	geminiIconDefault     = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-gemini/default.svg"
+	geminiIconDefault     = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gemini/default.svg"
 	nvidiaIconDefault     = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/nvidia/default.svg"
 )
 

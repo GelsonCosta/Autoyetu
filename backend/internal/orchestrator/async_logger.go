@@ -78,6 +78,9 @@ func (al *AsyncLogger) processLogs() {
 				batch = batch[:0]
 			}
 		case <-al.quit:
+			if len(batch) > 0 {
+				al.insertLogBatch(batch)
+			}
 			return
 		}
 	}
@@ -144,6 +147,9 @@ func (al *AsyncLogger) processNodeIOs() {
 				batch = batch[:0]
 			}
 		case <-al.quit:
+			if len(batch) > 0 {
+				al.insertIOBatch(batch)
+			}
 			return
 		}
 	}
@@ -210,6 +216,9 @@ func (al *AsyncLogger) processStepResults() {
 				batch = batch[:0]
 			}
 		case <-al.quit:
+			if len(batch) > 0 {
+				al.insertStepBatch(batch)
+			}
 			return
 		}
 	}

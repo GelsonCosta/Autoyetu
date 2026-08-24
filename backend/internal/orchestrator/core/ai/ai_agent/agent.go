@@ -23,7 +23,7 @@ func GetAIAgentDescriptor(icon string) node_definition.NodeDescriptor {
 		RootCategoryID: "ai",
 		IntegrationID:  "ai_agent",
 		GroupID:        "agents",
-		Tags:           []string{"ai", "agent", "llm", "tools", "react", "openai", "gemini", "claude"},
+		Tags:           []string{"ai", "agent", "llm", "tools", "react", "openai", "gemini", "nvidia"},
 		Version:        1,
 		Inputs: []node_definition.PortDef{
 			{Name: "main", Type: "main"},
@@ -71,8 +71,8 @@ func GetAIAgentDescriptor(icon string) node_definition.NodeDescriptor {
 				DisplayName: "Timeout (Segundos)",
 				Name:        "timeout",
 				Type:        "number",
-				Default:     180,
-				Description: "Tempo limite em segundos para todo o ciclo de raciocínio do AI Agent.",
+				Default:     300,
+				Description: "Tempo limite em segundos para todo o ciclo de raciocínio do AI Agent (padrão: 300s / 5min).",
 			},
 			{
 				DisplayName: "Variable Name",

@@ -20,6 +20,7 @@ type IntegrationIcons struct {
 	DeepSeek       string
 	Mistral        string
 	Ollama         string
+	Pinecone       string
 	Redis          string
 	JavaScript     string
 	AITool         string
@@ -35,6 +36,7 @@ type IntegrationIcons struct {
 	AngolaAPI      string
 	KambaSMS       string
 	Shopify        string
+	AppyPay        string
 }
 
 // Icons is the global centralized repository of integration icons.
@@ -49,12 +51,13 @@ var Icons = IntegrationIcons{
 	Email:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mail/default.svg",
 	AIAgent:        "bot",
 	OpenAI:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg",
-	GoogleGemini:   "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-gemini/default.svg",
+	GoogleGemini:   "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gemini/default.svg",
 	Anthropic:      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/anthropic/default.svg",
 	Nvidia:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/nvidia/default.svg",
 	DeepSeek:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/deepseek/default.svg",
 	Mistral:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mistral/default.svg",
 	Ollama:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/ollama/default.svg",
+	Pinecone:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/pinecone/mono.svg",
 	Redis:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/redis/default.svg",
 	JavaScript:     "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/javascript/default.svg",
 	AITool:         "wrench",
@@ -70,6 +73,7 @@ var Icons = IntegrationIcons{
 	AngolaAPI:      "https://flagcdn.com/ao.svg",
 	KambaSMS:       "https://kambasms.ao/apple-touch-icon.png",
 	Shopify:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg",
+	AppyPay:        "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico",
 }
 
 

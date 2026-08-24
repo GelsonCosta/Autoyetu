@@ -15,8 +15,13 @@ def merge_backend_files(backend_dir: str, output_file: str):
 
     backend_files = []
     for root, dirs, files in os.walk(backend_path):
-        # Ignore hidden folders (like .git, .vscode) and vendor directory if present
-        dirs[:] = [d for d in dirs if not d.startswith('.') and d != 'vendor']
+        # Ignore hidden folders (like .git, .vscode), vendor, and integrations directories
+        dirs[:] = [d for d in dirs if not d.startswith('.') and d not in ('vendor', 'integrations', 'node_modules')]
+        
+        # Extra safeguard: Skip if already inside an integrations path
+        if 'integrations' in Path(root).parts:
+            continue
+
         for file in files:
             if file.endswith('.go') or file.endswith('.html'):
                 full_path = Path(root) / file
