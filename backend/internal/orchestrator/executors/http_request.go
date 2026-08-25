@@ -23,6 +23,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/maputil"
 	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
 	"github.com/gelsoncosta/autoyetu/pkg/storage"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
@@ -587,72 +588,23 @@ type keyValuePair struct {
 }
 
 func getStr(m map[string]any, key, fallback string) string {
-	if m == nil {
-		return fallback
-	}
-	if v, ok := m[key]; ok {
-		if s, ok := v.(string); ok && s != "" {
-			return s
-		}
-	}
-	return fallback
+	return maputil.GetString(m, key, fallback)
 }
 
 func getBool(m map[string]any, key string) bool {
-	if m == nil {
-		return false
-	}
-	if v, ok := m[key]; ok {
-		if b, ok := v.(bool); ok {
-			return b
-		}
-	}
-	return false
+	return maputil.GetBool(m, key, false)
 }
 
 func getBoolDefault(m map[string]any, key string, def bool) bool {
-	if m == nil {
-		return def
-	}
-	if v, ok := m[key]; ok {
-		if b, ok := v.(bool); ok {
-			return b
-		}
-	}
-	return def
+	return maputil.GetBool(m, key, def)
 }
 
 func getFloat(m map[string]any, key string, fallback float64) float64 {
-	if m == nil {
-		return fallback
-	}
-	if v, ok := m[key]; ok {
-		switch n := v.(type) {
-		case float64:
-			return n
-		case int:
-			return float64(n)
-		case int64:
-			return float64(n)
-		case json.Number:
-			if f, err := n.Float64(); err == nil {
-				return f
-			}
-		}
-	}
-	return fallback
+	return maputil.GetFloat(m, key, fallback)
 }
 
 func getMap(m map[string]any, key string) map[string]any {
-	if m == nil {
-		return nil
-	}
-	if v, ok := m[key]; ok {
-		if subMap, ok := v.(map[string]any); ok {
-			return subMap
-		}
-	}
-	return nil
+	return maputil.GetMap(m, key)
 }
 
 func getKeyValuePairs(m map[string]any, key string) []keyValuePair {

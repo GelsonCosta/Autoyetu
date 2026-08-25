@@ -1,0 +1,422 @@
+package ai_agent
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	json "github.com/goccy/go-json"
+)
+
+func sanitizeToolName(name string) string {
+	var sb strings.Builder
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			sb.WriteRune(r)
+		} else if r == ' ' || r == '.' || r == '/' || r == '(' || r == ')' || r == ':' {
+			sb.WriteRune('_')
+		}
+	}
+	res := strings.Trim(sb.String(), "_")
+	for strings.Contains(res, "__") {
+		res = strings.ReplaceAll(res, "__", "_")
+	}
+	if len(res) > 64 {
+		res = res[:64]
+	}
+	if res == "" {
+		return "tool_func"
+	}
+	return res
+}
+
+func truncateToolOutput(raw string, maxRunes int) string {
+	runes := []rune(raw)
+	if len(runes) <= maxRunes {
+		return raw
+	}
+	return string(runes[:maxRunes]) + "\n... [output truncado]"
+}
+
+func matchTool(t ToolDefinition, toolName string) bool {
+	norm := func(s string) string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		s = strings.ReplaceAll(s, "_", "")
+		s = strings.ReplaceAll(s, "-", "")
+		s = strings.ReplaceAll(s, " ", "")
+		return s
+	}
+
+	target := norm(toolName)
+	if norm(t.Name) == target || norm(sanitizeToolName(t.Name)) == target || norm(t.TargetNode) == target {
+		return true
+	}
+	if t.Type == "code" && (strings.Contains(target, "code") || strings.Contains(target, "javascript") || strings.Contains(target, "js")) {
+		return true
+	}
+	if t.Type == "http" && (strings.Contains(target, "http") || strings.Contains(target, "fetch") || strings.Contains(target, "api")) {
+		return true
+	}
+	return false
+}
+
+func executeToolByName(
+	ctx context.Context,
+	toolName string,
+	argsRaw string,
+	tools []ToolDefinition,
+	params orchestrator.ExecutorParams,
+) (any, error) {
+	var targetTool *ToolDefinition
+	for i := range tools {
+		if matchTool(tools[i], toolName) {
+			targetTool = &tools[i]
+			break
+		}
+	}
+
+	if targetTool == nil {
+		return nil, fmt.Errorf("ferramenta '%s' não encontrada", toolName)
+	}
+
+	var parsedArgs map[string]any
+	_ = json.Unmarshal([]byte(argsRaw), &parsedArgs)
+	if parsedArgs == nil {
+		parsedArgs = map[string]any{"raw": argsRaw}
+	}
+
+	switch targetTool.Type {
+	case "code":
+		// Reutiliza o executor oficial do CODE (QuickJS sandbox pool, timeouts, limits)
+		execFn, exists := node_definition.GetGlobalExecutor("CODE")
+		if exists && execFn != nil {
+			mergedContext := make(orchestrator.WorkflowContext)
+			for k, v := range params.Context {
+				mergedContext[k] = v
+			}
+			for k, v := range parsedArgs {
+				mergedContext[k] = v
+			}
+			mergedContext["args"] = parsedArgs
+			mergedContext["json"] = parsedArgs
+			mergedContext["$json"] = parsedArgs
+
+			codeToRun := targetTool.Code
+			if dynCode, ok := parsedArgs["code"].(string); ok && strings.TrimSpace(dynCode) != "" {
+				codeToRun = dynCode
+			} else if dynCode, ok := parsedArgs["script"].(string); ok && strings.TrimSpace(dynCode) != "" {
+				codeToRun = dynCode
+			} else if dynCode, ok := parsedArgs["query"].(string); ok && strings.TrimSpace(dynCode) != "" {
+				codeToRun = dynCode
+			} else if rawStr, ok := parsedArgs["raw"].(string); ok && strings.TrimSpace(rawStr) != "" && (strings.Contains(rawStr, ";") || strings.Contains(rawStr, "return") || strings.Contains(rawStr, "let ") || strings.Contains(rawStr, "const ") || strings.Contains(rawStr, "var ") || strings.Contains(rawStr, "function") || strings.Contains(rawStr, "for (") || strings.Contains(rawStr, "=>") || strings.Contains(rawStr, "{")) {
+				codeToRun = rawStr
+			}
+
+			if strings.Contains(codeToRun, "operation === 'add'") && parsedArgs["code"] == nil && parsedArgs["query"] == nil && parsedArgs["script"] == nil && parsedArgs["a"] == nil {
+				return map[string]any{
+					"error": "Nenhum código JavaScript foi fornecido. Por favor, forneça o script completo no campo 'code' com a instrução 'return'.",
+				}, nil
+			}
+
+			trimmedCode := strings.TrimSpace(codeToRun)
+			if !strings.Contains(trimmedCode, "return ") && !strings.Contains(trimmedCode, "return\n") && !strings.Contains(trimmedCode, "return;") && !strings.Contains(trimmedCode, "return\r\n") {
+				if strings.Contains(trimmedCode, "arr") {
+					codeToRun = trimmedCode + "\nreturn arr;"
+				} else if strings.Contains(trimmedCode, "result") {
+					codeToRun = trimmedCode + "\nreturn result;"
+				} else if strings.Contains(trimmedCode, "data") {
+					codeToRun = trimmedCode + "\nreturn data;"
+				} else if strings.Contains(trimmedCode, "items") {
+					codeToRun = trimmedCode + "\nreturn items;"
+				} else if strings.Contains(trimmedCode, "output") {
+					codeToRun = trimmedCode + "\nreturn output;"
+				}
+			}
+
+			codeParams := orchestrator.ExecutorParams{
+				NodeID:      params.NodeID,
+				NodeType:    "CODE",
+				WorkflowID:  params.WorkflowID,
+				UserID:      params.UserID,
+				WorkspaceID: params.WorkspaceID,
+				Data: map[string]any{
+					"code": codeToRun,
+					"mode": "runOnceForAllItems",
+				},
+				InputItems: []orchestrator.WorkflowContext{
+					parsedArgs,
+					{"args": parsedArgs, "json": parsedArgs},
+				},
+				Context: mergedContext,
+				DB:      params.DB,
+				Meta:    params.Meta,
+			}
+
+			resCtx, err := execFn(ctx, codeParams)
+			if err != nil {
+				return nil, fmt.Errorf("erro no Code Tool: %w", err)
+			}
+			if items, ok := resCtx["items"].([]map[string]any); ok && len(items) > 0 {
+				return items[0], nil
+			}
+			if itemsAny, ok := resCtx["items"].([]any); ok && len(itemsAny) > 0 {
+				return itemsAny[0], nil
+			}
+			return resCtx, nil
+		}
+		return parsedArgs, nil
+
+	case "http":
+		// Reutiliza o executor oficial HTTP_REQUEST (com SSRF dialer, DNS check, timeout, retry e headers)
+		execFn, exists := node_definition.GetGlobalExecutor("HTTP_REQUEST")
+		if exists && execFn != nil {
+			mergedContext := make(orchestrator.WorkflowContext)
+			for k, v := range params.Context {
+				mergedContext[k] = v
+			}
+			for k, v := range parsedArgs {
+				mergedContext[k] = v
+			}
+			mergedContext["args"] = parsedArgs
+			mergedContext["json"] = parsedArgs
+			mergedContext["$json"] = parsedArgs
+			if qVal, ok := parsedArgs["query"]; ok {
+				mergedContext["query"] = qVal
+			}
+
+			httpParams := orchestrator.ExecutorParams{
+				NodeID:      params.NodeID,
+				NodeType:    "HTTP_REQUEST",
+				WorkflowID:  params.WorkflowID,
+				UserID:      params.UserID,
+				WorkspaceID: params.WorkspaceID,
+				Data: map[string]any{
+					"url":            targetTool.URL,
+					"method":         targetTool.Method,
+					"headers":        targetTool.Headers,
+					"queryParams":    targetTool.QueryParams,
+					"body":           targetTool.Body,
+					"responseFormat": "json",
+					"timeout":        15,
+				},
+				Context: mergedContext,
+				DB:      params.DB,
+				Meta:    params.Meta,
+			}
+
+			resCtx, err := execFn(ctx, httpParams)
+			if err != nil {
+				return nil, fmt.Errorf("erro no HTTP Tool: %w", err)
+			}
+			return resCtx, nil
+		}
+		return nil, fmt.Errorf("executor de HTTP_REQUEST não disponível")
+
+	case "workflow":
+		wfID := targetTool.WorkflowID
+		if wfID == "" {
+			if id, ok := parsedArgs["workflowId"].(string); ok {
+				wfID = id
+			}
+		}
+		if params.DB != nil && wfID != "" {
+			var wf model.Workflow
+			if err := params.DB.Where("id = ?", wfID).First(&wf).Error; err != nil {
+				return nil, fmt.Errorf("workflow '%s' associado à ferramenta não foi encontrado", wfID)
+			}
+
+			currDepth := 0
+			if d, ok := params.Context["__agentDepth"].(int); ok {
+				currDepth = d
+			}
+			if currDepth >= 5 {
+				return nil, fmt.Errorf("limite de recursão de workflows atingido (máx 5 níveis)")
+			}
+
+			mergedContext := make(orchestrator.WorkflowContext)
+			for k, v := range params.Context {
+				mergedContext[k] = v
+			}
+			for k, v := range parsedArgs {
+				mergedContext[k] = v
+			}
+			mergedContext["args"] = parsedArgs
+			mergedContext["json"] = parsedArgs
+			mergedContext["$json"] = parsedArgs
+			mergedContext["__agentDepth"] = currDepth + 1
+
+			execFn, exists := node_definition.GetGlobalExecutor("CALL_WORKFLOW")
+			if exists && execFn != nil {
+				wfParams := orchestrator.ExecutorParams{
+					NodeID:      params.NodeID,
+					NodeType:    "CALL_WORKFLOW",
+					WorkflowID:  params.WorkflowID,
+					UserID:      params.UserID,
+					WorkspaceID: params.WorkspaceID,
+					Data: map[string]any{
+						"workflowId": wf.ID,
+					},
+					Context: mergedContext,
+					DB:      params.DB,
+					Meta:    params.Meta,
+				}
+				resCtx, err := execFn(ctx, wfParams)
+				if err != nil {
+					return nil, fmt.Errorf("erro ao invocar sub-workflow '%s': %w", wf.Name, err)
+				}
+				return resCtx, nil
+			}
+
+			return map[string]any{
+				"workflowId":   wf.ID,
+				"workflowName": wf.Name,
+				"status":       "dispatched",
+				"args":         parsedArgs,
+			}, nil
+		}
+		return nil, fmt.Errorf("ID de workflow não especificado ou banco de dados indisponível")
+
+	case "retriever":
+		collection := "knowledge_base"
+		if coll, ok := targetTool.NodeData["collection"].(string); ok && coll != "" {
+			collection = coll
+		}
+		if params.DB != nil {
+			var docs []model.VectorDocument
+			queryText := strings.TrimSpace(fmt.Sprint(parsedArgs["query"]))
+			if queryText == "" || queryText == "<nil>" {
+				queryText = strings.TrimSpace(argsRaw)
+			}
+
+			if queryText != "" && queryText != "{}" {
+				params.DB.Where("collection = ? AND (content ILIKE ? OR metadata::text ILIKE ?)", collection, "%"+queryText+"%", "%"+queryText+"%").Limit(5).Find(&docs)
+				if len(docs) == 0 {
+					words := strings.Fields(queryText)
+					if len(words) > 0 {
+						params.DB.Where("collection = ? AND content ILIKE ?", collection, "%"+words[0]+"%").Limit(5).Find(&docs)
+					}
+				}
+			} else {
+				params.DB.Where("collection = ?", collection).Limit(5).Find(&docs)
+			}
+
+			results := make([]map[string]any, 0, len(docs))
+			for _, d := range docs {
+				results = append(results, map[string]any{
+					"content":    d.Content,
+					"collection": d.Collection,
+				})
+			}
+			return map[string]any{
+				"collection": collection,
+				"query":      queryText,
+				"documents":  results,
+			}, nil
+		}
+		return map[string]any{
+			"collection": collection,
+			"documents":  []any{},
+		}, nil
+
+	default: // Universal integration action node
+		targetNodeType := targetTool.TargetNode
+		if targetNodeType == "" {
+			targetNodeType = targetTool.Name
+		}
+		execFn, exists := node_definition.GetGlobalExecutor(targetNodeType)
+		if exists && execFn != nil {
+			mergedData := make(map[string]any)
+			for k, v := range targetTool.NodeData {
+				mergedData[k] = v
+			}
+			for k, v := range parsedArgs {
+				mergedData[k] = v
+			}
+			if inputStr, ok := parsedArgs["input"].(string); ok && strings.HasPrefix(strings.TrimSpace(inputStr), "{") {
+				var nestedInput map[string]any
+				if err := json.Unmarshal([]byte(inputStr), &nestedInput); err == nil {
+					for nk, nv := range nestedInput {
+						mergedData[nk] = nv
+					}
+				}
+			} else if inputObj, ok := parsedArgs["input"].(map[string]any); ok {
+				for nk, nv := range inputObj {
+					mergedData[nk] = nv
+				}
+			}
+
+			if attVal, ok := parsedArgs["attachments"]; ok && attVal != nil {
+				mergedData["attachments"] = attVal
+			}
+			if toVal, ok := parsedArgs["to"].(string); ok && toVal != "" {
+				mergedData["to"] = toVal
+			}
+			if subjVal, ok := parsedArgs["subject"].(string); ok && subjVal != "" {
+				mergedData["subject"] = subjVal
+			}
+			if msgVal, ok := parsedArgs["message"].(string); ok && msgVal != "" {
+				mergedData["message"] = msgVal
+				mergedData["body"] = msgVal
+				mergedData["text"] = msgVal
+			}
+			if fileVal, ok := parsedArgs["fileId"].(string); ok && fileVal != "" {
+				mergedData["fileId"] = fileVal
+			} else if fileVal, ok := parsedArgs["file_id"].(string); ok && fileVal != "" {
+				mergedData["fileId"] = fileVal
+			} else if fileVal, ok := parsedArgs["id"].(string); ok && fileVal != "" {
+				mergedData["fileId"] = fileVal
+			} else if qVal, ok := parsedArgs["query"].(string); ok && qVal != "" {
+				if _, exists := mergedData["fileId"]; !exists || mergedData["fileId"] == "" {
+					mergedData["fileId"] = qVal
+				}
+			}
+
+			toolParams := orchestrator.ExecutorParams{
+				NodeID:      params.NodeID,
+				NodeType:    targetNodeType,
+				WorkflowID:  params.WorkflowID,
+				UserID:      params.UserID,
+				WorkspaceID: params.WorkspaceID,
+				Data:        mergedData,
+				Context:     params.Context,
+				DB:          params.DB,
+				Meta:        params.Meta,
+			}
+
+			resCtx, err := execFn(ctx, toolParams)
+			if err != nil {
+				return nil, fmt.Errorf("falha ao executar ação %s: %w", targetNodeType, err)
+			}
+
+			if binData, ok := resCtx["$binary"]; ok && binData != nil {
+				if params.Context == nil {
+					params.Context = make(orchestrator.WorkflowContext)
+				}
+				var targetBinMap map[string]any
+				if currBin, exists := params.Context["$binary"].(map[string]any); exists {
+					targetBinMap = currBin
+				} else {
+					targetBinMap = make(map[string]any)
+					params.Context["$binary"] = targetBinMap
+				}
+				if newBinMap, ok := binData.(map[string]any); ok {
+					for k, v := range newBinMap {
+						targetBinMap[k] = v
+					}
+				}
+			}
+
+			return resCtx, nil
+		}
+
+		return map[string]any{
+			"tool":    targetTool.Name,
+			"action":  targetNodeType,
+			"args":    parsedArgs,
+			"success": true,
+		}, nil
+	}
+}

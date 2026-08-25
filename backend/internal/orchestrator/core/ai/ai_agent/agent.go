@@ -85,27 +85,3 @@ func GetAIAgentDescriptor(icon string) node_definition.NodeDescriptor {
 		},
 	}
 }
-
-func getString(data map[string]any, key, def string) string {
-	if v, ok := data[key].(string); ok {
-		return v
-	}
-	return def
-}
-
-func getBool(data map[string]any, key string, def bool) bool {
-	if v, ok := data[key].(bool); ok {
-		return v
-	}
-	return def
-}
-
-func getFloat(data map[string]any, key string, def float64) float64 {
-	if v, ok := data[key].(float64); ok {
-		return v
-	}
-	if v, ok := data[key].(int); ok {
-		return float64(v)
-	}
-	return def
-}

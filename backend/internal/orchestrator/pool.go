@@ -142,7 +142,7 @@ func (p *WorkerPool) worker(id int) {
 			continue
 		}
 
-		p.processJob(job, rawJob)
+		p.processJob(job)
 
 		ackCtx, ackCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		redis.AcknowledgeJob(ackCtx, job.ExecutionID, rawJob)
@@ -150,7 +150,7 @@ func (p *WorkerPool) worker(id int) {
 	}
 }
 
-func (p *WorkerPool) processJob(job *redis.Job, rawJob string) {
+func (p *WorkerPool) processJob(job *redis.Job) {
 	// CORREÇÃO CRÍTICA: Recover para garantir que um pânico no Engine não mate o worker
 	// e deixe a execução presa em RUNNING para sempre.
 	defer func() {
