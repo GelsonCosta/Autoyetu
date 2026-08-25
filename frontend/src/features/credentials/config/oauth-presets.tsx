@@ -149,6 +149,18 @@ export const OAUTH_PRESETS: OAuthPreset[] = [
     ),
   },
   {
+    id: "hubspot",
+    name: "HubSpot CRM",
+    auth_url: "https://app.hubspot.com/oauth/authorize",
+    token_url: "https://api.hubapi.com/oauth/v1/token",
+    default_scopes: "crm.objects.contacts.read crm.objects.contacts.write crm.objects.companies.read crm.objects.companies.write crm.objects.deals.read crm.objects.deals.write tickets",
+    logo: (className = "w-4 h-4") => (
+      <svg className={className} viewBox="0 0 24 24" fill="#FF7A59">
+        <path d="M18.8 6.94V4.18c.84-.36 1.43-1.2 1.43-2.18 0-1.3-.96-2-2.26-2s-2.26.7-2.26 2c0 .98.59 1.82 1.43 2.18v2.76A7.054 7.054 0 0 0 13.06 8.5L7.25 4.07c.07-.31.12-.64.12-.97 0-2.26-1.74-4.1-4-4.1S-.63 0-.63 2.26s1.74 4.1 4 4.1c.96 0 1.85-.34 2.54-.91l5.72 4.36a7.126 7.126 0 0 0-.25 1.84c0 .64.09 1.25.25 1.83l-5.72 4.36c-.69-.57-1.58-.91-2.54-.91-2.26 0-4 1.84-4 4.1S.74 25 3 25s4-1.84 4-4.1c0-.33-.05-.66-.12-.97l5.81-4.43c1.17 1.02 2.65 1.69 4.28 1.88v2.76c-.84.36-1.43 1.2-1.43 2.18 0 1.3.96 2 2.26 2s2.26-.7 2.26-2c0-.98-.59-1.82-1.43-2.18v-2.76A7.058 7.058 0 0 0 24 13.65c0-3.9-3.16-7.05-7.2-7.05-.72 0-1.4.11-2 .34z" />
+      </svg>
+    ),
+  },
+  {
     id: "custom",
     name: "Custom OAuth2 (Manual)",
     auth_url: "",

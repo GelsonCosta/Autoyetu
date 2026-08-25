@@ -1,13 +1,6 @@
 package integrations
 
 import (
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_agent"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_documents"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_embeddings"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_memory"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_models"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_tools"
-	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_vector_stores"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/angola_api"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/appypay"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/core"
@@ -17,15 +10,25 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_drive"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_gmail"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_sheets"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/hubspot"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/kamba_sms"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/mysql"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/notion"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/postgresql"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/redis"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/s3"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/shopify"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/slack"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/telegram"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/whatsapp"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_agent"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_documents"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_embeddings"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_memory"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_models"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_tools"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_vector_stores"
 )
 
 // RegisterAll registers all built-in native integration packages into the central NodeRegistry.
@@ -54,6 +57,12 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	node_definition.SetIntegrationIcon("shopify_trigger", Icons.Shopify)
 	node_definition.SetIntegrationIcon("appypay", Icons.AppyPay)
 	node_definition.SetIntegrationIcon("appypay_trigger", Icons.AppyPay)
+	node_definition.SetIntegrationIcon("notion", Icons.Notion)
+	node_definition.SetIntegrationIcon("notion_trigger", Icons.Notion)
+	node_definition.SetIntegrationIcon("slack", Icons.Slack)
+	node_definition.SetIntegrationIcon("slack_trigger", Icons.Slack)
+	node_definition.SetIntegrationIcon("hubspot", Icons.HubSpot)
+	node_definition.SetIntegrationIcon("hubspot_trigger", Icons.HubSpot)
 	node_definition.SetIntegrationIcon("postgresql", Icons.PostgreSQL)
 	node_definition.SetIntegrationIcon("mysql", Icons.MySQL)
 	node_definition.SetIntegrationIcon("s3", Icons.AmazonS3)
@@ -85,6 +94,9 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	kamba_sms.RegisterWithIcon(r, Icons.KambaSMS)
 	shopify.RegisterWithIcon(r, Icons.Shopify)
 	appypay.RegisterWithIcon(r, Icons.AppyPay)
+	notion.RegisterWithIcon(r, Icons.Notion)
+	slack.RegisterWithIcon(r, Icons.Slack)
+	hubspot.RegisterWithIcon(r, Icons.HubSpot)
 	postgresql.RegisterWithIcon(r, Icons.PostgreSQL)
 	mysql.RegisterWithIcon(r, Icons.MySQL)
 	s3.RegisterWithIcon(r, Icons.AmazonS3)
@@ -99,13 +111,3 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	ai_vector_stores.RegisterWithIcon(r, Icons.AIVectorStore)
 	ai_documents.RegisterWithIcon(r, Icons.AIDocuments)
 }
-
-
-
-
-
-
-
-
-
-

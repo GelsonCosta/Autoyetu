@@ -41,6 +41,8 @@ type IntegrationIcons struct {
 	AmazonS3       string
 	Airtable       string
 	Spreadsheet    string
+	Notion         string
+	HubSpot        string
 }
 
 // Icons is the global centralized repository of integration icons.
@@ -82,6 +84,8 @@ var Icons = IntegrationIcons{
 	AmazonS3:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/aws-s3/default.svg",
 	Airtable:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/airtable/default.svg",
 	Spreadsheet:    "table",
+	Notion:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/notion/default.svg",
+	HubSpot:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/hubspot/default.svg",
 }
 
 

@@ -13,24 +13,32 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	// Register dynamic resource fetchers
 	RegisterResources()
 
-	// Triggers (2)
+	// Triggers (4)
 	r.Register(GetOnFileChangedDescriptor(icon), ExecuteOnFileChanged)
 	r.Register(GetOnFolderChangedDescriptor(icon), ExecuteOnFolderChanged)
+	r.Register(GetOnFolderFileDescriptor(icon), ExecuteOnFolderFile)
+	r.Register(GetOnFileDeletedDescriptor(icon), ExecuteOnFileDeleted)
 
-	// File Actions (8)
+	// File Actions (10)
 	r.Register(GetCopyFileDescriptor(icon), ExecuteCopyFile)
 	r.Register(GetCreateFileFromTextDescriptor(icon), ExecuteCreateFileFromText)
 	r.Register(GetDeleteFileDescriptor(icon), ExecuteDeleteFile)
 	r.Register(GetDownloadFileDescriptor(icon), ExecuteDownloadFile)
+	r.Register(GetExportFileDescriptor(icon), ExecuteExportFile)
 	r.Register(GetMoveFileDescriptor(icon), ExecuteMoveFile)
 	r.Register(GetShareFileDescriptor(icon), ExecuteShareFile)
 	r.Register(GetUpdateFileDescriptor(icon), ExecuteUpdateFile)
 	r.Register(GetUploadFileDescriptor(icon), ExecuteUploadFile)
+	r.Register(GetCreateShortcutDescriptor(icon), ExecuteCreateShortcut)
 
 	// Folder Actions (3)
 	r.Register(GetCreateFolderDescriptor(icon), ExecuteCreateFolder)
 	r.Register(GetDeleteFolderDescriptor(icon), ExecuteDeleteFolder)
 	r.Register(GetShareFolderDescriptor(icon), ExecuteShareFolder)
+
+	// Permissions Actions (2)
+	r.Register(GetManagePermissionsDescriptor(icon), ExecuteManagePermissions)
+	r.Register(GetListPermissionsDescriptor(icon), ExecuteListPermissions)
 
 	// Shared Drive Actions (5)
 	r.Register(GetCreateSharedDriveDescriptor(icon), ExecuteCreateSharedDrive)
@@ -39,6 +47,7 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	r.Register(GetGetManySharedDrivesDescriptor(icon), ExecuteGetManySharedDrives)
 	r.Register(GetUpdateSharedDriveDescriptor(icon), ExecuteUpdateSharedDrive)
 
-	// Search Actions (1)
+	// Search Actions (2)
 	r.Register(GetSearchFilesAndFoldersDescriptor(icon), ExecuteSearchFilesAndFolders)
+	r.Register(GetAdvancedSearchDescriptor(icon), ExecuteAdvancedSearch)
 }
