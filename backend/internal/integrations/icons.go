@@ -37,6 +37,10 @@ type IntegrationIcons struct {
 	KambaSMS       string
 	Shopify        string
 	AppyPay        string
+	MySQL          string
+	AmazonS3       string
+	Airtable       string
+	Spreadsheet    string
 }
 
 // Icons is the global centralized repository of integration icons.
@@ -74,6 +78,10 @@ var Icons = IntegrationIcons{
 	KambaSMS:       "https://kambasms.ao/apple-touch-icon.png",
 	Shopify:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg",
 	AppyPay:        "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico",
+	MySQL:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mysql/default.svg",
+	AmazonS3:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/aws-s3/default.svg",
+	Airtable:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/airtable/default.svg",
+	Spreadsheet:    "table",
 }
 
 

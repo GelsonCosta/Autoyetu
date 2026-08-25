@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -171,6 +172,15 @@ func (h *Handler) Execute(c *gin.Context) {
 
 	if execOptions.IsTest && h.engine != nil {
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("[ExecutionHandler] Panic recuperado na execução de teste: %v", r)
+					if h.sseHub != nil {
+						h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
+					}
+				}
+			}()
+
 			var engineNodes []orchestrator.NodeData
 			for _, n := range nodes {
 				engineNodes = append(engineNodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})

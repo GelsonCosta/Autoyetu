@@ -441,6 +441,11 @@ func Render(templateStr string, context map[string]any) (string, error) {
 	return strings.TrimSpace(buf.String()), nil
 }
 
+// Interpolate é um alias para Render
+func Interpolate(templateStr string, context map[string]any) (string, error) {
+	return Render(templateStr, context)
+}
+
 // ExtractVariables retorna nomes das variáveis disponíveis no nível raiz do context
 func ExtractVariables(context map[string]any) []string {
 	var vars []string

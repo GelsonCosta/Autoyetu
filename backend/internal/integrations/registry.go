@@ -18,6 +18,10 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_gmail"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_sheets"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/kamba_sms"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/mysql"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/postgresql"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/redis"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/s3"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/shopify"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/telegram"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/whatsapp"
@@ -50,6 +54,10 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	node_definition.SetIntegrationIcon("shopify_trigger", Icons.Shopify)
 	node_definition.SetIntegrationIcon("appypay", Icons.AppyPay)
 	node_definition.SetIntegrationIcon("appypay_trigger", Icons.AppyPay)
+	node_definition.SetIntegrationIcon("postgresql", Icons.PostgreSQL)
+	node_definition.SetIntegrationIcon("mysql", Icons.MySQL)
+	node_definition.SetIntegrationIcon("s3", Icons.AmazonS3)
+	node_definition.SetIntegrationIcon("redis", Icons.Redis)
 	node_definition.SetIntegrationIcon("ai_agent", Icons.AIAgent)
 	node_definition.SetIntegrationIcon("ai_models", Icons.OpenAI)
 	node_definition.SetIntegrationIcon("ai_tools", Icons.AITool)
@@ -77,6 +85,10 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	kamba_sms.RegisterWithIcon(r, Icons.KambaSMS)
 	shopify.RegisterWithIcon(r, Icons.Shopify)
 	appypay.RegisterWithIcon(r, Icons.AppyPay)
+	postgresql.RegisterWithIcon(r, Icons.PostgreSQL)
+	mysql.RegisterWithIcon(r, Icons.MySQL)
+	s3.RegisterWithIcon(r, Icons.AmazonS3)
+	redis.RegisterWithIcon(r, Icons.Redis)
 
 	// 4. Advanced AI Agent & Sub-Nodes
 	ai_agent.RegisterWithIcon(r, Icons.AIAgent)
