@@ -58,6 +58,11 @@ var IntegrationsCatalog = map[string]Integration{
 	"email_trigger":           {ID: "email_trigger", RootCategoryID: "app_trigger", DisplayName: "Email (IMAP)", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mail/default.svg", Color: "#6B7280", Order: 10},
 	"shopify_trigger":         {ID: "shopify_trigger", RootCategoryID: "app_trigger", DisplayName: "Shopify Trigger", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg", Color: "#95BF47", Order: 11},
 	"appypay_trigger":         {ID: "appypay_trigger", RootCategoryID: "app_trigger", DisplayName: "AppyPay Trigger", Icon: "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico", Color: "#0066CC", Order: 12},
+	"airtable_trigger":        {ID: "airtable_trigger", RootCategoryID: "app_trigger", DisplayName: "Airtable", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/airtable/default.svg", Color: "#18BFFF", Order: 13},
+	"jira_trigger":            {ID: "jira_trigger", RootCategoryID: "app_trigger", DisplayName: "Jira", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/jira/default.svg", Color: "#0052CC", Order: 14},
+	"trello_trigger":          {ID: "trello_trigger", RootCategoryID: "app_trigger", DisplayName: "Trello", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/trello/default.svg", Color: "#0079BF", Order: 15},
+	"typeform_trigger":        {ID: "typeform_trigger", RootCategoryID: "app_trigger", DisplayName: "Typeform", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/typeform/default.svg", Color: "#262627", Order: 16},
+	"tally_trigger":           {ID: "tally_trigger", RootCategoryID: "app_trigger", DisplayName: "Tally", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/tally/default.svg", Color: "#000000", Order: 17},
 
 	// Core
 	"http_request":     {ID: "http_request", RootCategoryID: "core", DisplayName: "HTTP Request", Icon: "globe", Color: "#3B82F6", Order: 0},
@@ -75,56 +80,74 @@ var IntegrationsCatalog = map[string]Integration{
 	"hubspot": {
 		ID: "hubspot", RootCategoryID: "action", DisplayName: "HubSpot", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/hubspot/default.svg", Color: "#FF7A59", Order: 2,
 	},
+	"airtable": {
+		ID: "airtable", RootCategoryID: "action", DisplayName: "Airtable", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/airtable/default.svg", Color: "#18BFFF", Order: 3,
+	},
+	"jira": {
+		ID: "jira", RootCategoryID: "action", DisplayName: "Jira Software", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/jira/default.svg", Color: "#0052CC", Order: 4,
+	},
+	"trello": {
+		ID: "trello", RootCategoryID: "action", DisplayName: "Trello", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/trello/default.svg", Color: "#0079BF", Order: 5,
+	},
+	"resend": {
+		ID: "resend", RootCategoryID: "action", DisplayName: "Resend", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/resend/default.svg", Color: "#000000", Order: 6,
+	},
+	"typeform": {
+		ID: "typeform", RootCategoryID: "action", DisplayName: "Typeform", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/typeform/default.svg", Color: "#262627", Order: 7,
+	},
+	"tally": {
+		ID: "tally", RootCategoryID: "action", DisplayName: "Tally", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/tally/default.svg", Color: "#000000", Order: 8,
+	},
 	"google_drive": {
-		ID: "google_drive", RootCategoryID: "action", DisplayName: "Google Drive", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-drive/default.svg", Color: "#4285F4", Order: 3,
+		ID: "google_drive", RootCategoryID: "action", DisplayName: "Google Drive", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-drive/default.svg", Color: "#4285F4", Order: 9,
 	},
 	"google_sheets": {
-		ID: "google_sheets", RootCategoryID: "action", DisplayName: "Google Sheets", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-sheets/default.svg", Color: "#0F9D58", Order: 4,
+		ID: "google_sheets", RootCategoryID: "action", DisplayName: "Google Sheets", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-sheets/default.svg", Color: "#0F9D58", Order: 10,
 	},
 	"google_gmail": {
-		ID: "google_gmail", RootCategoryID: "action", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 5,
+		ID: "google_gmail", RootCategoryID: "action", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 11,
 	},
 	"google_calendar": {
-		ID: "google_calendar", RootCategoryID: "action", DisplayName: "Google Calendar", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-calendar/default.svg", Color: "#4285F4", Order: 6,
+		ID: "google_calendar", RootCategoryID: "action", DisplayName: "Google Calendar", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-calendar/default.svg", Color: "#4285F4", Order: 12,
 	},
 	"telegram": {
-		ID: "telegram", RootCategoryID: "action", DisplayName: "Telegram", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/telegram/default.svg", Color: "#26A5E4", Order: 7,
+		ID: "telegram", RootCategoryID: "action", DisplayName: "Telegram", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/telegram/default.svg", Color: "#26A5E4", Order: 13,
 	},
 	"whatsapp": {
-		ID: "whatsapp", RootCategoryID: "action", DisplayName: "WhatsApp", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/whatsapp/default.svg", Color: "#25D366", Order: 8,
+		ID: "whatsapp", RootCategoryID: "action", DisplayName: "WhatsApp", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/whatsapp/default.svg", Color: "#25D366", Order: 14,
 	},
 	"discord": {
-		ID: "discord", RootCategoryID: "action", DisplayName: "Discord", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/discord/default.svg", Color: "#5865F2", Order: 9,
+		ID: "discord", RootCategoryID: "action", DisplayName: "Discord", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/discord/default.svg", Color: "#5865F2", Order: 15,
 	},
 	"email": {
-		ID: "email", RootCategoryID: "action", DisplayName: "Email (SMTP)", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mail/default.svg", Color: "#6B7280", Order: 10,
+		ID: "email", RootCategoryID: "action", DisplayName: "Email (SMTP)", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mail/default.svg", Color: "#6B7280", Order: 16,
 	},
 	"postgresql": {
-		ID: "postgresql", RootCategoryID: "action", DisplayName: "PostgreSQL", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/postgresql/default.svg", Color: "#336791", Order: 11,
+		ID: "postgresql", RootCategoryID: "action", DisplayName: "PostgreSQL", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/postgresql/default.svg", Color: "#336791", Order: 17,
 	},
 	"mysql": {
-		ID: "mysql", RootCategoryID: "action", DisplayName: "MySQL", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mysql/default.svg", Color: "#4479A1", Order: 12,
+		ID: "mysql", RootCategoryID: "action", DisplayName: "MySQL", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mysql/default.svg", Color: "#4479A1", Order: 18,
 	},
 	"s3": {
-		ID: "s3", RootCategoryID: "action", DisplayName: "Amazon S3", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/aws-s3/default.svg", Color: "#569A31", Order: 13,
+		ID: "s3", RootCategoryID: "action", DisplayName: "Amazon S3", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/aws-s3/default.svg", Color: "#569A31", Order: 19,
 	},
 	"redis": {
-		ID: "redis", RootCategoryID: "action", DisplayName: "Redis", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/redis/default.svg", Color: "#DC382D", Order: 14,
+		ID: "redis", RootCategoryID: "action", DisplayName: "Redis", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/redis/default.svg", Color: "#DC382D", Order: 20,
 	},
 	"angola_api": {
-		ID: "angola_api", RootCategoryID: "action", DisplayName: "Angola API", Icon: "https://flagcdn.com/ao.svg", Color: "#DC2626", Order: 15,
+		ID: "angola_api", RootCategoryID: "action", DisplayName: "Angola API", Icon: "https://flagcdn.com/ao.svg", Color: "#DC2626", Order: 21,
 	},
 	"kamba_sms": {
-		ID: "kamba_sms", RootCategoryID: "action", DisplayName: "KambaSMS", Icon: "https://kambasms.ao/apple-touch-icon.png", Color: "#F59E0B", Order: 16,
+		ID: "kamba_sms", RootCategoryID: "action", DisplayName: "KambaSMS", Icon: "https://kambasms.ao/apple-touch-icon.png", Color: "#F59E0B", Order: 22,
 	},
 	"shopify": {
-		ID: "shopify", RootCategoryID: "action", DisplayName: "Shopify", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg", Color: "#95BF47", Order: 17,
+		ID: "shopify", RootCategoryID: "action", DisplayName: "Shopify", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg", Color: "#95BF47", Order: 23,
 	},
 	"appypay": {
-		ID: "appypay", RootCategoryID: "action", DisplayName: "AppyPay", Icon: "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico", Color: "#0066CC", Order: 18,
+		ID: "appypay", RootCategoryID: "action", DisplayName: "AppyPay", Icon: "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico", Color: "#0066CC", Order: 24,
 	},
 	"openai": {
-		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 19, IsComingSoon: true,
+		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 25, IsComingSoon: true,
 	},
 
 	// Data Transformation
@@ -156,6 +179,31 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 	"hubspot_companies": {ID: "hubspot_companies", IntegrationID: "hubspot", DisplayName: "Companies", Icon: "briefcase", Order: 1},
 	"hubspot_deals":     {ID: "hubspot_deals", IntegrationID: "hubspot", DisplayName: "Deals & Pipelines", Icon: "dollar-sign", Order: 2},
 	"hubspot_tickets":   {ID: "hubspot_tickets", IntegrationID: "hubspot", DisplayName: "Tickets & Tasks", Icon: "check-square", Order: 3},
+
+	// Airtable Action Groups
+	"airtable_triggers": {ID: "airtable_triggers", IntegrationID: "airtable_trigger", DisplayName: "Airtable Triggers", Icon: "zap", Order: 0},
+	"airtable_records":  {ID: "airtable_records", IntegrationID: "airtable", DisplayName: "Records & Rows", Icon: "table", Order: 0},
+
+	// Jira Action Groups
+	"jira_triggers": {ID: "jira_triggers", IntegrationID: "jira_trigger", DisplayName: "Jira Triggers", Icon: "zap", Order: 0},
+	"jira_issues":   {ID: "jira_issues", IntegrationID: "jira", DisplayName: "Issues & Workflow", Icon: "check-circle", Order: 0},
+
+	// Trello Action Groups
+	"trello_triggers": {ID: "trello_triggers", IntegrationID: "trello_trigger", DisplayName: "Trello Triggers", Icon: "zap", Order: 0},
+	"trello_cards":    {ID: "trello_cards", IntegrationID: "trello", DisplayName: "Cards & Tasks", Icon: "trello", Order: 0},
+	"trello_lists":    {ID: "trello_lists", IntegrationID: "trello", DisplayName: "Lists & Columns", Icon: "columns", Order: 1},
+
+	// Resend Action Groups
+	"resend_emails":  {ID: "resend_emails", IntegrationID: "resend", DisplayName: "Emails & Delivery", Icon: "mail", Order: 0},
+	"resend_domains": {ID: "resend_domains", IntegrationID: "resend", DisplayName: "Domains & DNS", Icon: "globe", Order: 1},
+
+	// Typeform Action Groups
+	"typeform_triggers": {ID: "typeform_triggers", IntegrationID: "typeform_trigger", DisplayName: "Typeform Triggers", Icon: "zap", Order: 0},
+	"typeform_forms":    {ID: "typeform_forms", IntegrationID: "typeform", DisplayName: "Forms & Responses", Icon: "file-text", Order: 0},
+
+	// Tally Action Groups
+	"tally_triggers": {ID: "tally_triggers", IntegrationID: "tally_trigger", DisplayName: "Tally Triggers", Icon: "zap", Order: 0},
+	"tally_forms":    {ID: "tally_forms", IntegrationID: "tally", DisplayName: "Forms & Submissions", Icon: "file-text", Order: 0},
 
 	// Google Drive Groups
 	"drive_triggers":    {ID: "drive_triggers", IntegrationID: "google_drive_trigger", DisplayName: "Drive Triggers", Icon: "zap", Order: 0},

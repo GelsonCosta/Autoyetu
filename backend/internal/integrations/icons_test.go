@@ -25,13 +25,21 @@ func TestIntegrationIconsCentralRegistry(t *testing.T) {
 		t.Errorf("expected catalog icon for google_gmail_trigger to match Icons.GoogleGmail (%s), got %s", Icons.GoogleGmail, integ.Icon)
 	}
 
-	// Verify node descriptor icons were synchronized from Icons struct
-	desc, ok := registry.GetDescriptor("GMAIL_SEND_EMAIL")
-	if !ok || desc.Icon != Icons.GoogleGmail {
-		t.Errorf("expected GMAIL_SEND_EMAIL icon to match Icons.GoogleGmail, got %s", desc.Icon)
-	}
-	descTrigger, ok := registry.GetDescriptor("GMAIL_TRIGGER")
-	if !ok || descTrigger.Icon != Icons.GoogleGmail {
-		t.Errorf("expected GMAIL_TRIGGER icon to match Icons.GoogleGmail, got %s", descTrigger.Icon)
+	// Verify Phase 3 node descriptor icons
+	for _, tc := range []struct {
+		nodeType string
+		icon     string
+	}{
+		{"AIRTABLE_CREATE_RECORD", Icons.Airtable},
+		{"JIRA_CREATE_ISSUE", Icons.Jira},
+		{"TRELLO_CREATE_CARD", Icons.Trello},
+		{"RESEND_SEND_EMAIL", Icons.Resend},
+		{"TYPEFORM_TRIGGER_ON_SUBMISSION", Icons.Typeform},
+		{"TALLY_TRIGGER_ON_SUBMISSION", Icons.Tally},
+	} {
+		d, ok := registry.GetDescriptor(tc.nodeType)
+		if !ok || d.Icon != tc.icon {
+			t.Errorf("expected %s icon to match %s, got %s (found: %t)", tc.nodeType, tc.icon, d.Icon, ok)
+		}
 	}
 }

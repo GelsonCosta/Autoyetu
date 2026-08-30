@@ -43,6 +43,11 @@ type IntegrationIcons struct {
 	Spreadsheet    string
 	Notion         string
 	HubSpot        string
+	Jira           string
+	Trello         string
+	Resend         string
+	Typeform       string
+	Tally          string
 }
 
 // Icons is the global centralized repository of integration icons.
@@ -86,6 +91,11 @@ var Icons = IntegrationIcons{
 	Spreadsheet:    "table",
 	Notion:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/notion/default.svg",
 	HubSpot:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/hubspot/default.svg",
+	Jira:           "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/jira/default.svg",
+	Trello:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/trello/default.svg",
+	Resend:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/resend/default.svg",
+	Typeform:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/typeform/default.svg",
+	Tally:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/tally/default.svg",
 }
 
 

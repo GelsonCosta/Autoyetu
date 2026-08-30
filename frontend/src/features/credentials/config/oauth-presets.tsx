@@ -161,6 +161,48 @@ export const OAUTH_PRESETS: OAuthPreset[] = [
     ),
   },
   {
+    id: "airtable",
+    name: "Airtable",
+    auth_url: "https://airtable.com/oauth2/v1/authorize",
+    token_url: "https://airtable.com/oauth2/v1/token",
+    default_scopes: "data.records:read data.records:write schema.bases:read",
+    logo: (className = "w-4 h-4") => (
+      <img
+        src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/airtable/default.svg"
+        alt="Airtable"
+        className={`${className} object-contain`}
+      />
+    ),
+  },
+  {
+    id: "jira",
+    name: "Jira / Atlassian Cloud",
+    auth_url: "https://auth.atlassian.com/authorize",
+    token_url: "https://auth.atlassian.com/oauth/token",
+    default_scopes: "read:jira-work write:jira-work read:jira-user offline_access",
+    logo: (className = "w-4 h-4") => (
+      <img
+        src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/jira/default.svg"
+        alt="Jira"
+        className={`${className} object-contain`}
+      />
+    ),
+  },
+  {
+    id: "typeform",
+    name: "Typeform",
+    auth_url: "https://api.typeform.com/oauth/authorize",
+    token_url: "https://api.typeform.com/oauth/token",
+    default_scopes: "forms:read forms:write responses:read",
+    logo: (className = "w-4 h-4") => (
+      <img
+        src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/typeform/default.svg"
+        alt="Typeform"
+        className={`${className} object-contain`}
+      />
+    ),
+  },
+  {
     id: "custom",
     name: "Custom OAuth2 (Manual)",
     auth_url: "",

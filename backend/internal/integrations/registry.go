@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"github.com/gelsoncosta/autoyetu/internal/integrations/airtable"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/angola_api"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/appypay"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/core"
@@ -11,15 +12,20 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_gmail"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_sheets"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/hubspot"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/jira"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/kamba_sms"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/mysql"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/notion"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/postgresql"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/redis"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/resend"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/s3"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/shopify"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/slack"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/tally"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/telegram"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/trello"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/typeform"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/whatsapp"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_agent"
@@ -63,6 +69,17 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	node_definition.SetIntegrationIcon("slack_trigger", Icons.Slack)
 	node_definition.SetIntegrationIcon("hubspot", Icons.HubSpot)
 	node_definition.SetIntegrationIcon("hubspot_trigger", Icons.HubSpot)
+	node_definition.SetIntegrationIcon("airtable", Icons.Airtable)
+	node_definition.SetIntegrationIcon("airtable_trigger", Icons.Airtable)
+	node_definition.SetIntegrationIcon("jira", Icons.Jira)
+	node_definition.SetIntegrationIcon("jira_trigger", Icons.Jira)
+	node_definition.SetIntegrationIcon("trello", Icons.Trello)
+	node_definition.SetIntegrationIcon("trello_trigger", Icons.Trello)
+	node_definition.SetIntegrationIcon("resend", Icons.Resend)
+	node_definition.SetIntegrationIcon("typeform", Icons.Typeform)
+	node_definition.SetIntegrationIcon("typeform_trigger", Icons.Typeform)
+	node_definition.SetIntegrationIcon("tally", Icons.Tally)
+	node_definition.SetIntegrationIcon("tally_trigger", Icons.Tally)
 	node_definition.SetIntegrationIcon("postgresql", Icons.PostgreSQL)
 	node_definition.SetIntegrationIcon("mysql", Icons.MySQL)
 	node_definition.SetIntegrationIcon("s3", Icons.AmazonS3)
@@ -97,6 +114,12 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	notion.RegisterWithIcon(r, Icons.Notion)
 	slack.RegisterWithIcon(r, Icons.Slack)
 	hubspot.RegisterWithIcon(r, Icons.HubSpot)
+	airtable.RegisterWithIcon(r, Icons.Airtable)
+	jira.RegisterWithIcon(r, Icons.Jira)
+	trello.RegisterWithIcon(r, Icons.Trello)
+	resend.RegisterWithIcon(r, Icons.Resend)
+	typeform.RegisterWithIcon(r, Icons.Typeform)
+	tally.RegisterWithIcon(r, Icons.Tally)
 	postgresql.RegisterWithIcon(r, Icons.PostgreSQL)
 	mysql.RegisterWithIcon(r, Icons.MySQL)
 	s3.RegisterWithIcon(r, Icons.AmazonS3)
