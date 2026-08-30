@@ -3,6 +3,7 @@ package appypay
 import (
 	"context"
 	"fmt"
+	"math/rand"
 	"strings"
 	"time"
 
@@ -46,8 +47,22 @@ func GetCreateReferenceDescriptor(icon string) node_definition.NodeDescriptor {
 				Name:        "merchantTransactionId",
 				Type:        "string",
 				Required:    true,
-				Placeholder: "ex: REF-12345",
+				Placeholder: "ex: REF-12345 ou {{ $json.orderId }}",
 				Description: "Identificador único do pedido na sua loja (1 a 15 caracteres).",
+			},
+			{
+				DisplayName: "Descrição do Pedido (Opcional)",
+				Name:        "description",
+				Type:        "string",
+				Placeholder: "ex: Pagamento Pedido #1234",
+				Description: "Descrição que aparecerá no extrato do cliente.",
+			},
+			{
+				DisplayName: "Número de Referência Personalizado (Opcional)",
+				Name:        "referenceNumber",
+				Type:        "string",
+				Placeholder: "ex: 123456789 (deixe vazio para gerar automaticamente)",
+				Description: "Número de 9 dígitos para a referência bancária.",
 			},
 			{
 				DisplayName: "Validade em Minutos (Opcional)",
@@ -88,6 +103,8 @@ func ExecuteCreateReference(ctx context.Context, params orchestrator.ExecutorPar
 	rawTxID, _ := template.Render(getString(params.Data, "merchantTransactionId", ""), params.Context)
 	rawPhone, _ := template.Render(getString(params.Data, "notifyPhone", ""), params.Context)
 	rawEmail, _ := template.Render(getString(params.Data, "notifyEmail", ""), params.Context)
+	rawDesc, _ := template.Render(getString(params.Data, "description", ""), params.Context)
+	rawRefNum, _ := template.Render(getString(params.Data, "referenceNumber", ""), params.Context)
 	amount := getFloat(params.Data, "amount", 0)
 	expiryMins := getFloat(params.Data, "expiryMinutes", 1440)
 	varName := getString(params.Data, "variableName", "mcxReference")
@@ -98,21 +115,36 @@ func ExecuteCreateReference(ctx context.Context, params orchestrator.ExecutorPar
 
 	txID := strings.TrimSpace(rawTxID)
 	if txID == "" {
-		return nil, fmt.Errorf("o merchantTransactionId é obrigatório")
+		txID = fmt.Sprintf("TX%d", time.Now().UnixNano()%10000000000)
 	}
 	if len(txID) > 15 {
 		txID = txID[:15]
 	}
 
-	expiryDate := time.Now().Add(time.Duration(expiryMins) * time.Minute).Format("2006-01-02T15:04:05Z07:00")
+	refNum := strings.TrimSpace(rawRefNum)
+	if refNum == "" {
+		refNum = fmt.Sprintf("%09d", 100000000+rand.Intn(900000000))
+	}
+
+	// AppyPay expects dueDate formatted as ISO without ms: YYYY-MM-DDTHH:MM:SS
+	dueDate := time.Now().Add(time.Duration(expiryMins) * time.Minute).UTC().Format("2006-01-02T15:04:05")
+
+	desc := strings.TrimSpace(rawDesc)
+	if desc == "" {
+		desc = fmt.Sprintf("Pedido %s", txID)
+	}
+
+	paymentMethod := cfg.getRefMethod()
 
 	payload := map[string]any{
 		"amount":                amount,
 		"currency":              "AOA",
+		"description":           desc,
 		"merchantTransactionId": txID,
-		"paymentMethod":         "REF",
+		"paymentMethod":         paymentMethod,
 		"paymentInfo": map[string]any{
-			"expiryDate": expiryDate,
+			"referenceNumber": refNum,
+			"dueDate":         dueDate,
 		},
 	}
 
@@ -136,16 +168,49 @@ func ExecuteCreateReference(ctx context.Context, params orchestrator.ExecutorPar
 		return nil, err
 	}
 
-	var respData map[string]any
-	if err := json.Unmarshal(respBytes, &respData); err != nil {
-		respData = map[string]any{
-			"raw":        string(respBytes),
-			"statusCode": statusCode,
-			"success":    statusCode < 400,
+	var rawResp map[string]any
+	if err := json.Unmarshal(respBytes, &rawResp); err != nil {
+		rawResp = map[string]any{
+			"raw": string(respBytes),
 		}
 	}
 
+	// Extract entity and reference details accurately from AppyPay responseStatus
+	entity := "10116" // Default AppyPay Multicaixa Entity
+	if respStatus, ok := rawResp["responseStatus"].(map[string]any); ok {
+		if refMap, ok := respStatus["reference"].(map[string]any); ok {
+			if ent, ok := refMap["entity"].(string); ok && ent != "" {
+				entity = ent
+			}
+			if rNum, ok := refMap["referenceNumber"].(string); ok && rNum != "" {
+				refNum = rNum
+			}
+			if dDate, ok := refMap["dueDate"].(string); ok && dDate != "" {
+				dueDate = dDate
+			}
+		}
+	}
+	if ent, ok := rawResp["entity"].(string); ok && ent != "" {
+		entity = ent
+	}
+
+	txIDResp := getString(rawResp, "id", getString(rawResp, "transactionId", txID))
+
+	result := map[string]any{
+		"success":               statusCode < 400,
+		"status":                statusCode,
+		"transactionId":         txIDResp,
+		"merchantTransactionId": txID,
+		"entity":                entity,
+		"referenceNumber":       refNum,
+		"amount":                amount,
+		"dueDate":               dueDate,
+		"method":                "REF",
+		"paymentMethod":         paymentMethod,
+		"rawResponse":           rawResp,
+	}
+
 	return orchestrator.WorkflowContext{
-		varName: respData,
+		varName: result,
 	}, nil
 }

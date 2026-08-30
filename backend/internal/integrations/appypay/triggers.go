@@ -2,9 +2,12 @@ package appypay
 
 import (
 	"context"
+	"strings"
+	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	json "github.com/goccy/go-json"
 )
 
 // -----------------------------------------------------------------------------
@@ -96,21 +99,94 @@ func GetOnRefundProcessedDescriptor(icon string) node_definition.NodeDescriptor 
 func ExecuteAppyPayTrigger(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	varName := getString(params.Data, "variableName", "appypayEvent")
 
+	var rawPayload map[string]any
+
 	if params.Context != nil {
-		if payload, exists := params.Context[varName]; exists && payload != nil {
-			return params.Context, nil
+		if payload, exists := params.Context[varName].(map[string]any); exists && payload != nil {
+			rawPayload = payload
+		} else if body, exists := params.Context["body"]; exists && body != nil {
+			switch b := body.(type) {
+			case map[string]any:
+				rawPayload = b
+			case string:
+				var parsed map[string]any
+				if err := json.Unmarshal([]byte(b), &parsed); err == nil {
+					rawPayload = parsed
+				}
+			}
 		}
-		if body, exists := params.Context["body"]; exists && body != nil {
-			return orchestrator.WorkflowContext{
-				varName: body,
-			}, nil
+	}
+
+	if rawPayload == nil {
+		return orchestrator.WorkflowContext{
+			varName: map[string]any{
+				"status": "ready",
+			},
+		}, nil
+	}
+
+	// Normalize status and fields following Monopera reference
+	rawStatus := ""
+	if respStatus, ok := rawPayload["responseStatus"].(map[string]any); ok {
+		if s, ok := respStatus["status"].(string); ok {
+			rawStatus = strings.ToUpper(s)
 		}
-		return params.Context, nil
+		if succ, ok := respStatus["successful"].(bool); ok && succ {
+			rawStatus = "SUCCESS"
+		}
+	}
+	if rawStatus == "" {
+		if s, ok := rawPayload["status"].(string); ok {
+			rawStatus = strings.ToUpper(s)
+		}
+	}
+
+	isSuccess := rawStatus == "SUCCESS" || rawStatus == "SUCCESSFUL" || rawStatus == "PAID"
+	statusNormalized := "EXPIRED"
+	if isSuccess {
+		statusNormalized = "SUCCESS"
+	} else if rawStatus == "FAILED" || rawStatus == "REJECTED" {
+		statusNormalized = "FAILED"
+	}
+
+	txID := getString(rawPayload, "id", getString(rawPayload, "transactionId", ""))
+	merchantTxID := getString(rawPayload, "merchantTransactionId", "")
+
+	refNum := ""
+	if respStatus, ok := rawPayload["responseStatus"].(map[string]any); ok {
+		if refMap, ok := respStatus["reference"].(map[string]any); ok {
+			refNum = getString(refMap, "referenceNumber", "")
+		}
+	}
+	if refNum == "" {
+		if refMap, ok := rawPayload["reference"].(map[string]any); ok {
+			refNum = getString(refMap, "referenceNumber", "")
+		}
+	}
+	if refNum == "" {
+		if payInfo, ok := rawPayload["paymentInfo"].(map[string]any); ok {
+			refNum = getString(payInfo, "referenceNumber", "")
+		}
+	}
+	if refNum == "" {
+		refNum = getString(rawPayload, "referenceNumber", "")
+	}
+
+	paidAt := getString(rawPayload, "paidAt", getString(rawPayload, "updatedAt", time.Now().UTC().Format(time.RFC3339)))
+
+	normalizedEvent := map[string]any{
+		"isSuccess":             isSuccess,
+		"status":                statusNormalized,
+		"rawStatus":             rawStatus,
+		"transactionId":         txID,
+		"merchantTransactionId": merchantTxID,
+		"amount":                getFloat(rawPayload, "amount", 0),
+		"referenceNumber":       refNum,
+		"paidAt":                paidAt,
+		"rawPayload":            rawPayload,
 	}
 
 	return orchestrator.WorkflowContext{
-		varName: map[string]any{
-			"status": "ready",
-		},
+		varName: normalizedEvent,
 	}, nil
 }

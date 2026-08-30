@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -38,7 +39,7 @@ func GetSendMCXPushDescriptor(icon string) node_definition.NodeDescriptor {
 				Type:        "string",
 				Required:    true,
 				Placeholder: "ex: 923000000 ou {{ $json.phone }}",
-				Description: "Número de telefone cadastrado no Multicaixa Express do cliente (sem +244 ou com 9 dígitos).",
+				Description: "Número de telefone cadastrado no Multicaixa Express do cliente (9 dígitos).",
 			},
 			{
 				DisplayName: "Valor (Kwanzas / AOA)",
@@ -55,6 +56,13 @@ func GetSendMCXPushDescriptor(icon string) node_definition.NodeDescriptor {
 				Required:    true,
 				Placeholder: "ex: PED-12345 ou {{ $json.orderId }}",
 				Description: "Identificador único do pedido na sua loja/sistema (1 a 15 caracteres alfanuméricos).",
+			},
+			{
+				DisplayName: "Descrição do Pedido (Opcional)",
+				Name:        "description",
+				Type:        "string",
+				Placeholder: "ex: Pedido Loja Online #1234",
+				Description: "Descrição que aparecerá na notificação do MCX.",
 			},
 			{
 				DisplayName: "Nome do Cliente (Opcional)",
@@ -87,6 +95,7 @@ func ExecuteSendMCXPush(ctx context.Context, params orchestrator.ExecutorParams)
 
 	rawPhone, _ := template.Render(getString(params.Data, "phoneNumber", ""), params.Context)
 	rawTxID, _ := template.Render(getString(params.Data, "merchantTransactionId", ""), params.Context)
+	rawDesc, _ := template.Render(getString(params.Data, "description", ""), params.Context)
 	rawCustName, _ := template.Render(getString(params.Data, "customerName", ""), params.Context)
 	rawCustEmail, _ := template.Render(getString(params.Data, "customerEmail", ""), params.Context)
 	amount := getFloat(params.Data, "amount", 0)
@@ -105,19 +114,32 @@ func ExecuteSendMCXPush(ctx context.Context, params orchestrator.ExecutorParams)
 
 	txID := strings.TrimSpace(rawTxID)
 	if txID == "" {
-		return nil, fmt.Errorf("o merchantTransactionId é obrigatório")
+		txID = fmt.Sprintf("TX%d", time.Now().UnixNano()%10000000000)
 	}
 	if len(txID) > 15 {
 		txID = txID[:15]
 	}
 
+	apiPhone := cleanPhone
+	if strings.EqualFold(cfg.Environment, "sandbox") && (cleanPhone == "900000000" || cleanPhone == "") {
+		apiPhone = "900000000"
+	}
+
+	desc := strings.TrimSpace(rawDesc)
+	if desc == "" {
+		desc = fmt.Sprintf("Pedido %s", txID)
+	}
+
+	paymentMethod := cfg.getGpoMethod()
+
 	payload := map[string]any{
 		"amount":                amount,
 		"currency":              "AOA",
+		"description":           desc,
 		"merchantTransactionId": txID,
-		"paymentMethod":         "GPO",
+		"paymentMethod":         paymentMethod,
 		"paymentInfo": map[string]any{
-			"phoneNumber": cleanPhone,
+			"phoneNumber": apiPhone,
 		},
 	}
 
@@ -139,16 +161,39 @@ func ExecuteSendMCXPush(ctx context.Context, params orchestrator.ExecutorParams)
 		return nil, err
 	}
 
-	var respData map[string]any
-	if err := json.Unmarshal(respBytes, &respData); err != nil {
-		respData = map[string]any{
-			"raw":        string(respBytes),
-			"statusCode": statusCode,
-			"success":    statusCode < 400,
+	var rawResp map[string]any
+	if err := json.Unmarshal(respBytes, &rawResp); err != nil {
+		rawResp = map[string]any{
+			"raw": string(respBytes),
 		}
 	}
 
+	status := "PENDING"
+	if respStatus, ok := rawResp["responseStatus"].(map[string]any); ok {
+		if s, ok := respStatus["status"].(string); ok && s != "" {
+			status = strings.ToUpper(s)
+		}
+	}
+	if s, ok := rawResp["status"].(string); ok && s != "" {
+		status = strings.ToUpper(s)
+	}
+
+	txIDResp := getString(rawResp, "id", getString(rawResp, "transactionId", txID))
+
+	result := map[string]any{
+		"success":               statusCode < 400,
+		"status":                status,
+		"statusCode":            statusCode,
+		"transactionId":         txIDResp,
+		"merchantTransactionId": txID,
+		"phoneNumber":           cleanPhone,
+		"amount":                amount,
+		"method":                "GPO",
+		"paymentMethod":         paymentMethod,
+		"rawResponse":           rawResp,
+	}
+
 	return orchestrator.WorkflowContext{
-		varName: respData,
+		varName: result,
 	}, nil
 }

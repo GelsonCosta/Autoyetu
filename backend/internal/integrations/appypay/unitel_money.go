@@ -99,7 +99,7 @@ func ExecuteSendUnitelMoney(ctx context.Context, params orchestrator.ExecutorPar
 		"amount":                amount,
 		"currency":              "AOA",
 		"merchantTransactionId": txID,
-		"paymentMethod":         "UMM",
+		"paymentMethod":         cfg.getUmmMethod(),
 		"paymentInfo": map[string]any{
 			"phoneNumber": cleanPhone,
 		},
