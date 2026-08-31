@@ -267,10 +267,9 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 	"shopify_products": {ID: "shopify_products", IntegrationID: "shopify", DisplayName: "Products", Icon: "box", Order: 1},
 
 	// AppyPay Action Groups
-	"appypay_mcx":        {ID: "appypay_mcx", IntegrationID: "appypay", DisplayName: "Multicaixa Express & QR", Icon: "smartphone", Order: 0},
+	"appypay_mcx":        {ID: "appypay_mcx", IntegrationID: "appypay", DisplayName: "Multicaixa Express (MCX)", Icon: "smartphone", Order: 0},
 	"appypay_ref":        {ID: "appypay_ref", IntegrationID: "appypay", DisplayName: "Referências Multicaixa", Icon: "file-text", Order: 1},
-	"appypay_unitel":     {ID: "appypay_unitel", IntegrationID: "appypay", DisplayName: "Unitel Money", Icon: "credit-card", Order: 2},
-	"appypay_management": {ID: "appypay_management", IntegrationID: "appypay", DisplayName: "Gestão & Estornos", Icon: "sliders", Order: 3},
+	"appypay_management": {ID: "appypay_management", IntegrationID: "appypay", DisplayName: "Gestão & Estornos", Icon: "sliders", Order: 2},
 
 	// Core / Flow Groups
 	"http_requests":  {ID: "http_requests", IntegrationID: "http_request", DisplayName: "Requests", Icon: "globe", Order: 0},

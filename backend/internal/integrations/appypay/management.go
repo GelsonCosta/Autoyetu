@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
 	json "github.com/goccy/go-json"
 )
 
@@ -175,10 +173,12 @@ func ExecuteGetCharge(ctx context.Context, params orchestrator.ExecutorParams) (
 		return nil, err
 	}
 
-	rawID, _ := template.Render(getString(params.Data, "chargeId", ""), params.Context)
+	chargeID := parseParamString(params.Data, "chargeId", params.Context, "")
+	if chargeID == "" {
+		chargeID = parseParamString(params.Data, "transactionId", params.Context, "")
+	}
 	varName := getString(params.Data, "variableName", "paymentDetails")
 
-	chargeID := strings.TrimSpace(rawID)
 	if chargeID == "" {
 		return nil, fmt.Errorf("o ID da cobrança é obrigatório")
 	}
@@ -206,7 +206,7 @@ func ExecuteListCharges(ctx context.Context, params orchestrator.ExecutorParams)
 	}
 
 	status := getString(params.Data, "status", "all")
-	limit := int(getFloat(params.Data, "limit", 50))
+	limit := int(parseParamFloat(params.Data, "limit", params.Context, 50))
 	varName := getString(params.Data, "variableName", "paymentsList")
 
 	q := url.Values{}
@@ -238,12 +238,14 @@ func ExecuteRefundPayment(ctx context.Context, params orchestrator.ExecutorParam
 		return nil, err
 	}
 
-	rawTxID, _ := template.Render(getString(params.Data, "transactionId", ""), params.Context)
-	rawReason, _ := template.Render(getString(params.Data, "reason", ""), params.Context)
-	amount := getFloat(params.Data, "amount", 0)
+	txID := parseParamString(params.Data, "transactionId", params.Context, "")
+	if txID == "" {
+		txID = parseParamString(params.Data, "chargeId", params.Context, "")
+	}
+	rawReason := parseParamString(params.Data, "reason", params.Context, "")
+	amount := parseParamFloat(params.Data, "amount", params.Context, 0)
 	varName := getString(params.Data, "variableName", "refundResult")
 
-	txID := strings.TrimSpace(rawTxID)
 	if txID == "" {
 		return nil, fmt.Errorf("o transactionId é obrigatório")
 	}
@@ -288,10 +290,12 @@ func ExecuteCancelPayment(ctx context.Context, params orchestrator.ExecutorParam
 		return nil, err
 	}
 
-	rawID, _ := template.Render(getString(params.Data, "chargeId", ""), params.Context)
+	chargeID := parseParamString(params.Data, "chargeId", params.Context, "")
+	if chargeID == "" {
+		chargeID = parseParamString(params.Data, "transactionId", params.Context, "")
+	}
 	varName := getString(params.Data, "variableName", "cancelResult")
 
-	chargeID := strings.TrimSpace(rawID)
 	if chargeID == "" {
 		return nil, fmt.Errorf("o chargeId é obrigatório")
 	}

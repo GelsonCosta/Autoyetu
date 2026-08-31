@@ -153,7 +153,7 @@ export const CircularToolNode = memo((props: CircularToolNodeProps) => {
           position={Position.Top}
           id={theme.handleId}
           isConnectable={true}
-          className={`!w-3.5 !h-3.5 ${theme.handleBg} !border-2 !border-background shadow-md hover:scale-125 transition-transform cursor-crosshair z-30`}
+          className={`!w-2.5 !h-2.5 ${theme.handleBg} !border-2 !border-background shadow-xs hover:scale-125 transition-transform cursor-crosshair z-30`}
         />
 
         {/* Circular Badge (Compact) */}

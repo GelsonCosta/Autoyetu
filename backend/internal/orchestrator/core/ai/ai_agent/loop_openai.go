@@ -27,6 +27,9 @@ func runOpenAILoop(
 ) (string, bool, []IntermediateStep, map[string]any, error) {
 	apiKey := maputil.GetString(modelCfg, "apiKey", "")
 	modelName := maputil.GetString(modelCfg, "model", "")
+	if modelName == "meta/llama-3.1-70b-instruct" || modelName == "meta/llama-3.3-70b-instruct" || modelName == "" {
+		modelName = "meta/llama-3.2-90b-vision-instruct"
+	}
 	temperature := maputil.GetFloat(modelCfg, "temperature", 0.7)
 	baseURL := maputil.GetString(modelCfg, "baseUrl", "")
 	if baseURL == "" {
@@ -253,11 +256,14 @@ func runOpenAILoop(
 		}
 		if resp != nil && resp.StatusCode >= 400 {
 			errStr := string(respBytes)
+			if resp.StatusCode == 410 || strings.Contains(errStr, "has reached its end of life") || strings.Contains(errStr, "no longer available") {
+				return "", false, steps, usageStats, fmt.Errorf("o modelo '%s' foi descontinuado pelo provedor (status 410 Gone). Por favor, selecione 'meta/llama-3.3-70b-instruct' no nó do modelo para continuar", modelName)
+			}
 			if strings.Contains(errStr, "DEGRADED function cannot be invoked") {
 				return "", false, steps, usageStats, fmt.Errorf("o modelo '%s' está temporariamente em manutenção ou indisponível no cluster da NVIDIA (DEGRADED function). Altere para 'meta/llama-3.3-70b-instruct' ou conecte o Google Gemini", modelName)
 			}
 			if strings.Contains(errStr, "Not found for account") {
-				return "", false, steps, usageStats, fmt.Errorf("o modelo '%s' requer permissões especiais de conta na NVIDIA NIM. Por favor, utilize os modelos da família Meta Llama (como 'meta/llama-3.3-70b-instruct' ou 'meta/llama-3.1-70b-instruct') que estão liberados para todas as contas", modelName)
+				return "", false, steps, usageStats, fmt.Errorf("o modelo '%s' requer permissões especiais de conta na NVIDIA NIM. Por favor, utilize os modelos da família Meta Llama (como 'meta/llama-3.3-70b-instruct') que estão liberados para todas as contas", modelName)
 			}
 			return "", false, steps, usageStats, fmt.Errorf("erro da API do modelo (%d): %s", resp.StatusCode, errStr)
 		}

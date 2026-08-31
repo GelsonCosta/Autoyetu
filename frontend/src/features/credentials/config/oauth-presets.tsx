@@ -121,20 +121,6 @@ export const OAUTH_PRESETS: OAuthPreset[] = [
     ),
   },
   {
-    id: "appypay",
-    name: "AppyPay Angola (Multicaixa / EMIS)",
-    auth_url: "https://auth.appypay.co.ao/connect/token",
-    token_url: "https://auth.appypay.co.ao/connect/token",
-    default_scopes: "",
-    logo: (className = "w-4 h-4") => (
-      <img
-        src="https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico"
-        alt="AppyPay"
-        className={`${className} object-contain rounded-sm`}
-      />
-    ),
-  },
-  {
     id: "shopify",
     name: "Shopify Store",
     auth_url: "https://{shop}.myshopify.com/admin/oauth/authorize",

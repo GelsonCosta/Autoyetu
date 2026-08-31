@@ -41,48 +41,31 @@ func GetNvidiaChatModelDescriptor(icon string) node_definition.NodeDescriptor {
 				DisplayName: "Model",
 				Name:        "model",
 				Type:        "options",
-				Default:     "meta/llama-3.3-70b-instruct",
+				Default:     "meta/llama-3.2-90b-vision-instruct",
 				Required:    true,
 				Options: []node_definition.OptionValue{
-					// Meta Llama Series (100% Públicos e Liberados para todas as contas)
-					{Name: "Meta Llama 3.3 70B Instruct [⭐ Recomendado - 100% Liberado]", Value: "meta/llama-3.3-70b-instruct"},
-					{Name: "Meta Llama 3.1 70B Instruct [100% Liberado - Suporta Tools]", Value: "meta/llama-3.1-70b-instruct"},
-					{Name: "Meta Llama 3.1 8B Instruct [100% Liberado - Ultra Rápido]", Value: "meta/llama-3.1-8b-instruct"},
-					{Name: "Meta Llama 3.1 405B Instruct [100% Liberado - Maior Modelo]", Value: "meta/llama-3.1-405b-instruct"},
-					{Name: "Meta Llama 3.2 3B Instruct [100% Liberado - Compacto]", Value: "meta/llama-3.2-3b-instruct"},
-					{Name: "Meta Llama 3.2 1B Instruct [100% Liberado - Micro]", Value: "meta/llama-3.2-1b-instruct"},
+					// Meta Llama 3.2 Series (100% Ativos, Suportam Function Calling / Tools)
+					{Name: "Meta Llama 3.2 90B Vision Instruct [⭐ Recomendado - 100% Ativo & Suporta Tools]", Value: "meta/llama-3.2-90b-vision-instruct"},
+					{Name: "Meta Llama 3.2 11B Vision Instruct [⚡ Ultra Rápido & Suporta Tools]", Value: "meta/llama-3.2-11b-vision-instruct"},
 
-					// NVIDIA Nemotron Series
-					{Name: "NVIDIA Llama 3.1 Nemotron 70B Instruct", Value: "nvidia/llama-3.1-nemotron-70b-instruct"},
-					{Name: "NVIDIA Llama 3.3 Nemotron Super 49B v1", Value: "nvidia/llama-3.3-nemotron-super-49b-v1"},
-					{Name: "NVIDIA Nemotron-4 340B Instruct", Value: "nvidia/nemotron-4-340b-instruct"},
-
-					// Mistral AI (Pode exigir permissões extras na conta NVIDIA)
-					{Name: "Mistral Large 2 Instruct (123B) [Requer permissão de conta]", Value: "mistralai/mistral-large-2-instruct"},
-					{Name: "Mistral NeMo 12B Instruct [Requer permissão de conta]", Value: "mistralai/mistral-nemo-12b-instruct"},
-					{Name: "Mistral 7B Instruct v0.3 [Requer permissão de conta]", Value: "mistralai/mistral-7b-instruct-v0.3"},
-					{Name: "Mixtral 8x7B Instruct v0.1 [Requer permissão de conta]", Value: "mistralai/mixtral-8x7b-instruct-v0.1"},
-					{Name: "Mixtral 8x22B Instruct v0.1 [Requer permissão de conta]", Value: "mistralai/mixtral-8x22b-instruct-v0.1"},
+					// OpenAI Open Models on NVIDIA
+					{Name: "GPT-OSS 120B [OpenAI / NVIDIA]", Value: "openai/gpt-oss-120b"},
+					{Name: "GPT-OSS 20B [OpenAI / NVIDIA]", Value: "openai/gpt-oss-20b"},
 
 					// DeepSeek Series
-					{Name: "DeepSeek R1 [Raciocínio / Chain of Thought]", Value: "deepseek-ai/deepseek-r1"},
-					{Name: "DeepSeek V3 [671B MoE Chat]", Value: "deepseek-ai/deepseek-v3"},
-
-					// Qwen Series
-					{Name: "Qwen 2.5 72B Instruct", Value: "qwen/qwen2.5-72b-instruct"},
-					{Name: "Qwen 2.5 Coder 32B Instruct", Value: "qwen/qwen2.5-coder-32b-instruct"},
-					{Name: "Qwen 2.5 7B Instruct", Value: "qwen/qwen2.5-7b-instruct"},
+					{Name: "DeepSeek V4 Pro [NVIDIA NIM]", Value: "deepseek-ai/deepseek-v4-pro-0813"},
+					{Name: "DeepSeek V4 Flash [NVIDIA NIM]", Value: "deepseek-ai/deepseek-v4-flash-0731"},
 
 					// Custom
 					{Name: "Modelo Personalizado (Digitar ID do Catálogo build.nvidia.com)", Value: "custom"},
 				},
-				Description: "Selecione um modelo da NVIDIA NIM. Os modelos Meta Llama são 100% liberados publicamente para qualquer conta NVIDIA.",
+				Description: "Selecione um modelo ativo da NVIDIA NIM. Os modelos Meta Llama 3.2 (90B e 11B) suportam execução de ferramentas (Tools) e são 100% liberados para todas as contas.",
 			},
 			{
 				DisplayName: "Custom Model Name",
 				Name:        "customModel",
 				Type:        "string",
-				Placeholder: "ex: meta/llama-3.2-3b-instruct",
+				Placeholder: "ex: meta/llama-3.2-90b-vision-instruct",
 				Description: "Nome do identificador do modelo se escolheu 'Modelo Personalizado'.",
 				DisplayOptions: &node_definition.DisplayRule{
 					Show: map[string][]any{
@@ -122,15 +105,20 @@ func GetNvidiaChatModelDescriptor(icon string) node_definition.NodeDescriptor {
 func ExecuteNvidiaChatModel(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	apiKey := resolveApiKey(params)
 	if apiKey == "" {
-		return nil, fmt.Errorf("API Key da NVIDIA NIM não encontrada na credencial selecionada")
+		return nil, fmt.Errorf("API Key da NVIDIA NIM (nvapi-...) não encontrada na credencial selecionada")
 	}
 
-	modelName := getString(params.Data, "model", "meta/llama-3.3-70b-instruct")
-	if modelName == "custom" {
-		custom := getString(params.Data, "customModel", "")
-		if custom != "" {
-			modelName = custom
-		}
+	modelChoice := getString(params.Data, "model", "meta/llama-3.2-90b-vision-instruct")
+	var modelName string
+	if modelChoice == "custom" {
+		modelName = getString(params.Data, "customModel", "meta/llama-3.2-90b-vision-instruct")
+	} else {
+		modelName = modelChoice
+	}
+
+	// Auto-upgrade retired/unavailable models to active Llama 3.2 90B
+	if modelName == "meta/llama-3.1-70b-instruct" || modelName == "meta/llama-3.3-70b-instruct" || modelName == "" {
+		modelName = "meta/llama-3.2-90b-vision-instruct"
 	}
 
 	temperature := getFloat(params.Data, "temperature", 0.6)

@@ -13,8 +13,6 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	// 1. Payment Method Actions
 	r.Register(GetSendMCXPushDescriptor(icon), ExecuteSendMCXPush)
 	r.Register(GetCreateReferenceDescriptor(icon), ExecuteCreateReference)
-	r.Register(GetGenerateQRCodeDescriptor(icon), ExecuteGenerateQRCode)
-	r.Register(GetSendUnitelMoneyDescriptor(icon), ExecuteSendUnitelMoney)
 
 	// 2. Management & Queries Actions
 	r.Register(GetGetChargeDescriptor(icon), ExecuteGetCharge)

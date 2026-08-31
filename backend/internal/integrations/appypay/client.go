@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 	json "github.com/goccy/go-json"
 )
 
@@ -98,6 +100,40 @@ func getFloat(data map[string]any, key string, def float64) float64 {
 	return def
 }
 
+func parseParamString(data map[string]any, key string, ctx orchestrator.WorkflowContext, def string) string {
+	val, exists := data[key]
+	if !exists || val == nil {
+		return def
+	}
+	s, ok := val.(string)
+	if !ok {
+		return fmt.Sprintf("%v", val)
+	}
+	rendered, _ := template.Render(s, ctx)
+	return strings.TrimSpace(rendered)
+}
+
+func parseParamFloat(data map[string]any, key string, ctx orchestrator.WorkflowContext, def float64) float64 {
+	val, exists := data[key]
+	if !exists || val == nil {
+		return def
+	}
+	switch v := val.(type) {
+	case float64:
+		return v
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	case string:
+		rendered, _ := template.Render(v, ctx)
+		if f, err := strconv.ParseFloat(strings.TrimSpace(rendered), 64); err == nil {
+			return f
+		}
+	}
+	return def
+}
+
 type appypayConfig struct {
 	Environment  string
 	ClientID     string
@@ -105,7 +141,6 @@ type appypayConfig struct {
 	Resource     string
 	RefKey       string
 	GpoKey       string
-	UmmKey       string
 	GatewayURL   string
 	AuthURL      string
 }
@@ -138,20 +173,6 @@ func (c *appypayConfig) getGpoMethod() string {
 	return "GPO"
 }
 
-func (c *appypayConfig) getUmmMethod() string {
-	key := c.UmmKey
-	if key == "" {
-		key = c.ClientID
-	}
-	if key != "" && !strings.HasPrefix(key, "UMM_") {
-		return "UMM_" + key
-	}
-	if key != "" {
-		return key
-	}
-	return "UMM"
-}
-
 // resolveAppyPayConfig extracts OAuth2 credentials and environment configuration
 func resolveAppyPayConfig(params orchestrator.ExecutorParams) (*appypayConfig, error) {
 	cfg := &appypayConfig{
@@ -178,8 +199,11 @@ func resolveAppyPayConfig(params orchestrator.ExecutorParams) (*appypayConfig, e
 	if gpoK := getString(params.Data, "gpoKey", ""); gpoK != "" {
 		cfg.GpoKey = gpoK
 	}
-	if ummK := getString(params.Data, "ummKey", ""); ummK != "" {
-		cfg.UmmKey = ummK
+	if gwy := getString(params.Data, "gatewayUrl", ""); gwy != "" {
+		cfg.GatewayURL = gwy
+	}
+	if authU := getString(params.Data, "authUrl", ""); authU != "" {
+		cfg.AuthURL = authU
 	}
 
 	// 2. Read from Credential if configured
@@ -209,9 +233,6 @@ func resolveAppyPayConfig(params orchestrator.ExecutorParams) (*appypayConfig, e
 						}
 						if gpoK, ok := credData["gpoKey"].(string); ok && gpoK != "" {
 							cfg.GpoKey = gpoK
-						}
-						if ummK, ok := credData["ummKey"].(string); ok && ummK != "" {
-							cfg.UmmKey = ummK
 						}
 						if gwy, ok := credData["gatewayUrl"].(string); ok && gwy != "" {
 							cfg.GatewayURL = gwy

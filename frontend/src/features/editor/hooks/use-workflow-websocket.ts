@@ -193,7 +193,7 @@ export function useWorkflowWebSocket() {
         case "execution-completed": {
           console.log(`[WS Execution Completed] Status: ${data.status}`, data.message);
           const activeId = activeExecutionIdRef.current;
-          if (!data.executionId || !activeId || data.executionId === activeId) {
+          if (activeId && (!data.executionId || data.executionId === activeId)) {
             setTimeout(() => {
               executionStartedRef.current = false;
               setEdges((prev) =>

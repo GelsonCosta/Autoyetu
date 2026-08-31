@@ -2,7 +2,10 @@ package metrics
 
 import (
 	"context"
+	"fmt"
+	"time"
 
+	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
@@ -22,18 +25,43 @@ func NewService(db *gorm.DB, pool *orchestrator.WorkerPool) *Service {
 }
 
 func (s *Service) GetAdminMetrics(ctx context.Context) AdminMetricsResponse {
-	stats := map[string]int{
-		"workers":    0,
-		"queue_size": 0,
-		"queue_used": 0,
-	}
+	waiting, processing, total := redis.QueueStats(ctx)
+	execPerSec := redis.GetExecutionsPerSecond(ctx)
+
+	workersCount := 0
 	if s.pool != nil {
-		stats = s.pool.Stats()
+		stats := s.pool.Stats()
+		workersCount = stats["workers"]
 	}
 
 	load := 0.0
-	if stats["workers"] > 0 {
-		load = float64(stats["queue_used"]) / float64(stats["workers"])
+	loadPerc := 0.0
+	if workersCount > 0 {
+		load = float64(total) / float64(workersCount)
+		loadPerc = (float64(processing) / float64(workersCount)) * 100.0
+		if loadPerc > 100.0 {
+			loadPerc = 100.0
+		}
+	}
+
+	// Try reading cached admin counts from Redis (2s TTL)
+	cacheKey := "metrics:cache:admin"
+	if redis.Client != nil {
+		if cached, err := redis.Client.Get(ctx, cacheKey).Result(); err == nil && cached != "" {
+			var resp AdminMetricsResponse
+			if err := json.Unmarshal([]byte(cached), &resp); err == nil {
+				// Inject live real-time queue numbers and execution rate
+				resp.Workers = workersCount
+				resp.QueueWaiting = waiting
+				resp.QueueProcessing = processing
+				resp.QueueTotal = total
+				resp.QueueUsed = int(total)
+				resp.ExecutionsPerSecond = execPerSec
+				resp.LoadPerWorker = load
+				resp.LoadPercentage = loadPerc
+				return resp
+			}
+		}
 	}
 
 	var totalUsers int64
@@ -49,21 +77,69 @@ func (s *Service) GetAdminMetrics(ctx context.Context) AdminMetricsResponse {
 	nodesExecuted := redis.GetMetric(ctx, "nodes:executed")
 	workflowsExecuted := redis.GetMetric(ctx, "workflows:executed")
 
-	return AdminMetricsResponse{
-		Role:              "admin",
-		Workers:           stats["workers"],
-		QueueUsed:         stats["queue_used"],
-		QueueSize:         stats["queue_size"],
-		LoadPerWorker:     load,
-		TotalUsers:        totalUsers,
-		TotalWorkflows:    totalWorkflows,
-		TotalExecutions:   totalExecutions,
-		NodesExecuted:     nodesExecuted,
-		WorkflowsExecuted: workflowsExecuted,
+	resp := AdminMetricsResponse{
+		Role:                "admin",
+		Workers:             workersCount,
+		QueueUsed:           int(total),
+		QueueSize:           -1,
+		QueueWaiting:        waiting,
+		QueueProcessing:     processing,
+		QueueTotal:          total,
+		ExecutionsPerSecond: execPerSec,
+		LoadPercentage:      loadPerc,
+		LoadPerWorker:       load,
+		TotalUsers:          totalUsers,
+		TotalWorkflows:      totalWorkflows,
+		TotalExecutions:     totalExecutions,
+		NodesExecuted:       nodesExecuted,
+		WorkflowsExecuted:   workflowsExecuted,
 	}
+
+	if redis.Client != nil {
+		if data, err := json.Marshal(resp); err == nil {
+			redis.Client.Set(ctx, cacheKey, string(data), 2*time.Second)
+		}
+	}
+
+	return resp
 }
 
-func (s *Service) GetUserMetrics(workspaceID string) UserMetricsResponse {
+func (s *Service) GetUserMetrics(ctx context.Context, workspaceID string) UserMetricsResponse {
+	waiting, processing, total := redis.QueueStats(ctx)
+	execPerSec := redis.GetExecutionsPerSecond(ctx)
+
+	workersCount := 0
+	if s.pool != nil {
+		stats := s.pool.Stats()
+		workersCount = stats["workers"]
+	}
+
+	loadPerc := 0.0
+	if workersCount > 0 {
+		loadPerc = (float64(processing) / float64(workersCount)) * 100.0
+		if loadPerc > 100.0 {
+			loadPerc = 100.0
+		}
+	}
+
+	// Try reading cached user metrics from Redis (2s TTL)
+	cacheKey := fmt.Sprintf("metrics:cache:ws:%s", workspaceID)
+	if redis.Client != nil && workspaceID != "" {
+		if cached, err := redis.Client.Get(ctx, cacheKey).Result(); err == nil && cached != "" {
+			var resp UserMetricsResponse
+			if err := json.Unmarshal([]byte(cached), &resp); err == nil {
+				// Inject live real-time queue numbers and execution rate
+				resp.QueueWaiting = waiting
+				resp.QueueProcessing = processing
+				resp.QueueTotal = total
+				resp.Workers = workersCount
+				resp.ExecutionsPerSecond = execPerSec
+				resp.LoadPercentage = loadPerc
+				return resp
+			}
+		}
+	}
+
 	var userWorkflows int64
 	var userExecutions int64
 	var userSuccessExecutions int64
@@ -88,11 +164,25 @@ func (s *Service) GetUserMetrics(workspaceID string) UserMetricsResponse {
 			Count(&userFailedExecutions)
 	}
 
-	return UserMetricsResponse{
-		Role:              "user",
-		UserWorkflows:     userWorkflows,
-		UserExecutions:    userExecutions,
-		SuccessExecutions: userSuccessExecutions,
-		FailedExecutions:  userFailedExecutions,
+	resp := UserMetricsResponse{
+		Role:                "user",
+		UserWorkflows:       userWorkflows,
+		UserExecutions:      userExecutions,
+		SuccessExecutions:   userSuccessExecutions,
+		FailedExecutions:    userFailedExecutions,
+		QueueWaiting:        waiting,
+		QueueProcessing:     processing,
+		QueueTotal:          total,
+		ExecutionsPerSecond: execPerSec,
+		Workers:             workersCount,
+		LoadPercentage:      loadPerc,
 	}
+
+	if redis.Client != nil && workspaceID != "" {
+		if data, err := json.Marshal(resp); err == nil {
+			redis.Client.Set(ctx, cacheKey, string(data), 2*time.Second)
+		}
+	}
+
+	return resp
 }

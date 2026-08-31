@@ -60,6 +60,13 @@ export function CreateCredentialModal() {
   const [value, setValue] = useState("");
   const [type, setType] = useState("OPENAI");
 
+  // AppyPay specific fields
+  const [appypayEnv, setAppypayEnv] = useState("sandbox");
+  const [appypayClientId, setAppypayClientId] = useState("");
+  const [appypayClientSecret, setAppypayClientSecret] = useState("");
+  const [appypayRefKey, setAppypayRefKey] = useState("");
+  const [appypayGpoKey, setAppypayGpoKey] = useState("");
+
   // State for OAuth Apps
   const [oauthApps, setOauthApps] = useState<OAuthApp[]>([]);
   const [showRegisterApp, setShowRegisterApp] = useState(false);
@@ -138,13 +145,31 @@ export function CreateCredentialModal() {
 
   const handleSubmitManual = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !value) {
+
+    let finalValue = value;
+    if (type === "APPYPAY") {
+      if (!name || !appypayClientId || !appypayClientSecret) {
+        toast.error("Preencha o Nome, Client ID e Client Secret do AppyPay");
+        return;
+      }
+      finalValue = JSON.stringify({
+        environment: appypayEnv,
+        clientId: appypayClientId.trim(),
+        clientSecret: appypayClientSecret.trim(),
+        refKey: appypayRefKey.trim(),
+        gpoKey: appypayGpoKey.trim(),
+        resource:
+          appypayEnv === "production"
+            ? "bee57785-7a19-4f1c-9c8d-aa03f2f0e333"
+            : "2aed7612-de64-46b5-9e59-1f48f8902d14",
+      });
+    } else if (!name || !value) {
       toast.error("Preencha o nome e o valor da credencial");
       return;
     }
 
     startTransition(async () => {
-      const res = await createCredentialAction({ name, value, type });
+      const res = await createCredentialAction({ name, value: finalValue, type });
       if (res.success) {
         toast.success("Credencial encriptada (AES-256) e salva com sucesso");
         queryClient.invalidateQueries({ queryKey: ["credentials"] });
@@ -152,6 +177,10 @@ export function CreateCredentialModal() {
         setName("");
         setValue("");
         setType("OPENAI");
+        setAppypayClientId("");
+        setAppypayClientSecret("");
+        setAppypayRefKey("");
+        setAppypayGpoKey("");
       } else {
         toast.error(res.error || "Falha ao criar credencial");
       }
@@ -322,6 +351,7 @@ export function CreateCredentialModal() {
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <option value="OPENAI">OpenAI API Key (sk-...)</option>
+                  <option value="APPYPAY">AppyPay Angola (Multicaixa & GPO Express)</option>
                   <option value="NVIDIA">NVIDIA NIM API Key (nvapi-...)</option>
                   <option value="GEMINI">Google Gemini API Key (AIzaSy...)</option>
                   <option value="ANTHROPIC">Anthropic Claude API Key (sk-ant-...)</option>
@@ -331,25 +361,102 @@ export function CreateCredentialModal() {
                   <option value="API_KEY">API Key Genérica</option>
                 </select>
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="value">Segredo / Valor</Label>
-                <Input
-                  id="value"
-                  type="password"
-                  placeholder={
-                    type === "NVIDIA"
-                      ? "nvapi-..."
-                      : type === "GEMINI"
-                      ? "AIzaSy..."
-                      : type === "ANTHROPIC"
-                      ? "sk-ant-..."
-                      : "sk-..."
-                  }
-                  value={value}
-                  onChange={(e) => setValue(e.target.value)}
-                  required
-                />
-              </div>
+
+              {type === "APPYPAY" ? (
+                <div className="space-y-3 p-3 rounded-lg border bg-muted/20">
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="appypayEnv" className="text-xs font-semibold">
+                      Ambiente AppyPay
+                    </Label>
+                    <select
+                      id="appypayEnv"
+                      value={appypayEnv}
+                      onChange={(e) => setAppypayEnv(e.target.value)}
+                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs"
+                    >
+                      <option value="sandbox">Sandbox (Ambiente de Testes)</option>
+                      <option value="production">Produção (Live / Real)</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="grid gap-1">
+                      <Label htmlFor="appypayClientId" className="text-xs font-semibold">
+                        Client ID <span className="text-destructive">*</span>
+                      </Label>
+                      <Input
+                        id="appypayClientId"
+                        placeholder="GUID do Client ID"
+                        value={appypayClientId}
+                        onChange={(e) => setAppypayClientId(e.target.value)}
+                        required
+                        className="text-xs h-8 font-mono"
+                      />
+                    </div>
+                    <div className="grid gap-1">
+                      <Label htmlFor="appypayClientSecret" className="text-xs font-semibold">
+                        Client Secret <span className="text-destructive">*</span>
+                      </Label>
+                      <Input
+                        id="appypayClientSecret"
+                        type="password"
+                        placeholder="Segredo da aplicação"
+                        value={appypayClientSecret}
+                        onChange={(e) => setAppypayClientSecret(e.target.value)}
+                        required
+                        className="text-xs h-8 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="grid gap-1">
+                      <Label htmlFor="appypayRefKey" className="text-xs">
+                        Chave Referência (Ref Key)
+                      </Label>
+                      <Input
+                        id="appypayRefKey"
+                        placeholder="Chave do canal REF"
+                        value={appypayRefKey}
+                        onChange={(e) => setAppypayRefKey(e.target.value)}
+                        className="text-xs h-8 font-mono"
+                      />
+                    </div>
+                    <div className="grid gap-1">
+                      <Label htmlFor="appypayGpoKey" className="text-xs">
+                        Chave MCX (GPO Key)
+                      </Label>
+                      <Input
+                        id="appypayGpoKey"
+                        placeholder="Chave do canal GPO"
+                        value={appypayGpoKey}
+                        onChange={(e) => setAppypayGpoKey(e.target.value)}
+                        className="text-xs h-8 font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid gap-2">
+                  <Label htmlFor="value">Segredo / Valor</Label>
+                  <Input
+                    id="value"
+                    type="password"
+                    placeholder={
+                      type === "NVIDIA"
+                        ? "nvapi-..."
+                        : type === "GEMINI"
+                        ? "AIzaSy..."
+                        : type === "ANTHROPIC"
+                        ? "sk-ant-..."
+                        : "sk-..."
+                    }
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                    required
+                  />
+                </div>
+              )}
               <DialogFooter className="pt-2">
                 <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                   Cancelar

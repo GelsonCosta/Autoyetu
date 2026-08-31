@@ -28,6 +28,10 @@ func AuthRequired(secret string) gin.HandlerFunc {
 		}
 
 		if token == "" {
+			token = c.Query("token")
+		}
+
+		if token == "" {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "token não fornecido ou inválido"})
 			return
 		}

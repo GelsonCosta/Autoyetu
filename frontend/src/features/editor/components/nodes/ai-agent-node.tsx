@@ -37,14 +37,14 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
       <NodeStatusIndicator status={nodeStatus} variant="border">
         <div
           onDoubleClick={handleOpenSettings}
-          className="group relative min-w-[210px] max-w-[230px] rounded-xl border border-violet-500/50 bg-card/95 backdrop-blur-md p-2.5 shadow-[0_2px_14px_-2px_rgba(139,92,246,0.25)] hover:shadow-[0_4px_20px_-2px_rgba(139,92,246,0.35)] hover:border-violet-400 transition-all duration-200 select-none cursor-pointer"
+          className="group relative min-w-[130px] max-w-[145px] rounded-xl border border-violet-500/60 bg-card/95 backdrop-blur-md p-1.5 shadow-[0_2px_10px_-2px_rgba(139,92,246,0.25)] hover:shadow-[0_4px_16px_-2px_rgba(139,92,246,0.35)] hover:border-violet-400 transition-all duration-200 select-none cursor-pointer"
         >
           {/* Main Linear Input (Left) */}
           <Handle
             type="target"
             position={Position.Left}
             id="main"
-            className="!w-3 !h-3 !bg-violet-500 !border-2 !border-background shadow-sm hover:scale-125 transition-transform"
+            className="!w-2.5 !h-2.5 !bg-violet-500 !border-2 !border-background shadow-xs hover:scale-125 transition-transform"
           />
 
           {/* Main Linear Output (Right) */}
@@ -52,17 +52,17 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
             type="source"
             position={Position.Right}
             id="main"
-            className="!w-3 !h-3 !bg-violet-500 !border-2 !border-background shadow-sm hover:scale-125 transition-transform"
+            className="!w-2.5 !h-2.5 !bg-violet-500 !border-2 !border-background shadow-xs hover:scale-125 transition-transform"
           />
 
           {/* Compact Header */}
-          <div className="relative flex items-center justify-between gap-1.5 pb-2 border-b border-border/50">
+          <div className="relative flex items-center justify-between gap-1 pb-1 border-b border-border/40">
             <div className="flex items-center gap-1.5 min-w-0">
-              <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-violet-600 to-purple-500 flex items-center justify-center text-white shrink-0 shadow-sm">
-                <Bot className="w-3.5 h-3.5" />
+              <div className="w-5 h-5 rounded-md bg-gradient-to-tr from-violet-600 to-purple-500 flex items-center justify-center text-white shrink-0 shadow-xs">
+                <Bot className="w-3 h-3" />
               </div>
               <div className="min-w-0">
-                <h4 className="text-xs font-bold text-foreground leading-tight truncate">
+                <h4 className="text-[11px] font-bold text-foreground leading-tight truncate">
                   {nodeName}
                 </h4>
               </div>
@@ -74,57 +74,57 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
                 e.stopPropagation();
                 handleOpenSettings();
               }}
-              className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors shrink-0"
+              className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors shrink-0"
               title="Configurações do Agente"
             >
-              <Settings className="w-3.5 h-3.5" />
+              <Settings className="w-3 h-3" />
             </button>
           </div>
 
-          {/* Bottom Sockets Section (n8n Iconic Ports) */}
-          <div className="relative pt-2.5 flex items-center justify-around gap-1 text-[9px] font-medium text-muted-foreground border-t border-border/40">
+          {/* Bottom Sockets Section (Compact n8n Iconic Ports) */}
+          <div className="relative pt-1 flex items-center justify-between px-0.5 text-[8px] font-medium text-muted-foreground">
             {/* Socket 1: Chat Model */}
-            <div className="relative flex flex-col items-center gap-1 group/socket">
-              <div className="flex items-center gap-0.5 text-purple-400 font-semibold">
-                <Sparkles className="w-2.5 h-2.5" />
-                <span>Model</span>
+            <div className="relative flex flex-col items-center group/socket" title="Modelo LLM">
+              <div className="flex items-center gap-0.5 text-purple-400 font-semibold mb-0.5">
+                <Sparkles className="w-2 h-2" />
+                <span className="text-[8px]">Model</span>
               </div>
               <Handle
                 type="target"
                 position={Position.Bottom}
                 id="model"
                 isConnectable={true}
-                className="!relative !bottom-auto !left-auto !transform-none !w-3.5 !h-3.5 !bg-purple-500 !border-2 !border-background shadow-md hover:scale-125 transition-transform cursor-crosshair z-30"
+                className="!relative !bottom-auto !left-auto !transform-none !w-2.5 !h-2.5 !bg-purple-500 !border-2 !border-background shadow-xs hover:scale-125 transition-transform cursor-crosshair z-30"
               />
             </div>
 
             {/* Socket 2: Memory */}
-            <div className="relative flex flex-col items-center gap-1 group/socket">
-              <div className="flex items-center gap-0.5 text-blue-400 font-semibold">
-                <Database className="w-2.5 h-2.5" />
-                <span>Memory</span>
+            <div className="relative flex flex-col items-center group/socket" title="Memória">
+              <div className="flex items-center gap-0.5 text-blue-400 font-semibold mb-0.5">
+                <Database className="w-2 h-2" />
+                <span className="text-[8px]">Memory</span>
               </div>
               <Handle
                 type="target"
                 position={Position.Bottom}
                 id="memory"
                 isConnectable={true}
-                className="!relative !bottom-auto !left-auto !transform-none !w-3.5 !h-3.5 !bg-blue-500 !border-2 !border-background shadow-md hover:scale-125 transition-transform cursor-crosshair z-30"
+                className="!relative !bottom-auto !left-auto !transform-none !w-2.5 !h-2.5 !bg-blue-500 !border-2 !border-background shadow-xs hover:scale-125 transition-transform cursor-crosshair z-30"
               />
             </div>
 
             {/* Socket 3: Tools */}
-            <div className="relative flex flex-col items-center gap-1 group/socket">
-              <div className="flex items-center gap-0.5 text-amber-400 font-semibold">
-                <Wrench className="w-2.5 h-2.5" />
-                <span>Tools</span>
+            <div className="relative flex flex-col items-center group/socket" title="Ferramentas">
+              <div className="flex items-center gap-0.5 text-amber-400 font-semibold mb-0.5">
+                <Wrench className="w-2 h-2" />
+                <span className="text-[8px]">Tools</span>
               </div>
               <Handle
                 type="target"
                 position={Position.Bottom}
                 id="tools"
                 isConnectable={true}
-                className="!relative !bottom-auto !left-auto !transform-none !w-3.5 !h-3.5 !bg-amber-500 !border-2 !border-background shadow-md hover:scale-125 transition-transform cursor-crosshair z-30"
+                className="!relative !bottom-auto !left-auto !transform-none !w-2.5 !h-2.5 !bg-amber-500 !border-2 !border-background shadow-xs hover:scale-125 transition-transform cursor-crosshair z-30"
               />
             </div>
           </div>

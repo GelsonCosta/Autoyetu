@@ -15,7 +15,7 @@ export function ExecutionDetailClient({
   initialLogs,
   executionId,
 }: ExecutionDetailClientProps) {
-  const { logs } = useExecutionLogs(initialLogs);
+  const { logs } = useExecutionLogs(executionId, initialLogs);
 
   return (
     <ExecutionLogsViewer

@@ -162,8 +162,6 @@ func (h *Hub) localBroadcastToUser(userID uint, data []byte) {
 		for client := range clients {
 			targets = append(targets, client)
 		}
-	} else {
-		log.Printf("⚠️ Nenhum cliente WebSocket conectado para o user %d para receber o evento", userID)
 	}
 	h.mu.RUnlock()
 

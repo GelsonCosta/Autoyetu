@@ -97,6 +97,13 @@ export function SetupIntegrationsTab({
   const [manualValue, setManualValue] = useState("");
   const [manualType, setManualType] = useState("OPENAI");
 
+  // AppyPay specific fields
+  const [appypayEnv, setAppypayEnv] = useState("sandbox");
+  const [appypayClientId, setAppypayClientId] = useState("");
+  const [appypayClientSecret, setAppypayClientSecret] = useState("");
+  const [appypayRefKey, setAppypayRefKey] = useState("");
+  const [appypayGpoKey, setAppypayGpoKey] = useState("");
+
   const applyPreset = (preset: OAuthPreset) => {
     setSelectedPresetId(preset.id);
     if (preset.id !== "custom") {
@@ -214,7 +221,25 @@ export function SetupIntegrationsTab({
 
   const handleSubmitManual = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualName || !manualValue) {
+
+    let finalValue = manualValue;
+    if (manualType === "APPYPAY") {
+      if (!manualName || !appypayClientId || !appypayClientSecret) {
+        toast.error("Preencha o Nome, Client ID e Client Secret do AppyPay");
+        return;
+      }
+      finalValue = JSON.stringify({
+        environment: appypayEnv,
+        clientId: appypayClientId.trim(),
+        clientSecret: appypayClientSecret.trim(),
+        refKey: appypayRefKey.trim(),
+        gpoKey: appypayGpoKey.trim(),
+        resource:
+          appypayEnv === "production"
+            ? "bee57785-7a19-4f1c-9c8d-aa03f2f0e333"
+            : "2aed7612-de64-46b5-9e59-1f48f8902d14",
+      });
+    } else if (!manualName || !manualValue) {
       toast.error("Preencha o nome e o valor da chave");
       return;
     }
@@ -222,7 +247,7 @@ export function SetupIntegrationsTab({
     startTransition(async () => {
       const res = await createCredentialAction({
         name: manualName,
-        value: manualValue,
+        value: finalValue,
         type: manualType,
       });
 
@@ -232,6 +257,10 @@ export function SetupIntegrationsTab({
         setManualName("");
         setManualValue("");
         setManualType("OPENAI");
+        setAppypayClientId("");
+        setAppypayClientSecret("");
+        setAppypayRefKey("");
+        setAppypayGpoKey("");
         onNavigateToSaved();
       } else {
         toast.error(res.error || "Falha ao criar credencial");
@@ -259,8 +288,45 @@ export function SetupIntegrationsTab({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+          {/* Provedor Oficial AppyPay Angola (Multicaixa M2M) */}
+          <button
+            type="button"
+            onClick={() => {
+              setFormType("manual");
+              setManualType("APPYPAY");
+              if (!manualName) setManualName("AppyPay Angola");
+              if (formRef.current) {
+                formRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+              }
+            }}
+            className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all relative overflow-hidden group ${
+              formType === "manual" && manualType === "APPYPAY"
+                ? "border-primary bg-primary/5 shadow-xs ring-1 ring-primary/40"
+                : "border-border/80 bg-card hover:bg-muted/40 hover:border-border"
+            }`}
+          >
+            <div className="p-2 rounded-lg bg-muted/60 border shrink-0 flex items-center justify-center">
+              <img
+                src="https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico"
+                alt="AppyPay"
+                className="w-4 h-4 object-contain rounded-xs"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold text-xs truncate group-hover:text-primary transition-colors">
+                AppyPay Angola
+              </div>
+              <div className="text-[10px] text-muted-foreground truncate">
+                Multicaixa & GPO
+              </div>
+            </div>
+            {formType === "manual" && manualType === "APPYPAY" && (
+              <div className="w-2 h-2 rounded-full bg-primary absolute top-2 right-2" />
+            )}
+          </button>
+
           {OAUTH_PRESETS.map((p) => {
-            const isSelected = selectedPresetId === p.id;
+            const isSelected = formType === "oauth" && selectedPresetId === p.id;
             return (
               <button
                 key={p.id}
@@ -542,6 +608,7 @@ export function SetupIntegrationsTab({
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <option value="OPENAI">OpenAI API Key (sk-...)</option>
+                  <option value="APPYPAY">AppyPay Angola (Multicaixa & GPO Express)</option>
                   <option value="NVIDIA">NVIDIA NIM API Key (nvapi-...)</option>
                   <option value="GEMINI">Google Gemini API Key (AIzaSy...)</option>
                   <option value="ANTHROPIC">Anthropic Claude API Key (sk-ant-...)</option>
@@ -554,28 +621,104 @@ export function SetupIntegrationsTab({
                 </select>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="manualValue" className="text-xs font-semibold">
-                  Segredo / Chave Secreta <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                  id="manualValue"
-                  type="password"
-                  placeholder={
-                    manualType === "NVIDIA"
-                      ? "nvapi-..."
-                      : manualType === "GEMINI"
-                      ? "AIzaSy..."
-                      : manualType === "ANTHROPIC"
-                      ? "sk-ant-..."
-                      : "sk-..."
-                  }
-                  value={manualValue}
-                  onChange={(e) => setManualValue(e.target.value)}
-                  required
-                  className="text-xs h-9 font-mono"
-                />
-              </div>
+              {manualType === "APPYPAY" ? (
+                <div className="space-y-3 p-3.5 rounded-lg border bg-muted/20">
+                  <div className="space-y-1">
+                    <Label htmlFor="setupAppypayEnv" className="text-xs font-semibold">
+                      Ambiente AppyPay
+                    </Label>
+                    <select
+                      id="setupAppypayEnv"
+                      value={appypayEnv}
+                      onChange={(e) => setAppypayEnv(e.target.value)}
+                      className="flex h-8 w-full rounded-md border border-input bg-background px-3 py-1 text-xs"
+                    >
+                      <option value="sandbox">Sandbox (Ambiente de Testes)</option>
+                      <option value="production">Produção (Live / Real)</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label htmlFor="setupAppypayClientId" className="text-xs font-semibold">
+                        Client ID <span className="text-destructive">*</span>
+                      </Label>
+                      <Input
+                        id="setupAppypayClientId"
+                        placeholder="GUID do Client ID"
+                        value={appypayClientId}
+                        onChange={(e) => setAppypayClientId(e.target.value)}
+                        required
+                        className="text-xs h-8 font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="setupAppypayClientSecret" className="text-xs font-semibold">
+                        Client Secret <span className="text-destructive">*</span>
+                      </Label>
+                      <Input
+                        id="setupAppypayClientSecret"
+                        type="password"
+                        placeholder="Segredo da aplicação"
+                        value={appypayClientSecret}
+                        onChange={(e) => setAppypayClientSecret(e.target.value)}
+                        required
+                        className="text-xs h-8 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label htmlFor="setupAppypayRefKey" className="text-xs">
+                        Chave Referência (Ref Key)
+                      </Label>
+                      <Input
+                        id="setupAppypayRefKey"
+                        placeholder="Chave do canal REF"
+                        value={appypayRefKey}
+                        onChange={(e) => setAppypayRefKey(e.target.value)}
+                        className="text-xs h-8 font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="setupAppypayGpoKey" className="text-xs">
+                        Chave MCX (GPO Key)
+                      </Label>
+                      <Input
+                        id="setupAppypayGpoKey"
+                        placeholder="Chave do canal GPO"
+                        value={appypayGpoKey}
+                        onChange={(e) => setAppypayGpoKey(e.target.value)}
+                        className="text-xs h-8 font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <Label htmlFor="manualValue" className="text-xs font-semibold">
+                    Segredo / Chave Secreta <span className="text-destructive">*</span>
+                  </Label>
+                  <Input
+                    id="manualValue"
+                    type="password"
+                    placeholder={
+                      manualType === "NVIDIA"
+                        ? "nvapi-..."
+                        : manualType === "GEMINI"
+                        ? "AIzaSy..."
+                        : manualType === "ANTHROPIC"
+                        ? "sk-ant-..."
+                        : "sk-..."
+                    }
+                    value={manualValue}
+                    onChange={(e) => setManualValue(e.target.value)}
+                    required
+                    className="text-xs h-9 font-mono"
+                  />
+                </div>
+              )}
 
               <div className="flex justify-end pt-2">
                 <Button

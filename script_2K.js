@@ -4,7 +4,7 @@ import { check } from "k6";
 
 // Configurações do seu Autoyetu
 const BASE_URL = "http://host.docker.internal:8080";
-const WORKFLOW_ID = "7eff30a1-3457-4466-ac32-d7db99dd46e3";
+const WORKFLOW_ID = "ef9f66aa-fd3c-48d5-9e72-e80de0ea8094";
 const WEBHOOK_SECRET = ""; // Deixe vazio ('') se o Require Signature estiver desligado
 
 export const options = {
@@ -30,7 +30,7 @@ export const options = {
 };
 
 export default function () {
-  const url = `${BASE_URL}/api/webhooks/${WORKFLOW_ID}`;
+  const url = `${BASE_URL}/api/webhook-test/${WORKFLOW_ID}`;
 
   const payload = JSON.stringify({
     event: "test_load",

@@ -1,10 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { ExecutionLog } from "../types/execution.types";
-
-
 import { fetchApi, getWsUrl } from "@/lib/api";
 
 interface WsLogEvent {
@@ -16,16 +14,15 @@ interface WsLogEvent {
   step?: string;
 }
 
-export function useExecutionLogs(initialLogs: ExecutionLog[]) {
+export function useExecutionLogs(executionId: string, initialLogs: ExecutionLog[]) {
   const [logs, setLogs] = useState<ExecutionLog[]>(initialLogs);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const reconnectAttempts = useRef(0);
   const maxReconnectAttempts = 5;
+  const queryClient = useQueryClient();
 
-  const router = useRouter();
-
-  // Atualizar logs quando initialLogs mudar (ex: nova execucao)
+  // Atualizar logs quando initialLogs mudar
   useEffect(() => {
     setLogs(initialLogs);
   }, [initialLogs]);
@@ -51,9 +48,16 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
     ws.onmessage = (event) => {
       try {
         const data: WsLogEvent = JSON.parse(event.data);
-        
+
+        // Se o evento pertencer a outra execução, ignorar para evitar re-renders desnecessários
+        if (data.executionId && data.executionId !== executionId) {
+          return;
+        }
+
         if (data.type === "execution-completed") {
-          router.refresh();
+          // Invalida suavemente a query desta execução específica no React Query
+          queryClient.invalidateQueries({ queryKey: ["execution", executionId] });
+          queryClient.invalidateQueries({ queryKey: ["execution-logs", executionId] });
           return;
         }
 
@@ -79,7 +83,7 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
             // Criar novo log
             const newLog: ExecutionLog = {
               id: crypto.randomUUID(),
-              execution_id: data.executionId || "",
+              execution_id: data.executionId || executionId,
               node_id: data.nodeId || "",
               node_type: "",
               node_name: "",
@@ -97,16 +101,14 @@ export function useExecutionLogs(initialLogs: ExecutionLog[]) {
       }
     };
 
-
     ws.onerror = () => {
       ws.close();
     };
-  }, [router]);
+  }, [executionId, queryClient]);
 
-  // Fix the "used before declaration" issue by updating the ws.onclose dynamically
   useEffect(() => {
     if (!wsRef.current) return;
-    
+
     wsRef.current.onclose = () => {
       wsRef.current = null;
       if (reconnectAttempts.current < maxReconnectAttempts) {

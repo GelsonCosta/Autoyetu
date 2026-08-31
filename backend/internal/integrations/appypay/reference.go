@@ -9,7 +9,6 @@ import (
 
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
 	json "github.com/goccy/go-json"
 )
 
@@ -100,20 +99,19 @@ func ExecuteCreateReference(ctx context.Context, params orchestrator.ExecutorPar
 		return nil, err
 	}
 
-	rawTxID, _ := template.Render(getString(params.Data, "merchantTransactionId", ""), params.Context)
-	rawPhone, _ := template.Render(getString(params.Data, "notifyPhone", ""), params.Context)
-	rawEmail, _ := template.Render(getString(params.Data, "notifyEmail", ""), params.Context)
-	rawDesc, _ := template.Render(getString(params.Data, "description", ""), params.Context)
-	rawRefNum, _ := template.Render(getString(params.Data, "referenceNumber", ""), params.Context)
-	amount := getFloat(params.Data, "amount", 0)
-	expiryMins := getFloat(params.Data, "expiryMinutes", 1440)
+	txID := parseParamString(params.Data, "merchantTransactionId", params.Context, "")
+	rawPhone := parseParamString(params.Data, "notifyPhone", params.Context, "")
+	rawEmail := parseParamString(params.Data, "notifyEmail", params.Context, "")
+	rawDesc := parseParamString(params.Data, "description", params.Context, "")
+	rawRefNum := parseParamString(params.Data, "referenceNumber", params.Context, "")
+	amount := parseParamFloat(params.Data, "amount", params.Context, 0)
+	expiryMins := parseParamFloat(params.Data, "expiryMinutes", params.Context, 1440)
 	varName := getString(params.Data, "variableName", "mcxReference")
 
 	if amount <= 0 {
 		return nil, fmt.Errorf("o valor da referência deve ser superior a 0")
 	}
 
-	txID := strings.TrimSpace(rawTxID)
 	if txID == "" {
 		txID = fmt.Sprintf("TX%d", time.Now().UnixNano()%10000000000)
 	}
@@ -196,9 +194,19 @@ func ExecuteCreateReference(ctx context.Context, params orchestrator.ExecutorPar
 
 	txIDResp := getString(rawResp, "id", getString(rawResp, "transactionId", txID))
 
+	statusStr := "PENDING"
+	if s, ok := rawResp["status"].(string); ok && s != "" {
+		statusStr = s
+	} else if respStatus, ok := rawResp["responseStatus"].(map[string]any); ok {
+		if s, ok := respStatus["status"].(string); ok && s != "" {
+			statusStr = s
+		}
+	}
+
 	result := map[string]any{
 		"success":               statusCode < 400,
-		"status":                statusCode,
+		"status":                statusStr,
+		"statusCode":            statusCode,
 		"transactionId":         txIDResp,
 		"merchantTransactionId": txID,
 		"entity":                entity,

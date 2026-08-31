@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strconv"
 	"time"
 
 	json "github.com/goccy/go-json"
@@ -149,6 +150,37 @@ func QueueSize(ctx context.Context) int64 {
 	return size
 }
 
+func QueueWaiting(ctx context.Context) int64 {
+	if Client == nil {
+		return 0
+	}
+	size, _ := Client.LLen(ctx, "workflow:jobs").Result()
+	return size
+}
+
+func QueueProcessing(ctx context.Context) int64 {
+	if Client == nil {
+		return 0
+	}
+	size, _ := Client.LLen(ctx, "workflow:processing").Result()
+	return size
+}
+
+func QueueStats(ctx context.Context) (waiting int64, processing int64, total int64) {
+	if Client == nil {
+		return 0, 0, 0
+	}
+	pipe := Client.Pipeline()
+	waitCmd := pipe.LLen(ctx, "workflow:jobs")
+	procCmd := pipe.LLen(ctx, "workflow:processing")
+	_, _ = pipe.Exec(ctx)
+
+	waiting = waitCmd.Val()
+	processing = procCmd.Val()
+	total = waiting + processing
+	return waiting, processing, total
+}
+
 func AcquireLock(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if Client == nil {
 		return "", nil
@@ -207,6 +239,48 @@ func IncrMetric(ctx context.Context, name string) {
 	pipe.Incr(ctx, key)
 	pipe.Expire(ctx, key, 30*24*time.Hour)
 	_, _ = pipe.Exec(ctx)
+}
+
+func IncrExecutionRate(ctx context.Context) {
+	if Client == nil {
+		return
+	}
+	nowSec := time.Now().Unix()
+	key := fmt.Sprintf("metrics:rate:sec:%d", nowSec)
+
+	pipe := Client.Pipeline()
+	pipe.Incr(ctx, key)
+	pipe.Expire(ctx, key, 30*time.Second)
+	_, _ = pipe.Exec(ctx)
+}
+
+func GetExecutionsPerSecond(ctx context.Context) float64 {
+	if Client == nil {
+		return 0.0
+	}
+	nowSec := time.Now().Unix()
+	keys := make([]string, 5)
+	for i := 0; i < 5; i++ {
+		keys[i] = fmt.Sprintf("metrics:rate:sec:%d", nowSec-int64(i)-1)
+	}
+
+	vals, err := Client.MGet(ctx, keys...).Result()
+	if err != nil {
+		return 0.0
+	}
+
+	var total int64
+	for _, val := range vals {
+		if val != nil {
+			if s, ok := val.(string); ok {
+				if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+					total += n
+				}
+			}
+		}
+	}
+
+	return float64(total) / 5.0
 }
 
 func GetMetric(ctx context.Context, name string) int64 {

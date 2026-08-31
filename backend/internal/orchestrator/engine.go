@@ -254,7 +254,7 @@ func (e *Engine) ExecuteWithOptions(
 
 	sm := NewStateMachine(execID, 3)
 	if err := sm.Transition(StatusRunning, ""); err == nil {
-		go e.updateExecutionState(execID, sm.Status, nil, nil, 0)
+		e.updateExecutionState(execID, sm.Status, nil, nil, 0)
 	}
 
 	defer func() {
@@ -417,7 +417,7 @@ func (e *Engine) ExecuteWithOptions(
 			channel := fmt.Sprintf("webhook:response:%s", execID)
 			redis.Client.Publish(context.Background(), channel, data)
 		}
-		go e.updateExecutionState(execID, sm.Status, &sm.LastError, nil, time.Since(workflowStartTime).Milliseconds())
+		e.updateExecutionState(execID, sm.Status, &sm.LastError, nil, time.Since(workflowStartTime).Milliseconds())
 		if execID != "" && options.Mode != "single" && options.PersistenceMode == PersistencePostgres {
 			go func(execID string) {
 				cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -425,6 +425,7 @@ func (e *Engine) ExecuteWithOptions(
 				_ = state.idempotencyMgr.CleanupStepResults(cacheCtx, execID)
 			}(execID)
 		}
+		go redis.IncrExecutionRate(context.Background())
 		resumeParent()
 		return nil, state.engineErr
 	}
@@ -444,7 +445,7 @@ func (e *Engine) ExecuteWithOptions(
 			channel := fmt.Sprintf("webhook:response:%s", execID)
 			redis.Client.Publish(context.Background(), channel, data)
 		}
-		go e.updateExecutionState(execID, sm.Status, &errMsg, nil, time.Since(workflowStartTime).Milliseconds())
+		e.updateExecutionState(execID, sm.Status, &errMsg, nil, time.Since(workflowStartTime).Milliseconds())
 		if execID != "" && options.Mode != "single" && options.PersistenceMode == PersistencePostgres {
 			go func(execID string) {
 				cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -452,6 +453,7 @@ func (e *Engine) ExecuteWithOptions(
 				_ = state.idempotencyMgr.CleanupStepResults(cacheCtx, execID)
 			}(execID)
 		}
+		go redis.IncrExecutionRate(context.Background())
 		resumeParent()
 		return nil, errors.New(errMsg)
 	}
@@ -478,7 +480,7 @@ func (e *Engine) ExecuteWithOptions(
 		redis.Client.Publish(context.Background(), channel, data)
 	}
 
-	go e.updateExecutionState(execID, sm.Status, nil, outputBytes, time.Since(workflowStartTime).Milliseconds())
+	e.updateExecutionState(execID, sm.Status, nil, outputBytes, time.Since(workflowStartTime).Milliseconds())
 
 	if execID != "" && options.Mode != "single" && options.PersistenceMode == PersistencePostgres {
 		go func(execID string) {
@@ -489,6 +491,7 @@ func (e *Engine) ExecuteWithOptions(
 	}
 
 	go redis.IncrMetric(context.Background(), "workflows:executed")
+	go redis.IncrExecutionRate(context.Background())
 	resumeParent()
 
 	return state.wfContext, nil

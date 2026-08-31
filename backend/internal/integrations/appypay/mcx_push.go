@@ -8,7 +8,6 @@ import (
 
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
-	"github.com/gelsoncosta/autoyetu/pkg/template"
 	json "github.com/goccy/go-json"
 )
 
@@ -93,12 +92,15 @@ func ExecuteSendMCXPush(ctx context.Context, params orchestrator.ExecutorParams)
 		return nil, err
 	}
 
-	rawPhone, _ := template.Render(getString(params.Data, "phoneNumber", ""), params.Context)
-	rawTxID, _ := template.Render(getString(params.Data, "merchantTransactionId", ""), params.Context)
-	rawDesc, _ := template.Render(getString(params.Data, "description", ""), params.Context)
-	rawCustName, _ := template.Render(getString(params.Data, "customerName", ""), params.Context)
-	rawCustEmail, _ := template.Render(getString(params.Data, "customerEmail", ""), params.Context)
-	amount := getFloat(params.Data, "amount", 0)
+	rawPhone := parseParamString(params.Data, "phoneNumber", params.Context, "")
+	if rawPhone == "" {
+		rawPhone = parseParamString(params.Data, "phone", params.Context, "")
+	}
+	rawTxID := parseParamString(params.Data, "merchantTransactionId", params.Context, "")
+	rawDesc := parseParamString(params.Data, "description", params.Context, "")
+	rawCustName := parseParamString(params.Data, "customerName", params.Context, "")
+	rawCustEmail := parseParamString(params.Data, "customerEmail", params.Context, "")
+	amount := parseParamFloat(params.Data, "amount", params.Context, 0)
 	varName := getString(params.Data, "variableName", "mcxPayment")
 
 	cleanPhone := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(rawPhone), " ", ""), "-", "")
