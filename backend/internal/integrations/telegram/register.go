@@ -10,9 +10,10 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 		icon = telegramIconDefault
 	}
 
-	// ── Triggers (11) ──────────────────────────────────────────────────────────
-	// Message Triggers (4)
+	// ── Triggers (12) ──────────────────────────────────────────────────────────
+	// Message Triggers (5)
 	r.Register(GetOnMessageDescriptor(icon), ExecuteOnMessage)
+	r.Register(GetOnMessageWebhookDescriptor(icon), ExecuteOnMessageWebhook)
 	r.Register(GetOnEditedMessageDescriptor(icon), ExecuteOnEditedMessage)
 	r.Register(GetOnChannelPostDescriptor(icon), ExecuteOnChannelPost)
 	r.Register(GetOnEditedChannelPostDescriptor(icon), ExecuteOnEditedChannelPost)
@@ -34,10 +35,12 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	r.Register(GetGetChatMemberDescriptor(icon), ExecuteGetChatMember)
 	r.Register(GetGetChatAdministratorsDescriptor(icon), ExecuteGetChatAdministrators)
 
-	// Chat Management Actions (3)
+	// Chat Management Actions (5)
 	r.Register(GetLeaveChatDescriptor(icon), ExecuteLeaveChat)
 	r.Register(GetSetChatDescriptionDescriptor(icon), ExecuteSetChatDescription)
 	r.Register(GetSetChatTitleDescriptor(icon), ExecuteSetChatTitle)
+	r.Register(GetSetWebhookDescriptor(icon), ExecuteSetWebhook)
+	r.Register(GetDeleteWebhookDescriptor(icon), ExecuteDeleteWebhook)
 
 	// Callback Actions (2)
 	r.Register(GetAnswerCallbackQueryDescriptor(icon), ExecuteAnswerCallbackQuery)
@@ -46,8 +49,9 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	// File Actions (1)
 	r.Register(GetGetFileDescriptor(icon), ExecuteGetFile)
 
-	// Text Message Actions (3)
+	// Text Message Actions (4)
 	r.Register(GetSendMessageDescriptor(icon), ExecuteSendMessage)
+	r.Register(GetStreamAIMessageDescriptor(icon), ExecuteStreamAIMessage)
 	r.Register(GetSendAndWaitDescriptor(icon), ExecuteSendAndWait)
 	r.Register(GetSendMessageDraftDescriptor(icon), ExecuteSendMessageDraft)
 

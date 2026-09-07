@@ -26,7 +26,7 @@ func runGeminiLoop(
 	params orchestrator.ExecutorParams,
 ) (string, bool, []IntermediateStep, map[string]any, error) {
 	apiKey := maputil.GetString(modelCfg, "apiKey", "")
-	modelName := maputil.GetString(modelCfg, "model", "gemini-2.0-flash")
+	modelName := maputil.GetString(modelCfg, "model", "gemini-3.8-flash")
 
 	client := &http.Client{Timeout: 60 * time.Second}
 	urlStr := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", modelName)
@@ -67,8 +67,18 @@ func runGeminiLoop(
 
 		log.Printf("[AI Agent] [Gemini Loop %d/%d] Requesting reasoning from model '%s'...", i+1, maxIterations, modelName)
 
+		temperature := maputil.GetFloat(modelCfg, "temperature", 0.7)
+		maxTokens := maputil.GetInt(modelCfg, "maxTokens", 4096)
+		if maxTokens <= 0 {
+			maxTokens = 4096
+		}
+
 		reqBody := map[string]any{
 			"contents": contents,
+			"generationConfig": map[string]any{
+				"temperature":     temperature,
+				"maxOutputTokens": maxTokens,
+			},
 		}
 
 		if systemPrompt != "" {
@@ -236,21 +246,23 @@ func runGeminiLoop(
 		for _, fc := range functionCallsToExecute {
 			argsJSON, _ := json.Marshal(fc.Args)
 			log.Printf("[AI Agent] [Gemini Loop %d] Invoking tool '%s' with args: %s", i+1, fc.Name, string(argsJSON))
+			toolStartTime := time.Now()
 			toolResult, execErr := executeToolByName(ctx, fc.Name, string(argsJSON), tools, params)
+			toolDuration := time.Since(toolStartTime)
+			toolDurationMs := toolDuration.Milliseconds()
 
-			steps = append(steps, IntermediateStep{
-				Iteration: i + 1,
-				Tool:      fc.Name,
-				Input:     fc.Args,
-				Output:    toolResult,
-				Timestamp: time.Now().Format(time.RFC3339),
-			})
+			formattedDuration := fmt.Sprintf("%dms", toolDurationMs)
+			if toolDurationMs >= 1000 {
+				formattedDuration = fmt.Sprintf("%.1fs", float64(toolDurationMs)/1000.0)
+			}
 
+			stepErr := ""
 			// Trunca de forma consistente e assegura que a resposta seja sempre um Objeto JSON
 			var resMap map[string]any
 			if execErr != nil {
+				stepErr = execErr.Error()
 				resMap = map[string]any{"error": execErr.Error()}
-				log.Printf("[AI Agent] [Gemini Loop %d] Tool '%s' returned error: %v", i+1, fc.Name, execErr)
+				log.Printf("[AI Agent] [Gemini Loop %d] Tool '%s' failed in %s with error: %v", i+1, fc.Name, formattedDuration, execErr)
 			} else {
 				rawBytes, _ := json.Marshal(toolResult)
 				truncatedStr := truncateToolOutput(string(rawBytes), 8192)
@@ -264,8 +276,20 @@ func runGeminiLoop(
 				} else {
 					resMap = map[string]any{"result": truncatedStr}
 				}
-				log.Printf("[AI Agent] [Gemini Loop %d] Tool '%s' finished -> Output: %s", i+1, fc.Name, truncatedStr)
+				log.Printf("[AI Agent] [Gemini Loop %d] Tool '%s' finished in %s -> Output: %s", i+1, fc.Name, formattedDuration, truncatedStr)
 			}
+
+			steps = append(steps, IntermediateStep{
+				Iteration:  i + 1,
+				Tool:       fc.Name,
+				Input:      fc.Args,
+				Output:     toolResult,
+				Timestamp:  time.Now().Format(time.RFC3339),
+				DurationMs: toolDurationMs,
+				Duration:   formattedDuration,
+				Success:    execErr == nil,
+				Error:      stepErr,
+			})
 
 			functionResponseParts = append(functionResponseParts, map[string]any{
 				"functionResponse": map[string]any{

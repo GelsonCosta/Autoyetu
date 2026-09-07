@@ -13,7 +13,9 @@ import {
   UploadCloud, 
   MoreVertical, 
   CalendarClock, 
-  Webhook 
+  Webhook,
+  MessageSquare,
+  History,
 } from "lucide-react";
 import {
   Breadcrumb,
@@ -38,7 +40,7 @@ import { ExecuteWorkflowButton } from "./execute-workflow-button";
 import { ScheduleDialog } from "@/features/schedules/components/schedule-dialog";
 import { WebhookInfoDialog } from "./webhook-info-dialog";
 import { VersionHistoryDialog } from "./version-history-dialog";
-import { History } from "lucide-react";
+import { ChatTestModal } from "./chat-test-modal";
 
 export const EditorActions = ({ workflowId, initialData }: { workflowId: string, initialData?: Workflow }) => {
   const { data: workflow } = useSuspenseWorkflow(workflowId, initialData);
@@ -51,6 +53,16 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
   const [isWebhookOpen, setIsWebhookOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+
+  const hasChatTrigger = useMemo(() => {
+    return nodes.some(
+      (node) =>
+        node.type === NodeType.CHAT_TRIGGER ||
+        node.type === "CHAT_TRIGGER" ||
+        node.data?.type === "CHAT_TRIGGER",
+    );
+  }, [nodes]);
 
   const hasTrigger = useMemo(() => {
     return nodes.some(
@@ -118,6 +130,19 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         <span className="text-xs font-semibold text-amber-600 bg-amber-500/10 px-2 py-1 rounded-md border border-amber-500/20 mr-2">
           Rascunho v{workflow.draft_version}
         </span>
+      )}
+
+      {hasChatTrigger && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => setIsChatOpen(true)}
+          className="cursor-pointer border-violet-500/40 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 hover:border-violet-500 gap-1.5 shadow-xs font-medium"
+        >
+          <MessageSquare className="size-4 text-violet-500" />
+          Testar Chat
+        </Button>
       )}
 
       <ExecuteWorkflowButton
@@ -191,6 +216,12 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         workflowId={workflowId}
         open={isHistoryOpen}
         onOpenChange={setIsHistoryOpen}
+      />
+
+      <ChatTestModal
+        workflowId={workflowId}
+        open={isChatOpen}
+        onOpenChange={setIsChatOpen}
       />
     </div>
   );

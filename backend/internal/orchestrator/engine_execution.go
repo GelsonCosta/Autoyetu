@@ -85,31 +85,41 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 	// 0. Executa sub-nós conectados (modelos de IA, tools, memórias, embeddings) se ainda não executados
 	for _, conn := range state.incomingConns[task.NodeID] {
 		if isSubConnection(conn) {
-			if _, alreadyExecuted := state.nodeOutputs[conn.FromNodeID]; !alreadyExecuted {
-				fromNode := state.nodeMap[conn.FromNodeID]
-				if (conn.ToPort == "tools" || conn.ToPort == "tool") && !strings.HasPrefix(fromNode.Type, "AI_TOOL_") {
-					toolName := fromNode.Type
-					if n, ok := fromNode.Data["name"].(string); ok && n != "" {
-						toolName = n
-					}
-					state.nodeOutputs[conn.FromNodeID] = WorkflowContext{
-						"ai_tool_definition": map[string]any{
-							"type":           "action",
-							"name":           toolName,
-							"description":    fmt.Sprintf("Executa a ação '%s' autonomamente.", toolName),
-							"targetNodeType": fromNode.Type,
-							"nodeData":       fromNode.Data,
-						},
-					}
-				} else {
-					subTask := ExecTask{
-						State:     state,
-						NodeID:    conn.FromNodeID,
-						StepOrder: task.StepOrder,
-						FromNode:  "",
-					}
-					e.executeNodeSync(state, subTask)
+			fromNode := state.nodeMap[conn.FromNodeID]
+
+			// Se estiver conectado à porta "tools" ou "tool" e não for um wrapper AI_TOOL_*,
+			// converte SEMPRE em tool definition para o AI Agent (nunca executa como ação avulsa)
+			if (conn.ToPort == "tools" || conn.ToPort == "tool") && !strings.HasPrefix(fromNode.Type, "AI_TOOL_") {
+				toolName := fromNode.Type
+				if n, ok := fromNode.Data["name"].(string); ok && n != "" {
+					toolName = n
 				}
+				desc := fmt.Sprintf("Executa a ação '%s' autonomamente.", toolName)
+				if d, ok := fromNode.Data["aiDescription"].(string); ok && d != "" {
+					desc = d
+				} else if d, ok := fromNode.Data["description"].(string); ok && d != "" {
+					desc = d
+				}
+				state.nodeOutputs[conn.FromNodeID] = WorkflowContext{
+					"ai_tool_definition": map[string]any{
+						"type":           "action",
+						"name":           toolName,
+						"description":    desc,
+						"targetNodeType": fromNode.Type,
+						"nodeData":       fromNode.Data,
+					},
+				}
+				continue
+			}
+
+			if _, alreadyExecuted := state.nodeOutputs[conn.FromNodeID]; !alreadyExecuted {
+				subTask := ExecTask{
+					State:     state,
+					NodeID:    conn.FromNodeID,
+					StepOrder: task.StepOrder,
+					FromNode:  "",
+				}
+				e.executeNodeSync(state, subTask)
 			}
 		}
 	}
@@ -148,6 +158,20 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 		if _, ok := execContext["items"]; !ok {
 			execContext["items"] = inputItems
 		}
+		firstItem := inputItems[0]
+		execContext["json"] = firstItem
+		execContext["$json"] = firstItem
+		execContext["prev"] = firstItem
+		execContext["$prev"] = firstItem
+	} else {
+		fallback := make(map[string]any, len(state.wfContext))
+		for k, v := range state.wfContext {
+			if !strings.HasPrefix(k, "__") && !strings.HasPrefix(k, "$") && k != "json" && k != "self" {
+				fallback[k] = v
+			}
+		}
+		execContext["json"] = fallback
+		execContext["$json"] = fallback
 	}
 
 	var callStack []string
@@ -299,8 +323,8 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 			timeoutMs = timeoutMs * 1000
 		}
 		if timeoutMs <= 0 {
-			if node.Type == "AI_AGENT" || strings.HasPrefix(node.Type, "AI_") {
-				timeoutMs = 300000 // 5 minutos para AI Agent
+			if node.Type == "AI_AGENT" || strings.HasPrefix(node.Type, "AI_") || strings.Contains(node.Type, "STREAM_AI") {
+				timeoutMs = 300000 // 5 minutos para AI Agent e Streaming AI
 			} else {
 				timeoutMs = 30000
 			}
@@ -367,8 +391,24 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 
 		// 5. Tratamento de erros
 		if execErr != nil {
+			// Build debug output: include inputs received by the node for debugging
+			debugOutput := WorkflowContext{
+				"error":        true,
+				"errorMessage": execErr.Error(),
+			}
+			if len(inputItems) > 0 {
+				debugOutput["__inputItems"] = inputItems
+			}
+			// Include any partial output the node produced before failing
+			if newContext != nil {
+				for k, v := range newContext {
+					if k != "error" && k != "errorMessage" {
+						debugOutput[k] = v
+					}
+				}
+			}
 			if logEntry != nil {
-				e.finalizeLog(logEntry, NodeStatusError, "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, nil, execErr.Error())
+				e.finalizeLog(logEntry, NodeStatusError, "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, debugOutput, execErr.Error())
 			}
 			if state.sseHub != nil && state.options.IsTest {
 				state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusError})
@@ -377,6 +417,17 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 			errOutput := WorkflowContext{
 				"error":        true,
 				"errorMessage": execErr.Error(),
+			}
+			// Preserve any partial output for debugging
+			if newContext != nil {
+				for k, v := range newContext {
+					if k != "error" && k != "errorMessage" {
+						errOutput[k] = v
+					}
+				}
+			}
+			if len(inputItems) > 0 {
+				errOutput["__inputItems"] = inputItems
 			}
 
 			var wfErr *WorkflowError

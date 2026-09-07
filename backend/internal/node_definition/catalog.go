@@ -41,8 +41,9 @@ var IntegrationsCatalog = map[string]Integration{
 
 	// Triggers
 	"webhook_trigger": {ID: "webhook_trigger", RootCategoryID: "triggers", DisplayName: "Webhook", Icon: "webhook", Color: "#F59E0B", Order: 0},
-	"schedule":        {ID: "schedule", RootCategoryID: "triggers", DisplayName: "Schedule", Icon: "clock", Color: "#F59E0B", Order: 1},
-	"polling":         {ID: "polling", RootCategoryID: "triggers", DisplayName: "Polling", Icon: "refresh-cw", Color: "#F59E0B", Order: 2},
+	"chat_trigger":    {ID: "chat_trigger", RootCategoryID: "triggers", DisplayName: "Chat", Icon: "message-square", Color: "#8B5CF6", Order: 1},
+	"schedule":        {ID: "schedule", RootCategoryID: "triggers", DisplayName: "Schedule", Icon: "clock", Color: "#F59E0B", Order: 2},
+	"polling":         {ID: "polling", RootCategoryID: "triggers", DisplayName: "Polling", Icon: "refresh-cw", Color: "#F59E0B", Order: 3},
 
 	// App Triggers
 	"google_gmail_trigger":    {ID: "google_gmail_trigger", RootCategoryID: "app_trigger", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 0},
@@ -149,6 +150,15 @@ var IntegrationsCatalog = map[string]Integration{
 	"openai": {
 		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 25, IsComingSoon: true,
 	},
+	"web_scraper": {
+		ID: "web_scraper", RootCategoryID: "action", DisplayName: "Web Scraper", Icon: "globe", Color: "#06B6D4", Order: 26,
+	},
+	"deepseek": {
+		ID: "deepseek", RootCategoryID: "action", DisplayName: "DeepSeek", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/deepseek/default.svg", Color: "#4D6BFE", Order: 27,
+	},
+	"elevenlabs": {
+		ID: "elevenlabs", RootCategoryID: "action", DisplayName: "ElevenLabs", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/elevenlabs/default.svg", Color: "#111111", Order: 28,
+	},
 
 	// Data Transformation
 	"data_transform_items":   {ID: "data_transform_items", RootCategoryID: "data_transformation", DisplayName: "Add or Remove Items", Icon: "filter", Color: "#8B5CF6", Order: 0},
@@ -161,6 +171,9 @@ var IntegrationsCatalog = map[string]Integration{
 
 // === CATÁLOGO NÍVEL 2 (Action Groups) ===
 var ActionGroupsCatalog = map[string]ActionGroup{
+	// Chat Trigger Groups
+	"chat_triggers":    {ID: "chat_triggers", IntegrationID: "chat_trigger", DisplayName: "Chat Triggers", Icon: "message-square", Order: 0},
+
 	// Notion Action Groups
 	"notion_triggers":  {ID: "notion_triggers", IntegrationID: "notion_trigger", DisplayName: "Notion Triggers", Icon: "zap", Order: 0},
 	"notion_databases": {ID: "notion_databases", IntegrationID: "notion", DisplayName: "Databases", Icon: "database", Order: 0},
@@ -270,6 +283,12 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 	"appypay_mcx":        {ID: "appypay_mcx", IntegrationID: "appypay", DisplayName: "Multicaixa Express (MCX)", Icon: "smartphone", Order: 0},
 	"appypay_ref":        {ID: "appypay_ref", IntegrationID: "appypay", DisplayName: "Referências Multicaixa", Icon: "file-text", Order: 1},
 	"appypay_management": {ID: "appypay_management", IntegrationID: "appypay", DisplayName: "Gestão & Estornos", Icon: "sliders", Order: 2},
+
+	// Web Scraper Groups
+	"scraping_tools": {ID: "scraping_tools", IntegrationID: "web_scraper", DisplayName: "Web Scraping & Parsers", Icon: "globe", Order: 0},
+
+	// DeepSeek Action Groups
+	"deepseek_actions": {ID: "deepseek_actions", IntegrationID: "deepseek", DisplayName: "Ações de IA & LLM", Icon: "sparkles", Order: 0},
 
 	// Core / Flow Groups
 	"http_requests":  {ID: "http_requests", IntegrationID: "http_request", DisplayName: "Requests", Icon: "globe", Order: 0},

@@ -26,6 +26,7 @@ var RespondToWebhookDescriptor = NodeDescriptor{
 				{Name: "All Incoming Items JSON", Value: "allItems", Description: "Responde com o array completo de itens de entrada."},
 				{Name: "Custom (JSON / Text / HTML)", Value: "custom", Description: "Corpo de resposta personalizado com suporte a templates."},
 				{Name: "Binary File ($binary)", Value: "binary", Description: "Devolve um arquivo binário do workflow diretamente como stream HTTP."},
+				{Name: "Stream (Server-Sent Events Relay)", Value: "stream", Description: "Transmite eventos e tokens de streaming diretamente para o webhook original."},
 				{Name: "Redirect (301 / 302)", Value: "redirect", Description: "Redireciona a requisição HTTP para outra URL."},
 			},
 		},

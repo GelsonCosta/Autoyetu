@@ -83,7 +83,11 @@ export function DynamicNodeForm({
 
   // Load credentials if any property needs them
   const hasCredentialField = descriptor.properties.some(
-    (p) => p.name === "credentialId",
+    (p) =>
+      p.name === "credentialId" ||
+      p.type === "credential" ||
+      p.name.endsWith("CredentialId") ||
+      p.name.toLowerCase().includes("credential"),
   );
 
   useEffect(() => {
@@ -189,8 +193,13 @@ function PropertyField({
     return null;
   }
 
-  // Special case: credentialId renders a credential selector
-  if (property.name === "credentialId") {
+  // Special case: credential selector (matches credentialId, aiCredentialId, or any property of type="credential")
+  if (
+    property.type === "credential" ||
+    property.name === "credentialId" ||
+    property.name.endsWith("CredentialId") ||
+    property.name.toLowerCase().includes("credential")
+  ) {
     return (
       <CredentialField
         property={property}

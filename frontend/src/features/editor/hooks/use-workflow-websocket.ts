@@ -7,6 +7,7 @@ import {
   nodesAtom,
   edgesAtom,
   nodeIODataAtom,
+  nodeStreamingStateAtom,
   activeExecutionIdAtom,
   editorModeAtom,
 } from "../store/atoms";
@@ -29,6 +30,7 @@ export function useWorkflowWebSocket() {
   const [, setNodes] = useAtom(nodesAtom);
   const [, setEdges] = useAtom(edgesAtom);
   const [, setNodeIOData] = useAtom(nodeIODataAtom);
+  const setNodeStreamingState = useSetAtom(nodeStreamingStateAtom);
   const activeExecutionId = useAtomValue(activeExecutionIdAtom);
   const activeExecutionIdRef = useRef(activeExecutionId);
   const _setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
@@ -75,7 +77,8 @@ export function useWorkflowWebSocket() {
       })),
     );
     setNodeIOData({});
-  }, [setNodes, setEdges, setNodeIOData]);
+    setNodeStreamingState({});
+  }, [setNodes, setEdges, setNodeIOData, setNodeStreamingState]);
 
   const handleMessage = useCallback(
     (data: WsEvent) => {
@@ -88,7 +91,8 @@ export function useWorkflowWebSocket() {
       if (
         data.type === "node-status" ||
         data.type === "node-input" ||
-        data.type === "node-output"
+        data.type === "node-output" ||
+        data.type === "stream_chunk"
       ) {
         let activeId = activeExecutionIdRef.current;
         const currentMode = editorModeRef.current;
@@ -190,8 +194,95 @@ export function useWorkflowWebSocket() {
           break;
         }
 
+        case "stream_chunk": {
+          const chunk = (data.output || data.data) as any;
+          if (!chunk) return;
+          const targetNodeId = chunk.nodeId || data.nodeId;
+          if (!targetNodeId) return;
+
+          setNodeStreamingState((prev) => {
+            const current = prev[targetNodeId] || {
+              text: "",
+              thought: "",
+              toolCalls: [],
+              isStreaming: true,
+              timestamp: Date.now(),
+            };
+
+            if (chunk.type === "token") {
+              return {
+                ...prev,
+                [targetNodeId]: {
+                  ...current,
+                  text: (current.text || "") + (chunk.content || ""),
+                  isStreaming: true,
+                  timestamp: Date.now(),
+                },
+              };
+            } else if (chunk.type === "thought") {
+              return {
+                ...prev,
+                [targetNodeId]: {
+                  ...current,
+                  thought: (current.thought || "") + (chunk.content || ""),
+                  isStreaming: true,
+                  timestamp: Date.now(),
+                },
+              };
+            } else if (chunk.type === "tool_call") {
+              const toolCalls = [...(current.toolCalls || [])];
+              const toolName = chunk.content || chunk.data?.name || "Ferramenta";
+              const toolArgs = chunk.data?.args ?? chunk.data;
+              toolCalls.push({ name: toolName, args: toolArgs });
+              return {
+                ...prev,
+                [targetNodeId]: {
+                  ...current,
+                  toolCalls,
+                  isStreaming: true,
+                  timestamp: Date.now(),
+                },
+              };
+            } else if (chunk.type === "tool_result") {
+              const toolCalls = [...(current.toolCalls || [])];
+              if (toolCalls.length > 0) {
+                toolCalls[toolCalls.length - 1] = {
+                  ...toolCalls[toolCalls.length - 1],
+                  result: chunk.data?.result ?? chunk.data,
+                };
+              }
+              return {
+                ...prev,
+                [targetNodeId]: {
+                  ...current,
+                  toolCalls,
+                  isStreaming: true,
+                  timestamp: Date.now(),
+                },
+              };
+            } else if (chunk.type === "done") {
+              return {
+                ...prev,
+                [targetNodeId]: {
+                  ...current,
+                  isStreaming: false,
+                },
+              };
+            }
+            return prev;
+          });
+          break;
+        }
+
         case "execution-completed": {
           console.log(`[WS Execution Completed] Status: ${data.status}`, data.message);
+          setNodeStreamingState((prev) => {
+            const next: typeof prev = {};
+            for (const [k, v] of Object.entries(prev)) {
+              next[k] = { ...v, isStreaming: false };
+            }
+            return next;
+          });
           const activeId = activeExecutionIdRef.current;
           if (activeId && (!data.executionId || data.executionId === activeId)) {
             setTimeout(() => {

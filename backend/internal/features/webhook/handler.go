@@ -51,12 +51,54 @@ func (h *Handler) Trigger(c *gin.Context) {
 
 	startNodeID := ""
 	if webhookPath != "" {
-		nodeID, found := wfCfg.WebhookPaths[webhookPath]
-		if !found {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste workflow."})
+		// Fast path for Telegram & WhatsApp webhook nodes: path is "tg-{nodeId}" or "wa-{nodeId}"
+		// This is resilient to stale Redis caches — no map lookup needed.
+		if strings.HasPrefix(webhookPath, "tg-") {
+			startNodeID = strings.TrimPrefix(webhookPath, "tg-")
+		} else if strings.HasPrefix(webhookPath, "wa-") {
+			startNodeID = strings.TrimPrefix(webhookPath, "wa-")
+		} else {
+			nodeID, found := wfCfg.WebhookPaths[webhookPath]
+			if !found {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste workflow."})
+				return
+			}
+			startNodeID = nodeID
+		}
+	}
+
+	// Handshake de verificação da Meta (WhatsApp Cloud API / Facebook Webhooks)
+	// A Meta envia um GET com hub.mode=subscribe e hub.challenge que precisa ser ecoado com status 200
+	if c.Request.Method == http.MethodGet && c.Query("hub.mode") == "subscribe" {
+		challenge := c.Query("hub.challenge")
+		if challenge != "" {
+			verifyTokenQuery := c.Query("hub.verify_token")
+
+			// Busca o VerifyToken específico configurado no nó trigger
+			expectedToken := ""
+			if startNodeID != "" {
+				if s, ok := wfCfg.NodesSettings[startNodeID]; ok && s.VerifyToken != "" {
+					expectedToken = s.VerifyToken
+				}
+			}
+			if expectedToken == "" {
+				for _, s := range wfCfg.NodesSettings {
+					if s.VerifyToken != "" {
+						expectedToken = s.VerifyToken
+						break
+					}
+				}
+			}
+
+			// Se um Verify Token foi configurado no nó, valida estritamente
+			if expectedToken != "" && verifyTokenQuery != expectedToken {
+				c.JSON(http.StatusForbidden, gin.H{"error": "hub.verify_token inválido"})
+				return
+			}
+
+			c.String(http.StatusOK, challenge)
 			return
 		}
-		startNodeID = nodeID
 	}
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
@@ -106,11 +148,19 @@ func (h *Handler) Trigger(c *gin.Context) {
 		StartedAt:  time.Now(),
 	}
 
+	parsedBody := parseBody(body, c.GetHeader("Content-Type"))
+
+	// Filtra recibos de status do WhatsApp (sent, delivered, read) para não disparar o workflow desnecessariamente
+	if isWhatsAppStatusUpdate(parsedBody) {
+		c.JSON(http.StatusOK, gin.H{"status": "acknowledged", "event": "status_update_ignored"})
+		return
+	}
+
 	webhookData := map[string]any{
 		"webhook": map[string]any{
 			"method":  c.Request.Method,
 			"headers": c.Request.Header,
-			"body":    parseBody(body, c.GetHeader("Content-Type")),
+			"body":    parsedBody,
 			"path":    c.Request.URL.Path,
 		},
 	}
@@ -231,13 +281,19 @@ func (h *Handler) TriggerTest(c *gin.Context) {
 
 	startNodeID := ""
 	if webhookPath != "" {
-		nodeID, found := paths[webhookPath]
-		if !found {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste draft."})
-			return
+		// Fast path for Telegram webhook nodes: path is "tg-{nodeId}"
+		if strings.HasPrefix(webhookPath, "tg-") {
+			startNodeID = strings.TrimPrefix(webhookPath, "tg-")
+		} else {
+			nodeID, found := paths[webhookPath]
+			if !found {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste draft."})
+				return
+			}
+			startNodeID = nodeID
 		}
-		startNodeID = nodeID
 	}
+
 
 	var activeSettings WebhookNodeSettings
 	if startNodeID != "" {
@@ -278,12 +334,20 @@ func (h *Handler) TriggerTest(c *gin.Context) {
 		StartedAt:  time.Now(),
 	}
 
+	parsedBody := parseBody(body, c.GetHeader("Content-Type"))
+
+	// Filtra recibos de status do WhatsApp (sent, delivered, read) para não disparar o workflow desnecessariamente
+	if isWhatsAppStatusUpdate(parsedBody) {
+		c.JSON(http.StatusOK, gin.H{"status": "acknowledged", "event": "status_update_ignored"})
+		return
+	}
+
 	webhookData := map[string]any{
 		"__isTest": true,
 		"webhook": map[string]any{
 			"method":  c.Request.Method,
 			"headers": c.Request.Header,
-			"body":    parseBody(body, c.GetHeader("Content-Type")),
+			"body":    parsedBody,
 			"path":    c.Request.URL.Path,
 		},
 	}
@@ -443,12 +507,225 @@ func (h *Handler) TestTrigger(c *gin.Context) {
 	})
 }
 
+func (h *Handler) TriggerChat(c *gin.Context) {
+	workflowID := c.Param("workflowId")
+	wfCfg, err := h.service.GetWebhookConfig(c.Request.Context(), workflowID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 5<<20)
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload de chat excede o limite máximo de 5MB"})
+		return
+	}
+	defer c.Request.Body.Close()
+
+	var chatReq struct {
+		Message   string         `json:"message"`
+		Text      string         `json:"text"`
+		SessionID string         `json:"sessionId"`
+		Streaming *bool          `json:"streaming"`
+		Metadata  map[string]any `json:"metadata"`
+	}
+	_ = json.Unmarshal(body, &chatReq)
+
+	msg := chatReq.Message
+	if msg == "" {
+		msg = chatReq.Text
+	}
+	sessID := chatReq.SessionID
+	if sessID == "" {
+		sessID = uuid.New().String()
+	}
+
+	streaming := true
+	if chatReq.Streaming != nil {
+		streaming = *chatReq.Streaming
+	}
+	if c.GetHeader("Accept") == "text/event-stream" {
+		streaming = true
+	}
+
+	execution := model.Execution{
+		ID:         uuid.New().String(),
+		WorkflowID: workflowID,
+		UserID:     wfCfg.UserID,
+		Version:    wfCfg.ActiveVersion,
+		Status:     "QUEUED",
+		StartedAt:  time.Now(),
+	}
+
+	chatData := map[string]any{
+		"chat": map[string]any{
+			"message":   msg,
+			"text":      msg,
+			"sessionId": sessID,
+			"timestamp": time.Now().UnixMilli(),
+			"metadata":  chatReq.Metadata,
+		},
+	}
+
+	execOpts := orchestrator.ExecutionOptions{
+		PersistenceMode: "redis_only",
+		IsFreshJob:      true,
+		Streaming:       streaming,
+	}
+
+	job := orchestrator.Job{
+		ExecutionID:    execution.ID,
+		WorkflowID:     workflowID,
+		UserID:         wfCfg.UserID,
+		WorkspaceID:    wfCfg.WorkspaceID,
+		Version:        wfCfg.ActiveVersion,
+		InitialContext: chatData,
+		ExecOptions:    execOpts,
+		IsFreshJob:     true,
+	}
+
+	if streaming && redis.Client != nil {
+		h.streamSSEResponse(c, execution.ID, job)
+		return
+	}
+
+	if !h.service.SubmitWebhookJob(job) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":      "Mensagem recebida com sucesso",
+		"execution_id": execution.ID,
+		"sessionId":    sessID,
+	})
+}
+
+func (h *Handler) TriggerChatTest(c *gin.Context) {
+	workflowID := c.Param("workflowId")
+
+	var workflow model.Workflow
+	if err := h.db.Where("id = ?", workflowID).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
+
+	version := workflow.DraftVersion
+	var wv model.WorkflowVersion
+	if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Order("created_at DESC").First(&wv).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "versão draft do workflow não encontrada"})
+		return
+	}
+
+	var snapshot model.WorkflowSnapshot
+	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "erro ao carregar rascunho do workflow"})
+		return
+	}
+
+	startNodeID := ""
+	for _, n := range snapshot.Nodes {
+		if n.Type == "CHAT_TRIGGER" {
+			startNodeID = n.ID
+			break
+		}
+	}
+
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 5<<20)
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload de chat excede o limite"})
+		return
+	}
+	defer c.Request.Body.Close()
+
+	var chatReq struct {
+		Message   string         `json:"message"`
+		Text      string         `json:"text"`
+		SessionID string         `json:"sessionId"`
+		Streaming *bool          `json:"streaming"`
+		Metadata  map[string]any `json:"metadata"`
+	}
+	_ = json.Unmarshal(body, &chatReq)
+
+	msg := chatReq.Message
+	if msg == "" {
+		msg = chatReq.Text
+	}
+	sessID := chatReq.SessionID
+	if sessID == "" {
+		sessID = uuid.New().String()
+	}
+
+	streaming := true
+	if chatReq.Streaming != nil {
+		streaming = *chatReq.Streaming
+	}
+	if c.GetHeader("Accept") == "text/event-stream" {
+		streaming = true
+	}
+
+	execution := model.Execution{
+		ID:         uuid.New().String(),
+		WorkflowID: workflowID,
+		UserID:     workflow.CreatedByUserID,
+		Version:    version,
+		Status:     "RUNNING",
+		StartedAt:  time.Now(),
+	}
+
+	chatData := map[string]any{
+		"__isTest": true,
+		"chat": map[string]any{
+			"message":   msg,
+			"text":      msg,
+			"sessionId": sessID,
+			"timestamp": time.Now().UnixMilli(),
+			"metadata":  chatReq.Metadata,
+		},
+	}
+
+	job := orchestrator.Job{
+		ExecutionID:    execution.ID,
+		WorkflowID:     workflowID,
+		UserID:         workflow.CreatedByUserID,
+		WorkspaceID:    workflow.WorkspaceID,
+		Version:        version,
+		InitialContext: chatData,
+		IsFreshJob:     true,
+		ExecOptions: orchestrator.ExecutionOptions{
+			StartNodeID:     startNodeID,
+			PersistenceMode: "redis_only",
+			IsTest:          true,
+			Streaming:       streaming,
+		},
+	}
+
+	if streaming && redis.Client != nil {
+		h.streamSSEResponse(c, execution.ID, job)
+		return
+	}
+
+	if !h.service.SubmitWebhookJob(job) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":      "mensagem de teste recebida, execução iniciada",
+		"execution_id": execution.ID,
+		"sessionId":    sessID,
+	})
+}
+
 func parseBody(body []byte, contentType string) any {
 	if len(body) == 0 {
 		return nil
 	}
 
-	if len(contentType) > 0 && (contentType == "application/json" || contentType == "text/json") {
+	ctLower := strings.ToLower(contentType)
+	if strings.Contains(ctLower, "json") || json.Valid(body) {
 		var jsonBody any
 		if err := json.Unmarshal(body, &jsonBody); err == nil {
 			return jsonBody
@@ -532,6 +809,23 @@ func (h *Handler) dispatchWebhookResponse(c *gin.Context, respData map[string]an
 
 	respType, _ := respData["responseType"].(string)
 
+	if respType == "stream" {
+		bodyStr, _ := respData["body"].(string)
+		c.Header("Content-Type", "text/event-stream; charset=utf-8")
+		c.Header("Cache-Control", "no-cache, no-transform")
+		c.Header("Connection", "keep-alive")
+		c.Header("X-Accel-Buffering", "no")
+		c.Status(statusCode)
+		if bodyStr != "" {
+			fmt.Fprintf(c.Writer, "event: message\ndata: %s\n\n", bodyStr)
+		}
+		fmt.Fprintf(c.Writer, "event: done\ndata: {\"finishReason\": \"stop\"}\n\n")
+		if flusher, ok := c.Writer.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		return
+	}
+
 	if respType == "binary" {
 		storagePath, _ := respData["storagePath"].(string)
 		mimeType, _ := respData["mimeType"].(string)
@@ -608,3 +902,44 @@ func (h *Handler) dispatchWebhookResponse(c *gin.Context, respData map[string]an
 
 	c.Data(statusCode, contentType, []byte(bodyStr))
 }
+
+// isWhatsAppStatusUpdate verifica se o payload recebido é apenas uma confirmação de entrega/leitura (sent, delivered, read) da Meta
+func isWhatsAppStatusUpdate(body any) bool {
+	bodyMap, ok := body.(map[string]any)
+	if !ok {
+		return false
+	}
+	entries, ok := bodyMap["entry"].([]any)
+	if !ok || len(entries) == 0 {
+		return false
+	}
+	entryMap, ok := entries[0].(map[string]any)
+	if !ok {
+		return false
+	}
+	changes, ok := entryMap["changes"].([]any)
+	if !ok || len(changes) == 0 {
+		return false
+	}
+	changeMap, ok := changes[0].(map[string]any)
+	if !ok {
+		return false
+	}
+	val, ok := changeMap["value"].(map[string]any)
+	if !ok {
+		return false
+	}
+
+	// Se tem messages com pelo menos 1 mensagem, NÃO é apenas status
+	if msgs, ok := val["messages"].([]any); ok && len(msgs) > 0 {
+		return false
+	}
+
+	// Se tem statuses e NÃO tem messages, é um recibo de entrega/leitura
+	if statuses, ok := val["statuses"].([]any); ok && len(statuses) > 0 {
+		return true
+	}
+
+	return false
+}
+

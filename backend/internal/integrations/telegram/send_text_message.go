@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -36,9 +37,10 @@ func GetSendMessageDescriptor(icon string) node_definition.NodeDescriptor {
 				Name:        "text",
 				Type:        "string",
 				TypeOptions: map[string]any{"rows": 4},
-				Required:    true,
-				Placeholder: "Olá! O seu pedido {{ $json.pedido }} foi processado.",
-				Description: "Texto da mensagem a enviar.",
+				Required:    false,
+				Default:     "{{ $json.output || $json.text }}",
+				Placeholder: "{{ $json.output }} (resposta do AI Agent) ou texto customizado",
+				Description: "Texto da mensagem a enviar. Se conectado após um AI Agent, envia automaticamente a resposta gerada.",
 			},
 			{
 				DisplayName: "Parse Mode",
@@ -64,6 +66,13 @@ func GetSendMessageDescriptor(icon string) node_definition.NodeDescriptor {
 				Name:        "disableNotification",
 				Type:        "boolean",
 				Default:     false,
+			},
+			{
+				DisplayName: "Atualizar Placeholder se Existir",
+				Name:        "updatePlaceholder",
+				Type:        "boolean",
+				Default:     true,
+				Description: "Se houver uma mensagem de placeholder anterior (ex: enviada pelo Telegram Trigger com '...'), edita diretamente essa mensagem em vez de criar uma nova.",
 			},
 			VariableNameProperty("sendMessage"),
 		},
@@ -148,36 +157,210 @@ func ExecuteSendMessage(ctx context.Context, params orchestrator.ExecutorParams)
 	}
 
 	chatID, _ := template.Render(getString(params.Data, "chatId", ""), params.Context)
+	chatID = strings.TrimSpace(chatID)
+
+	// Fallback 1: aliases planos no context raiz (chatId, chat_id, chatIdStr)
+	if chatID == "" {
+		for _, key := range []string{"chatIdStr", "chatId", "chat_id"} {
+			if v, ok := params.Context[key]; ok && v != nil {
+				s := telegramIDToString(v)
+				if s != "" && s != "0" {
+					chatID = s
+					break
+				}
+			}
+		}
+	}
+
+	// Fallback 2: procurar dentro de saídas anteriores (ex: onMessage, AI Agent com metadados)
+	if chatID == "" {
+		for _, varOutput := range params.Context {
+			if nested, ok := varOutput.(map[string]any); ok {
+				for _, key := range []string{"chatIdStr", "chatId", "chat_id"} {
+					if v, ok := nested[key]; ok && v != nil {
+						s := telegramIDToString(v)
+						if s != "" && s != "0" {
+							chatID = s
+							break
+						}
+					}
+				}
+				if chatID == "" {
+					if chat, ok := nested["chat"].(map[string]any); ok {
+						chatID = telegramIDToString(chat["id"])
+					}
+				}
+			}
+			if chatID != "" {
+				break
+			}
+		}
+	}
+
+	// Fallback 3: chat direto no context
+	if chatID == "" {
+		if chat, ok := params.Context["chat"].(map[string]any); ok {
+			chatID = telegramIDToString(chat["id"])
+		}
+	}
+
+	if chatID == "" || chatID == "0" {
+		return nil, fmt.Errorf("chatId é obrigatório — configure o campo Chat ID ou conecte a um trigger do Telegram")
+	}
+
 	text, _ := template.Render(getString(params.Data, "text", ""), params.Context)
+	text = strings.TrimSpace(text)
+
+	// Fallback para output de nó AI Agent ou texto anterior se não configurado explicitamente
+	if text == "" {
+		if out, ok := params.Context["output"].(string); ok && out != "" {
+			text = strings.TrimSpace(out)
+		} else if txt, ok := params.Context["text"].(string); ok && txt != "" {
+			text = strings.TrimSpace(txt)
+		}
+	}
+
+	if text == "" {
+		return nil, fmt.Errorf("text é obrigatório — configure a mensagem ou conecte a um nó que gere saída (ex: AI Agent)")
+	}
+
 	parseMode := getString(params.Data, "parseMode", "HTML")
 	disablePreview := getBool(params.Data, "disableWebPagePreview", false)
 	disableNotif := getBool(params.Data, "disableNotification", false)
 	varName := getString(params.Data, "variableName", "sendMessage")
 
-	if chatID == "" || text == "" {
-		return nil, fmt.Errorf("chatId e text são obrigatórios")
+	// Converte Markdown de IAs (**negrito**, `código`, links, cabeçalhos) em tags HTML nativas do Telegram
+	if parseMode == "HTML" {
+		text = MarkdownToTelegramHTML(text)
 	}
 
-	body := map[string]any{
-		"chat_id":                  chatID,
-		"text":                     text,
-		"disable_web_page_preview": disablePreview,
-		"disable_notification":     disableNotif,
-	}
-	if parseMode != "" {
-		body["parse_mode"] = parseMode
+	// Telegram limita mensagens a 4096 caracteres.
+	// Dividimos respostas longas de IA em blocos de até 4000 caracteres.
+	const maxTelegramLength = 4000
+	var chunks []string
+	if len(text) <= maxTelegramLength {
+		chunks = []string{text}
+	} else {
+		runes := []rune(text)
+		for len(runes) > 0 {
+			if len(runes) <= maxTelegramLength {
+				chunks = append(chunks, string(runes))
+				break
+			}
+			cut := maxTelegramLength
+			for i := maxTelegramLength; i > maxTelegramLength-500 && i > 0; i-- {
+				if runes[i] == '\n' || runes[i] == ' ' {
+					cut = i + 1
+					break
+				}
+			}
+			chunks = append(chunks, string(runes[:cut]))
+			runes = runes[cut:]
+		}
 	}
 
-	respBytes, err := telegramRequest(ctx, token, "sendMessage", body)
-	if err != nil {
-		return nil, err
+	updatePlaceholder := getBool(params.Data, "updatePlaceholder", true)
+	var placeholderMsgID int64
+	if updatePlaceholder {
+		for _, key := range []string{"placeholder_message_id", "placeholderMessageId"} {
+			if v, ok := params.Context[key]; ok && v != nil {
+				placeholderMsgID = toTelegramInt64(v)
+				if placeholderMsgID > 0 {
+					break
+				}
+			}
+		}
+		if placeholderMsgID == 0 {
+			for _, item := range params.InputItems {
+				for _, key := range []string{"placeholder_message_id", "placeholderMessageId"} {
+					if v, ok := item[key]; ok && v != nil {
+						placeholderMsgID = toTelegramInt64(v)
+						if placeholderMsgID > 0 {
+							break
+						}
+					}
+				}
+				if placeholderMsgID > 0 {
+					break
+				}
+			}
+		}
+		if placeholderMsgID == 0 {
+			for _, varOutput := range params.Context {
+				if nested, ok := varOutput.(map[string]any); ok {
+					for _, key := range []string{"placeholder_message_id", "placeholderMessageId"} {
+						if v, ok := nested[key]; ok && v != nil {
+							placeholderMsgID = toTelegramInt64(v)
+							if placeholderMsgID > 0 {
+								break
+							}
+						}
+					}
+					if placeholderMsgID > 0 {
+						break
+					}
+				}
+			}
+		}
 	}
 
-	var res map[string]any
-	_ = json.Unmarshal(respBytes, &res)
+	var lastRes map[string]any
+
+	// Se houver mensagem de placeholder (ex: enviada pelo Trigger com '...'),
+	// atualiza diretamente a mensagem existente via editMessageText
+	if placeholderMsgID > 0 && len(chunks) > 0 {
+		editBody := map[string]any{
+			"chat_id":    toTelegramChatID(chatID),
+			"message_id": placeholderMsgID,
+			"text":       chunks[0],
+		}
+		if parseMode != "" {
+			editBody["parse_mode"] = parseMode
+		}
+
+		respBytes, err := telegramRequest(ctx, token, "editMessageText", editBody)
+		if err != nil && parseMode != "" {
+			delete(editBody, "parse_mode")
+			respBytes, err = telegramRequest(ctx, token, "editMessageText", editBody)
+		}
+
+		if err == nil {
+			_ = json.Unmarshal(respBytes, &lastRes)
+			// Primeiro bloco atualizado com sucesso no placeholder; restantes serão novas mensagens
+			chunks = chunks[1:]
+		}
+	}
+
+	for _, chunk := range chunks {
+		body := map[string]any{
+			"chat_id":                  toTelegramChatID(chatID),
+			"text":                     chunk,
+			"disable_web_page_preview": disablePreview,
+			"disable_notification":     disableNotif,
+		}
+		if parseMode != "" {
+			body["parse_mode"] = parseMode
+		}
+
+		respBytes, err := telegramRequest(ctx, token, "sendMessage", body)
+		if err != nil {
+			// Se falhar devido a erro de parse_mode (ex: HTML/Markdown inválido gerado pela IA),
+			// tenta reenviar como texto puro
+			if parseMode != "" {
+				delete(body, "parse_mode")
+				respBytes, err = telegramRequest(ctx, token, "sendMessage", body)
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		_ = json.Unmarshal(respBytes, &lastRes)
+	}
 
 	return orchestrator.WorkflowContext{
-		varName: res,
+		varName: lastRes,
+		"text":  text,
 	}, nil
 }
 

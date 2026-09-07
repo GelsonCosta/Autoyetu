@@ -351,6 +351,10 @@ export function CreateCredentialModal() {
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <option value="OPENAI">OpenAI API Key (sk-...)</option>
+                  <option value="DEEPSEEK">DeepSeek API Key (sk-...)</option>
+                  <option value="WHATSAPP">WhatsApp Cloud API (Meta Access Token EAA...)</option>
+                  <option value="TELEGRAM">Telegram Bot Token (123456:ABC...)</option>
+                  <option value="ELEVENLABS">ElevenLabs API Key (xi-api-key)</option>
                   <option value="APPYPAY">AppyPay Angola (Multicaixa & GPO Express)</option>
                   <option value="NVIDIA">NVIDIA NIM API Key (nvapi-...)</option>
                   <option value="GEMINI">Google Gemini API Key (AIzaSy...)</option>
@@ -443,7 +447,11 @@ export function CreateCredentialModal() {
                     id="value"
                     type="password"
                     placeholder={
-                      type === "NVIDIA"
+                      type === "WHATSAPP"
+                        ? "EAAW..."
+                        : type === "TELEGRAM"
+                        ? "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+                        : type === "NVIDIA"
                         ? "nvapi-..."
                         : type === "GEMINI"
                         ? "AIzaSy..."

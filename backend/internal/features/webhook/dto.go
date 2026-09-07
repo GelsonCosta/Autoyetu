@@ -10,6 +10,7 @@ type WebhookNodeSettings struct {
 	HeaderAuthName    string `json:"header_auth_name"`
 	HeaderAuthValue   string `json:"header_auth_value"`
 	JWTSecret         string `json:"jwt_secret"`
+	VerifyToken       string `json:"verify_token,omitempty"`
 	RespondMode       string `json:"respond_mode"` // "immediately", "lastNode", "respondNode"
 	ResponseCode      int    `json:"response_code"`
 	ResponseMessage   string `json:"response_message"`

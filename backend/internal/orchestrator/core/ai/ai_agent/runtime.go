@@ -47,7 +47,7 @@ func ExecuteAIAgent(ctx context.Context, params orchestrator.ExecutorParams) (or
 	// 1. Resolve connected AI Model
 	modelConfig := resolveConnectedModel(params)
 	if modelConfig == nil {
-		return nil, fmt.Errorf("nenhum nó de modelo de linguagem (OpenAI, Gemini ou NVIDIA) está conectado à porta 'model' do AI Agent")
+		return nil, fmt.Errorf("nenhum nó de modelo de linguagem (OpenAI, Gemini, DeepSeek ou NVIDIA) está conectado à porta 'model' do AI Agent")
 	}
 
 	// 2. Resolve connected Tools
@@ -80,6 +80,33 @@ func ExecuteAIAgent(ctx context.Context, params orchestrator.ExecutorParams) (or
 		"provider":        modelConfig["provider"],
 		"historyIncluded": len(chatHistory),
 		"usage":           usageStats,
+	}
+
+	// Forward chat/sender metadata from incoming items (e.g. Telegram chat, chatId, from, sessionId)
+	var incoming map[string]any
+	if len(params.InputItems) > 0 && params.InputItems[0] != nil {
+		incoming = params.InputItems[0]
+	} else if params.Context != nil {
+		incoming = params.Context
+	}
+
+	if incoming != nil {
+		for _, k := range []string{"chat", "chat_id", "chatId", "chatIdStr", "from", "sessionId", "session_id", "userId", "user_id", "placeholder_message_id", "placeholderMessageId", "placeholder_chat_id"} {
+			if v, exists := incoming[k]; exists && v != nil {
+				result[k] = v
+			}
+		}
+		for _, varOutput := range incoming {
+			if nested, ok := varOutput.(map[string]any); ok {
+				for _, k := range []string{"chat", "chat_id", "chatId", "chatIdStr", "from", "placeholder_message_id", "placeholderMessageId", "placeholder_chat_id"} {
+					if _, alreadySet := result[k]; !alreadySet {
+						if v, exists := nested[k]; exists && v != nil {
+							result[k] = v
+						}
+					}
+				}
+			}
+		}
 	}
 
 	if returnSteps {
@@ -195,7 +222,7 @@ func runAgentLoop(
 		return runGeminiLoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)
 	case "anthropic":
 		return "", false, nil, nil, fmt.Errorf("o provedor Anthropic (Claude) foi descontinuado. Por favor, conecte um modelo OpenAI, Gemini, NVIDIA ou compatível na porta 'model'")
-	case "openai", "nvidia", "custom_openai":
+	case "openai", "nvidia", "deepseek", "custom_openai":
 		return runOpenAILoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)
 	default:
 		return runOpenAILoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)

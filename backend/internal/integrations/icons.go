@@ -48,6 +48,8 @@ type IntegrationIcons struct {
 	Resend         string
 	Typeform       string
 	Tally          string
+	WebScraper     string
+	ElevenLabs     string
 }
 
 // Icons is the global centralized repository of integration icons.
@@ -96,6 +98,8 @@ var Icons = IntegrationIcons{
 	Resend:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/resend/default.svg",
 	Typeform:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/typeform/default.svg",
 	Tally:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/tally/default.svg",
+	WebScraper:     "globe",
+	ElevenLabs:     "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/elevenlabs/default.svg",
 }
 
 

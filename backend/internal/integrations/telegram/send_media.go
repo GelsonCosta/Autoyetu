@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -297,11 +298,49 @@ func dispatchMedia(ctx context.Context, params orchestrator.ExecutorParams, meth
 
 	chatID, _ := template.Render(getString(params.Data, "chatId", ""), params.Context)
 	if chatID == "" {
+		for _, k := range []string{"to", "chat_id", "chatId", "recipient"} {
+			if v, ok := params.Data[k].(string); ok && v != "" {
+				chatID = v
+				break
+			}
+		}
+	}
+	if chatID == "" {
+		for _, k := range []string{"chat_id", "chatId", "from"} {
+			if v, ok := params.Context[k]; ok && v != nil {
+				if s := fmt.Sprintf("%v", v); s != "" && s != "0" {
+					chatID = s
+					break
+				}
+			}
+		}
+	}
+	if chatID == "" {
 		return nil, fmt.Errorf("chatId é obrigatório")
 	}
 
 	renderedMedia, _ := template.Render(mediaValue, params.Context)
 	renderedCaption, _ := template.Render(caption, params.Context)
+
+	var realChatID string
+	for _, k := range []string{"chat_id", "chatId", "chatIdStr"} {
+		if v, ok := params.Context[k]; ok && v != nil {
+			if s := strings.TrimSpace(fmt.Sprintf("%v", v)); s != "" && s != "0" {
+				realChatID = s
+				break
+			}
+		}
+	}
+	if realChatID == "" && len(params.InputItems) > 0 && params.InputItems[0] != nil {
+		for _, k := range []string{"chat_id", "chatId", "chatIdStr"} {
+			if v, ok := params.InputItems[0][k]; ok && v != nil {
+				if s := strings.TrimSpace(fmt.Sprintf("%v", v)); s != "" && s != "0" {
+					realChatID = s
+					break
+				}
+			}
+		}
+	}
 
 	// Check if mediaValue refers to a binary property in $binary
 	if binMap, ok := params.Context["$binary"].(map[string]any); ok && binMap != nil {
@@ -324,7 +363,16 @@ func dispatchMedia(ctx context.Context, params orchestrator.ExecutorParams, meth
 					if fileName == "" {
 						fileName = "file.bin"
 					}
-					return telegramMultipartRequest(ctx, token, method, fieldName, fileName, fileReader, formFields)
+					respBytes, err := telegramMultipartRequest(ctx, token, method, fieldName, fileName, fileReader, formFields)
+					if err != nil && realChatID != "" && realChatID != chatID && strings.Contains(strings.ToLower(err.Error()), "chat not found") {
+						// Retry with actual conversation chat_id
+						if r2, err2 := adapter.Read(ctx, binObj.StoragePath); err2 == nil {
+							defer r2.Close()
+							formFields["chat_id"] = realChatID
+							return telegramMultipartRequest(ctx, token, method, fieldName, fileName, r2, formFields)
+						}
+					}
+					return respBytes, err
 				}
 			}
 		}
@@ -339,13 +387,38 @@ func dispatchMedia(ctx context.Context, params orchestrator.ExecutorParams, meth
 		body["caption"] = renderedCaption
 	}
 
-	return telegramRequest(ctx, token, method, body)
+	respBytes, err := telegramRequest(ctx, token, method, body)
+	if err != nil && realChatID != "" && realChatID != chatID && strings.Contains(strings.ToLower(err.Error()), "chat not found") {
+		body["chat_id"] = realChatID
+		return telegramRequest(ctx, token, method, body)
+	}
+	return respBytes, err
 }
 
 func ExecuteSendPhoto(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	photo := getString(params.Data, "photo", "")
 	caption := getString(params.Data, "caption", "")
+	if caption == "" {
+		caption = getString(params.Data, "message", "")
+	}
 	varName := getString(params.Data, "variableName", "sendPhoto")
+
+	if photo == "" {
+		for _, k := range []string{"photo", "image", "file", "url", "document"} {
+			if v, ok := params.Data[k].(string); ok && v != "" {
+				photo = v
+				break
+			}
+		}
+	}
+	if photo == "" {
+		if binMap, ok := params.Context["$binary"].(map[string]any); ok && len(binMap) > 0 {
+			for binKey := range binMap {
+				photo = binKey
+				break
+			}
+		}
+	}
 
 	if photo == "" {
 		return nil, fmt.Errorf("photo é obrigatório")
@@ -365,7 +438,27 @@ func ExecuteSendPhoto(ctx context.Context, params orchestrator.ExecutorParams) (
 func ExecuteSendAudio(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	audio := getString(params.Data, "audio", "")
 	caption := getString(params.Data, "caption", "")
+	if caption == "" {
+		caption = getString(params.Data, "message", "")
+	}
 	varName := getString(params.Data, "variableName", "sendAudio")
+
+	if audio == "" {
+		for _, k := range []string{"audio", "voice", "file", "url"} {
+			if v, ok := params.Data[k].(string); ok && v != "" {
+				audio = v
+				break
+			}
+		}
+	}
+	if audio == "" {
+		if binMap, ok := params.Context["$binary"].(map[string]any); ok && len(binMap) > 0 {
+			for binKey := range binMap {
+				audio = binKey
+				break
+			}
+		}
+	}
 
 	if audio == "" {
 		return nil, fmt.Errorf("audio é obrigatório")
@@ -385,7 +478,27 @@ func ExecuteSendAudio(ctx context.Context, params orchestrator.ExecutorParams) (
 func ExecuteSendVideo(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	video := getString(params.Data, "video", "")
 	caption := getString(params.Data, "caption", "")
+	if caption == "" {
+		caption = getString(params.Data, "message", "")
+	}
 	varName := getString(params.Data, "variableName", "sendVideo")
+
+	if video == "" {
+		for _, k := range []string{"video", "file", "url"} {
+			if v, ok := params.Data[k].(string); ok && v != "" {
+				video = v
+				break
+			}
+		}
+	}
+	if video == "" {
+		if binMap, ok := params.Context["$binary"].(map[string]any); ok && len(binMap) > 0 {
+			for binKey := range binMap {
+				video = binKey
+				break
+			}
+		}
+	}
 
 	if video == "" {
 		return nil, fmt.Errorf("video é obrigatório")
@@ -405,7 +518,27 @@ func ExecuteSendVideo(ctx context.Context, params orchestrator.ExecutorParams) (
 func ExecuteSendAnimation(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	anim := getString(params.Data, "animation", "")
 	caption := getString(params.Data, "caption", "")
+	if caption == "" {
+		caption = getString(params.Data, "message", "")
+	}
 	varName := getString(params.Data, "variableName", "sendAnimation")
+
+	if anim == "" {
+		for _, k := range []string{"anim", "animation", "gif", "file", "url"} {
+			if v, ok := params.Data[k].(string); ok && v != "" {
+				anim = v
+				break
+			}
+		}
+	}
+	if anim == "" {
+		if binMap, ok := params.Context["$binary"].(map[string]any); ok && len(binMap) > 0 {
+			for binKey := range binMap {
+				anim = binKey
+				break
+			}
+		}
+	}
 
 	if anim == "" {
 		return nil, fmt.Errorf("animation é obrigatório")
@@ -425,7 +558,28 @@ func ExecuteSendAnimation(ctx context.Context, params orchestrator.ExecutorParam
 func ExecuteSendDocument(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	doc := getString(params.Data, "document", "")
 	caption := getString(params.Data, "caption", "")
+	if caption == "" {
+		caption = getString(params.Data, "message", "")
+	}
 	varName := getString(params.Data, "variableName", "sendDocument")
+
+	if doc == "" {
+		for _, k := range []string{"doc", "file", "document", "url", "filePath", "attachment"} {
+			if v, ok := params.Data[k].(string); ok && v != "" {
+				doc = v
+				break
+			}
+		}
+	}
+	if doc == "" {
+		// Auto-detect from $binary context if available (e.g. file downloaded by Google Drive or HTTP)
+		if binMap, ok := params.Context["$binary"].(map[string]any); ok && len(binMap) > 0 {
+			for binKey := range binMap {
+				doc = binKey
+				break
+			}
+		}
+	}
 
 	if doc == "" {
 		return nil, fmt.Errorf("document é obrigatório")

@@ -147,22 +147,22 @@ export function SavedCredentialsTab({
       </div>
 
       <div className="border rounded-xl bg-card shadow-xs overflow-hidden">
-        <Table>
+        <Table className="table-fixed w-full">
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead className="py-3.5 px-5 font-semibold text-xs text-muted-foreground uppercase tracking-wider">
+              <TableHead className="py-3.5 px-3 sm:px-5 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-[34%] sm:w-[30%] min-w-0">
                 Nome da Credencial
               </TableHead>
-              <TableHead className="py-3.5 px-5 font-semibold text-xs text-muted-foreground uppercase tracking-wider">
+              <TableHead className="py-3.5 px-2 sm:px-4 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-[24%] sm:w-[22%] min-w-0">
                 Tipo / Provedor
               </TableHead>
-              <TableHead className="py-3.5 px-5 font-semibold text-xs text-muted-foreground uppercase tracking-wider">
+              <TableHead className="py-3.5 px-2 sm:px-4 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-[26%] sm:w-[26%] min-w-0">
                 Segredo / Valor
               </TableHead>
-              <TableHead className="py-3.5 px-5 font-semibold text-xs text-muted-foreground uppercase tracking-wider">
+              <TableHead className="py-3.5 px-3 sm:px-4 font-semibold text-xs text-muted-foreground uppercase tracking-wider hidden md:table-cell w-[130px]">
                 Criada em
               </TableHead>
-              <TableHead className="text-right py-3.5 px-5 font-semibold text-xs text-muted-foreground uppercase tracking-wider">
+              <TableHead className="text-right py-3.5 px-3 sm:px-5 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-[84px] sm:w-[94px] shrink-0">
                 Ações
               </TableHead>
             </TableRow>
@@ -217,8 +217,8 @@ export function SavedCredentialsTab({
 
                 return (
                   <TableRow key={cred.id} className="hover:bg-muted/40 transition-colors">
-                    <TableCell className="font-medium py-3.5 px-5">
-                      <div className="flex items-center gap-3">
+                    <TableCell className="font-medium py-3.5 px-3 sm:px-5 min-w-0 max-w-0">
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                         <div className="p-1.5 rounded-md bg-muted/60 border shrink-0 flex items-center justify-center">
                           {isOAuth ? (
                             preset.logo("w-4 h-4")
@@ -226,34 +226,45 @@ export function SavedCredentialsTab({
                             <KeyRound className="w-4 h-4 text-primary" />
                           )}
                         </div>
-                        <div className="min-w-0">
-                          <div className="font-semibold text-sm truncate">{cred.name}</div>
+                        <div className="min-w-0 flex-1">
+                          <div 
+                            className="font-semibold text-sm truncate" 
+                            title={cred.name}
+                          >
+                            {cred.name}
+                          </div>
                         </div>
                       </div>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-5">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-muted/60 text-foreground border">
+                    <TableCell className="py-3.5 px-2 sm:px-4 min-w-0 max-w-0">
+                      <span 
+                        className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-xs font-medium bg-muted/60 text-foreground border max-w-full truncate"
+                        title={isOAuth && cred.provider ? `OAuth2 (${cred.provider})` : cred.type || "API_KEY"}
+                      >
                         {isOAuth && cred.provider ? (
                           <>
-                            <Sparkles className="w-3 h-3 text-amber-500" />
-                            OAuth2 ({cred.provider})
+                            <Sparkles className="w-3 h-3 text-amber-500 shrink-0" />
+                            <span className="truncate">OAuth2 ({cred.provider})</span>
                           </>
                         ) : (
-                          cred.type || "API_KEY"
+                          <span className="truncate">{cred.type || "API_KEY"}</span>
                         )}
                       </span>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-5 font-mono text-xs">
+                    <TableCell className="py-3.5 px-2 sm:px-4 font-mono text-xs min-w-0 max-w-0">
                       {isOAuth ? (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Conectado (Token Ativo)
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 max-w-full truncate text-[11px]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                          <span className="truncate">Conectado (Token Ativo)</span>
                         </span>
                       ) : isRevealed ? (
-                        <div className="flex items-center gap-2">
-                          <span className="bg-muted px-2 py-1 rounded border font-semibold text-foreground select-all break-all max-w-xs truncate">
+                        <div className="flex items-center gap-1.5 min-w-0 max-w-full">
+                          <span 
+                            className="bg-muted px-2 py-0.5 rounded border font-semibold text-foreground select-all truncate flex-1 min-w-0"
+                            title={revealedCreds[cred.id]}
+                          >
                             {revealedCreds[cred.id]}
                           </span>
                           <Button
@@ -271,24 +282,26 @@ export function SavedCredentialsTab({
                           </Button>
                         </div>
                       ) : (
-                        <span className="text-muted-foreground/70 font-bold tracking-widest px-2 py-1 select-none">
-                          ••••••••••••••••••••
+                        <span className="text-muted-foreground/70 font-bold tracking-widest px-1 select-none text-xs">
+                          ••••••••••••
                         </span>
                       )}
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-5 text-xs text-muted-foreground">
+                    <TableCell className="py-3.5 px-3 sm:px-4 text-xs text-muted-foreground hidden md:table-cell whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 opacity-70" />
-                        {new Date(cred.created_at).toLocaleDateString("pt-PT", {
-                          day: "2-digit",
-                          month: "short",
-                          year: "numeric",
-                        })}
+                        <Clock className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                        <span>
+                          {new Date(cred.created_at).toLocaleDateString("pt-PT", {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </span>
                       </div>
                     </TableCell>
 
-                    <TableCell className="text-right py-3.5 px-5">
+                    <TableCell className="text-right py-3.5 px-2 sm:px-5 whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
                         {!isOAuth && (
                           <TooltipProvider>

@@ -16,6 +16,10 @@ func RegisterPublicRoutes(public *gin.RouterGroup, handler *Handler) {
 	public.Any("/webhooks/:workflowId/:webhookPath", handler.Trigger)
 	public.Any("/webhook-test/:workflowId", handler.TriggerTest)
 	public.Any("/webhook-test/:workflowId/:webhookPath", handler.TriggerTest)
+
+	// Chat Trigger routes with real-time SSE streaming
+	public.POST("/chat/:workflowId", handler.TriggerChat)
+	public.POST("/chat-test/:workflowId", handler.TriggerChatTest)
 }
 
 func RegisterProtectedRoutes(protected *gin.RouterGroup, handler *Handler) {

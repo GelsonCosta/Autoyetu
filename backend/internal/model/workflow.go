@@ -118,5 +118,9 @@ func (j JSON) Value() (driver.Value, error) {
 	if j == nil {
 		return "{}", nil
 	}
-	return json.Marshal(j)
+	b, err := json.Marshal(j)
+	if err != nil {
+		return `{"error":"falha ao serializar valor JSON (referência cíclica ou inválida)"}`, nil
+	}
+	return b, nil
 }

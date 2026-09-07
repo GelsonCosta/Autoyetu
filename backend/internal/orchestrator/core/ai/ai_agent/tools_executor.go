@@ -353,6 +353,16 @@ func executeToolByName(
 			}
 			if toVal, ok := parsedArgs["to"].(string); ok && toVal != "" {
 				mergedData["to"] = toVal
+				mergedData["chatId"] = toVal
+				mergedData["chat_id"] = toVal
+			} else if cidVal, ok := parsedArgs["chatId"].(string); ok && cidVal != "" {
+				mergedData["chatId"] = cidVal
+				mergedData["chat_id"] = cidVal
+				mergedData["to"] = cidVal
+			} else if cidVal, ok := parsedArgs["chat_id"].(string); ok && cidVal != "" {
+				mergedData["chatId"] = cidVal
+				mergedData["chat_id"] = cidVal
+				mergedData["to"] = cidVal
 			}
 			if subjVal, ok := parsedArgs["subject"].(string); ok && subjVal != "" {
 				mergedData["subject"] = subjVal
@@ -361,6 +371,15 @@ func executeToolByName(
 				mergedData["message"] = msgVal
 				mergedData["body"] = msgVal
 				mergedData["text"] = msgVal
+				mergedData["caption"] = msgVal
+			}
+			if capVal, ok := parsedArgs["caption"].(string); ok && capVal != "" {
+				mergedData["caption"] = capVal
+			}
+			if docVal, ok := parsedArgs["document"].(string); ok && docVal != "" {
+				mergedData["document"] = docVal
+			} else if docVal, ok := parsedArgs["file"].(string); ok && docVal != "" {
+				mergedData["document"] = docVal
 			}
 			if fileVal, ok := parsedArgs["fileId"].(string); ok && fileVal != "" {
 				mergedData["fileId"] = fileVal
@@ -372,6 +391,20 @@ func executeToolByName(
 				if _, exists := mergedData["fileId"]; !exists || mergedData["fileId"] == "" {
 					mergedData["fileId"] = qVal
 				}
+			}
+
+			// Web Scraper argument mapping for AI Agent
+			if urlVal, ok := parsedArgs["url"].(string); ok && urlVal != "" {
+				mergedData["url"] = urlVal
+			} else if linkVal, ok := parsedArgs["link"].(string); ok && linkVal != "" {
+				mergedData["url"] = linkVal
+			} else if targetURL, ok := parsedArgs["targetUrl"].(string); ok && targetURL != "" {
+				mergedData["url"] = targetURL
+			} else if qVal, ok := parsedArgs["query"].(string); ok && (strings.HasPrefix(qVal, "http://") || strings.HasPrefix(qVal, "https://")) {
+				mergedData["url"] = qVal
+			}
+			if modeVal, ok := parsedArgs["mode"].(string); ok && modeVal != "" {
+				mergedData["mode"] = modeVal
 			}
 
 			toolParams := orchestrator.ExecutorParams{

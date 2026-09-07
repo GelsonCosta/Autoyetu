@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,9 +46,10 @@ var ChatIdProperty = node_definition.NodeProperty{
 	DisplayName: "Chat ID",
 	Name:        "chatId",
 	Type:        "string",
-	Required:    true,
-	Placeholder: "e.g. 123456789 ou @canal_publico ou {{ $json.chat.id }}",
-	Description: "ID único do chat, usuário, grupo ou @nome_do_canal.",
+	Required:    false,
+	Default:     "{{ $json.chat.id }}",
+	Placeholder: "{{ $json.chat.id }} ou deixe vazio para automático",
+	Description: "ID único do chat, utilizador ou canal. Se vazio, detecta automaticamente o chat de origem.",
 }
 
 // VariableNameProperty creates a standard Variable Name property
@@ -112,6 +116,11 @@ func telegramRequest(ctx context.Context, botToken, method string, payload any) 
 	var contentType string = "application/json; charset=utf-8"
 
 	if payload != nil {
+		if pMap, ok := payload.(map[string]any); ok {
+			if cid, exists := pMap["chat_id"]; exists {
+				pMap["chat_id"] = toTelegramChatID(cid)
+			}
+		}
 		switch v := payload.(type) {
 		case []byte:
 			bodyReader = bytes.NewReader(v)
@@ -220,8 +229,19 @@ func telegramMultipartRequest(ctx context.Context, botToken, method, fieldName, 
 
 // Helper parsing functions
 func getString(data map[string]any, key, def string) string {
-	if v, ok := data[key].(string); ok {
-		return v
+	if v, ok := data[key]; ok && v != nil {
+		switch val := v.(type) {
+		case string:
+			return val
+		case float64:
+			return fmt.Sprintf("%d", int64(val))
+		case int:
+			return fmt.Sprintf("%d", val)
+		case int64:
+			return fmt.Sprintf("%d", val)
+		default:
+			return fmt.Sprintf("%v", val)
+		}
 	}
 	return def
 }
@@ -253,3 +273,133 @@ func parseJSONOrRaw(val string) any {
 	}
 	return val
 }
+
+// toTelegramChatID converte o chatId para int64 se for numérico, ou mantém como string se for @canal
+func toTelegramChatID(v any) any {
+	if v == nil {
+		return v
+	}
+	switch val := v.(type) {
+	case int64:
+		return val
+	case int:
+		return int64(val)
+	case float64:
+		return int64(val)
+	case string:
+		s := strings.TrimSpace(val)
+		if id, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return id
+		}
+		return s
+	default:
+		s := fmt.Sprintf("%v", v)
+		if id, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return id
+		}
+		return s
+	}
+}
+
+var (
+	reCodeBlock      = regexp.MustCompile("(?s)```(\\w+)?\\n?([\\s\\S]*?)```")
+	reInlineCode     = regexp.MustCompile("`([^`\\n]+)`")
+	reHeader         = regexp.MustCompile("(?m)^(#{1,6})\\s+(.+)$")
+	reBoldAsterisk   = regexp.MustCompile(`\*\*([^\*\n]+?)\*\*`)
+	reBoldUnder      = regexp.MustCompile(`__([^_\n]+?)__`)
+	reItalicAsterisk = regexp.MustCompile(`(?:^|[\s(])\*([^*\n\s](?:[^*\n]*?[^*\n\s])?)\*(?:[\s.,!?;:)]|$)`)
+	reStrikethrough  = regexp.MustCompile(`~~([^~\n]+?)~~`)
+	reMarkdownLink   = regexp.MustCompile(`\[([^\]\n]+)\]\((https?://[^)\s]+)\)`)
+	reExistingHTML   = regexp.MustCompile(`(?i)</?(?:b|strong|i|em|u|ins|s|strike|del|tg-spoiler|code|pre|blockquote)(?:\s+[^>]*)?>|<a\s+href="[^"]*">|</a>`)
+)
+
+// MarkdownToTelegramHTML converte formatação Markdown padrão de IAs (DeepSeek, OpenAI, Gemini)
+// em tags HTML válidas e seguras reconhecidas pelo Telegram Bot API.
+func MarkdownToTelegramHTML(input string) string {
+	if strings.TrimSpace(input) == "" {
+		return input
+	}
+
+	// 1. Isola blocos de código para não alterar sintaxe dentro de snippets
+	var codeBlocks []string
+	text := reCodeBlock.ReplaceAllStringFunc(input, func(m string) string {
+		sub := reCodeBlock.FindStringSubmatch(m)
+		lang := ""
+		code := m
+		if len(sub) > 2 {
+			lang = strings.TrimSpace(sub[1])
+			code = strings.Trim(sub[2], "\r\n")
+		}
+		escaped := html.EscapeString(code)
+		placeholder := fmt.Sprintf("\x00TG_CODE_BLOCK_%d\x00", len(codeBlocks))
+		if lang != "" {
+			codeBlocks = append(codeBlocks, fmt.Sprintf("<pre><code class=\"language-%s\">%s</code></pre>", html.EscapeString(lang), escaped))
+		} else {
+			codeBlocks = append(codeBlocks, fmt.Sprintf("<pre><code>%s</code></pre>", escaped))
+		}
+		return placeholder
+	})
+
+	// 2. Isola código inline `...`
+	var inlineCodes []string
+	text = reInlineCode.ReplaceAllStringFunc(text, func(m string) string {
+		sub := reInlineCode.FindStringSubmatch(m)
+		code := m
+		if len(sub) > 1 {
+			code = sub[1]
+		}
+		escaped := html.EscapeString(code)
+		placeholder := fmt.Sprintf("\x00TG_INLINE_CODE_%d\x00", len(inlineCodes))
+		inlineCodes = append(inlineCodes, fmt.Sprintf("<code>%s</code>", escaped))
+		return placeholder
+	})
+
+	// 3. Protege tags HTML válidas que já existam
+	var existingTags []string
+	text = reExistingHTML.ReplaceAllStringFunc(text, func(tag string) string {
+		placeholder := fmt.Sprintf("\x00TG_HTML_TAG_%d\x00", len(existingTags))
+		existingTags = append(existingTags, tag)
+		return placeholder
+	})
+
+	// 4. Escapa caracteres HTML especiais (<, >, &) no restante do texto
+	text = html.EscapeString(text)
+
+	// 5. Converte Markdown
+	// Cabeçalhos (# Título -> <b>Título</b>)
+	text = reHeader.ReplaceAllString(text, "<b>$2</b>")
+
+	// Negrito (**texto** ou __texto__ -> <b>texto</b>)
+	text = reBoldAsterisk.ReplaceAllString(text, "<b>$1</b>")
+	text = reBoldUnder.ReplaceAllString(text, "<b>$1</b>")
+
+	// Itálico (*texto*)
+	text = reItalicAsterisk.ReplaceAllString(text, " <i>$1</i> ")
+
+	// Tachado (~~texto~~ -> <s>texto</s>)
+	text = reStrikethrough.ReplaceAllString(text, "<s>$1</s>")
+
+	// Links ([texto](url) -> <a href="url">texto</a>)
+	text = reMarkdownLink.ReplaceAllString(text, `<a href="$2">$1</a>`)
+
+	// 6. Restaura tags HTML pré-existentes
+	for i, tag := range existingTags {
+		placeholder := fmt.Sprintf("\x00TG_HTML_TAG_%d\x00", i)
+		text = strings.ReplaceAll(text, placeholder, tag)
+	}
+
+	// 7. Restaura inline code
+	for i, ic := range inlineCodes {
+		placeholder := fmt.Sprintf("\x00TG_INLINE_CODE_%d\x00", i)
+		text = strings.ReplaceAll(text, placeholder, ic)
+	}
+
+	// 8. Restaura blocos de código
+	for i, cb := range codeBlocks {
+		placeholder := fmt.Sprintf("\x00TG_CODE_BLOCK_%d\x00", i)
+		text = strings.ReplaceAll(text, placeholder, cb)
+	}
+
+	return strings.TrimSpace(text)
+}
+

@@ -5,7 +5,9 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/integrations/angola_api"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/appypay"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/core"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/deepseek"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/discord"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/elevenlabs"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/email"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_calendar"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_drive"
@@ -26,6 +28,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/integrations/telegram"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/trello"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/typeform"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/web_scraper"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/whatsapp"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator/core/ai/ai_agent"
@@ -94,6 +97,9 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	node_definition.SetIntegrationIcon("openai", Icons.OpenAI)
 	node_definition.SetIntegrationIcon("google_gemini", Icons.GoogleGemini)
 	node_definition.SetIntegrationIcon("pinecone", Icons.Pinecone)
+	node_definition.SetIntegrationIcon("web_scraper", Icons.WebScraper)
+	node_definition.SetIntegrationIcon("deepseek", Icons.DeepSeek)
+	node_definition.SetIntegrationIcon("elevenlabs", Icons.ElevenLabs)
 
 	// 2. Core platform nodes (Triggers, Logic, Sandbox, Data Transform)
 	core.Register(r)
@@ -124,10 +130,13 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	mysql.RegisterWithIcon(r, Icons.MySQL)
 	s3.RegisterWithIcon(r, Icons.AmazonS3)
 	redis.RegisterWithIcon(r, Icons.Redis)
+	web_scraper.Register(r, Icons.WebScraper)
+	deepseek.Register(r, Icons.DeepSeek)
+	elevenlabs.Register(r, Icons.ElevenLabs)
 
 	// 4. Advanced AI Agent & Sub-Nodes
 	ai_agent.RegisterWithIcon(r, Icons.AIAgent)
-	ai_models.RegisterWithIcons(r, Icons.OpenAI, Icons.GoogleGemini)
+	ai_models.RegisterWithIcons(r, Icons.OpenAI, Icons.GoogleGemini, Icons.DeepSeek)
 	ai_tools.RegisterWithIcon(r, Icons.AITool)
 	ai_memory.RegisterWithIcon(r, Icons.AIMemory)
 	ai_embeddings.RegisterWithIcon(r, Icons.AIEmbeddings)

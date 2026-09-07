@@ -1,10 +1,10 @@
-"use client";
-
 import { type NodeProps, Handle, Position } from "@xyflow/react";
 import { memo, useState } from "react";
-import { Bot, Sparkles, Database, Wrench, Settings, Trash2 } from "lucide-react";
+import { useAtomValue } from "jotai";
+import { Bot, Sparkles, Database, Wrench, Settings, ChevronDown, ChevronUp } from "lucide-react";
 import { NodeStatusIndicator, NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
+import { nodeStreamingStateAtom } from "../../store/atoms";
 import type { NodeDescriptor } from "../../types/node-descriptor.types";
 
 interface AIAgentNodeProps extends NodeProps {
@@ -15,6 +15,10 @@ interface AIAgentNodeProps extends NodeProps {
 
 export const AIAgentNode = memo((props: AIAgentNodeProps) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [isLiveOpen, setIsLiveOpen] = useState(true);
+  const streamingMap = useAtomValue(nodeStreamingStateAtom);
+  const streamingData = streamingMap[props.id];
+
   const nodeData = (props.data as Record<string, any>) || {};
   const nodeName = nodeData.name || props.descriptor?.displayName || "AI Agent";
   const nodeStatus = (nodeData.status as NodeStatus) || "initial";
@@ -128,10 +132,83 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
               />
             </div>
           </div>
+
+          {/* Live Streaming Data Display */}
+          {streamingData && (streamingData.isStreaming || streamingData.text || streamingData.thought || (streamingData.toolCalls && streamingData.toolCalls.length > 0)) && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute top-full left-0 mt-3 w-72 rounded-xl border border-violet-500/40 bg-card/95 backdrop-blur-md p-2.5 shadow-xl text-[11px] z-50 animate-in fade-in zoom-in-95 cursor-default select-text"
+            >
+              <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-border/50 font-semibold text-violet-500">
+                <span className="flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 animate-pulse text-violet-400" />
+                  {streamingData.isStreaming ? "Streaming em tempo real..." : "Resposta do Agente"}
+                </span>
+                <div className="flex items-center gap-1">
+                  {streamingData.isStreaming && (
+                    <span className="relative flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsLiveOpen(!isLiveOpen)}
+                    className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary/60"
+                  >
+                    {isLiveOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                  </button>
+                </div>
+              </div>
+
+              {isLiveOpen && (
+                <div className="space-y-2">
+                  {/* Reasoning / Thought stream */}
+                  {streamingData.thought && (
+                    <details className="text-muted-foreground rounded-lg bg-secondary/40 p-1.5 border border-border/40" open={streamingData.isStreaming && !streamingData.text}>
+                      <summary className="cursor-pointer font-medium hover:text-foreground text-[10px] flex items-center gap-1 text-purple-400">
+                        🧠 Pensamento / Raciocínio
+                      </summary>
+                      <div className="mt-1 max-h-28 overflow-y-auto italic text-[10px] whitespace-pre-wrap leading-tight text-muted-foreground font-mono">
+                        {streamingData.thought}
+                      </div>
+                    </details>
+                  )}
+
+                  {/* Tool Calls stream */}
+                  {streamingData.toolCalls && streamingData.toolCalls.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {streamingData.toolCalls.map((tc, idx) => (
+                        <span
+                          key={idx}
+                          className="px-1.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-500 text-[10px] font-mono flex items-center gap-1"
+                        >
+                          <Wrench className="w-2.5 h-2.5" />
+                          {tc.name}
+                          {tc.result ? "✓" : "..."}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Answer tokens stream */}
+                  {streamingData.text && (
+                    <div className="max-h-36 overflow-y-auto font-sans whitespace-pre-wrap text-foreground leading-relaxed text-[11px] bg-background/50 p-1.5 rounded-lg border border-border/40">
+                      {streamingData.text}
+                      {streamingData.isStreaming && (
+                        <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-violet-500 animate-pulse align-middle" />
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </NodeStatusIndicator>
     </>
   );
 });
+
 
 AIAgentNode.displayName = "AIAgentNode";

@@ -1,7 +1,10 @@
 package orchestrator
 
 import (
+	"encoding/json"
 	"log"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
@@ -16,6 +19,7 @@ type AsyncLogger struct {
 	stepQueue chan *StepResult
 	batchSize int
 	quit      chan struct{}
+	stopOnce  sync.Once
 }
 
 func NewAsyncLogger(db *gorm.DB) *AsyncLogger {
@@ -37,11 +41,13 @@ func (al *AsyncLogger) Start() {
 }
 
 func (al *AsyncLogger) Stop() {
-	close(al.quit)
-	al.flushLogs()
-	al.flushNodeIOs()
-	al.flushStepResults()
-	log.Println("AsyncLogger parado graciosamente")
+	al.stopOnce.Do(func() {
+		close(al.quit)
+		al.flushLogs()
+		al.flushNodeIOs()
+		al.flushStepResults()
+		log.Println("AsyncLogger parado graciosamente")
+	})
 }
 
 // --- Métodos para Logs ---
@@ -108,6 +114,20 @@ func (al *AsyncLogger) flushLogs() {
 func (al *AsyncLogger) insertLogBatch(batch []*model.ExecutionLog) {
 	if len(batch) == 0 || al.db == nil {
 		return
+	}
+	for _, l := range batch {
+		if l != nil {
+			l.Message = strings.ReplaceAll(strings.ReplaceAll(l.Message, "\x00", ""), "\\u0000", "")
+			l.ErrorMessage = strings.ReplaceAll(strings.ReplaceAll(l.ErrorMessage, "\x00", ""), "\\u0000", "")
+			if l.Details != nil {
+				if _, err := json.Marshal(l.Details); err != nil {
+					l.Details = model.JSON{
+						"warning": "detalhes do log omitidos devido a referência cíclica ou erro de serialização",
+						"error":   err.Error(),
+					}
+				}
+			}
+		}
 	}
 	if err := al.db.CreateInBatches(batch, len(batch)).Error; err != nil {
 		log.Printf("Erro ao inserir lote de logs: %v", err)

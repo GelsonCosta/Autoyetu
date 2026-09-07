@@ -68,6 +68,7 @@ func ExecuteWindowMemory(ctx context.Context, params orchestrator.ExecutorParams
 		"ai_memory_definition": map[string]any{
 			"type":                "window",
 			"sessionId":           sessionID,
+			"rawSessionId":        sessionIDRaw,
 			"contextWindowLength": windowLength,
 		},
 	}, nil

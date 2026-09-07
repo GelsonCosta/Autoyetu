@@ -170,6 +170,26 @@ func (s *Service) ExtractWebhookConfig(nodes []model.Node) (map[string]string, m
 				ResponseCode:    200,
 				ResponseMessage: "Workflow got started",
 			}
+
+			// Telegram webhook nodes get an auto-generated path: tg-{nodeId}
+			// This gives each bot trigger its own unique URL without manual config.
+			if n.Type == "TELEGRAM_ON_MESSAGE_WEBHOOK" {
+				telegramPath := "tg-" + n.ID
+				st.WebhookPath = telegramPath
+				paths[telegramPath] = n.ID
+			}
+
+			// WhatsApp webhook nodes get an auto-generated path: wa-{nodeId}
+			if n.Type == "WHATSAPP_ON_MESSAGES" {
+				whatsappPath := "wa-" + n.ID
+				st.WebhookPath = whatsappPath
+				paths[whatsappPath] = n.ID
+			}
+
+			if vt, ok := n.Data["verifyToken"].(string); ok && vt != "" {
+				st.VerifyToken = vt
+			}
+
 			if method, ok := n.Data["httpMethod"].(string); ok && method != "" {
 				st.HTTPMethod = strings.ToUpper(method)
 			}

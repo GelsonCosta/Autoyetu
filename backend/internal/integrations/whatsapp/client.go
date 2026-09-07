@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -41,9 +42,10 @@ var PhoneNumberIdProperty = node_definition.NodeProperty{
 	DisplayName: "Phone Number ID",
 	Name:        "phoneNumberId",
 	Type:        "string",
-	Required:    true,
-	Placeholder: "e.g. 104829104819201 ou {{ $json.phone_number_id }}",
-	Description: "ID do número de telefone configurado na Meta Developers / WhatsApp Business Account.",
+	Required:    false,
+	Default:     "{{ $json.phone_number_id }}",
+	Placeholder: "{{ $json.phone_number_id }} ou deixe vazio para automático",
+	Description: "ID do número de telefone configurado na Meta Developers / WhatsApp Business Account. Se vazio, detecta automaticamente.",
 }
 
 // RecipientProperty is the recipient's phone number property
@@ -51,9 +53,10 @@ var RecipientProperty = node_definition.NodeProperty{
 	DisplayName: "Recipient Phone Number (To)",
 	Name:        "to",
 	Type:        "string",
-	Required:    true,
-	Placeholder: "e.g. 244923456789 ou 5511999999999 ou {{ $json.telefone }}",
-	Description: "Número de telefone do destinatário com código de país (ex: 244 para Angola, 55 para Brasil).",
+	Required:    false,
+	Default:     "{{ $json.from || $json.to }}",
+	Placeholder: "{{ $json.from }} ou 244923456789",
+	Description: "Número de telefone do destinatário com código de país (ex: 244 para Angola, 55 para Brasil). Se vazio, responde automaticamente ao remetente.",
 }
 
 // VariableNameProperty creates a standard Variable Name property
@@ -240,3 +243,88 @@ func cleanPhoneNumber(phone string) string {
 	}
 	return b.String()
 }
+
+var (
+	reWACodeBlock     = regexp.MustCompile("(?s)```(?:\\w+)?\\n?([\\s\\S]*?)```")
+	reWAInlineCode    = regexp.MustCompile("`([^`\\n]+)`")
+	reWAHeader        = regexp.MustCompile("(?m)^(#{1,6})\\s+(.+)$")
+	reWABold          = regexp.MustCompile(`\*\*([^\*\n]+?)\*\*|__([^_\n]+?)__`)
+	reWAStrikethrough = regexp.MustCompile(`~~([^~\n]+?)~~`)
+	reWALink          = regexp.MustCompile(`\[([^\]\n]+)\]\((https?://[^)\s]+)\)`)
+	reWAHTMLTags      = regexp.MustCompile(`<[^>]+>`)
+)
+
+// MarkdownToWhatsAppFormat converte a formatação Markdown padrão de IAs para a sintaxe nativa do WhatsApp (*negrito*, _itálico_, etc)
+func MarkdownToWhatsAppFormat(input string) string {
+	if strings.TrimSpace(input) == "" {
+		return input
+	}
+
+	// 1. Isola blocos de código
+	var codeBlocks []string
+	text := reWACodeBlock.ReplaceAllStringFunc(input, func(m string) string {
+		sub := reWACodeBlock.FindStringSubmatch(m)
+		code := m
+		if len(sub) > 1 {
+			code = strings.Trim(sub[1], "\r\n")
+		}
+		placeholder := fmt.Sprintf("\x00WA_CODE_BLOCK_%d\x00", len(codeBlocks))
+		codeBlocks = append(codeBlocks, fmt.Sprintf("```%s```", code))
+		return placeholder
+	})
+
+	// 2. Isola código inline
+	var inlineCodes []string
+	text = reWAInlineCode.ReplaceAllStringFunc(text, func(m string) string {
+		sub := reWAInlineCode.FindStringSubmatch(m)
+		code := m
+		if len(sub) > 1 {
+			code = sub[1]
+		}
+		placeholder := fmt.Sprintf("\x00WA_INLINE_CODE_%d\x00", len(inlineCodes))
+		inlineCodes = append(inlineCodes, fmt.Sprintf("`%s`", code))
+		return placeholder
+	})
+
+	// 3. Remove tags HTML residuais (ex: <br>, <b>, </b>)
+	text = strings.ReplaceAll(text, "<br>", "\n")
+	text = strings.ReplaceAll(text, "<br/>", "\n")
+	text = strings.ReplaceAll(text, "<br />", "\n")
+	text = reWAHTMLTags.ReplaceAllString(text, "")
+
+	// 4. Cabeçalhos (# Título -> *Título*)
+	text = reWAHeader.ReplaceAllString(text, "*$2*")
+
+	// 5. Negrito de IA (**texto** ou __texto__ -> *texto*)
+	text = reWABold.ReplaceAllStringFunc(text, func(m string) string {
+		sub := reWABold.FindStringSubmatch(m)
+		val := ""
+		if len(sub) > 1 && sub[1] != "" {
+			val = sub[1]
+		} else if len(sub) > 2 && sub[2] != "" {
+			val = sub[2]
+		}
+		return "*" + val + "*"
+	})
+
+	// 6. Tachado (~~texto~~ -> ~texto~)
+	text = reWAStrikethrough.ReplaceAllString(text, "~$1~")
+
+	// 7. Links ([texto](url) -> texto (url))
+	text = reWALink.ReplaceAllString(text, "$1 ($2)")
+
+	// 8. Restaura códigos inline
+	for i, ic := range inlineCodes {
+		placeholder := fmt.Sprintf("\x00WA_INLINE_CODE_%d\x00", i)
+		text = strings.ReplaceAll(text, placeholder, ic)
+	}
+
+	// 9. Restaura blocos de código
+	for i, cb := range codeBlocks {
+		placeholder := fmt.Sprintf("\x00WA_CODE_BLOCK_%d\x00", i)
+		text = strings.ReplaceAll(text, placeholder, cb)
+	}
+
+	return strings.TrimSpace(text)
+}
+

@@ -2,20 +2,83 @@ package ai_agent
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/pkg/maputil"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 	json "github.com/goccy/go-json"
 	"github.com/google/uuid"
 )
 
+// resolveSessionID resolves the unique session key using the agent runtime context
+func resolveSessionID(memoryDef map[string]any, params orchestrator.ExecutorParams) string {
+	rawSession := maputil.GetString(memoryDef, "rawSessionId", "")
+	var sessionID string
+
+	// 1. Tenta renderizar o template rawSessionId no contexto atual do AI_AGENT (que já contém os dados do trigger, como chat_id ou from)
+	if rawSession != "" {
+		if rendered, err := template.Render(rawSession, params.Context); err == nil {
+			rendered = strings.TrimSpace(rendered)
+			if rendered != "" && rendered != "default_session" {
+				sessionID = rendered
+			}
+		}
+	}
+
+	// 2. Se não renderizou, verifica o sessionId já salvo no memoryDef
+	if sessionID == "" {
+		existing := strings.TrimSpace(maputil.GetString(memoryDef, "sessionId", ""))
+		if existing != "" && existing != "default_session" {
+			sessionID = existing
+		}
+	}
+
+	// 3. Fallbacks diretos no params.Context
+	if sessionID == "" {
+		for _, key := range []string{"chat_id", "chatId", "from", "phone", "sender", "sessionId", "session_id", "userId", "user_id"} {
+			if v, ok := params.Context[key]; ok && v != nil {
+				if s := strings.TrimSpace(fmt.Sprintf("%v", v)); s != "" && s != "0" && s != "default_session" {
+					sessionID = s
+					break
+				}
+			}
+		}
+	}
+
+	// 4. Fallback nos itens de entrada (InputItems)
+	if sessionID == "" && len(params.InputItems) > 0 && params.InputItems[0] != nil {
+		first := params.InputItems[0]
+		for _, key := range []string{"chat_id", "chatId", "from", "phone", "sender", "sessionId", "session_id"} {
+			if v, ok := first[key]; ok && v != nil {
+				if s := strings.TrimSpace(fmt.Sprintf("%v", v)); s != "" && s != "0" && s != "default_session" {
+					sessionID = s
+					break
+				}
+			}
+		}
+	}
+
+	// 5. Se ainda assim for genérico, isola por WorkflowID para que dois workflows não misturem conversas
+	if sessionID == "" || sessionID == "default_session" {
+		if params.WorkflowID != "" {
+			sessionID = "default_session:" + params.WorkflowID
+		} else {
+			sessionID = "default_session"
+		}
+	}
+
+	return sessionID
+}
+
 // loadChatHistory loads existing message history from Redis or PostgreSQL
 func loadChatHistory(ctx context.Context, memoryDef map[string]any, params orchestrator.ExecutorParams) []ChatTurn {
 	var history []ChatTurn
-	sessionID := maputil.GetString(memoryDef, "sessionId", "")
+	sessionID := resolveSessionID(memoryDef, params)
 	if sessionID == "" {
 		return history
 	}
@@ -45,8 +108,11 @@ func loadChatHistory(ctx context.Context, memoryDef map[string]any, params orche
 	// PostgreSQL Strategy
 	if params.DB != nil {
 		var dbMsgs []model.ChatMessage
-		err := params.DB.Where("session_id = ?", sessionID).
-			Order("created_at desc").
+		query := params.DB.Where("session_id = ?", sessionID)
+		if strings.HasPrefix(sessionID, "default_session") && params.WorkflowID != "" {
+			query = query.Where("workflow_id = ?", params.WorkflowID)
+		}
+		err := query.Order("created_at desc").
 			Limit(limit * 2).
 			Find(&dbMsgs).Error
 		if err == nil {
@@ -64,7 +130,7 @@ func loadChatHistory(ctx context.Context, memoryDef map[string]any, params orche
 
 // saveChatTurn persists the latest user/assistant turn into Redis or PostgreSQL
 func saveChatTurn(ctx context.Context, memoryDef map[string]any, userPrompt, finalAnswer string, params orchestrator.ExecutorParams) {
-	sessionID := maputil.GetString(memoryDef, "sessionId", "")
+	sessionID := resolveSessionID(memoryDef, params)
 	if sessionID == "" {
 		return
 	}
@@ -112,3 +178,4 @@ func saveChatTurn(ctx context.Context, memoryDef map[string]any, userPrompt, fin
 		_ = params.DB.Create(&[]model.ChatMessage{userMsg, asstMsg}).Error
 	}
 }
+

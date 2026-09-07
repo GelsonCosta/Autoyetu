@@ -68,6 +68,7 @@ func ExecuteSummaryMemory(ctx context.Context, params orchestrator.ExecutorParam
 		"ai_memory_definition": map[string]any{
 			"type":                     "summary",
 			"sessionId":                sessionID,
+			"rawSessionId":             sessionIDRaw,
 			"maxMessagesBeforeSummary": maxBeforeSummary,
 		},
 	}, nil

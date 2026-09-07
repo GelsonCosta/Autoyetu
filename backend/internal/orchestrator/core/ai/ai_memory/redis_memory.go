@@ -79,6 +79,7 @@ func ExecuteRedisMemory(ctx context.Context, params orchestrator.ExecutorParams)
 		"ai_memory_definition": map[string]any{
 			"type":                "redis",
 			"sessionId":           sessionID,
+			"rawSessionId":        sessionIDRaw,
 			"sessionTtl":          ttl,
 			"contextWindowLength": windowLength,
 		},

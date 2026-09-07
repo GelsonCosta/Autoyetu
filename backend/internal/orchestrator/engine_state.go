@@ -51,7 +51,7 @@ func deepCopyContext(src map[string]any) map[string]any {
 	}
 	dst := make(map[string]any, len(src))
 	for k, v := range src {
-		if k == "__byNode" {
+		if k == "__byNode" || k == "json" || k == "$json" || k == "prev" || k == "$prev" || k == "self" {
 			dst[k] = v
 			continue
 		}

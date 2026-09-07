@@ -39,3 +39,9 @@ REFRESH TOKEN NO GMAIL.
 
 Passo 6: Atualizar os Nodes do Gmail para usar resourceLocator
 https://chat.z.ai/c/15a3788b-b814-4354-88d6-9ac61bef84a3
+
+ngrok http --url=lemur-communal-grossly.ngrok-free.app 8080
+
+https://lemur-communal-grossly.ngrok-free.app
+
+https://developers.facebook.com/apps/1605830601236072/use_cases/customize/wa-configurations-v2/?business_id=1776852406833047&use_case_enum=WHATSAPP_BUSINESS_MESSAGING&selected_tab=wa-configurations-v2&product_route=whatsapp-business

@@ -292,8 +292,23 @@ func (e *Engine) ExecuteWithOptions(
 			triggerNodes = append(triggerNodes, n.ID)
 		}
 	}
+	outgoingConns := make(map[string][]ConnectionData)
 	for _, c := range connections {
 		inDegree[c.ToNodeID]++
+		outgoingConns[c.FromNodeID] = append(outgoingConns[c.FromNodeID], c)
+	}
+
+	isSubNodeOnly := func(nodeID string) bool {
+		conns := outgoingConns[nodeID]
+		if len(conns) == 0 {
+			return false
+		}
+		for _, c := range conns {
+			if !isSubConnection(c) {
+				return false
+			}
+		}
+		return true
 	}
 
 	var startNodes []string
@@ -327,7 +342,7 @@ func (e *Engine) ExecuteWithOptions(
 			}
 		} else if len(triggerNodes) == 0 {
 			for _, n := range nodes {
-				if inDegree[n.ID] == 0 {
+				if inDegree[n.ID] == 0 && !isSubNodeOnly(n.ID) {
 					startNodes = append(startNodes, n.ID)
 				}
 			}
@@ -337,14 +352,17 @@ func (e *Engine) ExecuteWithOptions(
 		} else {
 			_, hasWebhookData := initialContext["webhook"]
 			_, hasScheduleData := initialContext["timestamp"]
+			_, hasChatData := initialContext["chat"]
 
 			for _, tID := range triggerNodes {
 				tNode := nodeMap[tID]
-				if hasWebhookData && tNode.Type == "WEBHOOK_TRIGGER" {
+				if hasChatData && (tNode.Type == "CHAT_TRIGGER" || strings.Contains(tNode.Type, "CHAT")) {
 					startNodes = append(startNodes, tID)
-				} else if hasScheduleData && (tNode.Type == "CRON_TRIGGER" || tNode.Type == "POLLING_TRIGGER") {
+				} else if hasWebhookData && (strings.Contains(tNode.Type, "WEBHOOK") || strings.Contains(tNode.Type, "_ON_") || isTriggerNode(tNode.Type)) {
 					startNodes = append(startNodes, tID)
-				} else if !hasWebhookData && !hasScheduleData && tNode.Type == "MANUAL_TRIGGER" {
+				} else if hasScheduleData && (tNode.Type == "CRON_TRIGGER" || tNode.Type == "POLLING_TRIGGER" || strings.Contains(tNode.Type, "SCHEDULE")) {
+					startNodes = append(startNodes, tID)
+				} else if !hasWebhookData && !hasScheduleData && !hasChatData && tNode.Type == "MANUAL_TRIGGER" {
 					startNodes = append(startNodes, tID)
 				}
 			}

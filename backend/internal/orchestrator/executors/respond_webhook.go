@@ -104,6 +104,15 @@ func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorP
 			"value": renderedUrl,
 		})
 
+	case "stream":
+		responseData["responseType"] = "stream"
+		responseData["statusCode"] = statusCode
+		body := getStr(params.Data, "body", "")
+		if body != "" {
+			renderedBody, _ := template.Render(body, params.Context)
+			responseData["body"] = renderedBody
+		}
+
 	case "custom":
 		fallthrough
 	default:

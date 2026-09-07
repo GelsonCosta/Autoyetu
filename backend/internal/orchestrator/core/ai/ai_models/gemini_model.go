@@ -16,7 +16,7 @@ func GetGeminiChatModelDescriptor(icon string) node_definition.NodeDescriptor {
 	return node_definition.NodeDescriptor{
 		Type:           "GEMINI_CHAT_MODEL",
 		DisplayName:    "Google Gemini Chat Model",
-		Description:    "Conecta os modelos Google Gemini (Gemini 2.0 Flash, 1.5 Pro) ao AI Agent.",
+		Description:    "Conecta os modelos Google Gemini de última geração (Gemini 3.8 Flash, 3.7 Flash, 3.1 Pro, 2.5 Pro) ao AI Agent.",
 		Icon:           icon,
 		Category:       "action",
 		RootCategoryID: "ai",
@@ -40,12 +40,17 @@ func GetGeminiChatModelDescriptor(icon string) node_definition.NodeDescriptor {
 				DisplayName: "Model",
 				Name:        "model",
 				Type:        "options",
-				Default:     "gemini-2.0-flash",
+				Default:     "gemini-3.8-flash",
 				Required:    true,
 				Options: []node_definition.OptionValue{
-					{Name: "Gemini 2.0 Flash (Última geração, ultra rápido)", Value: "gemini-2.0-flash"},
-					{Name: "Gemini 1.5 Pro (Raciocínio complexo e contexto longo)", Value: "gemini-1.5-pro"},
-					{Name: "Gemini 1.5 Flash (Equilibrado e rápido)", Value: "gemini-1.5-flash"},
+					{Name: "Gemini 3.8 Flash (Última geração, raciocínio avançado com thinking e tools)", Value: "gemini-3.8-flash"},
+					{Name: "Gemini 3.7 Flash (Referência em programação e agentes autônomos)", Value: "gemini-3.7-flash"},
+					{Name: "Gemini 3.1 Pro (Raciocínio complexo e análise profunda)", Value: "gemini-3.1-pro"},
+					{Name: "Gemini 3.1 Flash-Lite (Altíssima velocidade e máxima economia)", Value: "gemini-3.1-flash-lite"},
+					{Name: "Gemini 2.5 Pro (Modelo premium de alta estabilidade)", Value: "gemini-2.5-pro"},
+					{Name: "Gemini 2.5 Flash (Equilíbrio entre velocidade e capacidade)", Value: "gemini-2.5-flash"},
+					{Name: "Gemini 2.5 Flash-Lite (Baixa latência para tarefas leves)", Value: "gemini-2.5-flash-lite"},
+					{Name: "Gemini 2.0 Flash (Legado / retrocompatibilidade)", Value: "gemini-2.0-flash"},
 				},
 				Description: "Modelo do Google Gemini a utilizar.",
 			},
@@ -77,7 +82,7 @@ func ExecuteGeminiChatModel(ctx context.Context, params orchestrator.ExecutorPar
 		return nil, fmt.Errorf("API Key do Google Gemini não encontrada na credencial selecionada")
 	}
 
-	modelName := getString(params.Data, "model", "gemini-2.0-flash")
+	modelName := getString(params.Data, "model", "gemini-3.8-flash")
 	temperature := getFloat(params.Data, "temperature", 0.7)
 	maxTokens := int(getFloat(params.Data, "maxTokens", 4096))
 

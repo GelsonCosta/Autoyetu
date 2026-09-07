@@ -1,8 +1,11 @@
 package orchestrator
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
@@ -52,7 +55,20 @@ func (e *Engine) finalizeLog(logEntry *model.ExecutionLog, status, level, messag
 	}
 	if details != nil {
 		if dMap, ok := details.(map[string]any); ok {
-			logEntry.Details = model.JSON(dMap)
+			// Defensiva contra referências cíclicas em dMap para evitar stack overflow no driver SQL
+			if b, err := json.Marshal(dMap); err == nil {
+				var safeDetails map[string]any
+				if json.Unmarshal(b, &safeDetails) == nil {
+					logEntry.Details = model.JSON(safeDetails)
+				} else {
+					logEntry.Details = model.JSON(dMap)
+				}
+			} else {
+				logEntry.Details = model.JSON{
+					"warning": "detalhes omitidos devido a erro de serialização",
+					"error":   err.Error(),
+				}
+			}
 		}
 	}
 	e.asyncLogger.EnqueueLog(logEntry)
@@ -77,10 +93,12 @@ func (e *Engine) updateExecutionState(execID string, status ExecutionStatus, err
 		}
 	}
 	if errMsg != nil {
-		updates["error"] = *errMsg
+		updates["error"] = strings.ReplaceAll(strings.ReplaceAll(*errMsg, "\x00", ""), "\\u0000", "")
 	}
 	if output != nil {
-		updates["output"] = datatypes.JSON(output)
+		cleanOutput := bytes.ReplaceAll(output, []byte{0}, []byte{})
+		cleanOutput = bytes.ReplaceAll(cleanOutput, []byte("\\u0000"), []byte{})
+		updates["output"] = datatypes.JSON(cleanOutput)
 	}
 
 	q := e.db.Model(&model.Execution{}).Where("id = ?", execID)

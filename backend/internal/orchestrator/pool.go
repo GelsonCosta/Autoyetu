@@ -34,12 +34,13 @@ type Job struct {
 }
 
 type WorkerPool struct {
-	db      *gorm.DB
-	engine  *Engine
-	wsHub   *realtime.Hub
-	workers int
-	quit    chan bool
-	wg      sync.WaitGroup
+	db       *gorm.DB
+	engine   *Engine
+	wsHub    *realtime.Hub
+	workers  int
+	quit     chan bool
+	wg       sync.WaitGroup
+	stopOnce sync.Once
 }
 
 func NewWorkerPool(workers int, db *gorm.DB, engine *Engine, wsHub *realtime.Hub) *WorkerPool {
@@ -76,9 +77,11 @@ func (p *WorkerPool) Start() {
 }
 
 func (p *WorkerPool) Stop() {
-	close(p.quit)
-	p.wg.Wait()
-	log.Println("Worker pool parada")
+	p.stopOnce.Do(func() {
+		close(p.quit)
+		p.wg.Wait()
+		log.Println("Worker pool parada")
+	})
 }
 
 func (p *WorkerPool) Submit(job Job) bool {

@@ -325,6 +325,43 @@ export function SetupIntegrationsTab({
             )}
           </button>
 
+          {/* Provedor Oficial ElevenLabs (AI Voice & Speech) */}
+          <button
+            type="button"
+            onClick={() => {
+              setFormType("manual");
+              setManualType("ELEVENLABS");
+              if (!manualName) setManualName("ElevenLabs Key");
+              if (formRef.current) {
+                formRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+              }
+            }}
+            className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all relative overflow-hidden group ${
+              formType === "manual" && manualType === "ELEVENLABS"
+                ? "border-primary bg-primary/5 shadow-xs ring-1 ring-primary/40"
+                : "border-border/80 bg-card hover:bg-muted/40 hover:border-border"
+            }`}
+          >
+            <div className="p-2 rounded-lg bg-muted/60 border shrink-0 flex items-center justify-center">
+              <img
+                src="https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/elevenlabs/default.svg"
+                alt="ElevenLabs"
+                className="w-4 h-4 object-contain rounded-xs"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold text-xs truncate group-hover:text-primary transition-colors">
+                ElevenLabs
+              </div>
+              <div className="text-[10px] text-muted-foreground truncate">
+                AI Voice & Speech
+              </div>
+            </div>
+            {formType === "manual" && manualType === "ELEVENLABS" && (
+              <div className="w-2 h-2 rounded-full bg-primary absolute top-2 right-2" />
+            )}
+          </button>
+
           {OAUTH_PRESETS.map((p) => {
             const isSelected = formType === "oauth" && selectedPresetId === p.id;
             return (
@@ -608,6 +645,8 @@ export function SetupIntegrationsTab({
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <option value="OPENAI">OpenAI API Key (sk-...)</option>
+                  <option value="DEEPSEEK">DeepSeek API Key (sk-...)</option>
+                  <option value="ELEVENLABS">ElevenLabs API Key (xi-api-key)</option>
                   <option value="APPYPAY">AppyPay Angola (Multicaixa & GPO Express)</option>
                   <option value="NVIDIA">NVIDIA NIM API Key (nvapi-...)</option>
                   <option value="GEMINI">Google Gemini API Key (AIzaSy...)</option>

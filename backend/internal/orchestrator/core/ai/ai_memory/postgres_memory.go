@@ -68,6 +68,7 @@ func ExecutePostgresMemory(ctx context.Context, params orchestrator.ExecutorPara
 		"ai_memory_definition": map[string]any{
 			"type":                "postgres",
 			"sessionId":           sessionID,
+			"rawSessionId":        sessionIDRaw,
 			"contextWindowLength": windowLength,
 		},
 	}, nil

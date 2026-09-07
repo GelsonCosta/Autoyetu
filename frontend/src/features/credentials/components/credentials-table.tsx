@@ -96,14 +96,14 @@ export function CredentialsTable({ data, isArchived }: CredentialsTableProps) {
       </div>
 
       <div className="border rounded-xl bg-card shadow-xs overflow-hidden">
-        <Table>
+        <Table className="table-fixed w-full">
           <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="py-4 px-6">Nome</TableHead>
-              <TableHead className="py-4 px-6">Tipo</TableHead>
-              <TableHead className="py-4 px-6">Segredo / Valor</TableHead>
-              <TableHead className="py-4 px-6">Data de Criação</TableHead>
-              <TableHead className="text-right py-4 px-6">Ações</TableHead>
+            <TableRow className="hover:bg-transparent bg-muted/30">
+              <TableHead className="py-3.5 px-4 sm:px-6 w-[34%] sm:w-[30%] min-w-0">Nome</TableHead>
+              <TableHead className="py-3.5 px-3 sm:px-4 w-[24%] sm:w-[22%] min-w-0">Tipo</TableHead>
+              <TableHead className="py-3.5 px-3 sm:px-4 w-[26%] sm:w-[26%] min-w-0">Segredo / Valor</TableHead>
+              <TableHead className="py-3.5 px-4 hidden md:table-cell w-[130px]">Data de Criação</TableHead>
+              <TableHead className="text-right py-3.5 px-4 sm:px-6 w-[84px] sm:w-[94px] shrink-0">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -116,42 +116,54 @@ export function CredentialsTable({ data, isArchived }: CredentialsTableProps) {
             ) : (
               data.credentials.map((cred: Credential) => (
                 <TableRow key={cred.id} className="hover:bg-muted/50 transition-colors">
-                  <TableCell className="font-medium py-4 px-6 flex items-center gap-2.5">
-                    {cred.type === "oauth2" ? (
-                      <div className="shrink-0">
-                        {getOAuthPresetByApp(cred.provider || cred.name).logo("w-4 h-4")}
-                      </div>
-                    ) : (
-                      <KeyRound className="w-4 h-4 text-primary shrink-0" />
-                    )}
-                    {cred.name}
+                  <TableCell className="font-medium py-3.5 px-4 sm:px-6 min-w-0 max-w-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {cred.type === "oauth2" ? (
+                        <div className="shrink-0">
+                          {getOAuthPresetByApp(cred.provider || cred.name).logo("w-4 h-4")}
+                        </div>
+                      ) : (
+                        <KeyRound className="w-4 h-4 text-primary shrink-0" />
+                      )}
+                      <span className="truncate flex-1 min-w-0 font-semibold" title={cred.name}>
+                        {cred.name}
+                      </span>
+                    </div>
                   </TableCell>
-                  <TableCell className="py-4 px-6">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-muted text-muted-foreground border uppercase">
-                      {cred.type === "oauth2" && cred.provider
-                        ? `OAuth2 (${cred.provider})`
-                        : cred.type}
+                  <TableCell className="py-3.5 px-3 sm:px-4 min-w-0 max-w-0">
+                    <span 
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-muted text-muted-foreground border uppercase max-w-full truncate"
+                      title={cred.type === "oauth2" && cred.provider ? `OAuth2 (${cred.provider})` : cred.type}
+                    >
+                      <span className="truncate">
+                        {cred.type === "oauth2" && cred.provider
+                          ? `OAuth2 (${cred.provider})`
+                          : cred.type}
+                      </span>
                     </span>
                   </TableCell>
-                  <TableCell className="py-4 px-6 font-mono text-xs">
+                  <TableCell className="py-3.5 px-3 sm:px-4 font-mono text-xs min-w-0 max-w-0">
                     {cred.type === "oauth2" ? (
-                      <span className="text-emerald-500 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                      <span className="text-emerald-500 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 truncate inline-block max-w-full">
                         Conectado (Token Activo)
                       </span>
                     ) : revealedCreds[cred.id] ? (
-                      <span className="text-foreground font-semibold bg-muted/80 px-2 py-1 rounded">
+                      <span 
+                        className="text-foreground font-semibold bg-muted/80 px-2 py-1 rounded border truncate inline-block max-w-full select-all"
+                        title={revealedCreds[cred.id]}
+                      >
                         {revealedCreds[cred.id]}
                       </span>
                     ) : (
                       <span className="text-muted-foreground font-bold tracking-widest">
-                        ***
+                        ••••••••••••
                       </span>
                     )}
                   </TableCell>
-                  <TableCell className="py-4 px-6 text-sm text-muted-foreground">
+                  <TableCell className="py-3.5 px-4 text-sm text-muted-foreground hidden md:table-cell whitespace-nowrap">
                     {new Date(cred.created_at).toLocaleDateString("pt-PT")}
                   </TableCell>
-                  <TableCell className="text-right py-4 px-6">
+                  <TableCell className="text-right py-3.5 px-3 sm:px-6 whitespace-nowrap">
                     <div className="flex justify-end gap-1">
                       {cred.type === "oauth2" ? (
                         <TooltipProvider>

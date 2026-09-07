@@ -174,6 +174,10 @@ func ExecuteEditMessageText(ctx context.Context, params orchestrator.ExecutorPar
 		return nil, fmt.Errorf("chatId, messageId e text são obrigatórios")
 	}
 
+	if parseMode == "HTML" {
+		text = MarkdownToTelegramHTML(text)
+	}
+
 	body := map[string]any{
 		"chat_id":    chatID,
 		"message_id": msgID,

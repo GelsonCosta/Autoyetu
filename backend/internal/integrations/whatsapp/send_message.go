@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -37,9 +38,10 @@ func GetSendMessageDescriptor(icon string) node_definition.NodeDescriptor {
 				Name:        "text",
 				Type:        "string",
 				TypeOptions: map[string]any{"rows": 4},
-				Required:    true,
-				Placeholder: "Olá! Agradecemos pelo seu contacto.",
-				Description: "Corpo do texto a enviar para o contato.",
+				Required:    false,
+				Default:     "{{ $json.output || $json.text }}",
+				Placeholder: "{{ $json.output }} (resposta da IA) ou texto customizado",
+				Description: "Corpo do texto a enviar. Se conectado a um AI Agent, envia automaticamente a resposta gerada.",
 			},
 			{
 				DisplayName: "Preview URL",
@@ -64,14 +66,109 @@ func ExecuteSendMessage(ctx context.Context, params orchestrator.ExecutorParams)
 	}
 
 	phoneID, _ := template.Render(getString(params.Data, "phoneNumberId", ""), params.Context)
+	phoneID = strings.TrimSpace(phoneID)
+
+	// Fallbacks para phoneID
+	if phoneID == "" {
+		for _, key := range []string{"phone_number_id", "phoneNumberId"} {
+			if v, ok := params.Context[key]; ok && v != nil {
+				if s := fmt.Sprintf("%v", v); s != "" && s != "0" {
+					phoneID = s
+					break
+				}
+			}
+		}
+	}
+	if phoneID == "" {
+		for _, varOutput := range params.Context {
+			if nested, ok := varOutput.(map[string]any); ok {
+				for _, key := range []string{"phone_number_id", "phoneNumberId"} {
+					if v, ok := nested[key]; ok && v != nil {
+						if s := fmt.Sprintf("%v", v); s != "" && s != "0" {
+							phoneID = s
+							break
+						}
+					}
+				}
+				if phoneID != "" {
+					break
+				}
+			}
+		}
+	}
+
 	to, _ := template.Render(getString(params.Data, "to", ""), params.Context)
+	to = strings.TrimSpace(to)
+
+	// Fallbacks para destinatário (to)
+	if to == "" {
+		for _, key := range []string{"from", "to", "phone", "sender", "wa_id"} {
+			if v, ok := params.Context[key]; ok && v != nil {
+				if s := fmt.Sprintf("%v", v); s != "" {
+					to = s
+					break
+				}
+			}
+		}
+	}
+	if to == "" {
+		for _, varOutput := range params.Context {
+			if nested, ok := varOutput.(map[string]any); ok {
+				for _, key := range []string{"from", "to", "phone", "sender", "wa_id"} {
+					if v, ok := nested[key]; ok && v != nil {
+						if s := fmt.Sprintf("%v", v); s != "" {
+							to = s
+							break
+						}
+					}
+				}
+				if to != "" {
+					break
+				}
+			}
+		}
+	}
+
 	text, _ := template.Render(getString(params.Data, "text", ""), params.Context)
+	text = strings.TrimSpace(text)
+
+	// Fallbacks para texto da mensagem (output do AI Agent ou text)
+	if text == "" {
+		if out, ok := params.Context["output"].(string); ok && out != "" {
+			text = strings.TrimSpace(out)
+		} else if txt, ok := params.Context["text"].(string); ok && txt != "" {
+			text = strings.TrimSpace(txt)
+		}
+	}
+	if text == "" {
+		for _, varOutput := range params.Context {
+			if nested, ok := varOutput.(map[string]any); ok {
+				if out, ok := nested["output"].(string); ok && out != "" {
+					text = strings.TrimSpace(out)
+					break
+				} else if txt, ok := nested["text"].(string); ok && txt != "" {
+					text = strings.TrimSpace(txt)
+					break
+				}
+			}
+		}
+	}
+
+	if phoneID == "" {
+		return nil, fmt.Errorf("phoneNumberId é obrigatório — configure o Phone Number ID ou conecte a um trigger do WhatsApp")
+	}
+	if to == "" {
+		return nil, fmt.Errorf("recipient (to) é obrigatório — configure o número de destino ou conecte a um trigger do WhatsApp")
+	}
+	if text == "" {
+		return nil, fmt.Errorf("text é obrigatório — configure a mensagem ou conecte a um nó que gere saída (ex: AI Agent)")
+	}
+
+	// Converte Markdown de IA para a sintaxe nativa do WhatsApp (*negrito*, _itálico_, etc)
+	formattedText := MarkdownToWhatsAppFormat(text)
+
 	previewURL := getBool(params.Data, "previewUrl", true)
 	varName := getString(params.Data, "variableName", "sendMessage")
-
-	if phoneID == "" || to == "" || text == "" {
-		return nil, fmt.Errorf("phoneNumberId, to e text são obrigatórios")
-	}
 
 	body := map[string]any{
 		"messaging_product": "whatsapp",
@@ -80,7 +177,7 @@ func ExecuteSendMessage(ctx context.Context, params orchestrator.ExecutorParams)
 		"type":              "text",
 		"text": map[string]any{
 			"preview_url": previewURL,
-			"body":        text,
+			"body":        formattedText,
 		},
 	}
 
@@ -94,5 +191,8 @@ func ExecuteSendMessage(ctx context.Context, params orchestrator.ExecutorParams)
 
 	return orchestrator.WorkflowContext{
 		varName: res,
+		"text":  formattedText,
+		"to":    to,
 	}, nil
 }
+

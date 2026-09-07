@@ -22,16 +22,21 @@ type ConnectionData struct {
 
 // isTriggerNode retorna true se o tipo do node é um trigger.
 func isTriggerNode(nodeType string) bool {
-    if strings.HasSuffix(nodeType, "_TRIGGER") || strings.Contains(nodeType, "TRIGGER") {
-        return true
-    }
-    switch nodeType {
-    case "MANUAL_TRIGGER", "GOOGLE_FORM_TRIGGER", "STRIPE_TRIGGER",
-        "SCHEDULE_TRIGGER", "WEBHOOK_TRIGGER", "EMAIL_TRIGGER",
-        "POLLING_TRIGGER", "CRON_TRIGGER":
-        return true
-    }
-    return false
+	u := strings.ToUpper(nodeType)
+	if strings.Contains(u, "TRIGGER") ||
+		strings.Contains(u, "_ON_") ||
+		strings.HasPrefix(u, "ON_") ||
+		strings.HasSuffix(u, "_WEBHOOK") ||
+		strings.HasSuffix(u, "_POLLING") {
+		return true
+	}
+	switch u {
+	case "MANUAL_TRIGGER", "GOOGLE_FORM_TRIGGER", "STRIPE_TRIGGER",
+		"SCHEDULE_TRIGGER", "WEBHOOK_TRIGGER", "EMAIL_TRIGGER",
+		"POLLING_TRIGGER", "CRON_TRIGGER":
+		return true
+	}
+	return false
 }
 
 // isSubConnection returns true if the connection is a semantic sub-node port (e.g., ai_languageModel, ai_tool, ai_memory, ai_embedding, ai_vectorStore, ai_document)

@@ -21,13 +21,13 @@ func GetOpenAIChatModelDescriptor(icon string) node_definition.NodeDescriptor {
 	return node_definition.NodeDescriptor{
 		Type:           "OPENAI_CHAT_MODEL",
 		DisplayName:    "OpenAI Chat Model",
-		Description:    "Conecta os modelos de linguagem da OpenAI (GPT-4o, GPT-4o-mini, o3-mini) ao AI Agent.",
+		Description:    "Conecta os modelos de linguagem avançados da OpenAI (GPT-4.1, GPT-4.1 Mini, o3-mini, o1, GPT-4o) ao AI Agent.",
 		Icon:           icon,
 		Category:       "action",
 		RootCategoryID: "ai",
 		IntegrationID:  "ai_models",
 		GroupID:        "llm_providers",
-		Tags:           []string{"ai", "llm", "openai", "gpt4", "model", "chat"},
+		Tags:           []string{"ai", "llm", "openai", "gpt4", "gpt4.1", "o3", "o1", "model", "chat"},
 		Version:        1,
 		Inputs:         []node_definition.PortDef{},
 		Outputs: []node_definition.PortDef{
@@ -45,13 +45,18 @@ func GetOpenAIChatModelDescriptor(icon string) node_definition.NodeDescriptor {
 				DisplayName: "Model",
 				Name:        "model",
 				Type:        "options",
-				Default:     "gpt-4o-mini",
+				Default:     "gpt-4.1",
 				Required:    true,
 				Options: []node_definition.OptionValue{
-					{Name: "GPT-4o (Mais inteligente e rápido)", Value: "gpt-4o"},
-					{Name: "GPT-4o-mini (Econômico e ágil)", Value: "gpt-4o-mini"},
-					{Name: "o3-mini (Raciocínio Avançado)", Value: "o3-mini"},
-					{Name: "GPT-4 Turbo", Value: "gpt-4-turbo"},
+					{Name: "GPT-4.1 (Novo carro-chefe de 1M contexto, alta precisão e código)", Value: "gpt-4.1"},
+					{Name: "GPT-4.1 Mini (Versão compacta e rápida com 1M contexto)", Value: "gpt-4.1-mini"},
+					{Name: "o3-mini (Raciocínio avançado ultra-rápido para STEM, código e lógica)", Value: "o3-mini"},
+					{Name: "o1 (Raciocínio profundo e reflexivo para problemas complexos)", Value: "o1"},
+					{Name: "o1-mini (Raciocínio ágil focado em matemática e ciência)", Value: "o1-mini"},
+					{Name: "GPT-4o (Flagship multimodal de alta performance)", Value: "gpt-4o"},
+					{Name: "GPT-4o Mini (Econômico, leve e ágil)", Value: "gpt-4o-mini"},
+					{Name: "ChatGPT-4o Latest (Versão dinâmica mais recente do ChatGPT)", Value: "chatgpt-4o-latest"},
+					{Name: "GPT-4 Turbo (Modelo legado para retrocompatibilidade)", Value: "gpt-4-turbo"},
 				},
 				Description: "Modelo de linguagem da OpenAI a utilizar.",
 			},
@@ -90,7 +95,7 @@ func ExecuteOpenAIChatModel(ctx context.Context, params orchestrator.ExecutorPar
 		return nil, fmt.Errorf("API Key da OpenAI não encontrada na credencial selecionada")
 	}
 
-	modelName := getString(params.Data, "model", "gpt-4o-mini")
+	modelName := getString(params.Data, "model", "gpt-4.1")
 	temperature := getFloat(params.Data, "temperature", 0.7)
 	maxTokens := int(getFloat(params.Data, "maxTokens", 4096))
 	baseURL, _ := template.Render(getString(params.Data, "baseUrl", "https://api.openai.com/v1"), params.Context)

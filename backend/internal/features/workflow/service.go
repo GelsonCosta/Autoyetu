@@ -1,9 +1,12 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +16,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
+	"github.com/gelsoncosta/autoyetu/pkg/encryption"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -380,6 +384,7 @@ func (s *Service) Publish(id, workspaceID string, targetVersion int) (*model.Wor
 	s.CacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, publishedSnapshotBytes)
 	s.CacheWebhookConfig(workflow.ID, workflow, publishedSnapshotBytes)
 	s.SyncWorkflowScheduler(workflow, publishedSnapshotBytes)
+	go s.SyncTelegramWebhooks(workflow.ID, publishedSnapshotBytes, true)
 
 	var snapshot model.WorkflowSnapshot
 	_ = json.Unmarshal(publishedSnapshotBytes, &snapshot)
@@ -393,6 +398,14 @@ func (s *Service) Delete(id, workspaceID string) error {
 	var workflow model.Workflow
 	if err := s.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
 		return errors.New("workflow não encontrado")
+	}
+
+	// Deregister Telegram webhooks before deleting
+	if workflow.ActiveVersion > 0 {
+		var wv model.WorkflowVersion
+		if err := s.db.Where("workflow_id = ? AND version = ?", id, workflow.ActiveVersion).First(&wv).Error; err == nil {
+			go s.SyncTelegramWebhooks(id, wv.Snapshot, false)
+		}
 	}
 
 	s.InvalidateWorkflowCache(id)
@@ -628,4 +641,105 @@ func detectNamingConflicts(nodes []model.Node, connections []model.Connection) [
 		}
 	}
 	return warnings
+}
+
+// SyncTelegramWebhooks registers or deregisters Telegram webhooks for all
+// TELEGRAM_ON_MESSAGE_WEBHOOK nodes present in the given snapshot.
+// It is called as a goroutine (fire-and-forget) on Publish / Delete,
+// so errors are only logged and never block the user action.
+func (s *Service) SyncTelegramWebhooks(workflowID string, snapshotBytes []byte, activate bool) {
+	var snapshot model.WorkflowSnapshot
+	if err := json.Unmarshal(snapshotBytes, &snapshot); err != nil {
+		log.Printf("[Telegram Webhook Sync] falha a ler snapshot do workflow %s: %v", workflowID, err)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	for _, node := range snapshot.Nodes {
+		if node.Type != "TELEGRAM_ON_MESSAGE_WEBHOOK" {
+			continue
+		}
+
+		// 1. Resolve bot token from credential
+		botToken := ""
+		credID, _ := node.Data["credentialId"].(string)
+		if credID == "" {
+			credID, _ = node.Data["telegramCredentialId"].(string)
+		}
+		if credID != "" && s.db != nil {
+			var cred model.Credential
+			if err := s.db.First(&cred, "id = ?", credID).Error; err == nil {
+				raw := ""
+				if cred.AccessToken != nil && *cred.AccessToken != "" {
+					raw = *cred.AccessToken
+				} else {
+					raw = cred.Value
+				}
+				if dec, err := encryption.Decrypt(raw); err == nil && dec != "" {
+					// Credential value may be JSON {"token":"..."} or a plain token
+					var m map[string]any
+					if json.Unmarshal([]byte(dec), &m) == nil {
+						for _, k := range []string{"token", "botToken", "accessToken", "apiKey"} {
+							if v, ok := m[k].(string); ok && v != "" {
+								botToken = strings.TrimSpace(v)
+								break
+							}
+						}
+					}
+					if botToken == "" {
+						botToken = strings.TrimSpace(dec)
+					}
+				}
+			}
+		}
+
+		if botToken == "" {
+			log.Printf("[Telegram Webhook Sync] workflow %s / node %s: bot token não encontrado, a saltar", workflowID, node.ID)
+			continue
+		}
+
+		// 2. Build the unique URL for this trigger node: {publicUrl}/api/webhooks/{workflowId}/tg-{nodeId}
+		publicUrl, _ := node.Data["publicUrl"].(string)
+		publicUrl = strings.TrimRight(strings.TrimSpace(publicUrl), "/")
+
+		apiBase := fmt.Sprintf("https://api.telegram.org/bot%s", botToken)
+
+		if activate {
+			if publicUrl == "" {
+				log.Printf("[Telegram Webhook Sync] workflow %s / node %s: publicUrl não definida, a saltar setWebhook", workflowID, node.ID)
+				continue
+			}
+			webhookURL := fmt.Sprintf("%s/api/webhooks/%s/tg-%s", publicUrl, workflowID, node.ID)
+			payload := map[string]any{
+				"url":                  webhookURL,
+				"drop_pending_updates": true,
+			}
+			if secret, _ := node.Data["secretToken"].(string); secret != "" {
+				payload["secret_token"] = secret
+			}
+			body, _ := json.Marshal(payload)
+			req, _ := http.NewRequestWithContext(ctx, "POST", apiBase+"/setWebhook", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				log.Printf("[Telegram Webhook Sync] setWebhook falhou para node %s: %v", node.ID, err)
+				continue
+			}
+			resp.Body.Close()
+			log.Printf("[Telegram Webhook Sync] setWebhook OK — node %s → %s (HTTP %d)", node.ID, webhookURL, resp.StatusCode)
+		} else {
+			body, _ := json.Marshal(map[string]any{"drop_pending_updates": false})
+			req, _ := http.NewRequestWithContext(ctx, "POST", apiBase+"/deleteWebhook", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				log.Printf("[Telegram Webhook Sync] deleteWebhook falhou para node %s: %v", node.ID, err)
+				continue
+			}
+			resp.Body.Close()
+			log.Printf("[Telegram Webhook Sync] deleteWebhook OK — node %s (HTTP %d)", node.ID, resp.StatusCode)
+		}
+	}
 }

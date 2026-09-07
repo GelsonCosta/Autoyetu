@@ -21,3 +21,19 @@ export const activeExecutionIdAtom = atom<string | null>(null);
 export const nodeIODataAtom = atom<
   Record<string, { input: any; output: any }>
 >({});
+
+export interface NodeStreamingData {
+  text: string;
+  thought?: string;
+  toolCalls?: Array<{
+    name: string;
+    args?: any;
+    result?: any;
+  }>;
+  isStreaming: boolean;
+  timestamp?: number;
+}
+
+/** Per-node streaming data (tokens, thoughts, tools) from running executions */
+export const nodeStreamingStateAtom = atom<Record<string, NodeStreamingData>>({});
+

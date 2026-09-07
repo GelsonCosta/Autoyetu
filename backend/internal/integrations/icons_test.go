@@ -36,6 +36,9 @@ func TestIntegrationIconsCentralRegistry(t *testing.T) {
 		{"RESEND_SEND_EMAIL", Icons.Resend},
 		{"TYPEFORM_TRIGGER_ON_SUBMISSION", Icons.Typeform},
 		{"TALLY_TRIGGER_ON_SUBMISSION", Icons.Tally},
+		{"WEB_SCRAPER", Icons.WebScraper},
+		{"DEEPSEEK", Icons.DeepSeek},
+		{"ELEVENLABS", Icons.ElevenLabs},
 	} {
 		d, ok := registry.GetDescriptor(tc.nodeType)
 		if !ok || d.Icon != tc.icon {

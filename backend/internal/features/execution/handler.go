@@ -434,10 +434,19 @@ func (h *Handler) DownloadBinary(c *gin.Context) {
 }
 
 func isTriggerNode(nodeType string) bool {
-	return nodeType == "MANUAL_TRIGGER" ||
-		nodeType == "WEBHOOK_TRIGGER" ||
-		nodeType == "POLLING_TRIGGER" ||
-		nodeType == "CRON_TRIGGER" ||
-		strings.HasSuffix(nodeType, "_TRIGGER") ||
-		strings.Contains(nodeType, "TRIGGER")
+	u := strings.ToUpper(nodeType)
+	if strings.Contains(u, "TRIGGER") ||
+		strings.Contains(u, "_ON_") ||
+		strings.HasPrefix(u, "ON_") ||
+		strings.HasSuffix(u, "_WEBHOOK") ||
+		strings.HasSuffix(u, "_POLLING") {
+		return true
+	}
+	switch u {
+	case "MANUAL_TRIGGER", "GOOGLE_FORM_TRIGGER", "STRIPE_TRIGGER",
+		"SCHEDULE_TRIGGER", "WEBHOOK_TRIGGER", "EMAIL_TRIGGER",
+		"POLLING_TRIGGER", "CRON_TRIGGER":
+		return true
+	}
+	return false
 }

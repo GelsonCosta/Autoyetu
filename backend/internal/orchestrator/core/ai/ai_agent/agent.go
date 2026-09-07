@@ -75,12 +75,19 @@ func GetAIAgentDescriptor(icon string) node_definition.NodeDescriptor {
 				Description: "Tempo limite em segundos para todo o ciclo de raciocínio do AI Agent (padrão: 300s / 5min).",
 			},
 			{
+				DisplayName: "Stream Response",
+				Name:        "streaming",
+				Type:        "boolean",
+				Default:     true,
+				Description: "Se ativado, transmite tokens, pensamentos e chamadas a ferramentas em tempo real via SSE e WebSockets.",
+			},
+			{
 				DisplayName: "Variable Name",
 				Name:        "variableName",
 				Type:        "string",
 				Default:     "aiAgent",
 				Placeholder: "e.g. aiAgent",
-				Description: "Referencie a resposta deste nó em nós subsequentes: {{aiAgent.output}}",
+				Description: "Referencie a resposta deste nó em nós subsequentes: {{aiAgent.text}}",
 			},
 		},
 	}
