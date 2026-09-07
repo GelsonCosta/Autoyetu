@@ -33,7 +33,8 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	r.Register(GetSendMessageAndWaitDescriptor(icon), ExecuteSendMessageAndWait)
 	r.Register(GetSendTemplateDescriptor(icon), ExecuteSendTemplate)
 
-	// Media Actions (3)
+	// Media Actions (4)
+	r.Register(GetSendMediaDescriptor(icon), ExecuteSendMedia)
 	r.Register(GetUploadMediaDescriptor(icon), ExecuteUploadMedia)
 	r.Register(GetDownloadMediaDescriptor(icon), ExecuteDownloadMedia)
 	r.Register(GetDeleteMediaDescriptor(icon), ExecuteDeleteMedia)

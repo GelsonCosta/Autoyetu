@@ -24,6 +24,24 @@ func TestWhatsAppDescriptors(t *testing.T) {
 	if sendDesc.Category != "action" {
 		t.Errorf("esperado category action, obtido %s", sendDesc.Category)
 	}
+
+	mediaDesc := GetSendMediaDescriptor("icon.svg")
+	if mediaDesc.Type != "WHATSAPP_SEND_MEDIA" {
+		t.Errorf("esperado WHATSAPP_SEND_MEDIA, obtido %s", mediaDesc.Type)
+	}
+	if mediaDesc.Category != "action" {
+		t.Errorf("esperado category action, obtido %s", mediaDesc.Category)
+	}
+	foundBinaryProp := false
+	for _, p := range mediaDesc.Properties {
+		if p.Name == "binaryPropertyName" {
+			foundBinaryProp = true
+			break
+		}
+	}
+	if !foundBinaryProp {
+		t.Errorf("esperado propriedade binaryPropertyName no descritor de WHATSAPP_SEND_MEDIA")
+	}
 }
 
 func TestExecuteOnMessagesMetaPayload(t *testing.T) {

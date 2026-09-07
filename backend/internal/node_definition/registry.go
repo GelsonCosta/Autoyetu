@@ -40,6 +40,26 @@ func GetGlobalExecutor(nodeType string) (orchestrator.Executor, bool) {
 	return globalRegistry.GetExecutor(nodeType)
 }
 
+// GetGlobalDescriptor retrieves the registered NodeDescriptor for any node type globally
+func GetGlobalDescriptor(nodeType string) (NodeDescriptor, bool) {
+	globalRegistryMu.RLock()
+	defer globalRegistryMu.RUnlock()
+	if globalRegistry == nil {
+		return NodeDescriptor{}, false
+	}
+	return globalRegistry.GetDescriptor(nodeType)
+}
+
+// GetGlobalDescriptorVersion retrieves the registered NodeDescriptor for a specific version globally
+func GetGlobalDescriptorVersion(nodeType string, version int) (NodeDescriptor, bool) {
+	globalRegistryMu.RLock()
+	defer globalRegistryMu.RUnlock()
+	if globalRegistry == nil {
+		return NodeDescriptor{}, false
+	}
+	return globalRegistry.GetDescriptorVersion(nodeType, version)
+}
+
 // NewNodeRegistry creates a new empty registry.
 func NewNodeRegistry() *NodeRegistry {
 	r := &NodeRegistry{

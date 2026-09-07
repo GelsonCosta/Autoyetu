@@ -351,36 +351,71 @@ func executeToolByName(
 			if attVal, ok := parsedArgs["attachments"]; ok && attVal != nil {
 				mergedData["attachments"] = attVal
 			}
-			if toVal, ok := parsedArgs["to"].(string); ok && toVal != "" {
-				mergedData["to"] = toVal
-				mergedData["chatId"] = toVal
-				mergedData["chat_id"] = toVal
-			} else if cidVal, ok := parsedArgs["chatId"].(string); ok && cidVal != "" {
-				mergedData["chatId"] = cidVal
-				mergedData["chat_id"] = cidVal
-				mergedData["to"] = cidVal
-			} else if cidVal, ok := parsedArgs["chat_id"].(string); ok && cidVal != "" {
-				mergedData["chatId"] = cidVal
-				mergedData["chat_id"] = cidVal
-				mergedData["to"] = cidVal
+
+			// Destination and Recipient aliases (Telegram, WhatsApp, Slack, Email, etc.)
+			var destVal string
+			for _, k := range []string{"to", "chatId", "chat_id", "channelId", "channel", "recipient", "phone", "wa_id"} {
+				if v, ok := parsedArgs[k].(string); ok && strings.TrimSpace(v) != "" {
+					destVal = strings.TrimSpace(v)
+					break
+				}
 			}
+			if destVal != "" {
+				for _, k := range []string{"to", "chatId", "chat_id", "channelId", "channel", "recipient", "phone"} {
+					if _, exists := mergedData[k]; !exists || mergedData[k] == "" {
+						mergedData[k] = destVal
+					}
+				}
+			}
+
+			// WhatsApp Phone Number ID fallback
+			if _, exists := mergedData["phoneNumberId"]; !exists || mergedData["phoneNumberId"] == "" {
+				for _, k := range []string{"phone_number_id", "phoneNumberId"} {
+					if v, ok := params.Context[k]; ok && v != nil {
+						if s := fmt.Sprintf("%v", v); s != "" && s != "0" {
+							mergedData["phoneNumberId"] = s
+							break
+						}
+					}
+				}
+			}
+
 			if subjVal, ok := parsedArgs["subject"].(string); ok && subjVal != "" {
 				mergedData["subject"] = subjVal
 			}
-			if msgVal, ok := parsedArgs["message"].(string); ok && msgVal != "" {
-				mergedData["message"] = msgVal
-				mergedData["body"] = msgVal
-				mergedData["text"] = msgVal
-				mergedData["caption"] = msgVal
+
+			// Content and Message aliases
+			var contentVal string
+			for _, k := range []string{"message", "text", "body", "caption", "content"} {
+				if v, ok := parsedArgs[k].(string); ok && strings.TrimSpace(v) != "" {
+					contentVal = strings.TrimSpace(v)
+					break
+				}
 			}
-			if capVal, ok := parsedArgs["caption"].(string); ok && capVal != "" {
-				mergedData["caption"] = capVal
+			if contentVal != "" {
+				for _, k := range []string{"message", "text", "body", "caption"} {
+					if _, exists := mergedData[k]; !exists || mergedData[k] == "" {
+						mergedData[k] = contentVal
+					}
+				}
 			}
+
+			// Document and Binary file aliases
 			if docVal, ok := parsedArgs["document"].(string); ok && docVal != "" {
 				mergedData["document"] = docVal
+				mergedData["file"] = docVal
 			} else if docVal, ok := parsedArgs["file"].(string); ok && docVal != "" {
 				mergedData["document"] = docVal
+				mergedData["file"] = docVal
 			}
+
+			// Default binaryPropertyName to "data" if context has binary
+			if _, hasBinProp := mergedData["binaryPropertyName"]; !hasBinProp || mergedData["binaryPropertyName"] == "" {
+				if binCtx, ok := params.Context["$binary"].(map[string]any); ok && len(binCtx) > 0 {
+					mergedData["binaryPropertyName"] = "data"
+				}
+			}
+
 			if fileVal, ok := parsedArgs["fileId"].(string); ok && fileVal != "" {
 				mergedData["fileId"] = fileVal
 			} else if fileVal, ok := parsedArgs["file_id"].(string); ok && fileVal != "" {

@@ -102,7 +102,7 @@ func ExecuteSendMessage(ctx context.Context, params orchestrator.ExecutorParams)
 
 	// Fallbacks para destinatário (to)
 	if to == "" {
-		for _, key := range []string{"from", "to", "phone", "sender", "wa_id"} {
+		for _, key := range []string{"from", "to", "phone", "sender", "wa_id", "chatId", "chat_id"} {
 			if v, ok := params.Context[key]; ok && v != nil {
 				if s := fmt.Sprintf("%v", v); s != "" {
 					to = s
@@ -114,7 +114,7 @@ func ExecuteSendMessage(ctx context.Context, params orchestrator.ExecutorParams)
 	if to == "" {
 		for _, varOutput := range params.Context {
 			if nested, ok := varOutput.(map[string]any); ok {
-				for _, key := range []string{"from", "to", "phone", "sender", "wa_id"} {
+				for _, key := range []string{"from", "to", "phone", "sender", "wa_id", "chatId", "chat_id"} {
 					if v, ok := nested[key]; ok && v != nil {
 						if s := fmt.Sprintf("%v", v); s != "" {
 							to = s

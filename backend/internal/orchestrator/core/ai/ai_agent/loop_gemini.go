@@ -92,20 +92,7 @@ func runGeminiLoop(
 		if len(tools) > 0 {
 			var funcDecls []map[string]any
 			for _, t := range tools {
-				sanitizedName := sanitizeToolName(t.Name)
-				funcDecls = append(funcDecls, map[string]any{
-					"name":        sanitizedName,
-					"description": t.Description,
-					"parameters": map[string]any{
-						"type": "OBJECT",
-						"properties": map[string]any{
-							"query": map[string]any{
-								"type":        "STRING",
-								"description": "Texto ou parâmetro de consulta para a ferramenta.",
-							},
-						},
-					},
-				})
+				funcDecls = append(funcDecls, BuildGeminiToolSchema(t))
 			}
 			reqBody["tools"] = []map[string]any{
 				{"function_declarations": funcDecls},
