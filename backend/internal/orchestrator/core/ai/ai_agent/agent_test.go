@@ -20,6 +20,7 @@ func TestGetAIAgentDescriptor(t *testing.T) {
 	}
 
 	foundTimeout := false
+	foundBudget := false
 	for _, prop := range desc.Properties {
 		if prop.Name == "timeout" {
 			foundTimeout = true
@@ -27,9 +28,18 @@ func TestGetAIAgentDescriptor(t *testing.T) {
 				t.Errorf("expected default timeout 300s, got %v", prop.Default)
 			}
 		}
+		if prop.Name == "maxBudgetTokens" {
+			foundBudget = true
+			if prop.Default != 50000 {
+				t.Errorf("expected default maxBudgetTokens 50000, got %v", prop.Default)
+			}
+		}
 	}
 
 	if !foundTimeout {
 		t.Errorf("expected timeout property in AIAgent descriptor")
+	}
+	if !foundBudget {
+		t.Errorf("expected maxBudgetTokens property in AIAgent descriptor")
 	}
 }

@@ -84,6 +84,7 @@ func TestOpenAILoopSSEStreaming(t *testing.T) {
 		nil,
 		tools,
 		5,
+		50000,
 		params,
 	)
 
@@ -147,5 +148,75 @@ func TestOpenAILoopSSEStreaming(t *testing.T) {
 	}
 	if !gotDone {
 		t.Errorf("ChunkTypeDone não foi emitido")
+	}
+}
+
+func TestOpenAILoopTokenBudgetExceeded(t *testing.T) {
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+
+		flusher, _ := w.(http.Flusher)
+		// Simula resposta com 500 tokens (maior que o teto de 100)
+		fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Processando...\"}}]}\n\n")
+		flusher.Flush()
+		fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":250,\"completion_tokens\":250,\"total_tokens\":500}}\n\n")
+		flusher.Flush()
+		fmt.Fprintf(w, "data: [DONE]\n\n")
+		flusher.Flush()
+	}))
+	defer mockServer.Close()
+
+	memoryEmitter := orchestrator.NewMemoryStreamEmitter()
+
+	modelCfg := map[string]any{
+		"provider": "openai",
+		"baseUrl":  mockServer.URL,
+		"model":    "gpt-4o",
+		"apiKey":   "sk-test-key",
+	}
+
+	params := orchestrator.ExecutorParams{
+		NodeID:        "ai_agent_budget_test",
+		StreamEmitter: memoryEmitter,
+		Data: map[string]any{
+			"name":            "Assistente",
+			"streaming":       true,
+			"maxBudgetTokens": 100,
+		},
+		Context: make(map[string]any),
+	}
+
+	finalText, completed, _, usage, err := runOpenAILoop(
+		context.Background(),
+		modelCfg,
+		"System",
+		"Prompt",
+		nil,
+		nil,
+		5,
+		100, // maxBudgetTokens estrito
+		params,
+	)
+
+	if err != nil {
+		t.Fatalf("runOpenAILoop falhou inesperadamente: %v", err)
+	}
+
+	if !completed {
+		t.Errorf("esperava completed=true mesmo ao exceder orçamento")
+	}
+
+	if usage["budgetExceeded"] != true {
+		t.Errorf("esperava usage[budgetExceeded]=true, obtido %v", usage["budgetExceeded"])
+	}
+
+	if usage["totalTokens"].(int) != 500 {
+		t.Errorf("esperava totalTokens=500, obtido %v", usage["totalTokens"])
+	}
+
+	if finalText == "" {
+		t.Errorf("esperava mensagem de teto de tokens, obtido vazio")
 	}
 }

@@ -61,6 +61,13 @@ func GetAIAgentDescriptor(icon string) node_definition.NodeDescriptor {
 				Description: "Número máximo de passos de raciocínio e chamadas a ferramentas por execução.",
 			},
 			{
+				DisplayName: "Max Budget Tokens",
+				Name:        "maxBudgetTokens",
+				Type:        "number",
+				Default:     50000,
+				Description: "Teto total de tokens somando todas as iterações do agente (padrão: 50.000).",
+			},
+			{
 				DisplayName: "Return Intermediate Steps",
 				Name:        "returnIntermediateSteps",
 				Type:        "boolean",

@@ -28,16 +28,16 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CollapsibleToolCard } from "./collapsible-tool-card";
+import type { ToolCallTrace } from "../store/atoms";
+
 interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system" | "error";
   content: string;
   thought?: string;
-  toolCalls?: Array<{
-    name: string;
-    args?: any;
-    result?: any;
-  }>;
+  toolCalls?: ToolCallTrace[];
+  totalTokens?: number;
   timestamp: number;
 }
 
@@ -227,26 +227,42 @@ export function ChatTestModal({
                 target.thought = (target.thought || "") + thought;
               } else if (currentEvent === "tool_call") {
                 const toolCalls = [...(target.toolCalls || [])];
+                const toolData = parsedData?.data || parsedData;
                 const toolName =
                   typeof parsedData === "string"
                     ? parsedData
-                    : parsedData?.name || parsedData?.content || "Ferramenta";
+                    : toolData?.name || toolData?.tool || parsedData?.name || parsedData?.content || "Ferramenta";
+                const toolArgs = toolData?.args !== undefined ? toolData.args : parsedData?.args;
+                const iteration = toolData?.iteration;
                 toolCalls.push({
                   name: toolName,
-                  args: parsedData?.args || parsedData?.data,
+                  tool: toolName,
+                  args: toolArgs,
+                  iteration: iteration,
+                  timestamp: Date.now(),
                 });
                 target.toolCalls = toolCalls;
               } else if (currentEvent === "tool_result") {
                 const toolCalls = [...(target.toolCalls || [])];
+                const toolData = parsedData?.data || parsedData;
                 if (toolCalls.length > 0) {
+                  const last = toolCalls[toolCalls.length - 1];
                   toolCalls[toolCalls.length - 1] = {
-                    ...toolCalls[toolCalls.length - 1],
-                    result: parsedData?.result ?? parsedData,
+                    ...last,
+                    result: toolData?.result !== undefined ? toolData.result : (parsedData?.result ?? parsedData),
+                    durationMs: toolData?.durationMs,
+                    duration: toolData?.duration,
+                    success: toolData?.success,
+                    error: toolData?.error,
                   };
                 }
                 target.toolCalls = toolCalls;
               } else if (currentEvent === "done") {
                 setIsStreaming(false);
+                const doneData = parsedData?.data || parsedData;
+                if (doneData?.totalTokens) {
+                  target.totalTokens = doneData.totalTokens;
+                }
               }
 
               return next;
@@ -423,22 +439,15 @@ export function ChatTestModal({
                       </details>
                     )}
 
-                    {/* Tool Calls */}
+                    {/* Collapsible Tool Traces */}
                     {msg.toolCalls && msg.toolCalls.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="space-y-1.5 w-full">
                         {msg.toolCalls.map((tc, idx) => (
-                          <div
+                          <CollapsibleToolCard
                             key={idx}
-                            className="px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-500 text-[11px] font-mono flex items-center gap-1.5 shadow-xs"
-                          >
-                            <Wrench className="w-3 h-3" />
-                            <span>{tc.name}</span>
-                            {tc.result ? (
-                              <span className="text-emerald-500 font-bold">✓</span>
-                            ) : (
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                            )}
-                          </div>
+                            toolCall={tc}
+                            defaultExpanded={isStreaming && idx === msg.toolCalls!.length - 1}
+                          />
                         ))}
                       </div>
                     )}
@@ -457,6 +466,14 @@ export function ChatTestModal({
                         <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-violet-500 animate-pulse align-middle" />
                       )}
                     </div>
+
+                    {/* Token Usage Badge */}
+                    {msg.totalTokens ? (
+                      <div className="flex items-center gap-1 text-[10px] font-mono text-muted-foreground px-1">
+                        <span>🪙</span>
+                        <span>{msg.totalTokens.toLocaleString()} tokens consumidos</span>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               );

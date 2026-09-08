@@ -4,6 +4,7 @@ import { useAtomValue } from "jotai";
 import { Bot, Sparkles, Database, Wrench, Settings, ChevronDown, ChevronUp } from "lucide-react";
 import { NodeStatusIndicator, NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
+import { CollapsibleToolCard } from "../collapsible-tool-card";
 import { nodeStreamingStateAtom } from "../../store/atoms";
 import type { NodeDescriptor } from "../../types/node-descriptor.types";
 
@@ -177,16 +178,13 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
 
                   {/* Tool Calls stream */}
                   {streamingData.toolCalls && streamingData.toolCalls.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
+                    <div className="space-y-1.5 w-full">
                       {streamingData.toolCalls.map((tc, idx) => (
-                        <span
+                        <CollapsibleToolCard
                           key={idx}
-                          className="px-1.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-500 text-[10px] font-mono flex items-center gap-1"
-                        >
-                          <Wrench className="w-2.5 h-2.5" />
-                          {tc.name}
-                          {tc.result ? "✓" : "..."}
-                        </span>
+                          toolCall={tc}
+                          defaultExpanded={streamingData.isStreaming && idx === streamingData.toolCalls!.length - 1}
+                        />
                       ))}
                     </div>
                   )}
@@ -200,6 +198,14 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
                       )}
                     </div>
                   )}
+
+                  {/* Token Count Badge */}
+                  {streamingData.totalTokens ? (
+                    <div className="flex items-center gap-1 text-[9px] font-mono text-muted-foreground pt-0.5">
+                      <span>🪙</span>
+                      <span>{streamingData.totalTokens.toLocaleString()} tokens</span>
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>

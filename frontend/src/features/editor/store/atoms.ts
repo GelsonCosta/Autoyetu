@@ -22,16 +22,26 @@ export const nodeIODataAtom = atom<
   Record<string, { input: any; output: any }>
 >({});
 
+export interface ToolCallTrace {
+  name: string;
+  tool?: string;
+  iteration?: number;
+  args?: any;
+  result?: any;
+  durationMs?: number;
+  duration?: string;
+  success?: boolean;
+  error?: string;
+  timestamp?: number;
+}
+
 export interface NodeStreamingData {
   text: string;
   thought?: string;
-  toolCalls?: Array<{
-    name: string;
-    args?: any;
-    result?: any;
-  }>;
+  toolCalls?: ToolCallTrace[];
   isStreaming: boolean;
   timestamp?: number;
+  totalTokens?: number;
 }
 
 /** Per-node streaming data (tokens, thoughts, tools) from running executions */

@@ -23,10 +23,15 @@ func runGeminiLoop(
 	chatHistory []ChatTurn,
 	tools []ToolDefinition,
 	maxIterations int,
+	maxBudgetTokens int,
 	params orchestrator.ExecutorParams,
 ) (string, bool, []IntermediateStep, map[string]any, error) {
 	apiKey := maputil.GetString(modelCfg, "apiKey", "")
 	modelName := maputil.GetString(modelCfg, "model", "gemini-3.8-flash")
+
+	nodeID := params.NodeID
+	nodeName := maputil.GetString(params.Data, "name", "AI Agent")
+	streamingEnabled := maputil.GetBool(params.Data, "streaming", true) && params.StreamEmitter != nil
 
 	client := &http.Client{Timeout: 60 * time.Second}
 	urlStr := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", modelName)
@@ -36,6 +41,8 @@ func runGeminiLoop(
 		"promptTokens":     0,
 		"completionTokens": 0,
 		"totalTokens":      0,
+		"maxBudgetTokens":  maxBudgetTokens,
+		"budgetExceeded":   false,
 	}
 
 	contents := make([]map[string]any, 0)
@@ -176,6 +183,24 @@ func runGeminiLoop(
 			usageStats["totalTokens"] = usageStats["totalTokens"].(int) + geminiResp.UsageMetadata.TotalTokenCount
 		}
 
+		currentTotalTokens := usageStats["totalTokens"].(int)
+		if maxBudgetTokens > 0 && currentTotalTokens > maxBudgetTokens {
+			usageStats["budgetExceeded"] = true
+			log.Printf("[AI Agent] [Gemini Loop %d/%d] Token budget exceeded: %d tokens consumed (limit: %d). Halting loop.", i+1, maxIterations, currentTotalTokens, maxBudgetTokens)
+			budgetNotice := fmt.Sprintf("A execução atingiu o limite configurado de tokens (%d tokens) antes de concluir.", maxBudgetTokens)
+			if len(geminiResp.Candidates) > 0 && len(geminiResp.Candidates[0].Content.Parts) > 0 && geminiResp.Candidates[0].Content.Parts[0].Text != "" {
+				budgetNotice = geminiResp.Candidates[0].Content.Parts[0].Text + "\n\n⚠️ " + budgetNotice
+			}
+			if params.StreamEmitter != nil {
+				_ = params.StreamEmitter.EmitToken(nodeID, nodeName, "\n\n⚠️ "+budgetNotice)
+				_ = params.StreamEmitter.EmitDone(nodeID, nodeName, map[string]any{
+					"finishReason": "budget_exceeded",
+					"totalTokens":  currentTotalTokens,
+				})
+			}
+			return budgetNotice, true, steps, usageStats, nil
+		}
+
 		if len(geminiResp.Candidates) == 0 || len(geminiResp.Candidates[0].Content.Parts) == 0 {
 			return "", false, steps, usageStats, fmt.Errorf("Gemini retornou resposta vazia")
 		}
@@ -225,6 +250,12 @@ func runGeminiLoop(
 			}
 			finalText := sb.String()
 			log.Printf("[AI Agent] [Gemini Loop %d] Final response generated: %s", i+1, finalText)
+			if streamingEnabled {
+				_ = params.StreamEmitter.EmitToken(nodeID, nodeName, finalText)
+				_ = params.StreamEmitter.EmitDone(nodeID, nodeName, map[string]any{
+					"finishReason": "stop",
+				})
+			}
 			return finalText, true, steps, usageStats, nil
 		}
 
@@ -233,6 +264,20 @@ func runGeminiLoop(
 		for _, fc := range functionCallsToExecute {
 			argsJSON, _ := json.Marshal(fc.Args)
 			log.Printf("[AI Agent] [Gemini Loop %d] Invoking tool '%s' with args: %s", i+1, fc.Name, string(argsJSON))
+			if params.StreamEmitter != nil {
+				_ = params.StreamEmitter.Emit(orchestrator.StreamChunk{
+					Type:     orchestrator.ChunkTypeToolCall,
+					NodeID:   nodeID,
+					NodeName: nodeName,
+					Content:  fc.Name,
+					Data: map[string]any{
+						"iteration": i + 1,
+						"tool":      fc.Name,
+						"name":      fc.Name,
+						"args":      fc.Args,
+					},
+				})
+			}
 			toolStartTime := time.Now()
 			toolResult, execErr := executeToolByName(ctx, fc.Name, string(argsJSON), tools, params)
 			toolDuration := time.Since(toolStartTime)
@@ -264,6 +309,25 @@ func runGeminiLoop(
 					resMap = map[string]any{"result": truncatedStr}
 				}
 				log.Printf("[AI Agent] [Gemini Loop %d] Tool '%s' finished in %s -> Output: %s", i+1, fc.Name, formattedDuration, truncatedStr)
+			}
+
+			if params.StreamEmitter != nil {
+				_ = params.StreamEmitter.Emit(orchestrator.StreamChunk{
+					Type:     orchestrator.ChunkTypeToolResult,
+					NodeID:   nodeID,
+					NodeName: nodeName,
+					Content:  fc.Name,
+					Data: map[string]any{
+						"iteration":  i + 1,
+						"tool":       fc.Name,
+						"name":       fc.Name,
+						"durationMs": toolDurationMs,
+						"duration":   formattedDuration,
+						"success":    execErr == nil,
+						"error":      stepErr,
+						"result":     toolResult,
+					},
+				})
 			}
 
 			steps = append(steps, IntermediateStep{

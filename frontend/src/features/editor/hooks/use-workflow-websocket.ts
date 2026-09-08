@@ -231,9 +231,17 @@ export function useWorkflowWebSocket() {
               };
             } else if (chunk.type === "tool_call") {
               const toolCalls = [...(current.toolCalls || [])];
-              const toolName = chunk.content || chunk.data?.name || "Ferramenta";
-              const toolArgs = chunk.data?.args ?? chunk.data;
-              toolCalls.push({ name: toolName, args: toolArgs });
+              const dataObj = typeof chunk.data === "object" && chunk.data !== null ? (chunk.data as Record<string, any>) : {};
+              const toolName = chunk.content || dataObj.name || dataObj.tool || "Ferramenta";
+              const toolArgs = dataObj.args !== undefined ? dataObj.args : chunk.data;
+              const iteration = dataObj.iteration;
+              toolCalls.push({
+                name: toolName,
+                tool: toolName,
+                args: toolArgs,
+                iteration: iteration,
+                timestamp: Date.now(),
+              });
               return {
                 ...prev,
                 [targetNodeId]: {
@@ -245,10 +253,16 @@ export function useWorkflowWebSocket() {
               };
             } else if (chunk.type === "tool_result") {
               const toolCalls = [...(current.toolCalls || [])];
+              const dataObj = typeof chunk.data === "object" && chunk.data !== null ? (chunk.data as Record<string, any>) : {};
               if (toolCalls.length > 0) {
+                const last = toolCalls[toolCalls.length - 1];
                 toolCalls[toolCalls.length - 1] = {
-                  ...toolCalls[toolCalls.length - 1],
-                  result: chunk.data?.result ?? chunk.data,
+                  ...last,
+                  result: dataObj.result !== undefined ? dataObj.result : chunk.data,
+                  durationMs: dataObj.durationMs,
+                  duration: dataObj.duration,
+                  success: dataObj.success,
+                  error: dataObj.error,
                 };
               }
               return {
@@ -261,11 +275,13 @@ export function useWorkflowWebSocket() {
                 },
               };
             } else if (chunk.type === "done") {
+              const dataObj = typeof chunk.data === "object" && chunk.data !== null ? (chunk.data as Record<string, any>) : {};
               return {
                 ...prev,
                 [targetNodeId]: {
                   ...current,
                   isStreaming: false,
+                  totalTokens: dataObj.totalTokens,
                 },
               };
             }

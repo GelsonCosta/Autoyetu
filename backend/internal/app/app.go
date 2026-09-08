@@ -84,6 +84,14 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 		return nil, nil, fmt.Errorf("falha ao executar AutoMigrate: %w", err)
 	}
 
+	// 2.1. Hybrid Search Extensions & DDL (PostgreSQL pgvector + tsvector)
+	if db.Dialector != nil && db.Dialector.Name() == "postgres" {
+		_ = db.Exec("CREATE EXTENSION IF NOT EXISTS vector;").Error
+		_ = db.Exec("CREATE EXTENSION IF NOT EXISTS pg_trgm;").Error
+		_ = db.Exec("ALTER TABLE vector_documents ADD COLUMN IF NOT EXISTS tsv tsvector GENERATED ALWAYS AS (to_tsvector('portuguese', COALESCE(content, ''))) STORED;").Error
+		_ = db.Exec("CREATE INDEX IF NOT EXISTS idx_vector_docs_tsv ON vector_documents USING GIN(tsv);").Error
+	}
+
 	// 3. Encryption & Redis
 	if err := encryption.Init(cfg.EncryptionKey); err != nil {
 		return nil, nil, fmt.Errorf("falha ao inicializar chave de encriptação: %w", err)

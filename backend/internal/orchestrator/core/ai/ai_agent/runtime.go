@@ -28,6 +28,10 @@ func ExecuteAIAgent(ctx context.Context, params orchestrator.ExecutorParams) (or
 	if maxIterations <= 0 {
 		maxIterations = 10
 	}
+	maxBudgetTokens := maputil.GetInt(params.Data, "maxBudgetTokens", 50000)
+	if maxBudgetTokens <= 0 {
+		maxBudgetTokens = 50000
+	}
 	returnSteps := maputil.GetBool(params.Data, "returnIntermediateSteps", true)
 
 	if userPrompt == "" {
@@ -60,10 +64,10 @@ func ExecuteAIAgent(ctx context.Context, params orchestrator.ExecutorParams) (or
 		chatHistory = loadChatHistory(agentCtx, memoryDef, params)
 	}
 
-	log.Printf("[AI Agent] [%s] Starting execution | Model: %v | MaxIterations: %d | Tools: %d | Prompt: %q", params.NodeID, modelConfig["model"], maxIterations, len(tools), userPrompt)
+	log.Printf("[AI Agent] [%s] Starting execution | Model: %v | MaxIterations: %d | MaxBudgetTokens: %d | Tools: %d | Prompt: %q", params.NodeID, modelConfig["model"], maxIterations, maxBudgetTokens, len(tools), userPrompt)
 
 	// 4. Execute the Autonomous Reasoning Loop with History
-	finalAnswer, completed, steps, usageStats, loopErr := runAgentLoop(agentCtx, modelConfig, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)
+	finalAnswer, completed, steps, usageStats, loopErr := runAgentLoop(agentCtx, modelConfig, systemPrompt, userPrompt, chatHistory, tools, maxIterations, maxBudgetTokens, params)
 
 	log.Printf("[AI Agent] [%s] Completed execution in %d iterations | Success: %v", params.NodeID, len(steps)+1, completed)
 
@@ -213,18 +217,19 @@ func runAgentLoop(
 	chatHistory []ChatTurn,
 	tools []ToolDefinition,
 	maxIterations int,
+	maxBudgetTokens int,
 	params orchestrator.ExecutorParams,
 ) (string, bool, []IntermediateStep, map[string]any, error) {
 	provider := maputil.GetString(modelCfg, "provider", "")
 
 	switch provider {
 	case "gemini":
-		return runGeminiLoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)
+		return runGeminiLoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, maxBudgetTokens, params)
 	case "anthropic":
 		return "", false, nil, nil, fmt.Errorf("o provedor Anthropic (Claude) foi descontinuado. Por favor, conecte um modelo OpenAI, Gemini, NVIDIA ou compatível na porta 'model'")
 	case "openai", "nvidia", "deepseek", "custom_openai":
-		return runOpenAILoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)
+		return runOpenAILoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, maxBudgetTokens, params)
 	default:
-		return runOpenAILoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, params)
+		return runOpenAILoop(ctx, modelCfg, systemPrompt, userPrompt, chatHistory, tools, maxIterations, maxBudgetTokens, params)
 	}
 }

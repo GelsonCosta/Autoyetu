@@ -25,6 +25,7 @@ func runOpenAILoop(
 	chatHistory []ChatTurn,
 	tools []ToolDefinition,
 	maxIterations int,
+	maxBudgetTokens int,
 	params orchestrator.ExecutorParams,
 ) (string, bool, []IntermediateStep, map[string]any, error) {
 	provider := maputil.GetString(modelCfg, "provider", "")
@@ -112,6 +113,8 @@ func runOpenAILoop(
 		"promptTokens":     0,
 		"completionTokens": 0,
 		"totalTokens":      0,
+		"maxBudgetTokens":  maxBudgetTokens,
+		"budgetExceeded":   false,
 	}
 
 	client := &http.Client{Timeout: 60 * time.Second}
@@ -285,6 +288,24 @@ func runOpenAILoop(
 			msg = choice.Message
 		}
 
+		currentTotalTokens := usageStats["totalTokens"].(int)
+		if maxBudgetTokens > 0 && currentTotalTokens > maxBudgetTokens {
+			usageStats["budgetExceeded"] = true
+			log.Printf("[AI Agent] [Loop %d/%d] Token budget exceeded: %d tokens consumed (limit: %d). Halting loop.", i+1, maxIterations, currentTotalTokens, maxBudgetTokens)
+			budgetNotice := fmt.Sprintf("A execução atingiu o limite configurado de tokens (%d tokens) antes de concluir.", maxBudgetTokens)
+			if msg.Content != "" {
+				budgetNotice = msg.Content + "\n\n⚠️ " + budgetNotice
+			}
+			if params.StreamEmitter != nil {
+				_ = params.StreamEmitter.EmitToken(nodeID, nodeName, "\n\n⚠️ "+budgetNotice)
+				_ = params.StreamEmitter.EmitDone(nodeID, nodeName, map[string]any{
+					"finishReason": "budget_exceeded",
+					"totalTokens":  currentTotalTokens,
+				})
+			}
+			return budgetNotice, true, steps, usageStats, nil
+		}
+
 		if msg.ReasoningContent != "" {
 			log.Printf("[AI Agent] [Reasoning Process] %s", truncateToolOutput(msg.ReasoningContent, 500))
 		}
@@ -325,8 +346,23 @@ func runOpenAILoop(
 
 		for _, tc := range toolCallsToRun {
 			log.Printf("[AI Agent] [Loop %d] Invoking tool '%s' with args: %s", i+1, tc.Function.Name, tc.Function.Arguments)
+			var parsedArgs any
+			if err := json.Unmarshal([]byte(tc.Function.Arguments), &parsedArgs); err != nil {
+				parsedArgs = tc.Function.Arguments
+			}
 			if params.StreamEmitter != nil {
-				_ = params.StreamEmitter.EmitToolCall(nodeID, nodeName, tc.Function.Name, tc.Function.Arguments)
+				_ = params.StreamEmitter.Emit(orchestrator.StreamChunk{
+					Type:     orchestrator.ChunkTypeToolCall,
+					NodeID:   nodeID,
+					NodeName: nodeName,
+					Content:  tc.Function.Name,
+					Data: map[string]any{
+						"iteration": i + 1,
+						"tool":      tc.Function.Name,
+						"name":      tc.Function.Name,
+						"args":      parsedArgs,
+					},
+				})
 			}
 			toolStartTime := time.Now()
 			toolResult, execErr := executeToolByName(ctx, tc.Function.Name, tc.Function.Arguments, tools, params)
@@ -351,7 +387,22 @@ func runOpenAILoop(
 			}
 
 			if params.StreamEmitter != nil {
-				_ = params.StreamEmitter.EmitToolResult(nodeID, nodeName, tc.Function.Name, toolResult)
+				_ = params.StreamEmitter.Emit(orchestrator.StreamChunk{
+					Type:     orchestrator.ChunkTypeToolResult,
+					NodeID:   nodeID,
+					NodeName: nodeName,
+					Content:  tc.Function.Name,
+					Data: map[string]any{
+						"iteration":  i + 1,
+						"tool":       tc.Function.Name,
+						"name":       tc.Function.Name,
+						"durationMs": toolDurationMs,
+						"duration":   formattedDuration,
+						"success":    execErr == nil,
+						"error":      stepErr,
+						"result":     toolResult,
+					},
+				})
 			}
 
 			// Trunca resultados grandes de forma segura contra corte de runes UTF-8

@@ -3,12 +3,15 @@ package ai_agent
 import (
 	"context"
 	"fmt"
+	"math"
+	"sort"
 	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	json "github.com/goccy/go-json"
+	"gorm.io/gorm"
 )
 
 func sanitizeToolName(name string) string {
@@ -285,31 +288,12 @@ func executeToolByName(
 			collection = coll
 		}
 		if params.DB != nil {
-			var docs []model.VectorDocument
 			queryText := strings.TrimSpace(fmt.Sprint(parsedArgs["query"]))
 			if queryText == "" || queryText == "<nil>" {
 				queryText = strings.TrimSpace(argsRaw)
 			}
 
-			if queryText != "" && queryText != "{}" {
-				params.DB.Where("collection = ? AND (content ILIKE ? OR metadata::text ILIKE ?)", collection, "%"+queryText+"%", "%"+queryText+"%").Limit(5).Find(&docs)
-				if len(docs) == 0 {
-					words := strings.Fields(queryText)
-					if len(words) > 0 {
-						params.DB.Where("collection = ? AND content ILIKE ?", collection, "%"+words[0]+"%").Limit(5).Find(&docs)
-					}
-				}
-			} else {
-				params.DB.Where("collection = ?", collection).Limit(5).Find(&docs)
-			}
-
-			results := make([]map[string]any, 0, len(docs))
-			for _, d := range docs {
-				results = append(results, map[string]any{
-					"content":    d.Content,
-					"collection": d.Collection,
-				})
-			}
+			results := executeHybridRetriever(params.DB, collection, queryText, 5)
 			return map[string]any{
 				"collection": collection,
 				"query":      queryText,
@@ -487,4 +471,148 @@ func executeToolByName(
 			"success": true,
 		}, nil
 	}
+}
+
+type hybridDocResult struct {
+	ID         string  `gorm:"column:id"`
+	Content    string  `gorm:"column:content"`
+	Collection string  `gorm:"column:collection"`
+	RRFScore   float64 `gorm:"column:rrf_score"`
+}
+
+// executeHybridRetriever implements hybrid document retrieval combining PostgreSQL
+// full-text search (tsvector + websearch_to_tsquery) and exact/semantic rank fusion via RRF.
+func executeHybridRetriever(db *gorm.DB, collection, queryText string, topK int) []map[string]any {
+	if topK <= 0 {
+		topK = 5
+	}
+	if queryText == "" || queryText == "{}" {
+		var docs []model.VectorDocument
+		db.Where("collection = ?", collection).Limit(topK).Find(&docs)
+		results := make([]map[string]any, 0, len(docs))
+		for _, d := range docs {
+			results = append(results, map[string]any{
+				"content":    d.Content,
+				"collection": d.Collection,
+				"rrf_score":  math.Round((1.0/60.0)*10000) / 10000,
+			})
+		}
+		return results
+	}
+
+	// 1. Tentar busca híbrida nativa no PostgreSQL (Full-Text Search com tsvector e websearch_to_tsquery)
+	if db.Dialector != nil && db.Dialector.Name() == "postgres" {
+		var pgResults []hybridDocResult
+		rawSQL := `
+			WITH keyword_search AS (
+				SELECT id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('portuguese', ?)) DESC) as rank
+				FROM vector_documents
+				WHERE collection = ? AND tsv @@ websearch_to_tsquery('portuguese', ?)
+				LIMIT 20
+			),
+			semantic_fallback AS (
+				SELECT id, ROW_NUMBER() OVER (ORDER BY id DESC) as rank
+				FROM vector_documents
+				WHERE collection = ? AND (content ILIKE ? OR metadata::text ILIKE ?)
+				LIMIT 20
+			)
+			SELECT vd.id, vd.content, vd.collection,
+			       COALESCE(1.0 / (60.0 + k.rank), 0.0) + COALESCE(1.0 / (60.0 + s.rank), 0.0) as rrf_score
+			FROM vector_documents vd
+			LEFT JOIN keyword_search k ON vd.id = k.id
+			LEFT JOIN semantic_fallback s ON vd.id = s.id
+			WHERE k.id IS NOT NULL OR s.id IS NOT NULL
+			ORDER BY rrf_score DESC LIMIT ?;
+		`
+		likePattern := "%" + queryText + "%"
+		if err := db.Raw(rawSQL, queryText, collection, queryText, collection, likePattern, likePattern, topK).Scan(&pgResults).Error; err == nil && len(pgResults) > 0 {
+			results := make([]map[string]any, 0, len(pgResults))
+			for _, r := range pgResults {
+				results = append(results, map[string]any{
+					"content":    r.Content,
+					"collection": r.Collection,
+					"rrf_score":  math.Round(r.RRFScore*10000) / 10000,
+				})
+			}
+			return results
+		}
+	}
+
+	// 2. Fallback resiliente com RRF em memória (funciona em SQLite, Postgres sem tsv ou testes unitários)
+	var allDocs []model.VectorDocument
+	db.Where("collection = ?", collection).Find(&allDocs)
+	return calculateRRFMatches(allDocs, queryText, topK)
+}
+
+func calculateRRFMatches(allDocs []model.VectorDocument, queryText string, topK int) []map[string]any {
+	if len(allDocs) == 0 {
+		return []map[string]any{}
+	}
+
+	type scoredItem struct {
+		doc      model.VectorDocument
+		rrfScore float64
+	}
+
+	words := strings.Fields(strings.ToLower(queryText))
+	queryLower := strings.ToLower(queryText)
+
+	var scoredList []scoredItem
+	for _, doc := range allDocs {
+		contentLower := strings.ToLower(doc.Content)
+		metaLower := strings.ToLower(string(doc.Metadata))
+
+		var rankLexical float64 = 0
+		var rankSemantic float64 = 0
+
+		// Correspondência exata da frase completa
+		if strings.Contains(contentLower, queryLower) || strings.Contains(metaLower, queryLower) {
+			rankLexical = 1.0
+		}
+
+		// Contagem de palavras individuais encontradas
+		matchCount := 0
+		for _, w := range words {
+			if len(w) >= 2 && (strings.Contains(contentLower, w) || strings.Contains(metaLower, w)) {
+				matchCount++
+			}
+		}
+
+		if matchCount > 0 {
+			// Mais palavras encontradas => rank semântico melhor (menor rank numérico)
+			rankSemantic = float64(len(words) - matchCount + 1)
+		}
+
+		if rankLexical > 0 || rankSemantic > 0 {
+			var score float64
+			if rankLexical > 0 {
+				score += 1.0 / (60.0 + rankLexical)
+			}
+			if rankSemantic > 0 {
+				score += 1.0 / (60.0 + rankSemantic)
+			}
+			scoredList = append(scoredList, scoredItem{
+				doc:      doc,
+				rrfScore: score,
+			})
+		}
+	}
+
+	sort.Slice(scoredList, func(i, j int) bool {
+		return scoredList[i].rrfScore > scoredList[j].rrfScore
+	})
+
+	if len(scoredList) > topK {
+		scoredList = scoredList[:topK]
+	}
+
+	results := make([]map[string]any, 0, len(scoredList))
+	for _, item := range scoredList {
+		results = append(results, map[string]any{
+			"content":    item.doc.Content,
+			"collection": item.doc.Collection,
+			"rrf_score":  math.Round(item.rrfScore*10000) / 10000,
+		})
+	}
+	return results
 }
