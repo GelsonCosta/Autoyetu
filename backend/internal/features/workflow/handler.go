@@ -1,11 +1,21 @@
 package workflow
 
 import (
+	"context"
+	"fmt"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/expr-lang/expr"
 	"github.com/gin-gonic/gin"
+	json "github.com/goccy/go-json"
+
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
+	"github.com/gelsoncosta/autoyetu/internal/orchestrator/sandbox"
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
 
 type Handler struct {
@@ -179,4 +189,212 @@ func (h *Handler) RestoreVersion(c *gin.Context) {
 		"message":  "versão restaurada com sucesso",
 		"workflow": workflow,
 	})
+}
+
+func (h *Handler) EvalExpression(c *gin.Context) {
+	var req EvalExpressionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, EvalExpressionResponse{
+			Success: false,
+			Error:   "Requisição inválida: " + err.Error(),
+		})
+		return
+	}
+
+	result, valType, err := evaluateExpression(c.Request.Context(), req.Expression, req.Context)
+	if err != nil {
+		c.JSON(http.StatusOK, EvalExpressionResponse{
+			Success: false,
+			Error:   err.Error(),
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, EvalExpressionResponse{
+		Success: true,
+		Result:  result,
+		Type:    valType,
+	})
+}
+
+func evaluateExpression(ctx context.Context, exprStr string, rawCtx map[string]any) (any, string, error) {
+	trimmed := strings.TrimSpace(exprStr)
+	if trimmed == "" {
+		return "", "string", nil
+	}
+
+	if rawCtx == nil {
+		rawCtx = make(map[string]any)
+	}
+
+	// Prepara ambiente com variáveis de conveniência
+	env := make(map[string]any)
+	for k, v := range rawCtx {
+		env[k] = v
+	}
+
+	if j, ok := rawCtx["json"]; ok {
+		env["$json"] = j
+	} else if j, ok := rawCtx["$json"]; ok {
+		env["json"] = j
+	} else {
+		env["$json"] = rawCtx
+		env["json"] = rawCtx
+	}
+	env["$context"] = rawCtx
+	env["$node"] = rawCtx
+
+	if items, ok := rawCtx["items"]; ok {
+		env["$items"] = items
+		env["items"] = items
+	}
+
+	// Caso 1: Bloco único {{ ... }}
+	hasSingleBlock := strings.HasPrefix(trimmed, "{{") && strings.HasSuffix(trimmed, "}}") && strings.Count(trimmed, "{{") == 1
+	if hasSingleBlock {
+		inner := strings.TrimSpace(trimmed[2 : len(trimmed)-2])
+
+		// 1. Tenta expr-lang primeiro para expressões matemáticas / lógicas (ex: $json.total * 1.14)
+		if prog, err := expr.Compile(inner, expr.Env(env)); err == nil {
+			if out, err := expr.Run(prog, env); err == nil {
+				return out, determineType(out), nil
+			}
+		}
+
+		// 2. Tenta QuickJS se pool estiver inicializado
+		if sb := executors.GetCodeSandboxPool(); sb != nil {
+			jsCode := "return (" + inner + ");"
+			jsCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+			defer cancel()
+			execRes, err := sb.Execute(jsCtx, sandbox.ExecOptions{
+				Code:    jsCode,
+				Context: env,
+				Timeout: 200 * time.Millisecond,
+			})
+			if err == nil && len(execRes.Output) > 0 {
+				first := execRes.Output[0]
+				if resVal, ok := first["result"]; ok {
+					return resVal, determineType(resVal), nil
+				}
+				return first, determineType(first), nil
+			}
+		}
+
+		// 3. Fallback para Go template rendering (ex: {{ .name }} ou {{ add .total 10 }})
+		rendered, err := template.Render(trimmed, env)
+		if err == nil {
+			val, vType := smartCastString(rendered)
+			return val, vType, nil
+		}
+		return nil, "", err
+	}
+
+	// Caso 2: Interpolação de texto com múltiplas tags (ex: "Pedido {{ $json.id }} total é {{ $json.val }}")
+	if strings.Contains(trimmed, "{{") {
+		rendered, err := template.Render(trimmed, env)
+		if err != nil {
+			return nil, "", err
+		}
+		val, vType := smartCastString(rendered)
+		return val, vType, nil
+	}
+
+	// Caso 3: Expressão pura sem tags {{ }} (ex: $json.total * 1.14 ou total > 50)
+	if prog, err := expr.Compile(trimmed, expr.Env(env)); err == nil {
+		out, err := expr.Run(prog, env)
+		if err == nil {
+			return out, determineType(out), nil
+		}
+		return nil, "", err
+	}
+
+	// Fallback para QuickJS para sintaxe JS (ex: items.map(x => x.name))
+	if sb := executors.GetCodeSandboxPool(); sb != nil {
+		jsCode := "return (" + trimmed + ");"
+		jsCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		execRes, err := sb.Execute(jsCtx, sandbox.ExecOptions{
+			Code:    jsCode,
+			Context: env,
+			Timeout: 200 * time.Millisecond,
+		})
+		if err == nil && len(execRes.Output) > 0 {
+			first := execRes.Output[0]
+			if resVal, ok := first["result"]; ok {
+				return resVal, determineType(resVal), nil
+			}
+			return first, determineType(first), nil
+		} else if err != nil {
+			return nil, "", err
+		}
+	}
+
+	// Se falhou tudo, compila com expr para retornar mensagem de erro amigável de sintaxe
+	_, err := expr.Compile(trimmed, expr.Env(env))
+	if err != nil {
+		return nil, "", err
+	}
+	return nil, "", fmt.Errorf("não foi possível avaliar a expressão")
+}
+
+func smartCastString(s string) (any, string) {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "true" {
+		return true, "boolean"
+	}
+	if trimmed == "false" {
+		return false, "boolean"
+	}
+	if trimmed == "null" || trimmed == "nil" {
+		return nil, "null"
+	}
+	if i, err := strconv.ParseInt(trimmed, 10, 64); err == nil && (trimmed == "0" || !strings.HasPrefix(trimmed, "0")) {
+		return i, "number"
+	}
+	if f, err := strconv.ParseFloat(trimmed, 64); err == nil && (trimmed == "0" || !strings.HasPrefix(trimmed, "0") || strings.HasPrefix(trimmed, "0.")) {
+		return f, "number"
+	}
+	if (strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")) ||
+		(strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]")) {
+		var parsed any
+		if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
+			return parsed, determineType(parsed)
+		}
+	}
+	return s, "string"
+}
+
+func determineType(val any) string {
+	if val == nil {
+		return "null"
+	}
+	switch val.(type) {
+	case bool:
+		return "boolean"
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return "number"
+	case string:
+		return "string"
+	case []any, []map[string]any, []string, []int:
+		return "array"
+	case map[string]any, map[any]any:
+		return "object"
+	default:
+		rt := reflect.TypeOf(val)
+		if rt != nil {
+			switch rt.Kind() {
+			case reflect.Slice, reflect.Array:
+				return "array"
+			case reflect.Map, reflect.Struct:
+				return "object"
+			case reflect.Bool:
+				return "boolean"
+			case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+				reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+				reflect.Float32, reflect.Float64:
+				return "number"
+			}
+		}
+		return "string"
+	}
 }

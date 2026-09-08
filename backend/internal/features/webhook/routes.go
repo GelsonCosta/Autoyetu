@@ -28,6 +28,8 @@ func RegisterProtectedRoutes(protected *gin.RouterGroup, handler *Handler) {
 	}
 	execRateLimit := middleware.RateLimit(redis.Client, 100, time.Minute)
 	protected.POST("/webhooks/:workflowId/test", execRateLimit, handler.TestTrigger)
+	protected.GET("/webhooks/:workflowId/inspections/:nodeId", handler.GetRecentEvents)
+	protected.DELETE("/webhooks/:workflowId/inspections/:nodeId", handler.ClearEvents)
 }
 
 func RegisterRoutes(public *gin.RouterGroup, protected *gin.RouterGroup, handler *Handler) {

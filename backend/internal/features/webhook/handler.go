@@ -149,6 +149,7 @@ func (h *Handler) Trigger(c *gin.Context) {
 	}
 
 	parsedBody := parseBody(body, c.GetHeader("Content-Type"))
+	recordIncomingWebhook(c.Request.Context(), c, workflowID, startNodeID, parsedBody)
 
 	// Filtra recibos de status do WhatsApp (sent, delivered, read) para não disparar o workflow desnecessariamente
 	if isWhatsAppStatusUpdate(parsedBody) {
@@ -335,6 +336,7 @@ func (h *Handler) TriggerTest(c *gin.Context) {
 	}
 
 	parsedBody := parseBody(body, c.GetHeader("Content-Type"))
+	recordIncomingWebhook(c.Request.Context(), c, workflowID, startNodeID, parsedBody)
 
 	// Filtra recibos de status do WhatsApp (sent, delivered, read) para não disparar o workflow desnecessariamente
 	if isWhatsAppStatusUpdate(parsedBody) {
@@ -941,5 +943,61 @@ func isWhatsAppStatusUpdate(body any) bool {
 	}
 
 	return false
+}
+
+func recordIncomingWebhook(ctx context.Context, c *gin.Context, workflowID, nodeID string, parsedBody any) {
+	if nodeID == "" || workflowID == "" {
+		return
+	}
+	headersMap := make(map[string]string)
+	for k, v := range c.Request.Header {
+		if len(v) > 0 {
+			headersMap[k] = v[0]
+		}
+	}
+	queryMap := make(map[string]string)
+	for k, v := range c.Request.URL.Query() {
+		if len(v) > 0 {
+			queryMap[k] = v[0]
+		}
+	}
+	_ = RecordWebhookEvent(ctx, workflowID, nodeID, CapturedWebhookEvent{
+		ID:        uuid.New().String(),
+		Timestamp: time.Now(),
+		Method:    c.Request.Method,
+		Headers:   headersMap,
+		Query:     queryMap,
+		Body:      parsedBody,
+		ClientIP:  c.ClientIP(),
+	})
+}
+
+func (h *Handler) GetRecentEvents(c *gin.Context) {
+	workflowID := c.Param("workflowId")
+	nodeID := c.Param("nodeId")
+
+	events, err := GetRecentWebhookEvents(c.Request.Context(), workflowID, nodeID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"events": events,
+	})
+}
+
+func (h *Handler) ClearEvents(c *gin.Context) {
+	workflowID := c.Param("workflowId")
+	nodeID := c.Param("nodeId")
+
+	if err := ClearWebhookEvents(c.Request.Context(), workflowID, nodeID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"status": "cleared",
+	})
 }
 

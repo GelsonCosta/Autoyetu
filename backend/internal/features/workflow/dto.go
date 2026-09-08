@@ -25,3 +25,15 @@ type UpdateWorkflowRequest struct {
 type PublishWorkflowRequest struct {
 	Version int `json:"version"`
 }
+
+type EvalExpressionRequest struct {
+	Expression string         `json:"expression"`
+	Context    map[string]any `json:"context"`
+}
+
+type EvalExpressionResponse struct {
+	Success bool   `json:"success"`
+	Result  any    `json:"result"`
+	Type    string `json:"type"`
+	Error   string `json:"error,omitempty"`
+}

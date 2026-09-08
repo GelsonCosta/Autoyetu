@@ -125,3 +125,73 @@ export async function publishWorkflowAction(id: string, version?: number) {
     return { success: false, error: error.message };
   }
 }
+
+export async function testSingleNodeAction(
+  workflowId: string,
+  nodeId: string,
+  body?: { mockInput?: Record<string, any>; nodeData?: Record<string, any> }
+) {
+  try {
+    const res = await fetchApi(`/workflows/${workflowId}/test-node/${nodeId}`, {
+      method: "POST",
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { success: true, data: res };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
+export interface CapturedWebhookEvent {
+  id: string;
+  timestamp: string;
+  method: string;
+  headers?: Record<string, string>;
+  query?: Record<string, string>;
+  body?: any;
+  clientIp?: string;
+}
+
+export async function getWebhookInspectionsAction(workflowId: string, nodeId: string) {
+  try {
+    const res = await fetchApi(`/webhooks/${workflowId}/inspections/${nodeId}`, {
+      method: "GET",
+    });
+    return { success: true, data: (res?.events || []) as CapturedWebhookEvent[] };
+  } catch (error: any) {
+    return { success: false, error: error.message, data: [] as CapturedWebhookEvent[] };
+  }
+}
+
+export async function clearWebhookInspectionsAction(workflowId: string, nodeId: string) {
+  try {
+    await fetchApi(`/webhooks/${workflowId}/inspections/${nodeId}`, {
+      method: "DELETE",
+    });
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
+export interface EvalExpressionResponse {
+  success: boolean;
+  result?: any;
+  type?: string;
+  error?: string;
+}
+
+export async function evalExpressionAction(
+  expression: string,
+  context: Record<string, any>
+): Promise<EvalExpressionResponse> {
+  try {
+    const res = await fetchApi("/workflows/eval-expression", {
+      method: "POST",
+      body: JSON.stringify({ expression, context }),
+    });
+    return res as EvalExpressionResponse;
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}

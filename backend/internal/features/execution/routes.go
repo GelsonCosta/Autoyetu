@@ -13,6 +13,7 @@ func RegisterRoutes(protected *gin.RouterGroup, handler *Handler) {
 
 	// Disparo de Execução
 	protected.POST("/workflows/:id/execute", execRateLimit, handler.Execute)
+	protected.POST("/workflows/:id/test-node/:nodeId", handler.TestSingleNode)
 
 	// Consulta de Execuções e Retoma
 	protected.GET("/executions", handler.List)

@@ -450,3 +450,211 @@ func isTriggerNode(nodeType string) bool {
 	}
 	return false
 }
+
+type TestNodeRequestBody struct {
+	MockInput map[string]any `json:"mockInput,omitempty"`
+	MockData  map[string]any `json:"mockData,omitempty"`
+	NodeData  map[string]any `json:"nodeData,omitempty"`
+}
+
+func (h *Handler) TestSingleNode(c *gin.Context) {
+	userID := c.GetUint("userID")
+	workspaceID := c.GetString("workspaceID")
+	workflowID := c.Param("id")
+	nodeID := c.Param("nodeId")
+
+	var workflow model.Workflow
+	if err := h.db.Where("id = ? AND workspace_id = ?", workflowID, workspaceID).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
+
+	version := workflow.DraftVersion
+	var wv model.WorkflowVersion
+	if err := h.db.Where("workflow_id = ? AND version = ?", workflowID, version).Order("created_at DESC").First(&wv).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "versão de rascunho do workflow não encontrada"})
+		return
+	}
+
+	var snapshot model.WorkflowSnapshot
+	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao ler snapshot do workflow"})
+		return
+	}
+
+	nodes := snapshot.Nodes
+	connections := snapshot.Connections
+
+	var targetNode *model.Node
+	for i := range nodes {
+		if nodes[i].ID == nodeID {
+			targetNode = &nodes[i]
+			break
+		}
+	}
+	if targetNode == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "node não encontrado no workflow"})
+		return
+	}
+
+	var body TestNodeRequestBody
+	_ = c.ShouldBindJSON(&body)
+	if body.MockInput == nil && body.MockData != nil {
+		body.MockInput = body.MockData
+	}
+	if body.NodeData != nil {
+		targetNode.Data = body.NodeData
+	}
+
+	// 1. Resolve context from parent nodes or mockInput
+	resolvedInput := make(map[string]any)
+	if body.MockInput != nil && len(body.MockInput) > 0 {
+		for k, v := range body.MockInput {
+			resolvedInput[k] = v
+		}
+	} else {
+		var incomingNodeIDs []string
+		for _, conn := range connections {
+			if conn.ToNodeID == nodeID {
+				incomingNodeIDs = append(incomingNodeIDs, conn.FromNodeID)
+			}
+		}
+
+		for _, pID := range incomingNodeIDs {
+			// Check if parent node has pinnedData
+			for _, n := range nodes {
+				if n.ID == pID {
+					if pinned, ok := n.Data["pinnedData"]; ok && pinned != nil {
+						if parsed, ok := orchestrator.ParsePinnedData(pinned); ok {
+							for k, v := range parsed {
+								resolvedInput[k] = v
+							}
+						}
+					}
+					break
+				}
+			}
+			// If not resolved from pinnedData, check latest node_io_data from DB
+			if len(resolvedInput) == 0 {
+				var lastIO model.NodeIOData
+				if err := h.db.Where("node_id = ?", pID).Order("created_at DESC").First(&lastIO).Error; err == nil && len(lastIO.OutputData) > 0 {
+					for k, v := range lastIO.OutputData {
+						resolvedInput[k] = v
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Prepare orchestrator data
+	var engineNodes []orchestrator.NodeData
+	for _, n := range nodes {
+		engineNodes = append(engineNodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
+	}
+	var engineConns []orchestrator.ConnectionData
+	for _, conn := range connections {
+		fromPort := conn.FromOutput
+		if fromPort == "" {
+			fromPort = "main"
+		}
+		toPort := conn.ToInput
+		if toPort == "" {
+			toPort = "main"
+		}
+		engineConns = append(engineConns, orchestrator.ConnectionData{
+			FromNodeID: conn.FromNodeID, FromPort: fromPort,
+			ToNodeID: conn.ToNodeID, ToPort: toPort,
+		})
+	}
+
+	// 3. Execution options
+	execID := uuid.New().String()
+	execOptions := orchestrator.ExecutionOptions{
+		Mode:             "single",
+		TargetNodeID:     nodeID,
+		SkipTriggerCheck: true,
+		IsTest:           true,
+		PersistenceMode:  orchestrator.PersistenceInMemory,
+		PinnedData:       make(map[string]orchestrator.WorkflowContext),
+	}
+	if len(resolvedInput) > 0 {
+		execOptions.PinnedData[nodeID] = resolvedInput
+	}
+	for _, n := range nodes {
+		if pinned, ok := n.Data["pinnedData"]; ok && pinned != nil {
+			if parsed, ok := orchestrator.ParsePinnedData(pinned); ok {
+				execOptions.PinnedData[n.ID] = parsed
+			}
+		}
+	}
+
+	// 4. Run isolated execution
+	start := time.Now()
+	outCtx, execErr := h.engine.ExecuteWithOptions(
+		c.Request.Context(),
+		workflowID,
+		execID,
+		engineNodes,
+		engineConns,
+		userID,
+		workspaceID,
+		h.sseHub,
+		resolvedInput,
+		execOptions,
+	)
+	durationMs := time.Since(start).Milliseconds()
+
+	// 5. Extract output of target node
+	var nodeOutput any
+	if outCtx != nil {
+		if byNode, ok := outCtx["__byNode"].(map[string]any); ok {
+			if nodeVal, ok := byNode[nodeID]; ok {
+				nodeOutput = nodeVal
+			}
+		}
+		if nodeOutput == nil {
+			nodeOutput = outCtx
+		}
+	}
+
+	// 6. Save lightweight node_io_data record so canvas/editor immediately sees it
+	var outMap model.JSON
+	if m, ok := nodeOutput.(map[string]any); ok {
+		outMap = model.JSON(m)
+	} else if nodeOutput != nil {
+		outMap = model.JSON{"output": nodeOutput}
+	} else {
+		outMap = make(model.JSON)
+	}
+
+	ioRecord := model.NodeIOData{
+		ID:          uuid.New().String(),
+		ExecutionID: execID,
+		NodeID:      nodeID,
+		RunIndex:    0,
+		InputData:   model.JSON(resolvedInput),
+		OutputData:  outMap,
+		CreatedAt:   time.Now(),
+	}
+	_ = h.db.Create(&ioRecord)
+
+	if execErr != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success":    false,
+			"error":      execErr.Error(),
+			"nodeId":     nodeID,
+			"durationMs": durationMs,
+			"input":      resolvedInput,
+			"output":     nodeOutput,
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success":    true,
+		"nodeId":     nodeID,
+		"durationMs": durationMs,
+		"input":      resolvedInput,
+		"output":     nodeOutput,
+	})
+}

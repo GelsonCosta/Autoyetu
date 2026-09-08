@@ -24,6 +24,10 @@ func ShutdownCodeSandboxPool() {
 	}
 }
 
+func GetCodeSandboxPool() sandbox.SandboxEngine {
+	return codeSandboxPool
+}
+
 func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	if codeSandboxPool == nil {
 		return nil, fmt.Errorf("code sandbox pool not initialized")
