@@ -8,12 +8,84 @@ import { useUpdateWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { toast } from "sonner";
 import { generateUniqueVariableName } from "../utils/naming";
 
-export function useKeyboardShortcuts(workflowId: string) {
-  const { getNodes, getEdges, setNodes, addNodes, addEdges, deleteElements } =
+export function useKeyboardShortcuts(
+  workflowId: string,
+  history?: { undo: () => void; redo: () => void }
+) {
+  const { getNodes, getEdges, setNodes, addNodes, addEdges, deleteElements, fitView } =
     useReactFlow();
   const nodes = useAtomValue(nodesAtom);
   const edges = useAtomValue(edgesAtom);
   const saveWorkflow = useUpdateWorkflow();
+
+  // Ctrl+D - Duplicate selected nodes directly with offset
+  const handleDuplicate = useCallback(() => {
+    const selectedNodes = getNodes().filter((n) => n.selected);
+    if (selectedNodes.length === 0) return;
+
+    const currentNodes = getNodes();
+    const accumNodes = [...currentNodes];
+
+    // Deselect current nodes
+    setNodes((nodes) => nodes.map((n) => ({ ...n, selected: false })));
+
+    const newNodes = selectedNodes.map((node) => {
+      const nodeData = { ...(node.data || {}) };
+      if (nodeData.variableName && node.type) {
+        nodeData.variableName = generateUniqueVariableName(node.type, accumNodes);
+      }
+      const cloned = {
+        ...node,
+        id: crypto.randomUUID(),
+        position: {
+          x: node.position.x + 40,
+          y: node.position.y + 40,
+        },
+        data: nodeData,
+        selected: true,
+      };
+      accumNodes.push(cloned);
+      return cloned;
+    });
+
+    addNodes(newNodes);
+    toast.success(`${newNodes.length} node(s) duplicado(s)`);
+  }, [getNodes, setNodes, addNodes]);
+
+  // D - Toggle active/disabled status of selected nodes
+  const handleToggleDisabled = useCallback(() => {
+    const selectedNodes = getNodes().filter((n) => n.selected);
+    if (selectedNodes.length === 0) return;
+
+    const anyEnabled = selectedNodes.some((n) => !(n.data as any)?.disabled);
+    setNodes((nodes) =>
+      nodes.map((node) => {
+        if (!node.selected) return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            disabled: anyEnabled,
+          },
+        };
+      })
+    );
+    toast.info(anyEnabled ? "Node(s) desativado(s)" : "Node(s) reativado(s)");
+  }, [getNodes, setNodes]);
+
+  // F - Focus selected node(s) or fit whole view
+  const handleFitView = useCallback(() => {
+    const selectedNodes = getNodes().filter((n) => n.selected);
+    if (selectedNodes.length > 0) {
+      fitView({
+        nodes: selectedNodes,
+        duration: 400,
+        padding: 0.3,
+      });
+    } else {
+      fitView({ duration: 400, padding: 0.2 });
+    }
+  }, [getNodes, fitView]);
 
   // Ctrl+S - Save
   const handleSave = useCallback(async () => {
@@ -173,7 +245,32 @@ export function useKeyboardShortcuts(workflowId: string) {
         return;
       }
 
-      if (isCtrl && e.key.toLowerCase() === "c") {
+      if (isCtrl && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("editor:toggle-search"));
+      } else if (e.shiftKey && e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("editor:auto-layout"));
+      } else if (isCtrl && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        handleDuplicate();
+      } else if (!isCtrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        handleToggleDisabled();
+      } else if (!isCtrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        handleFitView();
+      } else if (isCtrl && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          history?.redo();
+        } else {
+          history?.undo();
+        }
+      } else if (isCtrl && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        history?.redo();
+      } else if (isCtrl && e.key.toLowerCase() === "c") {
         e.preventDefault();
         handleCopy();
       } else if (isCtrl && e.key.toLowerCase() === "v") {
@@ -190,5 +287,15 @@ export function useKeyboardShortcuts(workflowId: string) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleSave, handleCopy, handlePaste, handleSelectAll, handleDelete]);
+  }, [
+    handleSave,
+    handleCopy,
+    handlePaste,
+    handleSelectAll,
+    handleDelete,
+    handleDuplicate,
+    handleToggleDisabled,
+    handleFitView,
+    history,
+  ]);
 }

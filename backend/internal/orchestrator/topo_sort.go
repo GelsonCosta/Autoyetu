@@ -65,6 +65,9 @@ func filterReachableNodes(nodes []NodeData, connections []ConnectionData) []Node
     nodeSet := make(map[string]bool)
 
     for _, node := range nodes {
+        if node.Type == "STICKY_NOTE" || node.Type == "NOTE" {
+            continue
+        }
         nodeSet[node.ID] = true
     }
 
@@ -109,6 +112,9 @@ func filterReachableNodes(nodes []NodeData, connections []ConnectionData) []Node
 
     var filtered []NodeData
     for _, node := range nodes {
+        if node.Type == "STICKY_NOTE" || node.Type == "NOTE" {
+            continue
+        }
         if visited[node.ID] {
             filtered = append(filtered, node)
         }

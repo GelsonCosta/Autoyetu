@@ -2,10 +2,14 @@
 
 import "@xyflow/react/dist/style.css";
 import { useSuspenseWorkflow } from "@/features/workflows/hooks/use-workflows";
-import { Loader2Icon, AlertCircleIcon } from "lucide-react";
+import { Loader2Icon, AlertCircleIcon, Undo2Icon, Redo2Icon, LayoutGridIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { editorAtom, nodesAtom, edgesAtom, editorModeAtom } from "../store/atoms";
+import { useCanvasHistory } from "../hooks/use-canvas-history";
+import { applyAutoLayout } from "../utils/auto-layout";
+import { CanvasSearchBar } from "./canvas-search-bar";
 import {
   type Node,
   type NodeChange,
@@ -68,8 +72,9 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   const editorMode = useAtomValue(editorModeAtom);
   const isEditingAllowed = editorMode === "EDIT_MODE";
 
+  const history = useCanvasHistory();
   useWorkflowWebSocket();
-  useKeyboardShortcuts(workflowId);
+  useKeyboardShortcuts(workflowId, history);
 
   // Build nodeTypes dynamically from descriptors, with fallback for deleted/custom canvas nodes
   const nodeTypes = useMemo(() => {
@@ -125,6 +130,49 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
     },
     [setEdges, isEditingAllowed],
   );
+
+  const onConnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, connectionState: any) => {
+      if (!isEditingAllowed) return;
+      if (!connectionState?.isValid && connectionState?.fromNode) {
+        const clientX =
+          "clientX" in event
+            ? event.clientX
+            : (event as TouchEvent).touches?.[0]?.clientX || 0;
+        const clientY =
+          "clientY" in event
+            ? event.clientY
+            : (event as TouchEvent).touches?.[0]?.clientY || 0;
+
+        (window as any).__editorQuickAddNode?.({
+          sourceNodeId: connectionState.fromNode.id,
+          sourceHandle: connectionState.fromHandle?.id || "main",
+          clientX,
+          clientY,
+        });
+      }
+    },
+    [isEditingAllowed],
+  );
+
+  const handleRunAutoLayout = useCallback(() => {
+    if (!isEditingAllowed || nodes.length === 0) return;
+    const newNodes = applyAutoLayout(nodes, edges, {
+      horizontalSpacing: 220,
+      verticalSpacing: 110,
+    });
+    setNodes(newNodes);
+    toast.success("Workflow auto-organizado!");
+    setTimeout(() => {
+      editor?.fitView({ duration: 400, padding: 0.2 });
+    }, 50);
+  }, [nodes, edges, isEditingAllowed, setNodes, editor]);
+
+  useEffect(() => {
+    const onAutoLayoutEvent = () => handleRunAutoLayout();
+    window.addEventListener("editor:auto-layout", onAutoLayoutEvent);
+    return () => window.removeEventListener("editor:auto-layout", onAutoLayoutEvent);
+  }, [handleRunAutoLayout]);
 
   const onDragOver = useCallback((event: React.DragEvent) => {
     event.preventDefault();
@@ -283,6 +331,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onConnectEnd={onConnectEnd}
         onDragOver={onDragOver}
         onDrop={onDrop}
         onPaneContextMenu={onPaneContextMenu}
@@ -304,6 +353,41 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <Controls />
         <MiniMap />
+        <Panel position="top-left" className="m-3">
+          <div className="flex items-center gap-1 bg-background/95 backdrop-blur-xs border border-border/80 p-1 rounded-lg shadow-xs">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-muted-foreground hover:text-foreground disabled:opacity-40"
+              disabled={!history.canUndo || !isEditingAllowed}
+              onClick={history.undo}
+              title="Desfazer (Ctrl+Z)"
+            >
+              <Undo2Icon className="w-3.5 h-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-muted-foreground hover:text-foreground disabled:opacity-40"
+              disabled={!history.canRedo || !isEditingAllowed}
+              onClick={history.redo}
+              title="Refazer (Ctrl+Y)"
+            >
+              <Redo2Icon className="w-3.5 h-3.5" />
+            </Button>
+            <div className="h-4 w-px bg-border/60 mx-0.5" />
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-muted-foreground hover:text-foreground disabled:opacity-40"
+              disabled={!isEditingAllowed || nodes.length === 0}
+              onClick={handleRunAutoLayout}
+              title="Organizar Workflow Automaticamente (Shift+Alt+F)"
+            >
+              <LayoutGridIcon className="w-3.5 h-3.5 text-primary" />
+            </Button>
+          </div>
+        </Panel>
         <Panel position="top-right">
           <div className="flex items-center gap-2">
             <WorkflowImportExport workflowId={workflowId} />
@@ -316,6 +400,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
           </Panel>
         )}
       </ReactFlow>
+      <CanvasSearchBar />
       <EditorContextMenu />
     </div>
   );

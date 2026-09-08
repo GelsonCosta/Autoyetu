@@ -13,7 +13,10 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   HardDriveIcon,
+  CopyIcon,
+  CheckIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import Editor from "@monaco-editor/react";
@@ -222,14 +225,37 @@ function SchemaNode({
   name,
   value,
   depth,
+  path = "",
 }: {
   name?: string;
   value: any;
   depth: number;
+  path?: string;
 }) {
   const [isOpen, setIsOpen] = useState(depth < 3);
+  const [copied, setCopied] = useState(false);
   const type = getType(value);
   const isExpandable = type === "object" || type === "array";
+
+  const currentPath = name
+    ? path
+      ? name === "[item]"
+        ? `${path}[0]`
+        : `${path}.${name}`
+      : name === "[item]"
+        ? "[0]"
+        : name
+    : path;
+
+  const handleCopy = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!currentPath) return;
+    const tag = `{{ $json.${currentPath} }}`;
+    navigator.clipboard.writeText(tag);
+    setCopied(true);
+    toast.success(`Copiado: ${tag}`);
+    setTimeout(() => setCopied(false), 1500);
+  };
 
   if (isExpandable) {
     let entries: { key: string; val: any }[] = [];
@@ -269,32 +295,48 @@ function SchemaNode({
 
     return (
       <div style={{ paddingLeft: depth > 0 ? 16 : 0 }}>
-        <button
-          type="button"
-          onClick={() => setIsOpen(!isOpen)}
-          className="flex items-center gap-1 hover:bg-muted/50 rounded px-1 py-0.5 w-full text-left cursor-pointer"
-        >
-          {entries.length > 0 ? (
-            <ChevronRightIcon
-              className={cn(
-                "w-3 h-3 transition-transform text-muted-foreground",
-                isOpen && "rotate-90",
+        <div className="group/row flex items-center justify-between hover:bg-muted/50 rounded px-1 py-0.5">
+          <button
+            type="button"
+            onClick={() => setIsOpen(!isOpen)}
+            className="flex items-center gap-1 flex-1 text-left cursor-pointer min-w-0"
+          >
+            {entries.length > 0 ? (
+              <ChevronRightIcon
+                className={cn(
+                  "w-3 h-3 transition-transform text-muted-foreground shrink-0",
+                  isOpen && "rotate-90",
+                )}
+              />
+            ) : (
+              <span className="w-3 shrink-0" />
+            )}
+            {name && (
+              <span className="text-foreground font-medium truncate">{name}</span>
+            )}
+            <span className={cn("text-[10px] shrink-0", getTypeColor(type))}>
+              {badgeText}
+            </span>
+          </button>
+          {currentPath && currentPath !== "[item]" && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="opacity-0 group-hover/row:opacity-100 p-0.5 hover:bg-muted rounded text-muted-foreground hover:text-foreground transition-opacity shrink-0 ml-1"
+              title={`Copiar tag {{ $json.${currentPath} }}`}
+            >
+              {copied ? (
+                <CheckIcon className="w-3 h-3 text-emerald-500" />
+              ) : (
+                <CopyIcon className="w-3 h-3" />
               )}
-            />
-          ) : (
-            <span className="w-3" />
+            </button>
           )}
-          {name && (
-            <span className="text-foreground font-medium">{name}</span>
-          )}
-          <span className={cn("text-[10px]", getTypeColor(type))}>
-            {badgeText}
-          </span>
-        </button>
+        </div>
         {isOpen && entries.length > 0 && (
           <div className="border-l border-border/50 ml-1.5">
             {entries.map(({ key, val }) => (
-              <SchemaNode key={key} name={key} value={val} depth={depth + 1} />
+              <SchemaNode key={key} name={key} value={val} depth={depth + 1} path={currentPath} />
             ))}
           </div>
         )}
@@ -306,11 +348,27 @@ function SchemaNode({
   return (
     <div
       style={{ paddingLeft: depth > 0 ? 16 : 0 }}
-      className="flex items-center gap-2 px-1 py-0.5"
+      className="group/row flex items-center justify-between hover:bg-muted/40 rounded px-1 py-0.5"
     >
-      <span className="w-3" /> {/* Spacer matching chevron width */}
-      {name && <span className="text-foreground font-medium">{name}</span>}
-      <span className={cn("text-[10px]", getTypeColor(type))}>{type}</span>
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="w-3 shrink-0" /> {/* Spacer matching chevron width */}
+        {name && <span className="text-foreground font-medium truncate">{name}</span>}
+        <span className={cn("text-[10px] shrink-0", getTypeColor(type))}>{type}</span>
+      </div>
+      {currentPath && (
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="opacity-0 group-hover/row:opacity-100 p-0.5 hover:bg-muted rounded text-muted-foreground hover:text-foreground transition-opacity shrink-0 ml-1"
+          title={`Copiar tag {{ $json.${currentPath} }}`}
+        >
+          {copied ? (
+            <CheckIcon className="w-3 h-3 text-emerald-500" />
+          ) : (
+            <CopyIcon className="w-3 h-3" />
+          )}
+        </button>
+      )}
     </div>
   );
 }

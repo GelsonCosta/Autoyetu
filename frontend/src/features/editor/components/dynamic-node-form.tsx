@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   NodeProperty,
   DisplayRule,
@@ -26,7 +26,13 @@ import {
   RefreshCw,
   SparklesIcon,
   BotIcon,
+  CheckCircle2Icon,
+  XCircleIcon,
+  InfoIcon,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { DataPillPicker } from "./data-pill-picker";
+import { evaluateLivePreview, evaluateIfCondition } from "../utils/expression-preview";
 
 import { Separator } from "@/components/ui/separator";
 import { Credential } from "@/features/credentials/types/credential.types";
@@ -125,6 +131,9 @@ export function DynamicNodeForm({
       }}
       className="space-y-4.5"
     >
+      {descriptor.type === "IF" && (
+        <LiveIfConditionBanner values={values} inputData={inputData} />
+      )}
       {filteredProperties.map((prop) => (
         <PropertyField
           key={prop.name}
@@ -152,6 +161,78 @@ export function DynamicNodeForm({
         </div>
       )}
     </form>
+  );
+}
+
+// ── Live IF Condition Banner ──────────────────────────────────
+
+function LiveIfConditionBanner({
+  values,
+  inputData,
+}: {
+  values: Record<string, any>;
+  inputData?: any;
+}) {
+  const evalResult = useMemo(() => {
+    return evaluateIfCondition(values, inputData);
+  }, [values, inputData]);
+
+  if (!evalResult) return null;
+
+  const { result, reason } = evalResult;
+
+  if (result === null) {
+    return (
+      <div className="flex items-start gap-2.5 p-3 rounded-lg border border-border/60 bg-muted/20 text-muted-foreground text-xs">
+        <InfoIcon className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
+        <div className="space-y-0.5">
+          <div className="font-semibold text-foreground">Prévia da Condição em Tempo Real</div>
+          <div className="text-[11.5px] leading-relaxed">{reason}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (result === true) {
+    return (
+      <div className="flex flex-col gap-1.5 p-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 font-semibold">
+            <CheckCircle2Icon className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>Condição Verdadeira (True)</span>
+          </div>
+          <Badge
+            variant="outline"
+            className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] uppercase font-mono"
+          >
+            Segue por: true
+          </Badge>
+        </div>
+        <p className="text-[11.5px] text-emerald-600/90 dark:text-emerald-300/90 leading-relaxed">
+          {reason} O fluxo prosseguirá pela saída <strong>true</strong>.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5 p-3 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1.5 font-semibold">
+          <XCircleIcon className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+          <span>Condição Falsa (False)</span>
+        </div>
+        <Badge
+          variant="outline"
+          className="bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/30 text-[10px] uppercase font-mono"
+        >
+          Segue por: false
+        </Badge>
+      </div>
+      <p className="text-[11.5px] text-rose-600/90 dark:text-rose-300/90 leading-relaxed">
+        {reason} O fluxo prosseguirá pela saída <strong>false</strong>.
+      </p>
+    </div>
   );
 }
 
@@ -280,11 +361,11 @@ function PropertyField({
   switch (property.type) {
     case "string":
       return (
-        <StringField property={property} value={value} onChange={onChange} />
+        <StringField property={property} value={value} onChange={onChange} inputData={inputData} />
       );
     case "number":
       return (
-        <NumberField property={property} value={value} onChange={onChange} />
+        <NumberField property={property} value={value} onChange={onChange} inputData={inputData} />
       );
     case "boolean":
       return (
@@ -306,11 +387,12 @@ function PropertyField({
           allValues={allValues}
           onChange={onChange}
           credentials={credentials}
+          inputData={inputData}
         />
       );
     default:
       return (
-        <StringField property={property} value={value} onChange={onChange} />
+        <StringField property={property} value={value} onChange={onChange} inputData={inputData} />
       );
   }
 }
@@ -321,14 +403,21 @@ function StringField({
   property,
   value,
   onChange,
+  inputData,
 }: {
   property: NodeProperty;
   value: any;
   onChange: (v: any) => void;
+  inputData?: any;
 }) {
   const [editorOpen, setEditorOpen] = useState(false);
   const isVariableField = property.name === "variableName";
   const hasInvalidPrefix = isVariableField && /^__/.test(value ?? "");
+
+  const currentValue = value ?? property.default ?? "";
+  const livePreview = useMemo(() => {
+    return evaluateLivePreview(currentValue, inputData);
+  }, [currentValue, inputData]);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -339,20 +428,29 @@ function StringField({
             <span className="text-destructive font-mono text-xs">*</span>
           )}
         </label>
-        <button
-          type="button"
-          onClick={() => setEditorOpen(true)}
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono font-medium rounded bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
-          title="Open Expression Editor"
-        >
-          <BracesIcon className="w-3 h-3 text-muted-foreground/80" />
-          <span>Expr</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <DataPillPicker
+            inputData={inputData}
+            onSelect={(tag) => {
+              const cur = currentValue !== undefined && currentValue !== null ? String(currentValue) : "";
+              onChange(cur ? `${cur} ${tag}` : tag);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => setEditorOpen(true)}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono font-medium rounded bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+            title="Open Expression Editor"
+          >
+            <BracesIcon className="w-3 h-3 text-muted-foreground/80" />
+            <span>Expr</span>
+          </button>
+        </div>
       </div>
 
       {property.typeOptions?.rows ? (
         <Textarea
-          value={value ?? property.default ?? ""}
+          value={currentValue}
           onChange={(e) => {
             if (isVariableField && /^__/.test(e.target.value)) {
               toast.error("Variáveis não podem começar com '__'");
@@ -370,7 +468,7 @@ function StringField({
         />
       ) : (
         <Input
-          value={value ?? property.default ?? ""}
+          value={currentValue}
           onChange={(e) => {
             if (isVariableField && /^__/.test(e.target.value)) {
               toast.error("Variáveis não podem começar com '__'");
@@ -389,6 +487,29 @@ function StringField({
         />
       )}
 
+      {livePreview && (
+        <div
+          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-xs transition-all ${
+            livePreview.hasError
+              ? "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300"
+              : "bg-primary/5 border-primary/20 text-foreground/90"
+          }`}
+        >
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground shrink-0">
+            Prévia:
+          </span>
+          <span className="font-mono text-[11px] truncate flex-1" title={livePreview.displayText}>
+            {livePreview.displayText}
+          </span>
+          <Badge
+            variant="outline"
+            className="text-[9px] px-1 py-0 h-4 uppercase shrink-0 font-mono font-normal"
+          >
+            {livePreview.type}
+          </Badge>
+        </div>
+      )}
+
       {property.description && (
         <p className="text-[11.5px] text-muted-foreground leading-relaxed">
           {property.description}
@@ -398,7 +519,7 @@ function StringField({
       <ExpressionEditorModal
         open={editorOpen}
         onOpenChange={setEditorOpen}
-        value={value ?? property.default ?? ""}
+        value={currentValue}
         onChange={onChange}
         title={`Expression for ${property.displayName}`}
       />
@@ -410,26 +531,73 @@ function NumberField({
   property,
   value,
   onChange,
+  inputData,
 }: {
   property: NodeProperty;
   value: any;
   onChange: (v: any) => void;
+  inputData?: any;
 }) {
+  const isExpression = typeof value === "string" && value.includes("{{");
+  const livePreview = useMemo(() => {
+    return evaluateLivePreview(value, inputData);
+  }, [value, inputData]);
+
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
-        <span>{property.displayName}</span>
-        {property.required && (
-          <span className="text-destructive font-mono text-xs">*</span>
-        )}
-      </label>
-      <Input
-        type="number"
-        value={value ?? property.default ?? 0}
-        onChange={(e) => onChange(Number(e.target.value))}
-        placeholder={property.placeholder}
-        className="h-9 bg-muted/15 border-input/80 font-mono text-sm focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60"
-      />
+      <div className="flex items-center justify-between">
+        <label className="text-[12px] font-medium text-foreground/90 flex items-center gap-1.5">
+          <span>{property.displayName}</span>
+          {property.required && (
+            <span className="text-destructive font-mono text-xs">*</span>
+          )}
+        </label>
+        <DataPillPicker
+          inputData={inputData}
+          onSelect={(tag) => onChange(tag)}
+        />
+      </div>
+
+      {isExpression ? (
+        <Input
+          value={value ?? ""}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={property.placeholder}
+          className="h-9 bg-muted/15 border-input/80 font-mono text-sm focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60"
+        />
+      ) : (
+        <Input
+          type="number"
+          value={value ?? property.default ?? 0}
+          onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
+          placeholder={property.placeholder}
+          className="h-9 bg-muted/15 border-input/80 font-mono text-sm focus-visible:ring-1 focus-visible:ring-primary/40 focus-visible:border-primary placeholder:text-muted-foreground/60"
+        />
+      )}
+
+      {livePreview && (
+        <div
+          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-xs transition-all ${
+            livePreview.hasError
+              ? "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300"
+              : "bg-primary/5 border-primary/20 text-foreground/90"
+          }`}
+        >
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground shrink-0">
+            Prévia:
+          </span>
+          <span className="font-mono text-[11px] truncate flex-1" title={livePreview.displayText}>
+            {livePreview.displayText}
+          </span>
+          <Badge
+            variant="outline"
+            className="text-[9px] px-1 py-0 h-4 uppercase shrink-0 font-mono font-normal"
+          >
+            {livePreview.type}
+          </Badge>
+        </div>
+      )}
+
       {property.description && (
         <p className="text-[11.5px] text-muted-foreground leading-relaxed">
           {property.description}
@@ -1034,12 +1202,14 @@ function CollectionField({
   allValues,
   onChange,
   credentials,
+  inputData,
 }: {
   property: NodeProperty;
   value: any;
   allValues: Record<string, any>;
   onChange: (v: any) => void;
   credentials?: Credential[];
+  inputData?: any;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const isMultiple = property.typeOptions?.multipleValues === true;
@@ -1129,6 +1299,7 @@ function CollectionField({
                           handleItemChange(index, subProp.name, val)
                         }
                         credentials={credentials}
+                        inputData={inputData}
                       />
                     ))}
                   </div>
@@ -1186,6 +1357,7 @@ function CollectionField({
               allValues={mergedValues}
               onChange={(val) => handleSubChange(subProp.name, val)}
               credentials={credentials}
+              inputData={inputData}
             />
           ))}
         </div>

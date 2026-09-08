@@ -6,6 +6,7 @@ import {
 } from "@/features/workflows/types/workflow.types";
 import { InitialNode } from "../components/nodes/initial-node";
 import { GenericNode } from "../components/nodes/generic-node";
+import { StickyNoteNode } from "../components/nodes/sticky-note-node";
 import type { NodeDescriptor } from "../types/node-descriptor.types";
 
 export function buildNodeTypes(
@@ -16,6 +17,8 @@ export function buildNodeTypes(
   const types: Record<string, React.ComponentType<any>> = {
     INITIAL: InitialNode,
     AI_AGENT: GenericNode,
+    STICKY_NOTE: StickyNoteNode,
+    NOTE: StickyNoteNode,
   };
 
   // 1. Register all descriptors from API to GenericNode
@@ -40,6 +43,8 @@ export function buildNodeTypes(
 export const defaultNodeTypes: NodeTypes = {
   INITIAL: InitialNode,
   AI_AGENT: GenericNode,
+  STICKY_NOTE: StickyNoteNode,
+  NOTE: StickyNoteNode,
 };
 
 const UUID_REGEX =

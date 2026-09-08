@@ -242,6 +242,37 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 	duration := int64(0)
 	fromCache := false
 
+	// 2.1 Ignora nós visuais de anotação (STICKY_NOTE)
+	if node.Type == "STICKY_NOTE" || node.Type == "NOTE" {
+		return nil
+	}
+
+	// 2.2 Nó Desativado pelo utilizador (Disabled Node / Passthrough Bypass)
+	if maputil.GetBool(node.Data, "disabled", false) {
+		duration = time.Since(startedAt).Milliseconds()
+		if logEntry != nil {
+			e.finalizeLog(logEntry, NodeStatusSuccess, "info", "Nó desativado pelo utilizador (passthrough). Dados repassados intactos.", duration, nil, "")
+		}
+		if state.sseHub != nil && state.options.IsTest {
+			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusSuccess})
+		}
+		passthroughContext := WorkflowContext{
+			"__disabled":    true,
+			"__activePorts": []string{"main", "true", "default"},
+		}
+		if len(inputItems) > 0 {
+			passthroughContext["__inputItems"] = inputItems
+			// Repassa propriedades do nó antecessor para que os nós seguintes recebam os dados
+			for k, v := range inputItems[0] {
+				if !strings.HasPrefix(k, "__") {
+					passthroughContext[k] = v
+				}
+			}
+		}
+		newContext = passthroughContext
+		fromCache = true
+	}
+
 	// 3. Pinned Data
 	if pinned, isPinned := state.options.PinnedData[node.ID]; isPinned {
 		newContext = deepCopyContext(pinned)
@@ -266,8 +297,28 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 		}
 	}
 
+	// Visual Checkpoint / Pausa antes da execução para conferência manual
+	pauseBefore := maputil.GetBool(node.Data, "pauseBeforeExecution", false)
+	if !fromCache && pauseBefore && state.options.Mode != "single" {
+		if state.currentExec.ResumeApproved && state.currentExec.PausedNodeID == node.ID {
+			// Já foi aprovado pelo utilizador, consome aprovação e executa
+			if e.db != nil && state.execID != "" {
+				e.db.Model(&model.Execution{}).Where("id = ?", state.execID).Update("resume_approved", false)
+			}
+			state.currentExec.ResumeApproved = false
+		} else {
+			// Pausa imediatamente antes de executar o nó
+			newContext = WorkflowContext{
+				"__pause":        true,
+				"__pausedBefore": true,
+				"__inputItems":   inputItems,
+			}
+			duration = time.Since(startedAt).Milliseconds()
+		}
+	}
+
 	// 4. Execução real
-	if !fromCache {
+	if !fromCache && (newContext == nil || newContext["__pause"] != true) {
 		nodeTraceCtx, nodeSpan := state.tracer.Start(state.ctx, fmt.Sprintf("Node: %s", node.Type), trace.WithAttributes(
 			attribute.String("node_id", node.ID),
 			attribute.String("node_type", node.Type),
@@ -521,8 +572,12 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 		}
 
 		if newContext != nil && newContext["__pause"] == true {
+			logMsg := "Aguardando aprovação/manual resume ou sub-workflow"
+			if newContext["__pausedBefore"] == true {
+				logMsg = "Execução pausada antes deste passo para conferência manual"
+			}
 			if logEntry != nil {
-				e.finalizeLog(logEntry, NodeStatusPaused, "info", "Aguardando aprovação/manual resume ou sub-workflow", duration, nil, "")
+				e.finalizeLog(logEntry, NodeStatusPaused, "info", logMsg, duration, nil, "")
 			}
 			if state.sseHub != nil && state.options.IsTest {
 				state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusPaused})

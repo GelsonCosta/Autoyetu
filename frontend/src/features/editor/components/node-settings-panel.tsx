@@ -44,7 +44,10 @@ import {
   ChevronRightIcon,
   ChevronDownIcon,
   PinIcon,
+  PauseCircleIcon,
+  EyeOffIcon,
 } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -580,6 +583,50 @@ export function NodeSettingsPanel({
               No settings available for this node.
             </div>
           ) : null}
+
+          {/* Universal Checkpoint / Pause Setting */}
+          <div className="pt-3 border-t border-border/40 space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Ponto de Verificação (Checkpoint)
+            </div>
+            <div className="flex items-center justify-between p-3 rounded-lg border border-border/60 bg-muted/20">
+              <div className="space-y-0.5 pr-4">
+                <div className="text-xs font-medium text-foreground flex items-center gap-1.5">
+                  <PauseCircleIcon className="w-4 h-4 text-amber-500" />
+                  <span>Pausar antes deste nó</span>
+                </div>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  Interrompe o fluxo para que possa conferir os dados antes de executar este passo.
+                </p>
+              </div>
+              <Switch
+                checked={Boolean(draftValues.pauseBeforeExecution)}
+                onCheckedChange={(checked) => handleValuesChange({ pauseBeforeExecution: checked })}
+              />
+            </div>
+          </div>
+
+          {/* Universal Active / Disabled Setting */}
+          <div className="pt-3 border-t border-border/40 space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Estado do Nó na Execução
+            </div>
+            <div className="flex items-center justify-between p-3 rounded-lg border border-border/60 bg-muted/20">
+              <div className="space-y-0.5 pr-4">
+                <div className="text-xs font-medium text-foreground flex items-center gap-1.5">
+                  <EyeOffIcon className="w-4 h-4 text-muted-foreground" />
+                  <span>Desativar este nó</span>
+                </div>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  Quando desativado, o motor ignora a execução deste nó e repassa os dados de entrada diretamente para os nós seguintes.
+                </p>
+              </div>
+              <Switch
+                checked={Boolean(draftValues.disabled)}
+                onCheckedChange={(checked) => handleValuesChange({ disabled: checked })}
+              />
+            </div>
+          </div>
         </div>
       }
     >

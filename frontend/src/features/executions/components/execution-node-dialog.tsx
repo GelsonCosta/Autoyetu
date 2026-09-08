@@ -123,21 +123,60 @@ export const ExecutionNodeDialog = ({
             </div>
           </div>
           <div className="flex-1 relative overflow-hidden bg-background flex flex-col min-h-0">
-            {leftTab === "binary" && (
-              <BinaryView data={inputData} emptyMessage="No input binary files" />
-            )}
-            {leftTab === "json" && (
-              <JsonView data={inputData} emptyMessage="No input data" />
-            )}
-            {leftTab === "schema" && (
-              <div className="p-4 overflow-y-auto h-full">
-                <SchemaView data={inputData} emptyMessage="No input data" />
+            {!inputData || (typeof inputData === "object" && Object.keys(inputData).length === 0) ? (
+              <div className="flex-1 p-6 flex flex-col items-center justify-center text-center gap-3.5 bg-muted/5">
+                <div className="w-11 h-11 rounded-full bg-primary/10 flex items-center justify-center text-primary">
+                  <StepForwardIcon className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 max-w-[220px]">
+                  <h4 className="text-xs font-semibold text-foreground">
+                    Sem dados de entrada ainda
+                  </h4>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    Execute os passos anteriores para carregar dados reais e preencher as variáveis.
+                  </p>
+                </div>
+                {onExecuteStep && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isExecuting}
+                    onClick={() => onExecuteStep("upto")}
+                    className="text-xs font-medium border-primary/40 hover:bg-primary/10 hover:text-primary gap-1.5 shadow-xs"
+                  >
+                    {isExecuting ? (
+                      <>
+                        <Loader2Icon className="w-3.5 h-3.5 animate-spin" />
+                        <span>Executando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <PlayIcon className="w-3.5 h-3.5 fill-current" />
+                        <span>Obter Dados Anteriores</span>
+                      </>
+                    )}
+                  </Button>
+                )}
               </div>
-            )}
-            {leftTab === "table" && (
-              <div className="p-4 overflow-y-auto h-full">
-                <TableView data={inputData} emptyMessage="No input data" />
-              </div>
+            ) : (
+              <>
+                {leftTab === "binary" && (
+                  <BinaryView data={inputData} emptyMessage="No input binary files" />
+                )}
+                {leftTab === "json" && (
+                  <JsonView data={inputData} emptyMessage="No input data" />
+                )}
+                {leftTab === "schema" && (
+                  <div className="p-4 overflow-y-auto h-full">
+                    <SchemaView data={inputData} emptyMessage="No input data" />
+                  </div>
+                )}
+                {leftTab === "table" && (
+                  <div className="p-4 overflow-y-auto h-full">
+                    <TableView data={inputData} emptyMessage="No input data" />
+                  </div>
+                )}
+              </>
             )}
           </div>
         </aside>
