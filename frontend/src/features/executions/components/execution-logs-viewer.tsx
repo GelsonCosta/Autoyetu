@@ -20,8 +20,10 @@ import {
   Sparkles,
   Bot,
   Coins,
+  RotateCcw,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useState, useTransition } from "react";
@@ -36,7 +38,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { resumeExecutionAction } from "../actions/execution.actions";
+import { resumeExecutionAction, retryFromNodeAction } from "../actions/execution.actions";
 
 interface ExecutionLogsViewerProps {
   execution: Execution | null;
@@ -161,12 +163,34 @@ export function ExecutionLogsViewer({
   execution,
   logs,
 }: ExecutionLogsViewerProps) {
+  const router = useRouter();
   const [expandedErrors, setExpandedErrors] = useState<Set<string>>(new Set());
   const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
   const [expandedModelDetails, setExpandedModelDetails] = useState<Set<string>>(new Set());
   const [expandedStepIO, setExpandedStepIO] = useState<Set<string>>(new Set());
   const [isPending, startTransition] = useTransition();
   const [isResumeModalOpen, setIsResumeModalOpen] = useState(false);
+  const [retryingNodeId, setRetryingNodeId] = useState<string | null>(null);
+
+  const handleRetryFromNode = (nodeId: string) => {
+    if (!execution || !nodeId) return;
+    setRetryingNodeId(nodeId);
+    startTransition(async () => {
+      try {
+        const res = await retryFromNodeAction(execution.id, nodeId);
+        if (res.success && res.executionId) {
+          toast.success("Nova execução iniciada a partir deste nó com sucesso!");
+          router.push(`/executions/${res.executionId}`);
+        } else {
+          toast.error(res.error || "Falha ao retomar execução");
+        }
+      } catch (err: any) {
+        toast.error(err?.message || "Erro inesperado ao retomar");
+      } finally {
+        setRetryingNodeId(null);
+      }
+    });
+  };
 
   const toggleToolsExpand = (id: string) => {
     setExpandedTools((prev) => {
@@ -635,22 +659,43 @@ export function ExecutionLogsViewer({
                           </div>
                         )}
 
-                        {/* Detalhes do erro */}
-                        {logItem.status === "error" && logItem.error_message && (
-                          <div className="mt-3">
-                            <button
-                              onClick={() => toggleErrorExpand(logItem.id)}
-                              className="flex items-center gap-1 text-xs text-destructive hover:text-destructive/80 transition-colors"
-                            >
-                              {isExpanded ? (
-                                <ChevronUp className="w-3 h-3" />
-                              ) : (
-                                <ChevronDown className="w-3 h-3" />
+                        {/* Detalhes do erro e Ação de Retomada */}
+                        {logItem.status === "error" && (
+                          <div className="mt-3 flex flex-col gap-2">
+                            <div className="flex items-center justify-between flex-wrap gap-2">
+                              {logItem.error_message ? (
+                                <button
+                                  onClick={() => toggleErrorExpand(logItem.id)}
+                                  className="flex items-center gap-1 text-xs text-destructive hover:text-destructive/80 transition-colors"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronUp className="w-3 h-3" />
+                                  ) : (
+                                    <ChevronDown className="w-3 h-3" />
+                                  )}
+                                  Ver detalhes do erro
+                                </button>
+                              ) : <span />}
+
+                              {logItem.node_id && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isPending || retryingNodeId === logItem.node_id}
+                                  onClick={() => handleRetryFromNode(logItem.node_id)}
+                                  className="border-destructive/30 hover:bg-destructive/10 text-destructive text-xs font-semibold h-7 px-2.5 gap-1.5 shadow-2xs ml-auto"
+                                >
+                                  {retryingNodeId === logItem.node_id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  )}
+                                  Reexecutar a partir desta falha
+                                </Button>
                               )}
-                              Ver detalhes do erro
-                            </button>
-                            {isExpanded && (
-                              <div className="mt-2 space-y-2">
+                            </div>
+                            {isExpanded && logItem.error_message && (
+                              <div className="mt-1 space-y-2">
                                 <div className="p-3 bg-destructive/5 border border-destructive/20 rounded text-xs font-mono text-destructive overflow-x-auto whitespace-pre-wrap">
                                   {logItem.error_message}
                                 </div>

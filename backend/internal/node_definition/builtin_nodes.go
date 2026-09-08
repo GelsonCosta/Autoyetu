@@ -21,6 +21,7 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	reg.Register(IfNodeDescriptor, executors.IfExecutor)
 	reg.Register(SwitchNodeDescriptor, executors.SwitchExecutor)
 	reg.Register(LoopNodeDescriptor, executors.LoopExecutor)
+	reg.Register(LoopOverItemsNodeDescriptor, executors.LoopItemsExecutor)
 	reg.Register(MergeNodeDescriptor, executors.MergeExecutor)
 	reg.Register(EditFieldsNodeDescriptor, executors.EditFieldsExecutor)
 	reg.Register(FilterNodeDescriptor, executors.FilterExecutor)
@@ -882,6 +883,51 @@ var LoopNodeDescriptor = NodeDescriptor{
 			Type:        "number",
 			Default:     float64(1000),
 			Description: "Maximum number of items to process. Protects against excessively large arrays.",
+		},
+	},
+}
+
+var LoopOverItemsNodeDescriptor = NodeDescriptor{
+	Type:           "LOOP_OVER_ITEMS",
+	DisplayName:    "Loop / Chunk Over Items (Batches)",
+	Description:    "Slices massive arrays into chunks or batches with delay and batch control to prevent memory spikes and rate limits.",
+	Icon:           "boxes",
+	Category:       "flow",
+	RootCategoryID: "core",
+	IntegrationID:  "core_flow",
+	GroupID:        "core_logic",
+	Version:        1,
+	Inputs:         []PortDef{{Name: "main", Type: "main"}},
+	Outputs:        []PortDef{{Name: "loop", Type: "main"}, {Name: "done", Type: "main"}},
+	Properties: []NodeProperty{
+		{
+			DisplayName: "Array Path",
+			Name:        "inputPath",
+			Type:        "string",
+			Default:     "items",
+			Placeholder: "items ou $.myApi.data.records",
+			Description: "Context path to the array to split into batches.",
+		},
+		{
+			DisplayName: "Chunk Size (Batch)",
+			Name:        "chunkSize",
+			Type:        "number",
+			Default:     float64(50),
+			Description: "Number of items per batch/chunk (default: 50).",
+		},
+		{
+			DisplayName: "Delay Between Batches (ms)",
+			Name:        "delayBetweenBatchesMs",
+			Type:        "number",
+			Default:     float64(0),
+			Description: "Delay in milliseconds to pause between batch executions (e.g. 500ms to respect API rate limits).",
+		},
+		{
+			DisplayName: "Max Batches",
+			Name:        "maxBatches",
+			Type:        "number",
+			Default:     float64(1000),
+			Description: "Maximum number of batches allowed to prevent runaway loops.",
 		},
 	},
 }

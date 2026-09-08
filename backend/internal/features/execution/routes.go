@@ -19,6 +19,7 @@ func RegisterRoutes(protected *gin.RouterGroup, handler *Handler) {
 	protected.GET("/executions", handler.List)
 	protected.GET("/executions/:id", handler.Get)
 	protected.POST("/executions/:id/resume", handler.Resume)
+	protected.POST("/executions/:id/retry-from-node/:nodeId", handler.RetryFromNode)
 
 	// Logs & Metadados
 	protected.GET("/executions/:id/logs", handler.GetExecutionLogs)

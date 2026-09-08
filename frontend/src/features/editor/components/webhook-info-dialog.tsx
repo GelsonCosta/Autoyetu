@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Webhook, Copy, Check, Eye, EyeOff, KeyRound, Loader2, RefreshCw, Play } from "lucide-react";
+import { Webhook, Copy, Check, Eye, EyeOff, KeyRound, Loader2, RefreshCw, Play, AlertOctagon } from "lucide-react";
 import { useState, useTransition, useMemo } from "react";
 import { toast } from "sonner";
 import { useAtomValue, useSetAtom } from "jotai";
@@ -29,6 +29,7 @@ import { nodesAtom, activeExecutionIdAtom, editorModeAtom } from "../store/atoms
 import { Workflow } from "../../workflows/types/workflow.types";
 import { regenerateWebhookSecretAction } from "../../workflows/actions/webhook.actions";
 import { testWebhookAction } from "../../workflows/actions/workflow.actions";
+import { WebhookDLQModal } from "./webhook-dlq-modal";
 
 interface WebhookInfoDialogProps {
   workflow: Workflow;
@@ -49,6 +50,7 @@ export function WebhookInfoDialog({
   const [isPending, startTransition] = useTransition();
   const [testPayload, setTestPayload] = useState('{\n  "event": "test_webhook",\n  "data": { "sample": true }\n}');
   const [isTesting, startTestTransition] = useTransition();
+  const [isDLQOpen, setIsDLQOpen] = useState(false);
 
   const nodes = useAtomValue(nodesAtom);
   const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
@@ -124,17 +126,35 @@ export function WebhookInfoDialog({
       <DialogContent className="sm:max-w-[850px] max-h-[90vh] overflow-y-auto p-0 border-none bg-background/95 backdrop-blur-xl shadow-2xl">
         <div className="bg-gradient-to-br from-indigo-500/10 via-purple-500/5 to-transparent p-6 border-b border-border/50">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-3 text-xl font-bold">
-              <div className="p-2 bg-primary/10 rounded-xl shadow-inner border border-primary/20">
-                <Webhook className="w-6 h-6 text-primary" />
-              </div>
-              Endpoints & Segurança de Webhook
-            </DialogTitle>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <DialogTitle className="flex items-center gap-3 text-xl font-bold">
+                <div className="p-2 bg-primary/10 rounded-xl shadow-inner border border-primary/20">
+                  <Webhook className="w-6 h-6 text-primary" />
+                </div>
+                Endpoints & Segurança de Webhook
+              </DialogTitle>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsDLQOpen(true)}
+                className="gap-1.5 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
+              >
+                <AlertOctagon className="w-3.5 h-3.5" />
+                Fila Morta (DLQ)
+              </Button>
+            </div>
             <DialogDescription className="text-sm mt-2 opacity-80">
               Utilize as URLs e o segredo de assinatura para acionar a execução deste workflow a partir de sistemas externos com total segurança.
             </DialogDescription>
           </DialogHeader>
         </div>
+
+        <WebhookDLQModal
+          workflowId={workflow.id}
+          open={isDLQOpen}
+          onOpenChange={setIsDLQOpen}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-0 divide-y md:divide-y-0 md:divide-x divide-border/50 bg-background/50">
           

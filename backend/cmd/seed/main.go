@@ -41,6 +41,7 @@ func main() {
 		&model.Execution{},
 		&model.ExecutionLog{},
 		&model.NodeIOData{},
+		&model.WebhookDeadLetter{},
 	)
 	if err != nil {
 		log.Fatalf("Erro ao executar AutoMigrate: %v", err)

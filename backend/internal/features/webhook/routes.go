@@ -30,6 +30,11 @@ func RegisterProtectedRoutes(protected *gin.RouterGroup, handler *Handler) {
 	protected.POST("/webhooks/:workflowId/test", execRateLimit, handler.TestTrigger)
 	protected.GET("/webhooks/:workflowId/inspections/:nodeId", handler.GetRecentEvents)
 	protected.DELETE("/webhooks/:workflowId/inspections/:nodeId", handler.ClearEvents)
+
+	// Webhook Dead Letter Queue (DLQ)
+	protected.GET("/webhooks/:workflowId/dead-letters", handler.GetDeadLetters)
+	protected.POST("/webhooks/dead-letters/:id/reprocess", handler.ReprocessDeadLetter)
+	protected.DELETE("/webhooks/dead-letters/:id", handler.DiscardDeadLetter)
 }
 
 func RegisterRoutes(public *gin.RouterGroup, protected *gin.RouterGroup, handler *Handler) {

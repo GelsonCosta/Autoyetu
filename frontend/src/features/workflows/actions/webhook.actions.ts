@@ -16,3 +16,47 @@ export async function regenerateWebhookSecretAction(workflowId: string) {
     return { success: false, error: message };
   }
 }
+
+/**
+ * Fetches quarantined dead letter webhooks for a given workflow.
+ */
+export async function getWebhookDeadLettersAction(workflowId: string, status?: string) {
+  try {
+    const query = status ? `?status=${encodeURIComponent(status)}` : "";
+    const res = await fetchApi(`/webhooks/${workflowId}/dead-letters${query}`);
+    return { success: true, deadLetters: res?.deadLetters || [] };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Erro desconhecido";
+    return { success: false, error: message, deadLetters: [] };
+  }
+}
+
+/**
+ * Resubmits a quarantined webhook from the DLQ for execution.
+ */
+export async function reprocessWebhookDeadLetterAction(id: string) {
+  try {
+    const res = await fetchApi(`/webhooks/dead-letters/${id}/reprocess`, {
+      method: "POST",
+    });
+    return { success: true, data: res, executionId: res?.executionId };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Erro ao reprocessar webhook";
+    return { success: false, error: message };
+  }
+}
+
+/**
+ * Discards a quarantined dead letter webhook.
+ */
+export async function discardWebhookDeadLetterAction(id: string) {
+  try {
+    const res = await fetchApi(`/webhooks/dead-letters/${id}`, {
+      method: "DELETE",
+    });
+    return { success: true, data: res };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Erro ao descartar webhook";
+    return { success: false, error: message };
+  }
+}

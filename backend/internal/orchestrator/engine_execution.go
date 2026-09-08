@@ -338,7 +338,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 			if method != "GET" && method != "HEAD" && method != "OPTIONS" {
 				shouldRetry = maputil.GetBool(node.Data, "retryOnFail", false)
 			}
-		case "LOOP", "IF", "SWITCH", "MERGE", "WAIT_APPROVAL", "CALL_WORKFLOW", "WAIT", "AI_AGENT":
+		case "LOOP", "LOOP_OVER_ITEMS", "IF", "SWITCH", "MERGE", "WAIT_APPROVAL", "CALL_WORKFLOW", "WAIT", "AI_AGENT":
 			shouldRetry = false
 		}
 

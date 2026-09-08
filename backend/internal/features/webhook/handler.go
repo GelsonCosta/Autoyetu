@@ -205,6 +205,7 @@ func (h *Handler) Trigger(c *gin.Context) {
 		}
 
 		if !h.service.SubmitWebhookJob(job) {
+			h.QuarantineDeadLetter(c.Request.Context(), workflowID, wfCfg.WorkspaceID, c.Request.Method, c.Request.Header, c.Request.URL.Query(), string(body), "sistema ocupado, fila Redis cheia ou indisponível", &execution.ID)
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 			return
 		}
@@ -221,12 +222,14 @@ func (h *Handler) Trigger(c *gin.Context) {
 			return
 
 		case <-syncCtx.Done():
+			h.QuarantineDeadLetter(c.Request.Context(), workflowID, wfCfg.WorkspaceID, c.Request.Method, c.Request.Header, c.Request.URL.Query(), string(body), "tempo limite esgotado a aguardar resposta do workflow", &execution.ID)
 			c.JSON(http.StatusGatewayTimeout, gin.H{"error": "workflow execution timed out waiting for response"})
 			return
 		}
 	}
 
 	if !h.service.SubmitWebhookJob(job) {
+		h.QuarantineDeadLetter(c.Request.Context(), workflowID, wfCfg.WorkspaceID, c.Request.Method, c.Request.Header, c.Request.URL.Query(), string(body), "sistema ocupado, fila Redis cheia ou indisponível", &execution.ID)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "sistema ocupado, fila Redis cheia ou indisponível"})
 		return
 	}

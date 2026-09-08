@@ -16,6 +16,7 @@ import {
   Webhook,
   MessageSquare,
   History,
+  AlertOctagon,
 } from "lucide-react";
 import {
   Breadcrumb,
@@ -41,6 +42,7 @@ import { ScheduleDialog } from "@/features/schedules/components/schedule-dialog"
 import { WebhookInfoDialog } from "./webhook-info-dialog";
 import { VersionHistoryDialog } from "./version-history-dialog";
 import { ChatTestModal } from "./chat-test-modal";
+import { WebhookDLQModal } from "./webhook-dlq-modal";
 
 export const EditorActions = ({ workflowId, initialData }: { workflowId: string, initialData?: Workflow }) => {
   const { data: workflow } = useSuspenseWorkflow(workflowId, initialData);
@@ -52,6 +54,7 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
 
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
   const [isWebhookOpen, setIsWebhookOpen] = useState(false);
+  const [isDLQOpen, setIsDLQOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
 
@@ -197,6 +200,10 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
             <Webhook className="h-4 w-4" />
             <span>Webhook Info</span>
           </DropdownMenuItem>
+          <DropdownMenuItem className="gap-2 cursor-pointer text-destructive focus:text-destructive" onClick={() => setIsDLQOpen(true)}>
+            <AlertOctagon className="h-4 w-4 text-destructive" />
+            <span>Fila Morta (DLQ)</span>
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -210,6 +217,12 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         workflow={workflow}
         open={isWebhookOpen}
         onOpenChange={setIsWebhookOpen}
+      />
+
+      <WebhookDLQModal
+        workflowId={workflowId}
+        open={isDLQOpen}
+        onOpenChange={setIsDLQOpen}
       />
       
       <VersionHistoryDialog

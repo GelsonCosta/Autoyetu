@@ -23,6 +23,7 @@ func Register(r *node_definition.NodeRegistry) {
 	r.Register(node_definition.IfNodeDescriptor, executors.IfExecutor)
 	r.Register(node_definition.SwitchNodeDescriptor, executors.SwitchExecutor)
 	r.Register(node_definition.LoopNodeDescriptor, executors.LoopExecutor)
+	r.Register(node_definition.LoopOverItemsNodeDescriptor, executors.LoopItemsExecutor)
 	r.Register(node_definition.MergeNodeDescriptor, executors.MergeExecutor)
 	r.Register(node_definition.EditFieldsNodeDescriptor, executors.EditFieldsExecutor)
 	r.Register(node_definition.FilterNodeDescriptor, executors.FilterExecutor)

@@ -658,3 +658,169 @@ func (h *Handler) TestSingleNode(c *gin.Context) {
 		"output":     nodeOutput,
 	})
 }
+
+// RetryFromNode creates a new child execution that resumes from the specified node
+// without re-executing successfully executed predecessor steps.
+func (h *Handler) RetryFromNode(c *gin.Context) {
+	executionID := c.Param("id")
+	targetNodeID := c.Param("nodeId")
+	userIDVal, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "não autorizado"})
+		return
+	}
+	userID := userIDVal.(uint)
+
+	// 1. Carrega a execução original
+	var originalExec model.Execution
+	if err := h.db.Where("id = ?", executionID).First(&originalExec).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "execução original não encontrada"})
+		return
+	}
+
+	// 2. Carrega o workflow
+	var workflow model.Workflow
+	if err := h.db.Where("id = ?", originalExec.WorkflowID).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
+
+	// 3. Carrega o snapshot da versão correspondente
+	var wv model.WorkflowVersion
+	if err := h.db.Where("workflow_id = ? AND version = ?", originalExec.WorkflowID, originalExec.Version).First(&wv).Error; err != nil {
+		// Fallback para draft_version se não encontrar a versão específica
+		if err := h.db.Where("workflow_id = ? AND version = ?", originalExec.WorkflowID, workflow.DraftVersion).First(&wv).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "versão do workflow não encontrada"})
+			return
+		}
+	}
+
+	var snapshot model.WorkflowSnapshot
+	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "erro ao decodificar snapshot do workflow"})
+		return
+	}
+
+	// Valida se o targetNodeID existe no workflow
+	nodeExists := false
+	for _, n := range snapshot.Nodes {
+		if n.ID == targetNodeID {
+			nodeExists = true
+			break
+		}
+	}
+	if !nodeExists {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("nó alvo '%s' não existe no workflow", targetNodeID)})
+		return
+	}
+
+	// 4. Reconstrói o contexto acumulado dos nós antecessores
+	accumulatedContext := make(orchestrator.WorkflowContext)
+
+	// 4.1. Carrega todos os registros de node_io_data da execução original
+	var ioRecords []model.NodeIOData
+	h.db.Where("execution_id = ?", originalExec.ID).Order("created_at ASC").Find(&ioRecords)
+
+	for _, ioRec := range ioRecords {
+		if ioRec.NodeID == targetNodeID {
+			// Não inclui o nó alvo, pois ele será re-executado agora
+			continue
+		}
+		for k, v := range ioRec.OutputData {
+			accumulatedContext[k] = v
+		}
+	}
+
+	// 4.2. Também busca logs anteriores para complementar saídas de nós
+	var prevLogs []model.ExecutionLog
+	h.db.Where("execution_id = ? AND status = ?", originalExec.ID, "success").Order("step_order ASC").Find(&prevLogs)
+	for _, l := range prevLogs {
+		if l.NodeID == targetNodeID {
+			continue
+		}
+		for k, v := range l.Details {
+			if _, exists := accumulatedContext[k]; !exists {
+				accumulatedContext[k] = v
+			}
+		}
+	}
+
+	// 5. Cria a nova execução filha vinculada à execução original
+	childExec := model.Execution{
+		ID:                uuid.New().String(),
+		WorkflowID:        originalExec.WorkflowID,
+		UserID:            userID,
+		Version:           originalExec.Version,
+		Status:            "RUNNING",
+		TestMode:          "from",
+		ParentExecutionID: &originalExec.ID,
+		StartedAt:         time.Now(),
+	}
+
+	if err := h.db.Create(&childExec).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar nova execução"})
+		return
+	}
+
+	// 6. Submete o job ao orquestrador
+	job := orchestrator.Job{
+		ExecutionID:    childExec.ID,
+		WorkflowID:     originalExec.WorkflowID,
+		UserID:         userID,
+		WorkspaceID:    workflow.WorkspaceID,
+		Version:        originalExec.Version,
+		InitialContext: accumulatedContext,
+		IsFreshJob:     true,
+		ExecOptions: orchestrator.ExecutionOptions{
+			Mode:            "from",
+			TargetNodeID:    targetNodeID,
+			StartNodeID:     targetNodeID,
+			PersistenceMode: orchestrator.PersistencePostgres,
+		},
+	}
+
+	if h.pool == nil || !h.pool.Submit(job) {
+		go func() {
+			var engineNodes []orchestrator.NodeData
+			for _, n := range snapshot.Nodes {
+				engineNodes = append(engineNodes, orchestrator.NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
+			}
+			var engineConns []orchestrator.ConnectionData
+			for _, conn := range snapshot.Connections {
+				fromPort := conn.FromOutput
+				if fromPort == "" {
+					fromPort = "main"
+				}
+				toPort := conn.ToInput
+				if toPort == "" {
+					toPort = "main"
+				}
+				engineConns = append(engineConns, orchestrator.ConnectionData{
+					FromNodeID: conn.FromNodeID, FromPort: fromPort,
+					ToNodeID: conn.ToNodeID, ToPort: toPort,
+				})
+			}
+			_, _ = h.engine.ExecuteWithOptions(
+				context.Background(),
+				childExec.WorkflowID,
+				childExec.ID,
+				engineNodes,
+				engineConns,
+				userID,
+				workflow.WorkspaceID,
+				h.sseHub,
+				accumulatedContext,
+				job.ExecOptions,
+			)
+		}()
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success":           true,
+		"executionId":       childExec.ID,
+		"parentExecutionId": originalExec.ID,
+		"targetNodeId":      targetNodeID,
+		"message":           "Execução retomada com sucesso a partir do nó especificado",
+	})
+}
+

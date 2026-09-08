@@ -145,7 +145,7 @@ func TopologicalSort(nodes []NodeData, connections []ConnectionData) ([]NodeData
                 // Ignora arestas que apontam de volta para um node de LOOP.
                 // Isto permite ciclos controlados (loops) passarem na validação
                 // topológica, enquanto ainda deteta ciclos acidentais.
-                if nodeTypes[conn.ToNodeID] != "LOOP" {
+                if nodeTypes[conn.ToNodeID] != "LOOP" && nodeTypes[conn.ToNodeID] != "LOOP_OVER_ITEMS" {
                     adjacency[conn.FromNodeID] = append(adjacency[conn.FromNodeID], conn.ToNodeID)
                     inDegree[conn.ToNodeID]++
                 }

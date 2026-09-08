@@ -44,3 +44,14 @@ export async function resumeExecutionAction(id: string) {
     return { success: false, error: error.message };
   }
 }
+
+export async function retryFromNodeAction(executionId: string, nodeId: string) {
+  try {
+    const res = await fetchApi(`/executions/${executionId}/retry-from-node/${nodeId}`, {
+      method: "POST",
+    });
+    return { success: true, data: res, executionId: res?.executionId };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}

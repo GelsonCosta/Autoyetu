@@ -79,6 +79,7 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 		&model.ChatMessage{},
 		&model.VectorDocument{},
 		&orchestrator.StepResult{},
+		&model.WebhookDeadLetter{},
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("falha ao executar AutoMigrate: %w", err)
