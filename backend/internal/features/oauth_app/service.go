@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
@@ -71,11 +72,20 @@ func (s *Service) HandleCallback(code, state string) error {
 		return errors.New("Parâmetros inválidos")
 	}
 
-	parts := strings.SplitN(state, "_", 2)
-	if len(parts) != 2 {
+	parts := strings.Split(state, "_")
+	var isReconnect bool
+	var appID string
+	var credID string
+
+	if len(parts) >= 3 && parts[0] == "reconnect" {
+		isReconnect = true
+		appID = parts[1]
+		credID = parts[2]
+	} else if len(parts) >= 2 {
+		appID = parts[0]
+	} else {
 		return errors.New("State inválido")
 	}
-	appID := parts[0]
 
 	var app model.OAuthApp
 	if err := s.db.Where("id = ?", appID).First(&app).Error; err != nil {
@@ -89,9 +99,38 @@ func (s *Service) HandleCallback(code, state string) error {
 	}
 
 	encAccess, _ := encryption.Encrypt(token.AccessToken)
-	encRefresh, _ := encryption.Encrypt(token.RefreshToken)
 	expiry := token.Expiry
 
+	if isReconnect {
+		var cred model.Credential
+		if err := s.db.Where("id = ?", credID).First(&cred).Error; err != nil {
+			return errors.New("Credencial para reconexão não encontrada")
+		}
+
+		cred.AccessToken = &encAccess
+		if token.RefreshToken != "" {
+			encRefresh, _ := encryption.Encrypt(token.RefreshToken)
+			cred.RefreshToken = &encRefresh
+		}
+		cred.TokenExpiry = &expiry
+		cred.UpdatedAt = time.Now()
+
+		if err := s.db.Save(&cred).Error; err != nil {
+			return fmt.Errorf("Falha ao atualizar credencial: %w", err)
+		}
+
+		if s.wsHub != nil {
+			s.wsHub.BroadcastToUser(app.UserID, realtime.Event{
+				Type:    "oauth-success",
+				Message: fmt.Sprintf("Credencial %s reconectada com sucesso!", cred.Name),
+				Data:    cred.ID,
+			})
+		}
+
+		return nil
+	}
+
+	encRefresh, _ := encryption.Encrypt(token.RefreshToken)
 	cred := model.Credential{
 		ID:              uuid.New().String(),
 		Name:            fmt.Sprintf("%s OAuth Connection", app.Name),

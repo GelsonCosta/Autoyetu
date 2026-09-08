@@ -19,6 +19,8 @@ export interface Credential {
   oauth_app_id?: string;
   oauth_app?: OAuthApp;
   token_expiry?: string;
+  status?: "active" | "expiring_soon" | "expired";
+  expires_in_days?: number;
   user_id: number;
   usage_count?: number;
   created_at: string;

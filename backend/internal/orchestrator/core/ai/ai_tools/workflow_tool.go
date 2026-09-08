@@ -66,6 +66,7 @@ func ExecuteWorkflowTool(ctx context.Context, params orchestrator.ExecutorParams
 
 	return orchestrator.WorkflowContext{
 		"ai_tool_definition": map[string]any{
+			"nodeId":      params.NodeID,
 			"type":        "workflow",
 			"name":        name,
 			"description": desc,

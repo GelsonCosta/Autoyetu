@@ -142,3 +142,39 @@ export async function restoreCredentialAction(id: string) {
     return { success: false, error: error.message };
   }
 }
+
+export async function reconnectOAuthCredentialAction(id: string) {
+  try {
+    const res = await fetchApi(`/credentials/${id}/reconnect`, {
+      method: "GET",
+    });
+    return {
+      success: true,
+      auth_url: (res as any)?.auth_url as string,
+    };
+  } catch (error: any) {
+    return {
+      success: false,
+      error: error.message || "Falha ao gerar URL de reconexão OAuth2",
+    };
+  }
+}
+
+export async function testCredentialAction(id: string) {
+  try {
+    const res = await fetchApi(`/credentials/${id}/test`, {
+      method: "POST",
+    });
+    return {
+      success: true,
+      valid: Boolean((res as any)?.valid),
+      message: (res as any)?.message as string,
+    };
+  } catch (error: any) {
+    return {
+      success: false,
+      valid: false,
+      error: error.message || "Falha ao testar credencial",
+    };
+  }
+}

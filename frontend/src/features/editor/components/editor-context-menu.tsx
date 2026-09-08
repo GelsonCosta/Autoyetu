@@ -140,6 +140,7 @@ export const EditorContextMenu = () => {
     (window as any).__editorContextMenu = {
       handleCanvasContextMenu,
       handleNodeContextMenu,
+      handleClose,
     };
     (window as any).__editorAddNodeAtEdge = handleEdgeContextMenu;
     (window as any).__editorQuickAddNode = handleQuickAddFromHandle;
@@ -149,18 +150,25 @@ export const EditorContextMenu = () => {
       delete (window as any).__editorAddNodeAtEdge;
       delete (window as any).__editorQuickAddNode;
     };
-  }, [handleCanvasContextMenu, handleNodeContextMenu, handleEdgeContextMenu, handleQuickAddFromHandle]);
+  }, [handleCanvasContextMenu, handleNodeContextMenu, handleEdgeContextMenu, handleQuickAddFromHandle, handleClose]);
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    const handleClickOutside = (e: MouseEvent | PointerEvent) => {
+      // Don't close on right-click so subsequent context menu requests can handle it
+      if (e.button === 2) return;
       if (menuRef.current && !menuRef.current.contains(e.target as Element)) {
         handleClose();
       }
     };
 
     if (menuType) {
-      document.addEventListener("mousedown", handleClickOutside);
-      return () => document.removeEventListener("mousedown", handleClickOutside);
+      // Use capture phase so ReactFlow's internal stopPropagation on canvas does not prevent closing
+      document.addEventListener("pointerdown", handleClickOutside, true);
+      document.addEventListener("mousedown", handleClickOutside, true);
+      return () => {
+        document.removeEventListener("pointerdown", handleClickOutside, true);
+        document.removeEventListener("mousedown", handleClickOutside, true);
+      };
     }
   }, [menuType, handleClose]);
 

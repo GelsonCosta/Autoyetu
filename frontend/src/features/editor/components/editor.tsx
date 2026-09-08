@@ -39,9 +39,12 @@ import { useWorkflowWebSocket } from "../hooks/use-workflow-websocket";
 import { useKeyboardShortcuts } from "../hooks/use-keyboard-shortcuts";
 import { WorkflowImportExport } from "./workflow-import-export";
 import { EditorContextMenu } from "./editor-context-menu";
+import { AgentExecutionConsole } from "./agent-execution-console";
+import { agentConsoleStateAtom } from "../store/atoms";
 import { useNodeDescriptors, findDescriptor } from "../hooks/use-node-descriptors";
 import { generateUniqueVariableName } from "../utils/naming";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import SmartEdge from "./smart-edge";
 
 export const EditorLoading = () => {
@@ -73,6 +76,9 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   const isEditingAllowed = editorMode === "EDIT_MODE";
 
   const history = useCanvasHistory();
+  const consoleState = useAtomValue(agentConsoleStateAtom);
+  const isBottomConsoleOpen = consoleState.open && !consoleState.minimized && consoleState.mode === "bottom";
+
   useWorkflowWebSocket();
   useKeyboardShortcuts(workflowId, history);
 
@@ -286,6 +292,18 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
     [isEditingAllowed],
   );
 
+  const onPaneClick = useCallback(() => {
+    (window as any).__editorContextMenu?.handleClose?.();
+  }, []);
+
+  const onNodeClick = useCallback(() => {
+    (window as any).__editorContextMenu?.handleClose?.();
+  }, []);
+
+  const onEdgeClick = useCallback(() => {
+    (window as any).__editorContextMenu?.handleClose?.();
+  }, []);
+
   const edgeTypes = useMemo(() => ({ smart: SmartEdge }), []);
 
   const nodesWithWarnings = useMemo(() => {
@@ -334,6 +352,9 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         onConnectEnd={onConnectEnd}
         onDragOver={onDragOver}
         onDrop={onDrop}
+        onPaneClick={onPaneClick}
+        onNodeClick={onNodeClick}
+        onEdgeClick={onEdgeClick}
         onPaneContextMenu={onPaneContextMenu}
         onNodeContextMenu={onNodeContextMenu}
         nodesDraggable={isEditingAllowed}
@@ -395,13 +416,20 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
           </div>
         </Panel>
         {hasTrigger && (
-          <Panel position="bottom-center">
+          <Panel
+            position="bottom-center"
+            className={cn(
+              "transition-all duration-200",
+              isBottomConsoleOpen ? "mb-74" : ""
+            )}
+          >
             <ExecuteWorkflowButton workflowId={workflowId} />
           </Panel>
         )}
       </ReactFlow>
       <CanvasSearchBar />
       <EditorContextMenu />
+      <AgentExecutionConsole />
     </div>
   );
 };

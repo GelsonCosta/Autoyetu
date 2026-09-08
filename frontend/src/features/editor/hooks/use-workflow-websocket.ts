@@ -8,6 +8,7 @@ import {
   edgesAtom,
   nodeIODataAtom,
   nodeStreamingStateAtom,
+  agentConsoleStateAtom,
   activeExecutionIdAtom,
   editorModeAtom,
 } from "../store/atoms";
@@ -31,6 +32,7 @@ export function useWorkflowWebSocket() {
   const [, setEdges] = useAtom(edgesAtom);
   const [, setNodeIOData] = useAtom(nodeIODataAtom);
   const setNodeStreamingState = useSetAtom(nodeStreamingStateAtom);
+  const setAgentConsole = useSetAtom(agentConsoleStateAtom);
   const activeExecutionId = useAtomValue(activeExecutionIdAtom);
   const activeExecutionIdRef = useRef(activeExecutionId);
   const _setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
@@ -60,9 +62,12 @@ export function useWorkflowWebSocket() {
   const reconnectAttempts = useRef(0);
   const maxReconnectAttempts = 10;
   const executionStartedRef = useRef(false);
-
+  const processedChunksRef = useRef<Set<string>>(new Set());
+  const isConnectingRef = useRef(false);
+  const isMountedRef = useRef(true);
 
   const resetNodesToInitial = useCallback(() => {
+    processedChunksRef.current.clear();
     setNodes((prev) =>
       prev.map((node) => ({
         ...node,
@@ -131,11 +136,45 @@ export function useWorkflowWebSocket() {
               )
             );
             setEdges((prev) =>
-              prev.map((edge) =>
-                edge.target === nodeId
-                  ? { ...edge, animated: true, style: { ...edge.style, stroke: "#3b82f6", strokeWidth: 2 } }
-                  : edge
-              )
+              prev.map((edge) => {
+                const connectsToNode = edge.target === nodeId || edge.source === nodeId;
+                if (!connectsToNode) return edge;
+
+                const isSub =
+                  edge.targetHandle === "model" ||
+                  edge.sourceHandle === "model" ||
+                  edge.targetHandle === "tools" ||
+                  edge.sourceHandle === "tool" ||
+                  edge.sourceHandle === "tools" ||
+                  edge.targetHandle === "memory" ||
+                  edge.sourceHandle === "memory" ||
+                  edge.targetHandle === "embedding" ||
+                  edge.sourceHandle === "embedding" ||
+                  edge.targetHandle === "vectorStore" ||
+                  edge.sourceHandle === "vectorStore" ||
+                  edge.targetHandle === "document" ||
+                  edge.sourceHandle === "document";
+
+                if (isSub) {
+                  const isModelOrMemory =
+                    edge.targetHandle === "model" ||
+                    edge.sourceHandle === "model" ||
+                    edge.targetHandle === "memory" ||
+                    edge.sourceHandle === "memory";
+
+                  if (isModelOrMemory) {
+                    return { ...edge, animated: false };
+                  }
+
+                  // Linhas de ferramentas SÓ devem animar se o nó em loading for a própria ferramenta!
+                  // NUNCA quando for o AI Agent executando.
+                  const isToolItselfExecuting = edge.source === nodeId;
+                  return { ...edge, animated: isToolItselfExecuting };
+                }
+
+                // Aresta de fluxo linear principal
+                return { ...edge, animated: true };
+              })
             );
           } else {
             // Garantir que a animação de "loading" fica visível por pelo menos 300ms
@@ -147,15 +186,15 @@ export function useWorkflowWebSocket() {
               );
               setEdges((prev) =>
                 prev.map((edge) => {
-                  if (edge.target === nodeId) {
+                  if (edge.target === nodeId || edge.source === nodeId) {
                     if (status === "success") {
-                      return { ...edge, animated: false, style: { ...edge.style, stroke: "#16a34a", strokeWidth: 2 } };
+                      return { ...edge, animated: false };
                     }
                     if (status === "error") {
-                      return { ...edge, animated: false, style: { ...edge.style, stroke: "#dc2626", strokeWidth: 2 } };
+                      return { ...edge, animated: false, style: { ...edge.style, stroke: "#dc2626" } };
                     }
                     if (status === "paused") {
-                      return { ...edge, animated: false, style: { ...edge.style, stroke: "#f59e0b", strokeWidth: 2 } };
+                      return { ...edge, animated: false, style: { ...edge.style, stroke: "#f59e0b" } };
                     }
                   }
                   return edge;
@@ -200,6 +239,31 @@ export function useWorkflowWebSocket() {
           const targetNodeId = chunk.nodeId || data.nodeId;
           if (!targetNodeId) return;
 
+          // Deduplicação estrita de chunks para evitar tokens/thoughts duplicados
+          const chunkKey = chunk.id
+            ? chunk.id
+            : `${data.executionId || ""}_${targetNodeId}_${chunk.type}_${chunk.index ?? chunk.timestamp ?? ""}_${chunk.content || ""}`;
+
+          if (processedChunksRef.current.has(chunkKey)) {
+            return;
+          }
+          processedChunksRef.current.add(chunkKey);
+          if (processedChunksRef.current.size > 3000) {
+            const iter = processedChunksRef.current.values();
+            for (let i = 0; i < 1000; i++) {
+              const val = iter.next().value;
+              if (val) processedChunksRef.current.delete(val);
+            }
+          }
+
+          // Garante que o console de execução da IDE seja aberto para o nó em streaming
+          setAgentConsole((prev) => {
+            if (!prev.open || prev.activeNodeId !== targetNodeId) {
+              return { ...prev, open: true, activeNodeId: targetNodeId };
+            }
+            return prev;
+          });
+
           setNodeStreamingState((prev) => {
             const current = prev[targetNodeId] || {
               text: "",
@@ -234,14 +298,37 @@ export function useWorkflowWebSocket() {
               const dataObj = typeof chunk.data === "object" && chunk.data !== null ? (chunk.data as Record<string, any>) : {};
               const toolName = chunk.content || dataObj.name || dataObj.tool || "Ferramenta";
               const toolArgs = dataObj.args !== undefined ? dataObj.args : chunk.data;
-              const iteration = dataObj.iteration;
-              toolCalls.push({
-                name: toolName,
-                tool: toolName,
-                args: toolArgs,
-                iteration: iteration,
-                timestamp: Date.now(),
-              });
+              const iteration = dataObj.iteration || 1;
+              const callId = dataObj.id || `${toolName}_${iteration}`;
+
+              // Procura se a chamada de ferramenta já foi registrada anteriormente
+              const existingIdx = toolCalls.findIndex(
+                (tc) => tc.id === callId || (tc.name === toolName && tc.iteration === iteration && tc.status === "running")
+              );
+
+              if (existingIdx >= 0) {
+                // Atualiza in-place para não instanciar elementos duplicados
+                toolCalls[existingIdx] = {
+                  ...toolCalls[existingIdx],
+                  id: callId,
+                  name: toolName,
+                  tool: toolName,
+                  args: toolArgs,
+                  iteration: iteration,
+                  status: "running",
+                };
+              } else {
+                toolCalls.push({
+                  id: callId,
+                  name: toolName,
+                  tool: toolName,
+                  args: toolArgs,
+                  iteration: iteration,
+                  status: "running",
+                  timestamp: Date.now(),
+                });
+              }
+
               return {
                 ...prev,
                 [targetNodeId]: {
@@ -254,17 +341,59 @@ export function useWorkflowWebSocket() {
             } else if (chunk.type === "tool_result") {
               const toolCalls = [...(current.toolCalls || [])];
               const dataObj = typeof chunk.data === "object" && chunk.data !== null ? (chunk.data as Record<string, any>) : {};
-              if (toolCalls.length > 0) {
-                const last = toolCalls[toolCalls.length - 1];
-                toolCalls[toolCalls.length - 1] = {
-                  ...last,
-                  result: dataObj.result !== undefined ? dataObj.result : chunk.data,
+              const toolName = chunk.content || dataObj.name || dataObj.tool || "Ferramenta";
+              const iteration = dataObj.iteration;
+              const callId = dataObj.id || (iteration ? `${toolName}_${iteration}` : undefined);
+
+              // 1. Procura primeiro por callId
+              let targetIdx = callId ? toolCalls.findIndex((tc) => tc.id === callId) : -1;
+              // 2. Se não encontrou por ID, procura por nome de ferramenta que esteja no estado "running"
+              if (targetIdx === -1 && toolName) {
+                targetIdx = toolCalls.findIndex((tc) => tc.name === toolName && (tc.status === "running" || tc.result === undefined));
+              }
+              // 3. Se ainda não encontrou, busca o último que esteja em "running"
+              if (targetIdx === -1 && toolCalls.length > 0) {
+                for (let i = toolCalls.length - 1; i >= 0; i--) {
+                  if (toolCalls[i].status === "running" || toolCalls[i].result === undefined) {
+                    targetIdx = i;
+                    break;
+                  }
+                }
+              }
+              // 4. Fallback final: último item do array
+              if (targetIdx === -1 && toolCalls.length > 0) {
+                targetIdx = toolCalls.length - 1;
+              }
+
+              const isSuccess = dataObj.success !== false && !dataObj.error;
+              const resultData = dataObj.result !== undefined ? dataObj.result : chunk.data;
+
+              if (targetIdx >= 0) {
+                // ATUALIZAÇÃO IN-PLACE DO MESMO ELEMENTO!
+                toolCalls[targetIdx] = {
+                  ...toolCalls[targetIdx],
+                  result: resultData,
                   durationMs: dataObj.durationMs,
                   duration: dataObj.duration,
-                  success: dataObj.success,
+                  success: isSuccess,
                   error: dataObj.error,
+                  status: isSuccess ? "success" : "error",
                 };
+              } else {
+                toolCalls.push({
+                  id: callId || `${toolName}_${Date.now()}`,
+                  name: toolName,
+                  tool: toolName,
+                  result: resultData,
+                  durationMs: dataObj.durationMs,
+                  duration: dataObj.duration,
+                  success: isSuccess,
+                  error: dataObj.error,
+                  status: isSuccess ? "success" : "error",
+                  timestamp: Date.now(),
+                });
               }
+
               return {
                 ...prev,
                 [targetNodeId]: {
@@ -326,18 +455,49 @@ export function useWorkflowWebSocket() {
     [setNodes, setEdges, setNodeIOData, resetNodesToInitial, setActiveExecutionId, setEditorMode],
   );
 
-  const connect = useCallback(async () => {
-    // Não abrir uma segunda conexão se já há uma activa
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+  const handleMessageRef = useRef(handleMessage);
+  useEffect(() => {
+    handleMessageRef.current = handleMessage;
+  });
 
+  const connect = useCallback(async () => {
+    if (isConnectingRef.current) return;
+    if (
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+
+    isConnectingRef.current = true;
     let token = "";
     try {
       const res = await fetchApi("/auth/ws-token");
       token = res?.token || res?.ws_token;
     } catch {
+      isConnectingRef.current = false;
+      return;
+    } finally {
+      isConnectingRef.current = false;
+    }
+
+    if (!isMountedRef.current || !token) return;
+
+    // Se nesse meio tempo outra conexão foi estabelecida, não criar uma segunda
+    if (
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
-    if (!token) return;
+
+    // Fechar com segurança qualquer socket anterior
+    if (wsRef.current) {
+      try {
+        wsRef.current.close();
+      } catch {}
+      wsRef.current = null;
+    }
 
     // Usar window.location para passar pelo proxy Vite (ws: true em vite.config.ts → localhost:8080)
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -356,7 +516,7 @@ export function useWorkflowWebSocket() {
     ws.onmessage = (event) => {
       try {
         const data: WsEvent = JSON.parse(event.data);
-        handleMessage(data);
+        handleMessageRef.current(data);
       } catch (err) {
         console.warn("[WS] Error parsing JSON message:", err, event.data);
       }
@@ -364,12 +524,16 @@ export function useWorkflowWebSocket() {
 
     ws.onclose = (event) => {
       console.log("[WS] Editor WebSocket closed:", event.code, event.reason || "Connection lost");
-      wsRef.current = null;
-      if (reconnectAttempts.current < maxReconnectAttempts) {
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
+      if (isMountedRef.current && reconnectAttempts.current < maxReconnectAttempts) {
         const delay = Math.min(1000 * 2 ** reconnectAttempts.current, 30000);
         reconnectAttempts.current++;
         console.log(`[WS] Reconnecting in ${delay}ms (attempt ${reconnectAttempts.current}/${maxReconnectAttempts})`);
-        reconnectTimeoutRef.current = setTimeout(() => connect(), delay);
+        reconnectTimeoutRef.current = setTimeout(() => {
+          if (isMountedRef.current) connect();
+        }, delay);
       }
     };
 
@@ -377,16 +541,20 @@ export function useWorkflowWebSocket() {
       console.error("[WS] WebSocket error:", err);
       ws.close();
     };
-  }, [handleMessage]);
+  }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     connect();
     return () => {
+      isMountedRef.current = false;
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
       }
       if (wsRef.current) {
-        wsRef.current.close();
+        try {
+          wsRef.current.close();
+        } catch {}
         wsRef.current = null;
       }
     };

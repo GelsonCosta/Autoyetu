@@ -109,6 +109,7 @@ func ExecuteHTTPTool(ctx context.Context, params orchestrator.ExecutorParams) (o
 
 	return orchestrator.WorkflowContext{
 		"ai_tool_definition": map[string]any{
+			"nodeId":      params.NodeID,
 			"type":        "http",
 			"name":        name,
 			"description": desc,

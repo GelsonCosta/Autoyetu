@@ -9,4 +9,6 @@ func RegisterRoutes(protected *gin.RouterGroup, handler *Handler) {
 	protected.PUT("/credentials/:id", handler.Update)
 	protected.DELETE("/credentials/:id", handler.Delete)
 	protected.POST("/credentials/:id/restore", handler.Restore)
+	protected.GET("/credentials/:id/reconnect", handler.Reconnect)
+	protected.POST("/credentials/:id/test", handler.Test)
 }

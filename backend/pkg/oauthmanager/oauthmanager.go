@@ -41,7 +41,7 @@ func GetAuthURL(app *model.OAuthApp, redirectURL, state string) string {
 
 	// Se for o Google, solicita access_type=offline e prompt=consent para obter refresh_token
 	if strings.Contains(strings.ToLower(app.AuthURL), "google") {
-		opts = append(opts, oauth2.AccessTypeOffline, oauth2.ApprovalForce)
+		opts = append(opts, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"))
 	}
 
 	return config.AuthCodeURL(state, opts...)
@@ -85,7 +85,7 @@ func GetValidToken(db *gorm.DB, cred *model.Credential) (string, error) {
 
 		newToken, err := tokenSource.Token()
 		if err != nil {
-			return "", fmt.Errorf("falha ao renovar token: %w", err)
+			return "", fmt.Errorf("token oauth2 expirado ou revogado (%w). Por favor, reconecte a credencial '%s' no Cofre de Credenciais", err, cred.Name)
 		}
 
 		// Atualiza no banco os novos tokens

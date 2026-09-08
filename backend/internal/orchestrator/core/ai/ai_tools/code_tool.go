@@ -68,6 +68,7 @@ func ExecuteCodeTool(ctx context.Context, params orchestrator.ExecutorParams) (o
 
 	return orchestrator.WorkflowContext{
 		"ai_tool_definition": map[string]any{
+			"nodeId":      params.NodeID,
 			"type":        "code",
 			"name":        name,
 			"description": desc,

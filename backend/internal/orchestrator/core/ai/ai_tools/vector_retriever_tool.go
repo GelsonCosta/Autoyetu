@@ -68,6 +68,7 @@ func ExecuteVectorRetrieverTool(ctx context.Context, params orchestrator.Executo
 
 	return orchestrator.WorkflowContext{
 		"ai_tool_definition": map[string]any{
+			"nodeId":      params.NodeID,
 			"type":        "retriever",
 			"name":        name,
 			"description": desc,

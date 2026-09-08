@@ -168,8 +168,13 @@ func resolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition 
 			name := maputil.GetString(tDef, "name", "")
 			desc := maputil.GetString(tDef, "description", "")
 			tType := maputil.GetString(tDef, "type", "")
+			nodeID := maputil.GetString(tDef, "nodeId", "")
+			if nodeID == "" {
+				nodeID = maputil.GetString(raw, "id", "")
+			}
 			if name != "" {
 				tools = append(tools, ToolDefinition{
+					NodeID:      nodeID,
 					Name:        name,
 					Description: desc,
 					Type:        tType,
@@ -188,8 +193,10 @@ func resolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition 
 			nodeName := maputil.GetString(raw, "name", "action_tool")
 			sanitizedName := sanitizeToolName(nodeName)
 			desc := fmt.Sprintf("Executes the '%s' integration action autonomously.", nodeName)
+			nodeID := maputil.GetString(raw, "nodeId", maputil.GetString(raw, "id", ""))
 
 			tools = append(tools, ToolDefinition{
+				NodeID:      nodeID,
 				Name:        sanitizedName,
 				Description: desc,
 				Type:        "action",

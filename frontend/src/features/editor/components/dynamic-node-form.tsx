@@ -36,7 +36,10 @@ import { evaluateLivePreview, evaluateIfCondition } from "../utils/expression-pr
 
 import { Separator } from "@/components/ui/separator";
 import { Credential } from "@/features/credentials/types/credential.types";
-import { listCredentialsAction } from "@/features/credentials/actions/credential.actions";
+import {
+  listCredentialsAction,
+  reconnectOAuthCredentialAction,
+} from "@/features/credentials/actions/credential.actions";
 import { CreateCredentialModal } from "@/features/credentials/components/create-credential-modal";
 import { getOAuthPresetByApp } from "@/features/credentials/config/oauth-presets";
 import { ExpressionEditorModal } from "./expression-editor-modal";
@@ -46,6 +49,7 @@ import { Workflow } from "@/features/workflows/types/workflow.types";
 import { useQuery } from "@tanstack/react-query";
 import { clientFetchApi } from "@/lib/client-api";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 
 
 interface DynamicNodeFormProps {
@@ -96,13 +100,17 @@ export function DynamicNodeForm({
       p.name.toLowerCase().includes("credential"),
   );
 
+  const reloadCredentials = useCallback(() => {
+    listCredentialsAction().then((result) => {
+      if (result.success) setCredentials(result.credentials);
+    });
+  }, []);
+
   useEffect(() => {
     if (hasCredentialField) {
-      listCredentialsAction().then((result) => {
-        if (result.success) setCredentials(result.credentials);
-      });
+      reloadCredentials();
     }
-  }, [hasCredentialField]);
+  }, [hasCredentialField, reloadCredentials]);
 
   const handleChange = useCallback(
     (name: string, value: any) => {
@@ -150,6 +158,7 @@ export function DynamicNodeForm({
           onExecuteStep={onExecuteStep}
           isExecuting={isExecuting}
           isSuccess={isSuccess}
+          onReloadCredentials={reloadCredentials}
         />
       ))}
 
@@ -252,6 +261,7 @@ interface PropertyFieldProps {
   onExecuteStep?: (mode: "single" | "upto") => void;
   isExecuting?: boolean;
   isSuccess?: boolean;
+  onReloadCredentials?: () => void;
 }
 
 function PropertyField({
@@ -268,6 +278,7 @@ function PropertyField({
   onExecuteStep,
   isExecuting,
   isSuccess,
+  onReloadCredentials,
 }: PropertyFieldProps) {
   // Check displayOptions visibility
   if (!isPropertyVisible(property.displayOptions, allValues)) {
@@ -287,6 +298,7 @@ function PropertyField({
         value={value}
         onChange={onChange}
         credentials={credentials ?? []}
+        onReloadCredentials={onReloadCredentials}
       />
     );
   }
@@ -1373,12 +1385,57 @@ function CredentialField({
   value,
   onChange,
   credentials,
+  onReloadCredentials,
 }: {
   property: NodeProperty;
   value: any;
   onChange: (v: any) => void;
   credentials: Credential[];
+  onReloadCredentials?: () => void;
 }) {
+  const [isReconnecting, setIsReconnecting] = useState(false);
+  const selectedCred = credentials.find((c) => c.id === value);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data === "oauth_success" || event.data?.type === "oauth_success") {
+        toast.success("Credencial OAuth2 reconectada e renovada com sucesso!");
+        setIsReconnecting(false);
+        onReloadCredentials?.();
+      }
+    };
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [onReloadCredentials]);
+
+  const handleReconnect = async (cred: Credential) => {
+    setIsReconnecting(true);
+    const res = await reconnectOAuthCredentialAction(cred.id);
+    if (res.success && res.auth_url) {
+      const width = 600;
+      const height = 700;
+      const left = window.screen.width / 2 - width / 2;
+      const top = window.screen.height / 2 - height / 2;
+
+      const popup = window.open(
+        res.auth_url,
+        `Reconectar ${cred.name}`,
+        `width=${width},height=${height},top=${top},left=${left},scrollbars=yes,status=yes`,
+      );
+
+      const timer = setInterval(() => {
+        if (popup && popup.closed) {
+          clearInterval(timer);
+          setIsReconnecting(false);
+          onReloadCredentials?.();
+        }
+      }, 1000);
+    } else {
+      toast.error(res.error || "Falha ao iniciar reconexão OAuth2");
+      setIsReconnecting(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between">
@@ -1424,6 +1481,45 @@ function CredentialField({
           })}
         </SelectContent>
       </Select>
+
+      {/* OAuth Token Status and Reconnect button if an OAuth credential is selected */}
+      {selectedCred && selectedCred.type === "oauth2" && (
+        <div className="flex items-center justify-between p-2 rounded-lg bg-muted/30 border border-border/60 text-xs">
+          <div className="flex items-center gap-1.5">
+            {selectedCred.status === "expired" ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-destructive">
+                <span className="w-1.5 h-1.5 rounded-full bg-destructive shrink-0" />
+                Token Expirado (+7 dias)
+              </span>
+            ) : selectedCred.status === "expiring_soon" ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                Expira em {selectedCred.expires_in_days}d
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                Conectado (Token Ativo)
+              </span>
+            )}
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => handleReconnect(selectedCred)}
+            disabled={isReconnecting}
+            className="h-6 px-2 text-[10.5px] gap-1 text-primary hover:bg-primary/10 border-primary/30"
+            title="Reconectar e renovar token OAuth2"
+          >
+            <RefreshCw
+              className={cn("w-3 h-3", isReconnecting && "animate-spin")}
+            />
+            Reconectar
+          </Button>
+        </div>
+      )}
+
       {property.description && (
         <p className="text-[11.5px] text-muted-foreground leading-relaxed">
           {property.description}

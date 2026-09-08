@@ -2,6 +2,7 @@ package ai_agent
 
 // ToolDefinition defines the metadata and execution spec of an agent tool
 type ToolDefinition struct {
+	NodeID      string         `json:"nodeId,omitempty"`
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Type        string         `json:"type"` // "custom", "code", "http", "workflow", "retriever", "action"

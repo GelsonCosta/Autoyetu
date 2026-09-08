@@ -26,9 +26,16 @@ export function CollapsibleToolCard({
   const [copiedSection, setCopiedSection] = useState<"input" | "output" | null>(null);
   const [activeTab, setActiveTab] = useState<"output" | "input">("output");
 
-  const isCompleted = toolCall.result !== undefined || toolCall.error !== undefined || toolCall.success !== undefined;
-  const isSuccess = toolCall.success !== false && !toolCall.error;
-  const isRunning = !isCompleted;
+  const isCompleted =
+    toolCall.status === "success" ||
+    toolCall.status === "error" ||
+    toolCall.result !== undefined ||
+    toolCall.error !== undefined ||
+    toolCall.success !== undefined;
+  const isSuccess =
+    toolCall.status === "success" ||
+    (toolCall.success !== false && !toolCall.error && isCompleted);
+  const isRunning = toolCall.status === "running" || !isCompleted;
 
   const copyToClipboard = (text: string, section: "input" | "output") => {
     navigator.clipboard.writeText(text);

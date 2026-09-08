@@ -29,6 +29,8 @@ type Credential struct {
     UpdatedAt time.Time      `json:"updated_at"`
     DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`
     UsageCount int64         `json:"usage_count" gorm:"-"`
+    Status     string        `json:"status,omitempty" gorm:"-"`
+    ExpiresInDays *int       `json:"expires_in_days,omitempty" gorm:"-"`
 }
 
 type CreateCredentialRequest struct {

@@ -1,8 +1,7 @@
-"use client";
-
 import { type NodeProps, Handle, Position } from "@xyflow/react";
 import { memo, useState, useMemo } from "react";
-import { Wrench, Sparkles, Database, FileText, Layers, Cpu } from "lucide-react";
+import { Wrench, Sparkles, Database, FileText, Layers, Cpu, Loader2, Check, AlertCircle } from "lucide-react";
+import { NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
 import type { NodeDescriptor } from "../../types/node-descriptor.types";
 import { NodeIcon } from "../node-icon-helper";
@@ -132,6 +131,29 @@ export const CircularToolNode = memo((props: CircularToolNodeProps) => {
     setSettingsOpen(true);
   };
 
+  const status = (nodeData.status as NodeStatus) || "initial";
+  const isLoading = status === "loading";
+  const isSuccess = status === "success";
+  const isError = status === "error";
+
+  let statusBorderClass = theme.borderClass;
+  let statusGlowClass = theme.glowClass;
+  let dotBg = theme.dotBg;
+
+  if (isLoading) {
+    statusBorderClass = "!border-amber-500 dark:!border-amber-400 ring-2 ring-amber-500/80 dark:ring-amber-400/60";
+    statusGlowClass = "shadow-[0_0_16px_rgba(217,119,6,0.45)] dark:shadow-[0_0_18px_rgba(245,158,11,0.65)]";
+    dotBg = "!bg-amber-600 dark:!bg-amber-500";
+  } else if (isSuccess) {
+    statusBorderClass = "!border-emerald-500/90 ring-1 ring-emerald-500/40";
+    statusGlowClass = "shadow-[0_0_12px_rgba(16,185,129,0.4)]";
+    dotBg = "!bg-emerald-500";
+  } else if (isError) {
+    statusBorderClass = "!border-rose-500/90 ring-1 ring-rose-500/40";
+    statusGlowClass = "shadow-[0_0_12px_rgba(244,63,94,0.4)]";
+    dotBg = "!bg-rose-500";
+  }
+
   const IconComponent = theme.DefaultIcon;
 
   return (
@@ -158,7 +180,9 @@ export const CircularToolNode = memo((props: CircularToolNodeProps) => {
 
         {/* Circular Badge (Compact) */}
         <div
-          className={`relative w-11 h-11 rounded-full bg-card/95 border-2 ${theme.borderClass} ${theme.glowClass} group-hover:scale-105 transition-all duration-150 flex items-center justify-center backdrop-blur-md`}
+          className={`relative w-11 h-11 rounded-full bg-card/95 border-2 ${statusBorderClass} ${statusGlowClass} group-hover:scale-105 transition-all duration-150 flex items-center justify-center backdrop-blur-md ${
+            isLoading ? "animate-pulse" : ""
+          }`}
         >
           {/* Subtle Ambient Inner Glow */}
           <div
@@ -176,18 +200,41 @@ export const CircularToolNode = memo((props: CircularToolNodeProps) => {
 
           {/* Mini Indicator Dot */}
           <div
-            className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ${theme.dotBg} border border-card flex items-center justify-center`}
+            className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full ${
+              isLoading
+                ? "bg-amber-500 ring-2 ring-amber-600/30 dark:ring-amber-400/50 shadow-md"
+                : `${dotBg} border border-card`
+            } flex items-center justify-center transition-all ${
+              isLoading ? "animate-pulse" : ""
+            }`}
           >
-            <IconComponent className="w-1.5 h-1.5 text-white" />
+            {isLoading ? (
+              <Loader2 className="w-2.5 h-2.5 text-white dark:text-zinc-950 stroke-[3] animate-spin drop-shadow-xs" />
+            ) : isSuccess ? (
+              <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
+            ) : isError ? (
+              <AlertCircle className="w-2.5 h-2.5 text-white" />
+            ) : (
+              <IconComponent className="w-2 h-2 text-white" />
+            )}
           </div>
         </div>
 
-        {/* Label Badge below the circle */}
-        <div
-          className={`mt-1 max-w-[105px] px-1.5 py-0.5 rounded bg-card/90 border border-border/80 text-[10px] font-medium text-foreground text-center truncate shadow-sm ${theme.labelBorderHover} transition-colors`}
+        {/* Clean Label Text below the circle (sem badge/box) */}
+        <span
+          className={`mt-1.5 max-w-[120px] text-[10px] font-medium text-center truncate select-none transition-colors ${
+            isLoading
+              ? "text-amber-600 dark:text-amber-400 font-semibold"
+              : isSuccess
+              ? "text-emerald-600 dark:text-emerald-400"
+              : isError
+              ? "text-rose-600 dark:text-rose-400"
+              : "text-foreground/80 group-hover:text-foreground"
+          }`}
+          title={nodeName}
         >
           {nodeName}
-        </div>
+        </span>
 
         {/* Target Handle for Vector Stores receiving Embeddings */}
         {isVectorStore && (

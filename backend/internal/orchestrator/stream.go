@@ -24,6 +24,8 @@ const (
 )
 
 type StreamChunk struct {
+	ID          string          `json:"id,omitempty"`
+	Index       int64           `json:"index,omitempty"`
 	Type        StreamChunkType `json:"type"`
 	NodeID      string          `json:"nodeId,omitempty"`
 	NodeName    string          `json:"nodeName,omitempty"`
@@ -49,6 +51,7 @@ type RedisStreamEmitter struct {
 	ExecutionID string
 	UserID      uint
 	SSEHub      *realtime.Hub
+	seq         int64
 	mu          sync.Mutex
 }
 
@@ -66,6 +69,14 @@ func (e *RedisStreamEmitter) Emit(chunk StreamChunk) error {
 	}
 	if chunk.ExecutionID == "" {
 		chunk.ExecutionID = e.ExecutionID
+	}
+	if chunk.ID == "" {
+		e.mu.Lock()
+		e.seq++
+		seq := e.seq
+		e.mu.Unlock()
+		chunk.Index = seq
+		chunk.ID = fmt.Sprintf("%s_%s_%d", e.ExecutionID, chunk.NodeID, seq)
 	}
 
 	payload, err := json.Marshal(chunk)
@@ -156,6 +167,11 @@ func (m *MemoryStreamEmitter) Emit(chunk StreamChunk) error {
 	defer m.mu.Unlock()
 	if chunk.Timestamp == 0 {
 		chunk.Timestamp = time.Now().UnixMilli()
+	}
+	if chunk.ID == "" {
+		idx := int64(len(m.Chunks) + 1)
+		chunk.Index = idx
+		chunk.ID = fmt.Sprintf("%s_%s_%d", chunk.ExecutionID, chunk.NodeID, idx)
 	}
 	m.Chunks = append(m.Chunks, chunk)
 	return nil

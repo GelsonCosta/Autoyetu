@@ -10,6 +10,56 @@ import {
 import { useSetAtom } from "jotai";
 import { edgesAtom } from "../store/atoms";
 
+/**
+ * Gera um caminho Bézier suave e orgânico para conexões de sub-nós (model, tools, memory).
+ * Garante que a linha NUNCA seja reta ou ortogonal, independentemente do alinhamento ou disposição.
+ */
+function getSubNodeCurvedPath({
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  handleType,
+}: {
+  sourceX: number;
+  sourceY: number;
+  targetX: number;
+  targetY: number;
+  handleType?: string;
+}): [string, number, number] {
+  const dx = targetX - sourceX;
+  const dy = targetY - sourceY;
+  const absDx = Math.abs(dx);
+  const absDy = Math.abs(dy);
+
+  // Fator de curvatura vertical baseado na distância
+  const curvatureY = Math.min(Math.max(absDy * 0.45, 30), 160);
+
+  // Garantia absoluta de curva: se os nós estiverem alinhados verticalmente (|dx| < 35),
+  // adiciona um deslocamento de arco lateral para NUNCA ser uma linha reta.
+  let lateralBulge = 0;
+  if (absDx < 35) {
+    const isModel = handleType === "model";
+    const defaultSign = isModel ? -1 : 1;
+    const sign = dx === 0 ? defaultSign : dx > 0 ? 1 : -1;
+    lateralBulge = sign * (35 - absDx);
+  }
+
+  // A ferramenta normalmente fica abaixo do agente (sourceY >= targetY)
+  const isToolBelow = sourceY >= targetY;
+  const cp1Y = isToolBelow ? sourceY - curvatureY : sourceY + curvatureY;
+  const cp2Y = isToolBelow ? targetY + curvatureY : targetY - curvatureY;
+
+  const cp1X = sourceX + lateralBulge * 0.75;
+  const cp2X = targetX + lateralBulge * 0.75;
+
+  const path = `M ${sourceX} ${sourceY} C ${cp1X} ${cp1Y}, ${cp2X} ${cp2Y}, ${targetX} ${targetY}`;
+  const labelX = (sourceX + targetX) / 2 + lateralBulge * 0.5;
+  const labelY = (sourceY + targetY) / 2;
+
+  return [path, labelX, labelY];
+}
+
 export default function SmartEdge({
   id,
   source,
@@ -38,11 +88,61 @@ export default function SmartEdge({
 
   const isBackward = sourceX > targetX - 40;
 
+  const isSubNodeConnection =
+    targetHandleId === "model" ||
+    sourceHandleId === "model" ||
+    targetHandleId === "tools" ||
+    sourceHandleId === "tool" ||
+    sourceHandleId === "tools" ||
+    targetHandleId === "memory" ||
+    sourceHandleId === "memory" ||
+    targetHandleId === "embedding" ||
+    sourceHandleId === "embedding" ||
+    targetHandleId === "vectorStore" ||
+    sourceHandleId === "vectorStore" ||
+    targetHandleId === "document" ||
+    sourceHandleId === "document";
+
+  const isModelOrMemoryConnection =
+    targetHandleId === "model" ||
+    sourceHandleId === "model" ||
+    targetHandleId === "memory" ||
+    sourceHandleId === "memory" ||
+    targetHandleId === "embedding" ||
+    sourceHandleId === "embedding" ||
+    targetHandleId === "vectorStore" ||
+    sourceHandleId === "vectorStore" ||
+    targetHandleId === "document" ||
+    sourceHandleId === "document";
+
+  // Linhas de model, memory, embedding, etc. são sempre estáticas.
+  // Linhas de tools só animam quando a tool específica estiver sendo executada (animated === true).
+  const isEdgeAnimated = isModelOrMemoryConnection ? false : animated;
+
   let edgePath = "";
   let labelX = 0;
   let labelY = 0;
 
-  if (isBackward) {
+  if (isSubNodeConnection) {
+    // Conexões com o AI Agent (model, tools, memory) NUNCA devem ser retas, sempre curvas
+    const handleType =
+      targetHandleId === "model" || sourceHandleId === "model"
+        ? "model"
+        : targetHandleId === "tools" || sourceHandleId === "tool" || sourceHandleId === "tools"
+        ? "tools"
+        : "memory";
+
+    const [path, lx, ly] = getSubNodeCurvedPath({
+      sourceX,
+      sourceY,
+      targetX,
+      targetY,
+      handleType,
+    });
+    edgePath = path;
+    labelX = lx;
+    labelY = ly;
+  } else if (isBackward) {
     const [path, lx, ly] = getSmoothStepPath({
       sourceX,
       sourceY,
@@ -72,7 +172,7 @@ export default function SmartEdge({
   }
 
   const isActive = hovered || selected;
-  
+
   let computedStroke = (style as any)?.stroke;
   if (!computedStroke) {
     if (targetHandleId === "model" || sourceHandleId === "model") {
@@ -90,14 +190,17 @@ export default function SmartEdge({
     } else {
       computedStroke = "#b1b1b7";
     }
-
   }
 
   const baseColor = computedStroke;
   const activeColor = computedStroke !== "#b1b1b7" ? computedStroke : "#555555";
-  const strokeWidth = isActive
-    ? ((style?.strokeWidth as number) || 2) + 1
-    : (style?.strokeWidth as number) || 2;
+  const strokeWidth = isSubNodeConnection
+    ? isActive
+      ? 2
+      : ((style?.strokeWidth as number) || 1.5)
+    : isActive
+      ? ((style?.strokeWidth as number) || 2) + 1
+      : (style?.strokeWidth as number) || 2;
 
 
   const handleMouseEnter = useCallback(() => setHovered(true), []);
@@ -174,10 +277,15 @@ export default function SmartEdge({
           ...style,
           stroke: isActive ? activeColor : baseColor,
           strokeWidth,
-          strokeDasharray: animated ? "6 6" : (style as any)?.strokeDasharray,
-          animation: animated
-            ? "smartEdgeDash 0.6s linear infinite"
-            : (style as any)?.animation,
+          strokeDasharray: isSubNodeConnection
+            ? "4 4"
+            : isEdgeAnimated
+              ? "6 6"
+              : (style as any)?.strokeDasharray,
+          animation: isEdgeAnimated
+            ? "smartEdgeDash 0.5s linear infinite"
+            : undefined,
+          strokeOpacity: isSubNodeConnection && !isActive ? 0.85 : 1,
           transition: "stroke 0.15s ease, stroke-width 0.15s ease",
         }}
       />
@@ -228,28 +336,30 @@ export default function SmartEdge({
             }}
             className="nodrag nopan"
           >
-            <button
-              onClick={handleAddNode}
-              title="Adicionar nó"
-              style={{
-                width: 20,
-                height: 20,
-                borderRadius: "50%",
-                border: "1px solid #d1d5db",
-                background: "#fff",
-                color: "#555",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-                boxShadow: "0 1px 3px rgba(0,0,0,0.15)",
-                fontSize: 13,
-                lineHeight: 1,
-                padding: 0,
-              }}
-            >
-              +
-            </button>
+            {!isSubNodeConnection && (
+              <button
+                onClick={handleAddNode}
+                title="Adicionar nó"
+                style={{
+                  width: 20,
+                  height: 20,
+                  borderRadius: "50%",
+                  border: "1px solid #d1d5db",
+                  background: "#fff",
+                  color: "#555",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  boxShadow: "0 1px 3px rgba(0,0,0,0.15)",
+                  fontSize: 13,
+                  lineHeight: 1,
+                  padding: 0,
+                }}
+              >
+                +
+              </button>
+            )}
             <button
               onClick={handleDelete}
               title="Remover conexão"

@@ -23,6 +23,7 @@ export const nodeIODataAtom = atom<
 >({});
 
 export interface ToolCallTrace {
+  id?: string;
   name: string;
   tool?: string;
   iteration?: number;
@@ -32,6 +33,7 @@ export interface ToolCallTrace {
   duration?: string;
   success?: boolean;
   error?: string;
+  status?: "running" | "success" | "error";
   timestamp?: number;
 }
 
@@ -46,4 +48,20 @@ export interface NodeStreamingData {
 
 /** Per-node streaming data (tokens, thoughts, tools) from running executions */
 export const nodeStreamingStateAtom = atom<Record<string, NodeStreamingData>>({});
+
+export interface AgentConsoleState {
+  open: boolean;
+  minimized: boolean;
+  mode: "bottom" | "side";
+  activeTab: "thought" | "tools" | "output";
+  activeNodeId?: string | null;
+}
+
+export const agentConsoleStateAtom = atom<AgentConsoleState>({
+  open: false,
+  minimized: false,
+  mode: "bottom",
+  activeTab: "thought",
+  activeNodeId: null,
+});
 

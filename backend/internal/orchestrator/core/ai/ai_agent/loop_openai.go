@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/pkg/maputil"
 	json "github.com/goccy/go-json"
 )
@@ -350,6 +351,26 @@ func runOpenAILoop(
 			if err := json.Unmarshal([]byte(tc.Function.Arguments), &parsedArgs); err != nil {
 				parsedArgs = tc.Function.Arguments
 			}
+
+			targetTool := findToolByName(tools, tc.Function.Name)
+			var toolNodeID string
+			if targetTool != nil && targetTool.NodeID != "" {
+				toolNodeID = targetTool.NodeID
+				if params.SSEHub != nil && params.Meta.IsTest {
+					params.SSEHub.BroadcastToUser(params.UserID, realtime.Event{
+						Type:        "node-status",
+						ExecutionID: params.Meta.ExecutionID,
+						NodeID:      toolNodeID,
+						Status:      orchestrator.NodeStatusLoading,
+					})
+				}
+			}
+
+			toolCallID := tc.ID
+			if toolCallID == "" {
+				toolCallID = fmt.Sprintf("%s_%d", tc.Function.Name, i+1)
+			}
+
 			if params.StreamEmitter != nil {
 				_ = params.StreamEmitter.Emit(orchestrator.StreamChunk{
 					Type:     orchestrator.ChunkTypeToolCall,
@@ -357,10 +378,12 @@ func runOpenAILoop(
 					NodeName: nodeName,
 					Content:  tc.Function.Name,
 					Data: map[string]any{
-						"iteration": i + 1,
-						"tool":      tc.Function.Name,
-						"name":      tc.Function.Name,
-						"args":      parsedArgs,
+						"id":         toolCallID,
+						"iteration":  i + 1,
+						"tool":       tc.Function.Name,
+						"name":       tc.Function.Name,
+						"toolNodeId": toolNodeID,
+						"args":       parsedArgs,
 					},
 				})
 			}
@@ -386,6 +409,19 @@ func runOpenAILoop(
 				log.Printf("[AI Agent] [Loop %d] Tool '%s' finished in %s -> Output: %s", i+1, tc.Function.Name, formattedDuration, resultStr)
 			}
 
+			if toolNodeID != "" && params.SSEHub != nil && params.Meta.IsTest {
+				endStatus := orchestrator.NodeStatusSuccess
+				if execErr != nil {
+					endStatus = orchestrator.NodeStatusError
+				}
+				params.SSEHub.BroadcastToUser(params.UserID, realtime.Event{
+					Type:        "node-status",
+					ExecutionID: params.Meta.ExecutionID,
+					NodeID:      toolNodeID,
+					Status:      endStatus,
+				})
+			}
+
 			if params.StreamEmitter != nil {
 				_ = params.StreamEmitter.Emit(orchestrator.StreamChunk{
 					Type:     orchestrator.ChunkTypeToolResult,
@@ -393,9 +429,11 @@ func runOpenAILoop(
 					NodeName: nodeName,
 					Content:  tc.Function.Name,
 					Data: map[string]any{
+						"id":         toolCallID,
 						"iteration":  i + 1,
 						"tool":       tc.Function.Name,
 						"name":       tc.Function.Name,
+						"toolNodeId": toolNodeID,
 						"durationMs": toolDurationMs,
 						"duration":   formattedDuration,
 						"success":    execErr == nil,
@@ -426,6 +464,11 @@ func runOpenAILoop(
 				"name":         tc.Function.Name,
 				"content":      resultStr,
 			})
+		}
+
+		// Insere quebra de parágrafo entre iterações para os passos não ficarem colados na mesma linha
+		if msg.Content != "" && params.StreamEmitter != nil {
+			_ = params.StreamEmitter.EmitToken(nodeID, nodeName, "\n\n")
 		}
 	}
 

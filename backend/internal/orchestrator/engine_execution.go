@@ -24,6 +24,7 @@ type ExecTask struct {
 	NodeID    string
 	StepOrder int
 	FromNode  string
+	IsSubTask bool
 }
 
 func collectInputItems(nodeID string, incomingConns map[string][]ConnectionData, nodeOutputs map[string]map[string]any) []map[string]any {
@@ -102,6 +103,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 				}
 				state.nodeOutputs[conn.FromNodeID] = WorkflowContext{
 					"ai_tool_definition": map[string]any{
+						"nodeId":         fromNode.ID,
 						"type":           "action",
 						"name":           toolName,
 						"description":    desc,
@@ -118,6 +120,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 					NodeID:    conn.FromNodeID,
 					StepOrder: task.StepOrder,
 					FromNode:  "",
+					IsSubTask: true,
 				}
 				e.executeNodeSync(state, subTask)
 			}
@@ -228,7 +231,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 		}
 	}
 
-	if state.sseHub != nil && state.options.IsTest {
+	if state.sseHub != nil && state.options.IsTest && !task.IsSubTask {
 		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusLoading})
 		if len(inputItems) > 0 {
 			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-input", ExecutionID: state.execID, NodeID: node.ID, Data: inputItems})
@@ -748,7 +751,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 		}
 	}
 
-	if state.sseHub != nil && state.options.IsTest {
+	if state.sseHub != nil && state.options.IsTest && !task.IsSubTask {
 		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusSuccess})
 		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-output", ExecutionID: state.execID, NodeID: node.ID, Data: newContext})
 	}

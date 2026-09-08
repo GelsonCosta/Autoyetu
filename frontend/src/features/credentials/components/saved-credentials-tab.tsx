@@ -1,4 +1,4 @@
-import { useState, useTransition } from "react";
+import { useState, useTransition, useEffect } from "react";
 import { toast } from "sonner";
 import {
   KeyRound,
@@ -12,6 +12,7 @@ import {
   Shield,
   Clock,
   Sparkles,
+  RefreshCw,
 } from "lucide-react";
 import {
   Table,
@@ -42,10 +43,12 @@ import {
   deleteCredentialAction,
   getDecryptedCredentialAction,
   restoreCredentialAction,
+  reconnectOAuthCredentialAction,
 } from "../actions/credential.actions";
 import { getOAuthPresetByApp } from "../config/oauth-presets";
 import { Credential, CredentialListResponse } from "../types/credential.types";
 import { useQueryClient } from "@tanstack/react-query";
+import { cn } from "@/lib/utils";
 
 interface SavedCredentialsTabProps {
   data: CredentialListResponse | null;
@@ -66,7 +69,49 @@ export function SavedCredentialsTab({
   const [revealedCreds, setRevealedCreds] = useState<Record<string, string>>({});
   const [loadingReveals, setLoadingReveals] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [reconnectingId, setReconnectingId] = useState<string | null>(null);
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data === "oauth_success" || event.data?.type === "oauth_success") {
+        toast.success("Credencial OAuth2 reconectada e renovada com sucesso!");
+        queryClient.invalidateQueries({ queryKey: ["credentials"] });
+        setReconnectingId(null);
+      }
+    };
+
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [queryClient]);
+
+  const handleReconnect = async (cred: Credential) => {
+    setReconnectingId(cred.id);
+    const res = await reconnectOAuthCredentialAction(cred.id);
+    if (res.success && res.auth_url) {
+      const width = 600;
+      const height = 700;
+      const left = window.screen.width / 2 - width / 2;
+      const top = window.screen.height / 2 - height / 2;
+
+      const popup = window.open(
+        res.auth_url,
+        `Reconectar ${cred.name}`,
+        `width=${width},height=${height},top=${top},left=${left},scrollbars=yes,status=yes`,
+      );
+
+      const timer = setInterval(() => {
+        if (popup && popup.closed) {
+          clearInterval(timer);
+          setReconnectingId(null);
+          queryClient.invalidateQueries({ queryKey: ["credentials"] });
+        }
+      }, 1000);
+    } else {
+      toast.error(res.error || "Falha ao iniciar reconexão OAuth2");
+      setReconnectingId(null);
+    }
+  };
 
   const handleDelete = (id: string) => {
     startTransition(async () => {
@@ -255,10 +300,49 @@ export function SavedCredentialsTab({
 
                     <TableCell className="py-3.5 px-2 sm:px-4 font-mono text-xs min-w-0 max-w-0">
                       {isOAuth ? (
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 max-w-full truncate text-[11px]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                          <span className="truncate">Conectado (Token Ativo)</span>
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {cred.status === "expired" ? (
+                            <span
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-medium text-destructive bg-destructive/10 border border-destructive/20 max-w-full truncate text-[11px]"
+                              title="Token expirado (+7 dias no ambiente de teste). Clique em Reconectar para renovar."
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-destructive shrink-0" />
+                              <span className="truncate">Expirado (Reconectar)</span>
+                            </span>
+                          ) : cred.status === "expiring_soon" ? (
+                            <span
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-medium text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 max-w-full truncate text-[11px]"
+                              title={`Token expira em aproximadamente ${cred.expires_in_days} dia(s) (limite de 7 dias de teste do Google).`}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                              <span className="truncate">Expira em {cred.expires_in_days}d</span>
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 max-w-full truncate text-[11px]"
+                              title="Sessão autorizada e token OAuth2 ativo."
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                              <span className="truncate">Conectado (Token Ativo)</span>
+                            </span>
+                          )}
+                          {!isArchived && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              onClick={() => handleReconnect(cred)}
+                              disabled={reconnectingId === cred.id}
+                              className="h-6 px-1.5 text-[10.5px] gap-1 text-primary hover:bg-primary/10 border-primary/30"
+                              title="Reconectar e renovar token OAuth2"
+                            >
+                              <RefreshCw
+                                className={cn("w-3 h-3", reconnectingId === cred.id && "animate-spin")}
+                              />
+                              Reconectar
+                            </Button>
+                          )}
+                        </div>
                       ) : isRevealed ? (
                         <div className="flex items-center gap-1.5 min-w-0 max-w-full">
                           <span 
@@ -303,6 +387,28 @@ export function SavedCredentialsTab({
 
                     <TableCell className="text-right py-3.5 px-2 sm:px-5 whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
+                        {isOAuth && !isArchived && (
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 text-primary hover:text-primary hover:bg-primary/10"
+                                    onClick={() => handleReconnect(cred)}
+                                    disabled={reconnectingId === cred.id}
+                                  >
+                                    <RefreshCw
+                                      className={cn("w-4 h-4", reconnectingId === cred.id && "animate-spin")}
+                                    />
+                                  </Button>
+                                }
+                              />
+                              <TooltipContent>Reconectar / Renovar Token OAuth2</TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                        )}
                         {!isOAuth && (
                           <TooltipProvider>
                             <Tooltip>

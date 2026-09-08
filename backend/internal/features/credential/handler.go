@@ -132,3 +132,32 @@ func (h *Handler) Restore(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"message": "Credencial restaurada com sucesso"})
 }
+
+func (h *Handler) Reconnect(c *gin.Context) {
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
+
+	authURL, err := h.service.GetReconnectURL(workspaceID, id)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"auth_url": authURL})
+}
+
+func (h *Handler) Test(c *gin.Context) {
+	workspaceID := c.GetString("workspaceID")
+	id := c.Param("id")
+
+	valid, msg, err := h.service.Test(workspaceID, id)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"valid":   valid,
+		"message": msg,
+	})
+}

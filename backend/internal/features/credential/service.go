@@ -3,9 +3,11 @@ package credential
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -75,6 +77,8 @@ func (s *Service) List(workspaceID, userRole string, showArchived bool) ([]model
 		query = query.Where("deleted_at IS NULL")
 	}
 
+	query = query.Preload("OAuthApp")
+
 	if err := query.Order("created_at DESC").Find(&creds).Error; err != nil {
 		return nil, err
 	}
@@ -88,6 +92,26 @@ func (s *Service) List(workspaceID, userRole string, showArchived bool) ([]model
 			Where("workflow_versions.snapshot::text ILIKE ?", searchPattern).
 			Count(&count)
 		creds[i].UsageCount = count
+
+		if creds[i].Type == "oauth2" {
+			// Calcular expiração para ambiente de teste OAuth (Google Drive / OAuth apps expiram refresh token em 7 dias)
+			daysSinceUpdate := time.Since(creds[i].UpdatedAt).Hours() / 24.0
+			remainingDays := 7 - int(daysSinceUpdate)
+			if remainingDays < 0 {
+				remainingDays = 0
+			}
+			creds[i].ExpiresInDays = &remainingDays
+
+			if daysSinceUpdate >= 7 {
+				creds[i].Status = "expired"
+			} else if daysSinceUpdate >= 5 {
+				creds[i].Status = "expiring_soon"
+			} else {
+				creds[i].Status = "active"
+			}
+		} else {
+			creds[i].Status = "active"
+		}
 	}
 
 	return creds, nil
@@ -168,4 +192,42 @@ func (s *Service) Restore(id, workspaceID string) error {
 	}
 
 	return s.db.Unscoped().Model(&cred).Update("deleted_at", nil).Error
+}
+
+func (s *Service) GetReconnectURL(workspaceID, credID string) (string, error) {
+	var cred model.Credential
+	if err := s.db.Where("id = ? AND workspace_id = ?", credID, workspaceID).First(&cred).Error; err != nil {
+		return "", errors.New("credencial não encontrada")
+	}
+
+	if cred.Type != "oauth2" || cred.OAuthAppID == nil {
+		return "", errors.New("apenas credenciais OAuth2 vinculadas a uma aplicação podem ser reconectadas")
+	}
+
+	var app model.OAuthApp
+	if err := s.db.Where("id = ? AND workspace_id = ?", *cred.OAuthAppID, workspaceID).First(&app).Error; err != nil {
+		return "", errors.New("aplicação OAuth2 vinculada não encontrada")
+	}
+
+	redirectURL := "http://localhost:8080/api/oauth/callback"
+	state := fmt.Sprintf("reconnect_%s_%s_%s", app.ID, cred.ID, uuid.New().String())
+	return oauthmanager.GetAuthURL(&app, redirectURL, state), nil
+}
+
+func (s *Service) Test(workspaceID, credID string) (bool, string, error) {
+	var cred model.Credential
+	if err := s.db.Where("id = ? AND workspace_id = ?", credID, workspaceID).First(&cred).Error; err != nil {
+		return false, "", errors.New("credencial não encontrada")
+	}
+
+	token, err := oauthmanager.GetValidToken(s.db, &cred)
+	if err != nil {
+		return false, err.Error(), nil
+	}
+
+	if token == "" {
+		return false, "token vazio", nil
+	}
+
+	return true, "Token válido e ativo", nil
 }

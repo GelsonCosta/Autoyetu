@@ -66,6 +66,15 @@ func matchTool(t ToolDefinition, toolName string) bool {
 	return false
 }
 
+func findToolByName(tools []ToolDefinition, toolName string) *ToolDefinition {
+	for i := range tools {
+		if matchTool(tools[i], toolName) {
+			return &tools[i]
+		}
+	}
+	return nil
+}
+
 func executeToolByName(
 	ctx context.Context,
 	toolName string,
@@ -73,13 +82,7 @@ func executeToolByName(
 	tools []ToolDefinition,
 	params orchestrator.ExecutorParams,
 ) (any, error) {
-	var targetTool *ToolDefinition
-	for i := range tools {
-		if matchTool(tools[i], toolName) {
-			targetTool = &tools[i]
-			break
-		}
-	}
+	targetTool := findToolByName(tools, toolName)
 
 	if targetTool == nil {
 		return nil, fmt.Errorf("ferramenta '%s' não encontrada", toolName)
