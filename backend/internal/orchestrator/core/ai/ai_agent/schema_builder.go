@@ -54,6 +54,12 @@ func BuildGeminiToolSchema(t ToolDefinition) map[string]any {
 func buildToolPropertiesAndDescription(t ToolDefinition, isGemini bool) (map[string]any, []string, string) {
 	effectiveDesc := t.Description
 
+	// 0. Built-in: MCP (Model Context Protocol) tool with explicit JSON Schema
+	if (t.Type == "mcp" || t.InputSchema != nil) && len(t.InputSchema) > 0 {
+		props, req := parseMCPInputSchema(t.InputSchema, isGemini)
+		return props, req, effectiveDesc
+	}
+
 	// 1. Built-in: Code sandbox tool
 	if t.Type == "code" {
 		codeType := "string"
@@ -358,4 +364,50 @@ func buildGenericFallbackProps(desc string, isGemini bool) (map[string]any, []st
 	}
 
 	return props, nil, desc
+}
+
+func parseMCPInputSchema(schema map[string]any, isGemini bool) (map[string]any, []string) {
+	rawProps, _ := schema["properties"].(map[string]any)
+	if rawProps == nil {
+		rawProps = make(map[string]any)
+	}
+
+	var reqFields []string
+	if reqRaw, ok := schema["required"].([]string); ok {
+		reqFields = reqRaw
+	} else if reqAny, ok := schema["required"].([]any); ok {
+		for _, item := range reqAny {
+			if s, ok := item.(string); ok {
+				reqFields = append(reqFields, s)
+			}
+		}
+	}
+
+	props := make(map[string]any)
+	for k, v := range rawProps {
+		if propDef, ok := v.(map[string]any); ok {
+			pCopy := make(map[string]any)
+			for pk, pv := range propDef {
+				pCopy[pk] = pv
+			}
+			if isGemini {
+				if tVal, ok := pCopy["type"].(string); ok {
+					pCopy["type"] = strings.ToUpper(tVal)
+				}
+				if items, ok := pCopy["items"].(map[string]any); ok {
+					itemsCopy := make(map[string]any)
+					for ik, iv := range items {
+						itemsCopy[ik] = iv
+					}
+					if itType, ok := itemsCopy["type"].(string); ok {
+						itemsCopy["type"] = strings.ToUpper(itType)
+					}
+					pCopy["items"] = itemsCopy
+				}
+			}
+			props[k] = pCopy
+		}
+	}
+
+	return props, reqFields
 }

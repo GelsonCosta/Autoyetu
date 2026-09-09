@@ -29,4 +29,8 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	r.Register(GetDeleteSheetDescriptor(icon), ExecuteDeleteSheet)
 	r.Register(GetCreateSpreadsheetDescriptor(icon), ExecuteCreateSpreadsheet)
 	r.Register(GetFindRowsDescriptor(icon), ExecuteFindRows)
+
+	// AI Agent Tool (MCP)
+	SheetsMCPDescriptor.Icon = icon
+	r.Register(SheetsMCPDescriptor, ExecuteSheetsMCPTool)
 }

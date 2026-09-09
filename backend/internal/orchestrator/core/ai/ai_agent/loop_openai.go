@@ -105,8 +105,20 @@ func runOpenAILoop(
 	})
 
 	openAITools := make([]map[string]any, 0, len(tools))
+	seenFunctionNames := make(map[string]bool)
 	for _, t := range tools {
-		openAITools = append(openAITools, BuildOpenAIToolSchema(t))
+		schema := BuildOpenAIToolSchema(t)
+		if fn, ok := schema["function"].(map[string]any); ok {
+			if fnName, ok := fn["name"].(string); ok && fnName != "" {
+				lowerName := strings.ToLower(fnName)
+				if seenFunctionNames[lowerName] {
+					log.Printf("[AI Agent] [Warning] Ignorando ferramenta com nome duplicado para OpenAI: '%s'", fnName)
+					continue
+				}
+				seenFunctionNames[lowerName] = true
+			}
+		}
+		openAITools = append(openAITools, schema)
 	}
 
 	var steps []IntermediateStep

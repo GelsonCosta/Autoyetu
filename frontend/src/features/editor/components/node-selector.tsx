@@ -1,7 +1,7 @@
 "use client";
 
 import { useReactFlow } from "@xyflow/react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   Sheet,
@@ -68,6 +68,18 @@ export function NodeSelector({
 
   // Mode toggle: 'all' or 'tools'
   const [activeTab, setActiveTab] = useState<"all" | "tools">("all");
+
+  const filteredSearchResults = useMemo((): NodeDescriptor[] => {
+    if (!searchResults) return [];
+    return searchResults.filter((node: NodeDescriptor) => {
+      const isMCP = node.type.startsWith("AI_TOOL_MCP_") || (Boolean(node.groupId && node.groupId.startsWith("mcp_")));
+      const isAITool = node.type.startsWith("AI_TOOL_");
+      if (activeTab === "all") {
+        return !isMCP && !isAITool;
+      }
+      return isMCP || isAITool || node.category === "action";
+    });
+  }, [searchResults, activeTab]);
 
   const handleOpenChange = (isOpen: boolean) => {
     if (!isOpen) {
@@ -154,6 +166,7 @@ export function NodeSelector({
           name: descriptor.displayName,
           version: descriptor.version || 1,
           isTool: isToolNode,
+          isMCPTool: descriptor.type.startsWith("AI_TOOL_MCP_"),
         };
 
         // Populate default property values from descriptor
@@ -291,7 +304,7 @@ export function NodeSelector({
               <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-2 py-1 flex items-center justify-between">
                 <span>Resultados da Pesquisa</span>
                 <Badge variant="outline" className="text-[10px]">
-                  {searchResults?.length ?? 0}
+                  {filteredSearchResults.length}
                 </Badge>
               </div>
 
@@ -299,13 +312,14 @@ export function NodeSelector({
                 <div className="p-8 text-center text-sm text-muted-foreground animate-pulse">
                   A pesquisar nós...
                 </div>
-              ) : searchResults && searchResults.length > 0 ? (
+              ) : filteredSearchResults.length > 0 ? (
                 <div className="space-y-1">
-                  {searchResults.map((node) => (
+                  {filteredSearchResults.map((node) => (
                     <NodeItem
                       key={node.type}
                       node={node}
-                      onClick={() => handleNodeSelect(node)}
+                      asTool={activeTab === "tools"}
+                      onClick={() => handleNodeSelect(node, activeTab === "tools")}
                     />
                   ))}
                 </div>
@@ -331,14 +345,32 @@ export function NodeSelector({
                   : "slide-in-from-left-6"
               } duration-200 ease-out`}
             >
-              {(selectedIntegration.groups ?? []).map((group) => (
-                <ActionGroupList
-                  key={group.id}
-                  group={group}
-                  hideHeader={(selectedIntegration.groups?.length ?? 0) === 1}
-                  onNodeSelect={handleNodeSelect}
-                />
-              ))}
+              {(() => {
+                const groupsWithVisibleNodes = (selectedIntegration.groups ?? []).filter((group) =>
+                  group.nodes.some(
+                    (node) => !node.type.startsWith("AI_TOOL_") && !node.type.startsWith("AI_TOOL_MCP_")
+                  )
+                );
+
+                if (groupsWithVisibleNodes.length === 0) {
+                  return (
+                    <div className="p-6 text-center space-y-2 border border-dashed rounded-lg bg-card/40 my-4">
+                      <p className="text-xs text-muted-foreground">
+                        Nenhuma ação disponível nesta categoria para o fluxo.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return groupsWithVisibleNodes.map((group) => (
+                  <ActionGroupList
+                    key={group.id}
+                    group={group}
+                    hideHeader={groupsWithVisibleNodes.length === 1}
+                    onNodeSelect={handleNodeSelect}
+                  />
+                ));
+              })()}
             </div>
           ) : selectedRootCategory ? (
             /* Level 1 View: Integrations list inside selected Root Category */
@@ -350,39 +382,58 @@ export function NodeSelector({
                   : "slide-in-from-left-6"
               } duration-200 ease-out`}
             >
-              {(selectedRootCategory.integrations?.length ?? 0) > 0 ? (
-                selectedRootCategory.integrations!.map((integration) => (
-                  <IntegrationSubmenuItem
-                    key={integration.id}
-                    integration={integration}
-                    onClick={() => handleSelectIntegration(integration)}
-                  />
-                ))
-              ) : selectedRootCategory.id === "custom" ? (
-                <div className="p-6 text-center space-y-3 border border-dashed rounded-lg bg-card/40 my-4">
-                  <p className="text-xs text-muted-foreground">
-                    Nenhum nó personalizado criado neste workspace.
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-xs gap-1.5"
-                    onClick={() => {
-                      onOpenChange(false);
-                      navigate({ to: "/custom-nodes/new" });
-                    }}
-                  >
-                    <Plus className="size-3.5" />
-                    Criar Custom Node
-                  </Button>
-                </div>
-              ) : (
-                <div className="p-6 text-center space-y-2 border border-dashed rounded-lg bg-card/40 my-4">
-                  <p className="text-xs text-muted-foreground">
-                    Nenhum nó disponível nesta categoria.
-                  </p>
-                </div>
-              )}
+              {(() => {
+                const visibleIntegrations = (selectedRootCategory.integrations ?? []).filter((integration) => {
+                  if (integration.id === "ai_tools") return false;
+                  const allNodes = integration.groups?.flatMap((g) => g.nodes) ?? [];
+                  if (allNodes.length > 0) {
+                    return allNodes.some(
+                      (n) => !n.type.startsWith("AI_TOOL_") && !n.type.startsWith("AI_TOOL_MCP_")
+                    );
+                  }
+                  return true;
+                });
+
+                if (visibleIntegrations.length > 0) {
+                  return visibleIntegrations.map((integration) => (
+                    <IntegrationSubmenuItem
+                      key={integration.id}
+                      integration={integration}
+                      onClick={() => handleSelectIntegration(integration)}
+                    />
+                  ));
+                }
+
+                if (selectedRootCategory.id === "custom") {
+                  return (
+                    <div className="p-6 text-center space-y-3 border border-dashed rounded-lg bg-card/40 my-4">
+                      <p className="text-xs text-muted-foreground">
+                        Nenhum nó personalizado criado neste workspace.
+                      </p>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-xs gap-1.5"
+                        onClick={() => {
+                          onOpenChange(false);
+                          navigate({ to: "/custom-nodes/new" });
+                        }}
+                      >
+                        <Plus className="size-3.5" />
+                        Criar Custom Node
+                      </Button>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="p-6 text-center space-y-2 border border-dashed rounded-lg bg-card/40 my-4">
+                    <p className="text-xs text-muted-foreground">
+                      Nenhum nó disponível nesta categoria.
+                    </p>
+                  </div>
+                );
+              })()}
             </div>
           ) : activeTab === "tools" ? (
             /* Dedicated AI Tools Mode View */
@@ -397,17 +448,43 @@ export function NodeSelector({
                 </p>
               </div>
 
-              {/* 1. Dedicated AI Tools */}
+              {/* 1. MCP Tools Suites (Exclusivo AI Agent) */}
               <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-primary uppercase px-2 flex items-center justify-between">
+                  <span>MCP Tools Suites (Exclusivo AI Agent)</span>
+                  <span className="text-[10px] font-mono font-medium px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
+                    MCP Protocol
+                  </span>
+                </div>
+                {(descriptors ?? [])
+                  .filter(
+                    (d) =>
+                      d.type.startsWith("AI_TOOL_MCP_") ||
+                      (Boolean(d.groupId && d.groupId.startsWith("mcp_"))),
+                  )
+                  .map((tool) => (
+                    <NodeItem
+                      key={tool.type}
+                      node={tool}
+                      asTool={true}
+                      onClick={() => handleNodeSelect(tool, true)}
+                    />
+                  ))}
+              </div>
+
+              {/* 2. Dedicated AI Tools */}
+              <div className="space-y-1.5 pt-2 border-t border-border/50">
                 <div className="text-[11px] font-semibold text-muted-foreground uppercase px-2">
                   Ferramentas Nativas de IA
                 </div>
                 {(descriptors ?? [])
                   .filter(
                     (d) =>
-                      d.type.startsWith("AI_TOOL_") ||
-                      d.integrationId === "ai_tools" ||
-                      d.rootCategoryId === "ai_tool",
+                      (d.type.startsWith("AI_TOOL_") ||
+                        d.integrationId === "ai_tools" ||
+                        d.rootCategoryId === "ai_tool") &&
+                      !d.type.startsWith("AI_TOOL_MCP_") &&
+                      !Boolean(d.groupId && d.groupId.startsWith("mcp_")),
                   )
                   .map((tool) => (
                     <NodeItem
@@ -528,7 +605,9 @@ function IntegrationSubmenuItem({
   onClick: () => void;
 }) {
   const isComingSoon = integration.isComingSoon;
-  const allNodes = integration.groups?.flatMap((g) => g.nodes) ?? [];
+  const allNodes = (integration.groups?.flatMap((g) => g.nodes) ?? []).filter(
+    (n) => !n.type.startsWith("AI_TOOL_") && !n.type.startsWith("AI_TOOL_MCP_")
+  );
   const singleNode = allNodes.length === 1 ? allNodes[0] : null;
   const resolvedIcon = integration.icon || allNodes[0]?.icon;
 
@@ -601,12 +680,20 @@ function IntegrationSubmenuItem({
 function ActionGroupList({
   group,
   hideHeader = false,
+  asTool = false,
   onNodeSelect,
 }: {
   group: GroupWithNodes;
   hideHeader?: boolean;
-  onNodeSelect: (node: NodeDescriptor) => void;
+  asTool?: boolean;
+  onNodeSelect: (node: NodeDescriptor, asTool?: boolean) => void;
 }) {
+  const visibleNodes = group.nodes.filter(
+    (node) => asTool || (!node.type.startsWith("AI_TOOL_") && !node.type.startsWith("AI_TOOL_MCP_")),
+  );
+
+  if (visibleNodes.length === 0) return null;
+
   return (
     <div className="space-y-2">
       {!hideHeader && (
@@ -617,11 +704,12 @@ function ActionGroupList({
       )}
 
       <div className="space-y-1">
-        {group.nodes.map((node) => (
+        {visibleNodes.map((node) => (
           <NodeItem
             key={node.type}
             node={node}
-            onClick={() => onNodeSelect(node)}
+            asTool={asTool}
+            onClick={() => onNodeSelect(node, asTool)}
           />
         ))}
       </div>
@@ -678,6 +766,10 @@ function NodeItem({
             <span className="text-[9px] font-mono font-medium px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 uppercase">
               Em breve
             </span>
+          ) : node.type.startsWith("AI_TOOL_MCP_") ? (
+            <span className="text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 uppercase tracking-wide">
+              MCP Tool
+            </span>
           ) : (node.isCustom || node.type.startsWith("CUSTOM_")) ? (
             <span className="text-[9px] font-mono font-medium px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 uppercase">
               Custom
@@ -703,9 +795,16 @@ function FallbackFlatList({
   descriptors: NodeDescriptor[];
   onNodeSelect: (node: NodeDescriptor) => void;
 }) {
+  const visibleNodes = descriptors.filter(
+    (d) =>
+      !d.type.startsWith("AI_TOOL_") &&
+      !d.type.startsWith("AI_TOOL_MCP_") &&
+      d.integrationId !== "ai_tools",
+  );
+
   return (
     <div className="space-y-1">
-      {descriptors.map((desc) => (
+      {visibleNodes.map((desc) => (
         <NodeItem
           key={desc.type}
           node={desc}

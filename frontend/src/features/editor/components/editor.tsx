@@ -126,6 +126,36 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
     (connection: Connection | Edge) => {
       if (connection.source === connection.target) return false;
 
+      const sourceNode = nodes.find((n) => n.id === connection.source);
+      const targetNode = nodes.find((n) => n.id === connection.target);
+
+      const isSourceMCP =
+        sourceNode?.type?.startsWith("AI_TOOL_MCP_") ||
+        sourceNode?.data?.isMCPTool === true;
+
+      const isTargetMCP =
+        targetNode?.type?.startsWith("AI_TOOL_MCP_") ||
+        targetNode?.data?.isMCPTool === true;
+
+      // MCP Tools are strictly exclusive to the AI Agent node's tools socket
+      if (isSourceMCP) {
+        if (
+          targetNode?.type !== "AI_AGENT" ||
+          (connection.targetHandle !== "tools" && connection.targetHandle !== "tool")
+        ) {
+          return false;
+        }
+      }
+
+      if (isTargetMCP) {
+        if (
+          sourceNode?.type !== "AI_AGENT" ||
+          (connection.sourceHandle !== "tools" && connection.sourceHandle !== "tool")
+        ) {
+          return false;
+        }
+      }
+
       // 1:1 relationship: model and memory can have at most 1 connection
       const isTargetSingle = connection.targetHandle === "model" || connection.targetHandle === "memory";
       const isSourceSingle = connection.sourceHandle === "model" || connection.sourceHandle === "memory";
@@ -152,7 +182,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
 
       return true;
     },
-    [edges],
+    [edges, nodes],
   );
 
   const onConnect = useCallback(

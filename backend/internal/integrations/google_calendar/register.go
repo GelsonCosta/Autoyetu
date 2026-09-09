@@ -31,5 +31,9 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	r.Register(GetDeleteEventDescriptor(icon), ExecuteDeleteEvent)
 	r.Register(GetGetEventDescriptor(icon), ExecuteGetEvent)
 	r.Register(GetGetManyEventsDescriptor(icon), ExecuteGetManyEvents)
+
+	// AI Agent Tool (MCP)
+	CalendarMCPDescriptor.Icon = icon
+	r.Register(CalendarMCPDescriptor, ExecuteCalendarMCPTool)
 }
 

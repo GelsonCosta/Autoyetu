@@ -46,8 +46,26 @@ export const CircularToolNode = memo((props: CircularToolNodeProps) => {
     rootCategory === "ai_documents" ||
     integrationId === "ai_documents";
 
+  const isMCPTool =
+    nodeType.startsWith("AI_TOOL_MCP_") ||
+    props.descriptor?.groupId === "mcp_google_tools" ||
+    nodeData?.isMCPTool === true;
+
   // Dynamic Theme according to AI Sub-node Category
   const theme = useMemo(() => {
+    if (isMCPTool) {
+      return {
+        handleId: "tool",
+        handleBg: "!bg-amber-500",
+        borderClass: "border-amber-500/80 group-hover:border-amber-400",
+        glowClass: "shadow-[0_0_14px_rgba(245,158,11,0.35)] group-hover:shadow-[0_0_20px_rgba(245,158,11,0.55)]",
+        gradientClass: "from-amber-500/20 via-orange-500/10 to-transparent",
+        dotBg: "bg-amber-500",
+        labelBorderHover: "group-hover:border-amber-500/50",
+        DefaultIcon: Wrench,
+        iconColor: "text-amber-400",
+      };
+    }
     if (isModel) {
       return {
         handleId: "model",
@@ -125,7 +143,7 @@ export const CircularToolNode = memo((props: CircularToolNodeProps) => {
       DefaultIcon: Wrench,
       iconColor: "text-amber-400",
     };
-  }, [isModel, isMemory, isVectorStore, isEmbedding, isDocumentLoader]);
+  }, [isMCPTool, isModel, isMemory, isVectorStore, isEmbedding, isDocumentLoader]);
 
   const handleOpenSettings = () => {
     setSettingsOpen(true);

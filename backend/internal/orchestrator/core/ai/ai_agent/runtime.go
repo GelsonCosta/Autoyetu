@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
@@ -159,11 +160,16 @@ func resolveConnectedModel(params orchestrator.ExecutorParams) map[string]any {
 	return nil
 }
 
-// resolveConnectedTools collects all tool definitions passed from connected tool sub-nodes or action nodes
-func resolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition {
+// ResolveConnectedTools collects all tool definitions passed from connected tool sub-nodes or action nodes,
+// guaranteeing that tools are properly deduplicated and all function names exposed to LLMs are unique.
+func ResolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition {
 	var tools []ToolDefinition
+	seenIdentity := make(map[string]bool)
 
 	addTool := func(raw map[string]any) {
+		if raw == nil {
+			return
+		}
 		if tDef, ok := raw["ai_tool_definition"].(map[string]any); ok && tDef != nil {
 			name := maputil.GetString(tDef, "name", "")
 			desc := maputil.GetString(tDef, "description", "")
@@ -172,7 +178,74 @@ func resolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition 
 			if nodeID == "" {
 				nodeID = maputil.GetString(raw, "id", "")
 			}
+			// Support for MCP Tool Suites (e.g. Google Gmail MCP, Sheets MCP, etc.)
+			if tType == "mcp" {
+				provider := maputil.GetString(tDef, "provider", "")
+				nodeData := maputil.GetMap(tDef, "nodeData")
+				if nodeData == nil {
+					nodeData = make(map[string]any)
+				}
+				if credID := maputil.GetString(tDef, "credentialId", ""); credID != "" {
+					nodeData["credentialId"] = credID
+				}
+
+				unpackTools := func(toolList []any) {
+					for _, item := range toolList {
+						if toolMap, ok := item.(map[string]any); ok {
+							tName := maputil.GetString(toolMap, "name", "")
+							tDesc := maputil.GetString(toolMap, "description", "")
+							tSchema := maputil.GetMap(toolMap, "inputSchema")
+							if tName != "" {
+								idKey := fmt.Sprintf("mcp:%s:%s", provider, tName)
+								if seenIdentity[idKey] {
+									continue
+								}
+								seenIdentity[idKey] = true
+
+								tools = append(tools, ToolDefinition{
+									NodeID:      nodeID,
+									Name:        tName,
+									Description: tDesc,
+									Type:        "mcp",
+									MCPProvider: provider,
+									MCPToolName: tName,
+									InputSchema: tSchema,
+									NodeData:    nodeData,
+								})
+							}
+						}
+					}
+				}
+
+				if rawTools, ok := tDef["tools"].([]any); ok && len(rawTools) > 0 {
+					unpackTools(rawTools)
+					return
+				}
+
+				if rawToolsMap, ok := tDef["tools"].([]map[string]any); ok && len(rawToolsMap) > 0 {
+					var anyList []any
+					for _, m := range rawToolsMap {
+						anyList = append(anyList, m)
+					}
+					unpackTools(anyList)
+					return
+				}
+			}
+
 			if name != "" {
+				idKey := ""
+				if nodeID != "" {
+					idKey = fmt.Sprintf("node:%s:%s", nodeID, name)
+				} else if targetNodeType := maputil.GetString(tDef, "targetNodeType", ""); targetNodeType != "" {
+					idKey = fmt.Sprintf("target:%s", targetNodeType)
+				} else {
+					idKey = fmt.Sprintf("name:%s:%s", tType, name)
+				}
+				if seenIdentity[idKey] {
+					return
+				}
+				seenIdentity[idKey] = true
+
 				tools = append(tools, ToolDefinition{
 					NodeID:      nodeID,
 					Name:        name,
@@ -186,14 +259,23 @@ func resolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition 
 					QueryParams: maputil.GetString(tDef, "queryParams", ""),
 					Body:        maputil.GetString(tDef, "body", ""),
 					WorkflowID:  maputil.GetString(tDef, "workflowId", ""),
+					MCPProvider: maputil.GetString(tDef, "mcpProvider", ""),
+					MCPToolName: maputil.GetString(tDef, "mcpToolName", ""),
+					InputSchema: maputil.GetMap(tDef, "inputSchema"),
 					NodeData:    maputil.GetMap(tDef, "nodeData"),
 				})
 			}
 		} else if isTool := maputil.GetBool(raw, "isTool", false); isTool {
 			nodeName := maputil.GetString(raw, "name", "action_tool")
+			nodeID := maputil.GetString(raw, "nodeId", maputil.GetString(raw, "id", ""))
+			idKey := fmt.Sprintf("istool:%s:%s", nodeID, nodeName)
+			if seenIdentity[idKey] {
+				return
+			}
+			seenIdentity[idKey] = true
+
 			sanitizedName := sanitizeToolName(nodeName)
 			desc := fmt.Sprintf("Executes the '%s' integration action autonomously.", nodeName)
-			nodeID := maputil.GetString(raw, "nodeId", maputil.GetString(raw, "id", ""))
 
 			tools = append(tools, ToolDefinition{
 				NodeID:      nodeID,
@@ -206,14 +288,46 @@ func resolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition 
 		}
 	}
 
-	if params.Context != nil {
+	// Always prioritize InputItems (direct socket inputs from workflow DAG edges).
+	// Only inspect params.Context if InputItems is empty, because engine_execution
+	// mirrors InputItems[0] into Context["json"] / Context["$json"], which would cause duplicate tool additions.
+	if len(params.InputItems) > 0 {
+		for _, item := range params.InputItems {
+			addTool(item)
+		}
+	} else if params.Context != nil {
 		addTool(params.Context)
 	}
-	for _, item := range params.InputItems {
-		addTool(item)
-	}
 
-	return tools
+	return ensureUniqueToolDefinitions(tools)
+}
+
+// ensureUniqueToolDefinitions ensures each ToolDefinition has a unique, sanitized name for LLM Function Calling.
+func ensureUniqueToolDefinitions(tools []ToolDefinition) []ToolDefinition {
+	var uniqueTools []ToolDefinition
+	seenSanitized := make(map[string]int)
+
+	for _, t := range tools {
+		baseSanitized := sanitizeToolName(t.Name)
+		count := seenSanitized[strings.ToLower(baseSanitized)]
+		if count > 0 {
+			// Disambiguate name collision by appending _2, _3, etc.
+			t.Name = fmt.Sprintf("%s_%d", baseSanitized, count+1)
+		} else {
+			t.Name = baseSanitized
+		}
+		seenSanitized[strings.ToLower(baseSanitized)]++
+		if strings.ToLower(t.Name) != strings.ToLower(baseSanitized) {
+			seenSanitized[strings.ToLower(t.Name)]++
+		}
+
+		uniqueTools = append(uniqueTools, t)
+	}
+	return uniqueTools
+}
+
+func resolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition {
+	return ResolveConnectedTools(params)
 }
 
 // runAgentLoop executes the multi-turn function calling cycle

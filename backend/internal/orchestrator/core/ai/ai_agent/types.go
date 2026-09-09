@@ -14,6 +14,9 @@ type ToolDefinition struct {
 	QueryParams string         `json:"queryParams,omitempty"`
 	Body        string         `json:"body,omitempty"`
 	WorkflowID  string         `json:"workflowId,omitempty"`
+	MCPProvider string         `json:"mcpProvider,omitempty"`
+	MCPToolName string         `json:"mcpToolName,omitempty"`
+	InputSchema map[string]any `json:"inputSchema,omitempty"`
 	NodeData    map[string]any `json:"nodeData,omitempty"`
 }
 

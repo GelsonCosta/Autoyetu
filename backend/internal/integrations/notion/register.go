@@ -32,4 +32,8 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	// Block Actions (2)
 	r.Register(GetAppendBlockChildrenDescriptor(icon), ExecuteAppendBlockChildren)
 	r.Register(GetGetBlockChildrenDescriptor(icon), ExecuteGetBlockChildren)
+
+	// AI Agent Tool (MCP)
+	NotionMCPDescriptor.Icon = icon
+	r.Register(NotionMCPDescriptor, ExecuteNotionMCPTool)
 }

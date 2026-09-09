@@ -53,10 +53,12 @@ func TestGmailNodesRegistration(t *testing.T) {
 		"GMAIL_REMOVE_LABEL_THREAD",
 		"GMAIL_TRASH_THREAD",
 		"GMAIL_UNTRASH_THREAD",
+		// 1 AI Agent Tool (MCP)
+		"AI_TOOL_MCP_GMAIL",
 	}
 
-	if len(expectedNodeTypes) != 27 {
-		t.Fatalf("expected exactly 27 Gmail nodes (1 trigger + 26 actions), got %d in test list", len(expectedNodeTypes))
+	if len(expectedNodeTypes) != 28 {
+		t.Fatalf("expected exactly 28 Gmail nodes (1 trigger + 26 actions + 1 MCP tool), got %d in test list", len(expectedNodeTypes))
 	}
 
 	for _, nodeType := range expectedNodeTypes {

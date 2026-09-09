@@ -37,4 +37,8 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	r.Register(GetGetUserDescriptor(icon), ExecuteGetUser)
 	r.Register(GetListUsersDescriptor(icon), ExecuteListUsers)
 	r.Register(GetSetUserStatusDescriptor(icon), ExecuteSetUserStatus)
+
+	// AI Agent Tool (MCP)
+	SlackMCPDescriptor.Icon = icon
+	r.Register(SlackMCPDescriptor, ExecuteSlackMCPTool)
 }

@@ -43,6 +43,9 @@ func Register(r *node_definition.NodeRegistry) {
 	r.Register(TrashThreadDescriptor, TrashThreadExecutor)
 	r.Register(UntrashThreadDescriptor, UntrashThreadExecutor)
 
+	// ── AI Agent Tool (MCP) ──────────────────────────────────────
+	r.Register(GmailMCPDescriptor, ExecuteGmailMCPTool)
+
 	// ── Dynamic Resource Loaders ─────────────────────────────────
 	RegisterResources()
 }
@@ -52,6 +55,7 @@ func SetIcon(icon string) {
 	if icon == "" {
 		return
 	}
+	GmailMCPDescriptor.Icon = icon
 	GmailTriggerDescriptor.Icon = icon
 	SendEmailDescriptor.Icon = icon
 	ReplyEmailDescriptor.Icon = icon

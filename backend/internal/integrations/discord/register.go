@@ -34,4 +34,8 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	r.Register(GetGetManyMembersDescriptor(icon), ExecuteGetManyMembers)
 	r.Register(GetAddRoleToMemberDescriptor(icon), ExecuteAddRoleToMember)
 	r.Register(GetRemoveRoleFromMemberDescriptor(icon), ExecuteRemoveRoleFromMember)
+
+	// ── AI Agent Tool (MCP) ───────────────────────────────────────────────────
+	DiscordMCPDescriptor.Icon = icon
+	r.Register(DiscordMCPDescriptor, ExecuteDiscordMCPTool)
 }

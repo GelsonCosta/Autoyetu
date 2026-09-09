@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
@@ -14,12 +15,66 @@ import (
 	"gorm.io/gorm"
 )
 
+// MCPToolHandler executes a specific tool inside an MCP suite
+type MCPToolHandler func(ctx context.Context, toolName string, args map[string]any, nodeData map[string]any, params orchestrator.ExecutorParams) (any, error)
+
+var (
+	mcpProvidersMu sync.RWMutex
+	mcpProviders   = make(map[string]MCPToolHandler)
+)
+
+// RegisterMCPProvider registers a provider handler for executing MCP tools (e.g. "google_gmail", "google_sheets")
+func RegisterMCPProvider(provider string, handler MCPToolHandler) {
+	mcpProvidersMu.Lock()
+	defer mcpProvidersMu.Unlock()
+	mcpProviders[provider] = handler
+}
+
+// GetMCPProvider retrieves a registered MCP provider handler
+func GetMCPProvider(provider string) (MCPToolHandler, bool) {
+	mcpProvidersMu.RLock()
+	defer mcpProvidersMu.RUnlock()
+	h, ok := mcpProviders[provider]
+	return h, ok
+}
+
 func sanitizeToolName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		switch r {
+		case 'á', 'à', 'ã', 'â', 'ä':
+			return 'a'
+		case 'Á', 'À', 'Ã', 'Â', 'Ä':
+			return 'A'
+		case 'é', 'è', 'ê', 'ë':
+			return 'e'
+		case 'É', 'È', 'Ê', 'Ë':
+			return 'E'
+		case 'í', 'ì', 'î', 'ï':
+			return 'i'
+		case 'Í', 'Ì', 'Î', 'Ï':
+			return 'I'
+		case 'ó', 'ò', 'õ', 'ô', 'ö':
+			return 'o'
+		case 'Ó', 'Ò', 'Õ', 'Ô', 'Ö':
+			return 'O'
+		case 'ú', 'ù', 'û', 'ü':
+			return 'u'
+		case 'Ú', 'Ù', 'Û', 'Ü':
+			return 'U'
+		case 'ç':
+			return 'c'
+		case 'Ç':
+			return 'C'
+		default:
+			return r
+		}
+	}, name)
+
 	var sb strings.Builder
 	for _, r := range name {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
 			sb.WriteRune(r)
-		} else if r == ' ' || r == '.' || r == '/' || r == '(' || r == ')' || r == ':' {
+		} else {
 			sb.WriteRune('_')
 		}
 	}
@@ -55,6 +110,9 @@ func matchTool(t ToolDefinition, toolName string) bool {
 
 	target := norm(toolName)
 	if norm(t.Name) == target || norm(sanitizeToolName(t.Name)) == target || norm(t.TargetNode) == target {
+		return true
+	}
+	if t.MCPToolName != "" && (norm(t.MCPToolName) == target || norm(sanitizeToolName(t.MCPToolName)) == target) {
 		return true
 	}
 	if t.Type == "code" && (strings.Contains(target, "code") || strings.Contains(target, "javascript") || strings.Contains(target, "js")) {
@@ -95,6 +153,13 @@ func executeToolByName(
 	}
 
 	switch targetTool.Type {
+	case "mcp":
+		handler, exists := GetMCPProvider(targetTool.MCPProvider)
+		if !exists || handler == nil {
+			return nil, fmt.Errorf("provedor MCP '%s' não encontrado ou não registrado", targetTool.MCPProvider)
+		}
+		return handler(ctx, targetTool.MCPToolName, parsedArgs, targetTool.NodeData, params)
+
 	case "code":
 		// Reutiliza o executor oficial do CODE (QuickJS sandbox pool, timeouts, limits)
 		execFn, exists := node_definition.GetGlobalExecutor("CODE")

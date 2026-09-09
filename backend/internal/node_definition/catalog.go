@@ -304,6 +304,13 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 
 	// Human Review Groups
 	"approval_actions": {ID: "approval_actions", IntegrationID: "approvals", DisplayName: "Actions", Icon: "user-check", Order: 0},
+
+	// AI MCP Tools Groups
+	"mcp_google_tools":   {ID: "mcp_google_tools", IntegrationID: "ai_tools", DisplayName: "Google MCP Tools", Icon: "sparkles", Order: 0},
+	"mcp_notion_tools":   {ID: "mcp_notion_tools", IntegrationID: "ai_tools", DisplayName: "Notion MCP", Icon: "book-open", Order: 1},
+	"mcp_slack_tools":    {ID: "mcp_slack_tools", IntegrationID: "ai_tools", DisplayName: "Slack MCP", Icon: "message-square", Order: 2},
+	"mcp_discord_tools":  {ID: "mcp_discord_tools", IntegrationID: "ai_tools", DisplayName: "Discord MCP", Icon: "message-circle", Order: 3},
+	"mcp_telegram_tools": {ID: "mcp_telegram_tools", IntegrationID: "ai_tools", DisplayName: "Telegram MCP", Icon: "send", Order: 4},
 }
 
 // SetIntegrationIcon dynamically updates the icon for an integration in the catalog.

@@ -61,6 +61,39 @@ export const EditorContextMenu = () => {
 
   const filteredDescriptors = useMemo(() => {
     return availableDescriptors.filter((d) => {
+      const isMCP = d.type.startsWith("AI_TOOL_MCP_") || Boolean(d.groupId && d.groupId.startsWith("mcp_"));
+      const isAITool = d.type.startsWith("AI_TOOL_");
+      const isSubNode =
+        d.type.endsWith("_CHAT_MODEL") ||
+        d.type.startsWith("AI_MODEL_") ||
+        d.type.startsWith("AI_MEMORY_") ||
+        d.type.startsWith("AI_TOOL_") ||
+        d.type.startsWith("AI_VECTOR_STORE_") ||
+        d.type.startsWith("AI_EMBEDDINGS_") ||
+        d.type.startsWith("AI_DOCUMENT_LOADER_");
+
+      if (menuType === "edge") {
+        if (isSubNode || isMCP) return false;
+      }
+
+      if (menuType === "connect") {
+        if (connectSource?.sourceHandle === "tools") {
+          if (!isAITool && !isMCP && d.rootCategoryId !== "ai_tools") return false;
+        } else if (connectSource?.sourceHandle === "model") {
+          if (!d.type.endsWith("_CHAT_MODEL") && !d.type.startsWith("AI_MODEL_")) return false;
+        } else if (connectSource?.sourceHandle === "memory") {
+          if (!d.type.startsWith("AI_MEMORY_")) return false;
+        } else {
+          // Regular flow socket (source -> target): cannot connect MCP or sub-nodes
+          if (isMCP || isSubNode) return false;
+        }
+      }
+
+      if (menuType === "canvas") {
+        // Hide exclusive MCP tools on general canvas right-click
+        if (isMCP) return false;
+      }
+
       const matchesCategory =
         selectedCategory === "all" ||
         (selectedCategory === "trigger" && (d.category === "trigger" || d.type.includes("TRIGGER"))) ||
@@ -77,7 +110,7 @@ export const EditorContextMenu = () => {
         (d.description || "").toLowerCase().includes(q)
       );
     });
-  }, [availableDescriptors, selectedCategory, searchQuery]);
+  }, [availableDescriptors, selectedCategory, searchQuery, menuType, connectSource]);
 
   const handleClose = useCallback(() => {
     setMenuType(null);

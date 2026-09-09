@@ -50,4 +50,8 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	// Search Actions (2)
 	r.Register(GetSearchFilesAndFoldersDescriptor(icon), ExecuteSearchFilesAndFolders)
 	r.Register(GetAdvancedSearchDescriptor(icon), ExecuteAdvancedSearch)
+
+	// AI Agent Tool (MCP)
+	DriveMCPDescriptor.Icon = icon
+	r.Register(DriveMCPDescriptor, ExecuteDriveMCPTool)
 }

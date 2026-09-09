@@ -75,4 +75,8 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	r.Register(GetSendStickerDescriptor(icon), ExecuteSendSticker)
 	r.Register(GetSendLocationDescriptor(icon), ExecuteSendLocation)
 	r.Register(GetSendMediaGroupDescriptor(icon), ExecuteSendMediaGroup)
+
+	// AI Agent Tool (MCP)
+	TelegramMCPDescriptor.Icon = icon
+	r.Register(TelegramMCPDescriptor, ExecuteTelegramMCPTool)
 }

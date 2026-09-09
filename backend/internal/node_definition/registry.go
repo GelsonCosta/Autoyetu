@@ -266,6 +266,10 @@ func BuildHierarchyTreeFromDescriptors(descriptors []NodeDescriptor, workspaceID
 		if !isDescriptorAllowedForWorkspace(desc, workspaceID) {
 			continue
 		}
+		// Exclusive AI Agent Tools are not added to the regular workflow DAG hierarchy tree
+		if strings.HasPrefix(desc.Type, "AI_TOOL_") || desc.IntegrationID == "ai_tools" {
+			continue
+		}
 		rootID := desc.RootCategoryID
 		if desc.IsCustom {
 			if rootID == "" {
@@ -321,6 +325,9 @@ func BuildHierarchyTreeFromDescriptors(descriptors []NodeDescriptor, workspaceID
 		integrations := tree[rootID]
 		var integrationsList []IntegrationWithGroups
 		for integID, groups := range integrations {
+			if integID == "ai_tools" {
+				continue
+			}
 			integ, ok := IntegrationsCatalog[integID]
 			if !ok {
 				displayName := formatTitleCase(integID)

@@ -99,11 +99,23 @@ func runGeminiLoop(
 
 		if len(tools) > 0 {
 			var funcDecls []map[string]any
+			seenFunctionNames := make(map[string]bool)
 			for _, t := range tools {
-				funcDecls = append(funcDecls, BuildGeminiToolSchema(t))
+				decl := BuildGeminiToolSchema(t)
+				if declName, ok := decl["name"].(string); ok && declName != "" {
+					lowerName := strings.ToLower(declName)
+					if seenFunctionNames[lowerName] {
+						log.Printf("[AI Agent] [Warning] Ignorando ferramenta com nome duplicado para Gemini: '%s'", declName)
+						continue
+					}
+					seenFunctionNames[lowerName] = true
+				}
+				funcDecls = append(funcDecls, decl)
 			}
-			reqBody["tools"] = []map[string]any{
-				{"function_declarations": funcDecls},
+			if len(funcDecls) > 0 {
+				reqBody["tools"] = []map[string]any{
+					{"function_declarations": funcDecls},
+				}
 			}
 		}
 
