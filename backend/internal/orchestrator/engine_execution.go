@@ -101,10 +101,15 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 				} else if d, ok := fromNode.Data["description"].(string); ok && d != "" {
 					desc = d
 				}
+				toolType := "action"
+				if fromNode.Type == "AI_AGENT" {
+					toolType = "agent"
+				}
+
 				state.nodeOutputs[conn.FromNodeID] = WorkflowContext{
 					"ai_tool_definition": map[string]any{
 						"nodeId":         fromNode.ID,
-						"type":           "action",
+						"type":           toolType,
 						"name":           toolName,
 						"description":    desc,
 						"targetNodeType": fromNode.Type,

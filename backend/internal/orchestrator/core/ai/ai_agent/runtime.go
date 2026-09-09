@@ -246,6 +246,24 @@ func ResolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition 
 				}
 				seenIdentity[idKey] = true
 
+				tSchema := maputil.GetMap(tDef, "inputSchema")
+				if tType == "agent" && len(tSchema) == 0 {
+					tSchema = map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"query": map[string]any{
+								"type":        "string",
+								"description": "Instrução, pergunta ou tarefa detalhada para o sub-agente especialista executar.",
+							},
+							"context": map[string]any{
+								"type":        "string",
+								"description": "Dados ou contexto adicional opcional para o sub-agente.",
+							},
+						},
+						"required": []string{"query"},
+					}
+				}
+
 				tools = append(tools, ToolDefinition{
 					NodeID:      nodeID,
 					Name:        name,
@@ -261,7 +279,7 @@ func ResolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition 
 					WorkflowID:  maputil.GetString(tDef, "workflowId", ""),
 					MCPProvider: maputil.GetString(tDef, "mcpProvider", ""),
 					MCPToolName: maputil.GetString(tDef, "mcpToolName", ""),
-					InputSchema: maputil.GetMap(tDef, "inputSchema"),
+					InputSchema: tSchema,
 					NodeData:    maputil.GetMap(tDef, "nodeData"),
 				})
 			}

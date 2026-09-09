@@ -135,6 +135,8 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 		engine.Register(nodeType, execFn)
 	}
 
+	orchestrator.SetGlobalWorkflowSyncRunner(engine.ExecuteSubWorkflowSync)
+
 	engine.GetAsyncLogger().Start()
 
 	// 8. Worker Pool

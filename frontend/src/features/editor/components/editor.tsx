@@ -137,10 +137,12 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         targetNode?.type?.startsWith("AI_TOOL_MCP_") ||
         targetNode?.data?.isMCPTool === true;
 
+      const isAgentLike = (t?: string) => t === "AI_AGENT" || t === "AI_TOOL_AGENT";
+
       // MCP Tools are strictly exclusive to the AI Agent node's tools socket
       if (isSourceMCP) {
         if (
-          targetNode?.type !== "AI_AGENT" ||
+          !isAgentLike(targetNode?.type) ||
           (connection.targetHandle !== "tools" && connection.targetHandle !== "tool")
         ) {
           return false;
@@ -149,7 +151,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
 
       if (isTargetMCP) {
         if (
-          sourceNode?.type !== "AI_AGENT" ||
+          !isAgentLike(sourceNode?.type) ||
           (connection.sourceHandle !== "tools" && connection.sourceHandle !== "tool")
         ) {
           return false;

@@ -40,10 +40,11 @@ var IntegrationsCatalog = map[string]Integration{
 	"ai_documents":     {ID: "ai_documents", RootCategoryID: "ai", DisplayName: "Document Loaders", Icon: "file-text", Color: "#EC4899", Order: 6},
 
 	// Triggers
-	"webhook_trigger": {ID: "webhook_trigger", RootCategoryID: "triggers", DisplayName: "Webhook", Icon: "webhook", Color: "#F59E0B", Order: 0},
-	"chat_trigger":    {ID: "chat_trigger", RootCategoryID: "triggers", DisplayName: "Chat", Icon: "message-square", Color: "#8B5CF6", Order: 1},
-	"schedule":        {ID: "schedule", RootCategoryID: "triggers", DisplayName: "Schedule", Icon: "clock", Color: "#F59E0B", Order: 2},
-	"polling":         {ID: "polling", RootCategoryID: "triggers", DisplayName: "Polling", Icon: "refresh-cw", Color: "#F59E0B", Order: 3},
+	"webhook_trigger":         {ID: "webhook_trigger", RootCategoryID: "triggers", DisplayName: "Webhook", Icon: "webhook", Color: "#F59E0B", Order: 0},
+	"chat_trigger":            {ID: "chat_trigger", RootCategoryID: "triggers", DisplayName: "Chat", Icon: "message-square", Color: "#8B5CF6", Order: 1},
+	"called_by_agent_trigger": {ID: "called_by_agent_trigger", RootCategoryID: "triggers", DisplayName: "Sub-Workflow Trigger", Icon: "bot", Color: "#8B5CF6", Order: 2},
+	"schedule":                {ID: "schedule", RootCategoryID: "triggers", DisplayName: "Schedule", Icon: "clock", Color: "#F59E0B", Order: 3},
+	"polling":                 {ID: "polling", RootCategoryID: "triggers", DisplayName: "Polling", Icon: "refresh-cw", Color: "#F59E0B", Order: 4},
 
 	// App Triggers
 	"google_gmail_trigger":    {ID: "google_gmail_trigger", RootCategoryID: "app_trigger", DisplayName: "Google Gmail", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gmail-2026/default.svg", Color: "#EA4335", Order: 0},
@@ -172,7 +173,8 @@ var IntegrationsCatalog = map[string]Integration{
 // === CATÁLOGO NÍVEL 2 (Action Groups) ===
 var ActionGroupsCatalog = map[string]ActionGroup{
 	// Chat Trigger Groups
-	"chat_triggers":    {ID: "chat_triggers", IntegrationID: "chat_trigger", DisplayName: "Chat Triggers", Icon: "message-square", Order: 0},
+	"chat_triggers":            {ID: "chat_triggers", IntegrationID: "chat_trigger", DisplayName: "Chat Triggers", Icon: "message-square", Order: 0},
+	"called_by_agent_triggers": {ID: "called_by_agent_triggers", IntegrationID: "called_by_agent_trigger", DisplayName: "Sub-Workflow Triggers", Icon: "bot", Order: 0},
 
 	// Notion Action Groups
 	"notion_triggers":  {ID: "notion_triggers", IntegrationID: "notion_trigger", DisplayName: "Notion Triggers", Icon: "zap", Order: 0},

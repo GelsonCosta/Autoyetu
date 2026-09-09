@@ -8,6 +8,7 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	reg.Register(ManualTriggerDescriptor, executors.ManualTrigger)
 	reg.Register(WebhookTriggerDescriptor, executors.WebhookTrigger)
 	RegisterChatTrigger(reg)
+	RegisterCalledByAgentTrigger(reg)
 	reg.Register(PollingTriggerDescriptor, executors.PollingTrigger)
 	reg.Register(CronTriggerDescriptor, executors.CronTrigger)
 

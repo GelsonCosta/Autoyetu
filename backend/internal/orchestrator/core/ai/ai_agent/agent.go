@@ -33,6 +33,7 @@ func GetAIAgentDescriptor(icon string) node_definition.NodeDescriptor {
 		},
 		Outputs: []node_definition.PortDef{
 			{Name: "main", Type: "main"},
+			{Name: "tool", Type: "ai_tool"},
 		},
 		Properties: []node_definition.NodeProperty{
 			{

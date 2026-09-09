@@ -46,6 +46,8 @@ import {
   PinIcon,
   PauseCircleIcon,
   EyeOffIcon,
+  Bot,
+  ExternalLink,
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
@@ -566,6 +568,31 @@ export function NodeSettingsPanel({
                 toast.success("Dados de webhook fixados como Mock de Teste!");
               }}
             />
+          )}
+          {activeDescriptor.type === "AI_TOOL_AGENT" && (
+            <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/5 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <Bot className="w-4 h-4 text-amber-500" />
+                  <span>Sub-Agente de IA (Multi-Agent Tool)</span>
+                </div>
+                {draftValues.workflowId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => window.open(`/workflows/${draftValues.workflowId}`, "_blank")}
+                    className="h-6 px-2 text-[11px] gap-1 text-primary hover:bg-primary/10 border-primary/30"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Abrir Sub-Agente no Editor ↗
+                  </Button>
+                )}
+              </div>
+              <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+                Este nó atua como um especialista autônomo conectado ao seu Agente Supervisor. Ao ser acionado, executará o sub-workflow isolado (iniciado com o trigger <strong>Ao Ser Chamado por Outro Agente</strong>) ou raciocinará no modo em linha.
+              </p>
+            </div>
           )}
           {hasSettings ? (
             <div className="space-y-4">

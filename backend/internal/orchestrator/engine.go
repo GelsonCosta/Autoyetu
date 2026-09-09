@@ -13,6 +13,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	json "github.com/goccy/go-json"
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -353,16 +354,20 @@ func (e *Engine) ExecuteWithOptions(
 			_, hasWebhookData := initialContext["webhook"]
 			_, hasScheduleData := initialContext["timestamp"]
 			_, hasChatData := initialContext["chat"]
+			_, hasCallerData := initialContext["caller"]
+			_, hasQueryData := initialContext["query"]
 
 			for _, tID := range triggerNodes {
 				tNode := nodeMap[tID]
-				if hasChatData && (tNode.Type == "CHAT_TRIGGER" || strings.Contains(tNode.Type, "CHAT")) {
+				if (hasCallerData || hasQueryData) && (tNode.Type == "CALLED_BY_AGENT_TRIGGER" || strings.Contains(tNode.Type, "CALLED_BY")) {
+					startNodes = append(startNodes, tID)
+				} else if hasChatData && (tNode.Type == "CHAT_TRIGGER" || strings.Contains(tNode.Type, "CHAT")) {
 					startNodes = append(startNodes, tID)
 				} else if hasWebhookData && (strings.Contains(tNode.Type, "WEBHOOK") || strings.Contains(tNode.Type, "_ON_") || isTriggerNode(tNode.Type)) {
 					startNodes = append(startNodes, tID)
 				} else if hasScheduleData && (tNode.Type == "CRON_TRIGGER" || tNode.Type == "POLLING_TRIGGER" || strings.Contains(tNode.Type, "SCHEDULE")) {
 					startNodes = append(startNodes, tID)
-				} else if !hasWebhookData && !hasScheduleData && !hasChatData && tNode.Type == "MANUAL_TRIGGER" {
+				} else if !hasWebhookData && !hasScheduleData && !hasChatData && !hasCallerData && !hasQueryData && tNode.Type == "MANUAL_TRIGGER" {
 					startNodes = append(startNodes, tID)
 				}
 			}
@@ -514,3 +519,121 @@ func (e *Engine) ExecuteWithOptions(
 
 	return state.wfContext, nil
 }
+
+// ExecuteSubWorkflowSync executa um sub-workflow diretamente em memória para chamadas de sub-agentes.
+func (e *Engine) ExecuteSubWorkflowSync(
+	ctx context.Context,
+	workflowID string,
+	initialContext WorkflowContext,
+	parentParams ExecutorParams,
+) (WorkflowContext, error) {
+	if e.db == nil {
+		return nil, fmt.Errorf("banco de dados não disponível no motor de orquestração")
+	}
+
+	var wf model.Workflow
+	if err := e.db.First(&wf, "id = ?", workflowID).Error; err != nil {
+		return nil, fmt.Errorf("sub-workflow '%s' não encontrado: %w", workflowID, err)
+	}
+
+	version := wf.ActiveVersion
+	if version == 0 {
+		version = wf.DraftVersion
+	}
+	if version == 0 {
+		version = 1
+	}
+
+	var snapshot model.WorkflowSnapshot
+	var wv model.WorkflowVersion
+	if err := e.db.Where("workflow_id = ? AND version = ?", wf.ID, version).Order("created_at DESC").First(&wv).Error; err == nil {
+		_ = json.Unmarshal(wv.Snapshot, &snapshot)
+	}
+
+	if len(snapshot.Nodes) == 0 {
+		var nodesDB []model.Node
+		e.db.Where("workflow_id = ?", wf.ID).Find(&nodesDB)
+		var connsDB []model.Connection
+		e.db.Where("workflow_id = ?", wf.ID).Find(&connsDB)
+		snapshot.Nodes = nodesDB
+		snapshot.Connections = connsDB
+	}
+
+	if len(snapshot.Nodes) == 0 {
+		return nil, fmt.Errorf("o sub-workflow '%s' não possui nós cadastrados", wf.Name)
+	}
+
+	var nodes []NodeData
+	for _, n := range snapshot.Nodes {
+		nodes = append(nodes, NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
+	}
+	var connections []ConnectionData
+	for _, c := range snapshot.Connections {
+		connections = append(connections, ConnectionData{
+			FromNodeID: c.FromNodeID,
+			ToNodeID:   c.ToNodeID,
+			FromPort:   c.FromOutput,
+			ToPort:     c.ToInput,
+		})
+	}
+
+	childExecID := uuid.New().String()
+	childExec := model.Execution{
+		ID:                childExecID,
+		WorkflowID:        wf.ID,
+		UserID:            parentParams.UserID,
+		Version:           version,
+		Status:            "RUNNING",
+		StartedAt:         time.Now(),
+		ParentExecutionID: &parentParams.Meta.ExecutionID,
+		ParentWorkflowID:  &parentParams.WorkflowID,
+		ParentNodeID:      parentParams.NodeID,
+	}
+	_ = e.db.Create(&childExec)
+
+	childCtx := make(WorkflowContext)
+	for k, v := range initialContext {
+		childCtx[k] = v
+	}
+	childCtx["caller"] = map[string]any{
+		"parentWorkflowId": parentParams.WorkflowID,
+		"parentNodeId":     parentParams.NodeID,
+		"executionId":      childExecID,
+	}
+
+	outCtx, err := e.ExecuteWithOptions(
+		ctx,
+		wf.ID,
+		childExecID,
+		nodes,
+		connections,
+		parentParams.UserID,
+		parentParams.WorkspaceID,
+		parentParams.SSEHub,
+		childCtx,
+		ExecutionOptions{
+			IsTest: parentParams.Meta.IsTest,
+		},
+	)
+
+	now := time.Now()
+	if err != nil {
+		errMsg := err.Error()
+		_ = e.db.Model(&model.Execution{}).Where("id = ?", childExecID).Updates(map[string]any{
+			"status":      "FAILED",
+			"error":       errMsg,
+			"finished_at": now,
+		})
+		return nil, fmt.Errorf("falha ao executar sub-workflow '%s': %w", wf.Name, err)
+	}
+
+	outBytes, _ := json.Marshal(outCtx)
+	_ = e.db.Model(&model.Execution{}).Where("id = ?", childExecID).Updates(map[string]any{
+		"status":      "SUCCESS",
+		"output":      outBytes,
+		"finished_at": now,
+	})
+
+	return outCtx, nil
+}
+

@@ -133,6 +133,15 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
           title="Entrada Principal"
         />
 
+        {/* Tool Output Handle (Top) - Allows this Agent to act as a sub-agent tool */}
+        <Handle
+          type="source"
+          position={Position.Top}
+          id="tool"
+          className="!w-2 !h-2 !rounded-full !bg-amber-500 !border-2 !border-background hover:scale-125 transition-all z-20 cursor-crosshair"
+          title="Conectar como Tool de outro Agente"
+        />
+
         {/* Main Linear Output (Right) */}
         <Handle
           type="source"

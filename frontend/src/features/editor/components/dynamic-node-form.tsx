@@ -28,6 +28,7 @@ import {
   CheckCircle2Icon,
   XCircleIcon,
   InfoIcon,
+  ExternalLink,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { DataPillPicker } from "./data-pill-picker";
@@ -720,7 +721,7 @@ function WorkflowSelectField({
       <Select value={currentValue} onValueChange={onChange}>
         <SelectTrigger className="h-9 w-full bg-muted/15 border-input/80 text-sm focus:ring-1 focus:ring-primary/40 focus:border-primary">
           <SelectValue
-            placeholder={property.placeholder ?? "Select a workflow"}
+            placeholder={property.placeholder ?? "Selecione um workflow..."}
           />
         </SelectTrigger>
         <SelectContent>
@@ -728,16 +729,32 @@ function WorkflowSelectField({
             const isPublished = wf.active_version > 0;
             const folderPath = wf.folder_id ? folderPaths[wf.folder_id] : null;
             return (
-              <SelectItem key={wf.id} value={wf.id} disabled={!isPublished}>
+              <SelectItem key={wf.id} value={wf.id}>
                 {wf.name}
                 {folderPath ? ` (${folderPath})` : ""}
-                {` (v${isPublished ? wf.active_version : wf.draft_version})`}
-                {!isPublished && " - Not published"}
+                {` (v${isPublished ? wf.active_version : wf.draft_version || 1})`}
+                {!isPublished && " - Rascunho"}
               </SelectItem>
             );
           })}
         </SelectContent>
       </Select>
+      {currentValue && (
+        <div className="flex items-center justify-between pt-0.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => window.open(`/workflows/${currentValue}`, "_blank")}
+            className="h-6 px-2 text-[11px] gap-1 text-primary hover:bg-primary/10 border-primary/30"
+            title="Abrir Sub-Agente em novo separador do Editor"
+          >
+            <ExternalLink className="w-3 h-3" />
+            Abrir Sub-Agente no Editor ↗
+          </Button>
+          <span className="text-[10px] font-mono text-muted-foreground">ID: {currentValue.slice(0, 8)}...</span>
+        </div>
+      )}
       {property.description && (
         <p className="text-[11.5px] text-muted-foreground leading-relaxed">
           {property.description}

@@ -11,6 +11,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	"github.com/gelsoncosta/autoyetu/pkg/maputil"
 	json "github.com/goccy/go-json"
 	"gorm.io/gorm"
 )
@@ -284,7 +285,146 @@ func executeToolByName(
 			}
 			return resCtx, nil
 		}
-		return nil, fmt.Errorf("executor de HTTP_REQUEST não disponível")
+	case "agent":
+		// 1. Prevenção de recursão infinita e controle de profundidade
+		currDepth := 0
+		if d, ok := params.Context["__agentDepth"].(int); ok {
+			currDepth = d
+		}
+		if currDepth >= 5 {
+			return nil, fmt.Errorf("limite de recursão de agentes atingido (máx 5 níveis)")
+		}
+
+		// 2. Prevenção de ciclos na cadeia de agentes
+		activeAgents, _ := params.Context["__activeAgents"].(map[string]bool)
+		if activeAgents == nil {
+			activeAgents = make(map[string]bool)
+		}
+		agentKey := targetTool.NodeID
+		if agentKey == "" {
+			agentKey = targetTool.Name
+		}
+		if activeAgents[agentKey] {
+			return nil, fmt.Errorf("ciclo infinito detectado: o sub-agente '%s' já está ativo na cadeia de chamada", targetTool.Name)
+		}
+
+		nextActiveAgents := make(map[string]bool, len(activeAgents)+1)
+		for k, v := range activeAgents {
+			nextActiveAgents[k] = v
+		}
+		nextActiveAgents[agentKey] = true
+
+		// 3. Extrair query/instrução passada pelo modelo supervisor
+		query := maputil.GetString(parsedArgs, "query", "")
+		if query == "" {
+			query = maputil.GetString(parsedArgs, "prompt", "")
+		}
+		if query == "" {
+			query = maputil.GetString(parsedArgs, "message", "")
+		}
+		if query == "" {
+			query = maputil.GetString(parsedArgs, "text", "")
+		}
+		if query == "" {
+			query = maputil.GetString(parsedArgs, "input", "")
+		}
+		if query == "" {
+			if rawStr, ok := parsedArgs["raw"].(string); ok && rawStr != "" {
+				query = rawStr
+			} else {
+				b, _ := json.Marshal(parsedArgs)
+				query = string(b)
+			}
+		}
+
+		// 4. Modo Sub-Workflow (Padrão n8n com Clean UI)
+		wfID := targetTool.WorkflowID
+		if wfID == "" && targetTool.NodeData != nil {
+			wfID = maputil.GetString(targetTool.NodeData, "workflowId", "")
+		}
+		if wfID != "" {
+			childCtx := make(orchestrator.WorkflowContext)
+			for k, v := range params.Context {
+				if !strings.HasPrefix(k, "__") {
+					childCtx[k] = v
+				}
+			}
+			for k, v := range parsedArgs {
+				childCtx[k] = v
+			}
+			childCtx["query"] = query
+			childCtx["text"] = query
+			childCtx["message"] = query
+			childCtx["prompt"] = query
+			childCtx["args"] = parsedArgs
+			childCtx["json"] = parsedArgs
+			childCtx["$json"] = parsedArgs
+			childCtx["__agentDepth"] = currDepth + 1
+			childCtx["__activeAgents"] = nextActiveAgents
+			childCtx["caller"] = map[string]any{
+				"parentWorkflowId": params.WorkflowID,
+				"parentNodeId":     params.NodeID,
+				"parentAgentName":  maputil.GetString(params.Data, "name", "AI Agent"),
+			}
+
+			resCtx, err := orchestrator.RunSubWorkflowSync(ctx, wfID, childCtx, params)
+			if err != nil {
+				return nil, fmt.Errorf("erro ao executar sub-agente '%s': %w", targetTool.Name, err)
+			}
+
+			textResponse := extractOutputText(resCtx)
+			if textResponse != "" {
+				return textResponse, nil
+			}
+			return resCtx, nil
+		}
+
+		// 5. Modo Inline (Fallback quando sub-agente está configurado no mesmo canvas)
+		var subModelConfig map[string]any
+		if targetTool.NodeData != nil {
+			if m, ok := targetTool.NodeData["modelConfig"].(map[string]any); ok {
+				subModelConfig = m
+			}
+		}
+		if subModelConfig == nil {
+			subModelConfig = resolveConnectedModel(params)
+		}
+		if subModelConfig == nil {
+			return nil, fmt.Errorf("nenhum modelo de linguagem disponível para o sub-agente '%s'", targetTool.Name)
+		}
+
+		subSystemPrompt := "Você é um agente especialista autônomo. Execute as tarefas delegadas com precisão."
+		subMaxIter := 8
+		subMaxTokens := 30000
+		if targetTool.NodeData != nil {
+			subSystemPrompt = maputil.GetString(targetTool.NodeData, "systemMessage", subSystemPrompt)
+			subMaxIter = maputil.GetInt(targetTool.NodeData, "maxIterations", 8)
+			subMaxTokens = maputil.GetInt(targetTool.NodeData, "maxBudgetTokens", 30000)
+		}
+
+		var subTools []ToolDefinition
+		if targetTool.NodeData != nil {
+			if rawTools, ok := targetTool.NodeData["tools"].([]ToolDefinition); ok {
+				subTools = rawTools
+			}
+		}
+
+		subAnswer, _, _, _, subLoopErr := runAgentLoop(
+			ctx,
+			subModelConfig,
+			subSystemPrompt,
+			query,
+			nil,
+			subTools,
+			subMaxIter,
+			subMaxTokens,
+			params,
+		)
+		if subLoopErr != nil {
+			return nil, fmt.Errorf("erro no ciclo do sub-agente '%s': %w", targetTool.Name, subLoopErr)
+		}
+
+		return subAnswer, nil
 
 	case "workflow":
 		wfID := targetTool.WorkflowID
@@ -539,6 +679,8 @@ func executeToolByName(
 			"success": true,
 		}, nil
 	}
+
+	return nil, fmt.Errorf("tipo de ferramenta não suportado: %s", targetTool.Type)
 }
 
 type hybridDocResult struct {
@@ -684,3 +826,40 @@ func calculateRRFMatches(allDocs []model.VectorDocument, queryText string, topK 
 	}
 	return results
 }
+
+// extractOutputText extrai a resposta principal (em texto ou string) de um contexto de workflow
+func extractOutputText(res any) string {
+	if res == nil {
+		return ""
+	}
+	if str, ok := res.(string); ok {
+		return str
+	}
+	if m, ok := res.(map[string]any); ok {
+		for _, key := range []string{"output", "text", "response", "message", "result"} {
+			if v, exists := m[key]; exists && v != nil {
+				if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+					return s
+				}
+			}
+		}
+		// Se houver algum nó de retorno ou mapa aninhado
+		for _, v := range m {
+			if nested, ok := v.(map[string]any); ok {
+				for _, key := range []string{"output", "text", "response", "message"} {
+					if nv, exists := nested[key]; exists && nv != nil {
+						if s, ok := nv.(string); ok && strings.TrimSpace(s) != "" {
+							return s
+						}
+					}
+				}
+			}
+		}
+		b, err := json.Marshal(m)
+		if err == nil {
+			return string(b)
+		}
+	}
+	return fmt.Sprint(res)
+}
+

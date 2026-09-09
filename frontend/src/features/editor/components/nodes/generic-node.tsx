@@ -5,6 +5,7 @@ import { memo, useState, useMemo } from "react";
 import { BaseExecutionNode } from "@/features/executions/components/base-execution-node";
 import { BaseTriggerNode } from "@/features/triggers/components/base-trigger-node";
 import { AIAgentNode } from "./ai-agent-node";
+import { AIAgentToolNode } from "./ai-agent-tool-node";
 import { CircularToolNode } from "./circular-tool-node";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
@@ -171,6 +172,11 @@ export const GenericNode = memo((props: NodeProps) => {
   // If this node is the AI Agent, render the specialized n8n-style AI Agent node
   if (descriptor.type === "AI_AGENT" || props.type === "AI_AGENT") {
     return <AIAgentNode {...props} descriptor={descriptor} />;
+  }
+
+  // If this node is an AI Agent Tool (Sub-Agent), render the specialized AIAgentToolNode
+  if (descriptor.type === "AI_TOOL_AGENT" || props.type === "AI_TOOL_AGENT") {
+    return <AIAgentToolNode {...props} descriptor={descriptor} />;
   }
 
   const edges = useEdges();
