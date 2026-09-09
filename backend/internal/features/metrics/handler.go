@@ -20,9 +20,20 @@ func NewHandler(service *Service) *Handler {
 func (h *Handler) GetMetrics(c *gin.Context) {
 	role, _ := c.Get("userRole")
 	workspaceID := c.GetString("workspaceID")
+	if workspaceID == "" {
+		workspaceID = c.Query("workspace_id")
+	}
+	if workspaceID == "" {
+		workspaceID = c.Query("workspaceId")
+	}
+	if workspaceID == "" {
+		if cookie, err := c.Cookie("x-workspace-id"); err == nil && cookie != "" {
+			workspaceID = cookie
+		}
+	}
 	ctx := c.Request.Context()
 
-	if role == "admin" {
+	if role == "admin" && (workspaceID == "" || workspaceID == "system") {
 		data := h.service.GetAdminMetrics(ctx)
 		c.JSON(http.StatusOK, data)
 		return
@@ -36,6 +47,17 @@ func (h *Handler) GetMetrics(c *gin.Context) {
 func (h *Handler) StreamMetrics(c *gin.Context) {
 	role, _ := c.Get("userRole")
 	workspaceID := c.GetString("workspaceID")
+	if workspaceID == "" {
+		workspaceID = c.Query("workspace_id")
+	}
+	if workspaceID == "" {
+		workspaceID = c.Query("workspaceId")
+	}
+	if workspaceID == "" {
+		if cookie, err := c.Cookie("x-workspace-id"); err == nil && cookie != "" {
+			workspaceID = cookie
+		}
+	}
 	ctx := c.Request.Context()
 
 	c.Writer.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -46,7 +68,7 @@ func (h *Handler) StreamMetrics(c *gin.Context) {
 
 	sendMetrics := func() error {
 		var data any
-		if role == "admin" {
+		if role == "admin" && (workspaceID == "" || workspaceID == "system") {
 			data = h.service.GetAdminMetrics(ctx)
 		} else {
 			data = h.service.GetUserMetrics(ctx, workspaceID)

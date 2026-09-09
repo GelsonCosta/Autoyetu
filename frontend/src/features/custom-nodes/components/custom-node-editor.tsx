@@ -869,7 +869,7 @@ export const CustomNodeEditor = ({
                   ) : (
                     <Badge
                       variant="outline"
-                      className="text-amber-600 dark:text-amber-400 border-amber-500/30 text-[10px]"
+                      className="text-muted-foreground border-border text-[10px]"
                     >
                       Sem Versão Publicada
                     </Badge>
@@ -1105,9 +1105,9 @@ export const CustomNodeEditor = ({
                               id: "POLLING" as CustomNodeType,
                               label: "Trigger Polling",
                               icon: ClockIcon,
-                              color: "text-orange-500",
-                              bg: "bg-orange-500/10",
-                              ring: "ring-orange-500/30",
+                              color: "text-primary",
+                              bg: "bg-primary/10",
+                              ring: "ring-primary/30",
                               desc: "Executa automaticamente em intervalos cron.",
                               badge: "TRIGGER",
                             },
@@ -1169,8 +1169,8 @@ export const CustomNodeEditor = ({
                   )}
                 </div>
                 {isTriggerType(type) && (
-                  <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-700 dark:text-amber-400">
-                    <ZapIcon className="size-3.5 mt-0.5 shrink-0" />
+                  <div className="flex items-start gap-2 p-2.5 rounded-lg bg-primary/5 border border-primary/20 text-xs text-foreground/90">
+                    <ZapIcon className="size-3.5 mt-0.5 shrink-0 text-primary" />
                     <span>
                       Este nó será registado como <strong>Trigger</strong>.
                       {type === "WEBHOOK" &&
@@ -1396,7 +1396,7 @@ export const CustomNodeEditor = ({
                             'await $http({\n  url: "https://api.example.com",\n  method: "GET",\n  headers: {\n    "Authorization": "Bearer " + $credentials.access_token\n  }\n});',
                           )
                         }
-                        className="h-6 text-[11px] px-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold font-mono gap-1"
+                        className="h-6 text-[11px] px-2 bg-primary/10 hover:bg-primary/20 text-primary border-primary/30 font-semibold font-mono gap-1"
                         title="Requisição HTTP Nativa dentro do JS"
                       >
                         <Wand2Icon className="size-3" />
@@ -1482,7 +1482,7 @@ export const CustomNodeEditor = ({
                             '{{base64UrlEncode (sprintf "To: %s\\r\\nSubject: %s\\r\\n\\r\\n%s" $json.to $json.subject $json.body)}}',
                           )
                         }
-                        className="h-6 text-[11px] px-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold gap-1"
+                        className="h-6 text-[11px] px-2 bg-primary/10 hover:bg-primary/20 text-primary border-primary/30 font-semibold gap-1"
                         title="Mensagem Completa para API Gmail"
                       >
                         <Wand2Icon className="size-3" />

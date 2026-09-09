@@ -15,6 +15,17 @@ func WorkspaceResolver(db *gorm.DB) gin.HandlerFunc {
         userID := c.GetUint("userID")
         userRole, _ := c.Get("userRole")
         workspaceID := c.GetHeader("X-Workspace-ID")
+        if workspaceID == "" {
+            workspaceID = c.Query("workspace_id")
+        }
+        if workspaceID == "" {
+            workspaceID = c.Query("workspaceId")
+        }
+        if workspaceID == "" {
+            if cookie, err := c.Cookie("x-workspace-id"); err == nil && cookie != "" {
+                workspaceID = cookie
+            }
+        }
 
         if userRole == "admin" {
             if workspaceID == "" {

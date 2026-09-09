@@ -16,22 +16,36 @@ import { useQuery } from "@tanstack/react-query";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useMetricsStream } from "../hooks/use-metrics-stream";
 import { AnimatedNumber } from "@/components/ui/animated-number";
+import Cookies from "js-cookie";
+import { getWorkspaces } from "@/features/workspaces/actions/workspace.actions";
 
 export function DashboardView() {
   useDocumentTitle("Painel de Controlo");
 
+  const { data: workspaces = [] } = useQuery({
+    queryKey: ["workspaces"],
+    queryFn: () => getWorkspaces(),
+  });
+
+  const activeWorkspaceId = Cookies.get("x-workspace-id") || (workspaces.length > 0 ? workspaces[0].id : "");
+  const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
+  const isPersonalSpace = !activeWorkspace || activeWorkspace.type === "personal";
+
   const { data: initialMetrics } = useQuery({
-    queryKey: ["metrics"],
-    queryFn: () => fetchApi("/metrics"),
+    queryKey: ["metrics", activeWorkspaceId],
+    queryFn: () => fetchApi("/metrics", {
+      headers: activeWorkspaceId ? { "X-Workspace-ID": activeWorkspaceId } : {},
+      params: activeWorkspaceId ? { workspace_id: activeWorkspaceId } : {},
+    }),
     retry: 1,
   });
 
-  const { metrics } = useMetricsStream(initialMetrics);
+  const { metrics } = useMetricsStream(initialMetrics, activeWorkspaceId);
 
-  const workflowsCount = metrics?.user_workflows ?? (metrics?.total_workflows ?? 11);
-  const userExecsCount = metrics?.user_executions ?? (metrics?.total_executions ?? 62028);
-  const successExecsCount = metrics?.success_executions ?? 61825;
-  const failedExecsCount = metrics?.failed_executions ?? 203;
+  const workflowsCount = metrics?.user_workflows ?? (metrics?.total_workflows ?? 0);
+  const userExecsCount = metrics?.user_executions ?? (metrics?.total_executions ?? 0);
+  const successExecsCount = metrics?.success_executions ?? 0;
+  const failedExecsCount = metrics?.failed_executions ?? 0;
   const queueWaitingCount = metrics?.queue_waiting ?? 0;
   const execPerSec = metrics?.executions_per_sec ?? 0.0;
 
@@ -82,11 +96,11 @@ export function DashboardView() {
 
         {/* ================= 5 KPI CARDS ================= */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-          {/* Card 1: MEUS WORKFLOWS */}
+          {/* Card 1: WORKFLOWS */}
           <div className="p-5 rounded-xl bg-white dark:bg-card border border-zinc-200 dark:border-border shadow-xs flex flex-col justify-between min-h-[140px]">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold tracking-wider text-zinc-400 dark:text-muted-foreground uppercase font-sans">
-                MEUS WORKFLOWS
+                {isPersonalSpace ? "MEUS WORKFLOWS" : "WORKFLOWS"}
               </span>
               <Workflow className="w-4 h-4 text-zinc-400 dark:text-muted-foreground" />
             </div>
@@ -98,11 +112,11 @@ export function DashboardView() {
             </div>
           </div>
 
-          {/* Card 2: MINHAS EXECUÇÕES */}
+          {/* Card 2: EXECUÇÕES */}
           <div className="p-5 rounded-xl bg-white dark:bg-card border border-zinc-200 dark:border-border shadow-xs flex flex-col justify-between min-h-[140px]">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold tracking-wider text-zinc-400 dark:text-muted-foreground uppercase font-sans">
-                MINHAS EXECUÇÕES
+                {isPersonalSpace ? "MINHAS EXECUÇÕES" : "EXECUÇÕES"}
               </span>
               <PlayCircle className="w-4 h-4 text-zinc-400 dark:text-muted-foreground" />
             </div>
@@ -236,7 +250,7 @@ export function DashboardView() {
               </div>
             </Link>
 
-            {/* Item 4: Meus Agendamentos */}
+            {/* Item 4: Agendamentos */}
             <Link
               to="/schedules"
               className="p-5 rounded-xl border border-zinc-200/80 dark:border-border/80 bg-white dark:bg-card hover:border-[#0891b2]/50 hover:shadow-sm transition-all flex flex-col gap-3 group"
@@ -246,7 +260,7 @@ export function DashboardView() {
               </div>
               <div className="flex flex-col gap-1">
                 <span className="text-sm font-bold text-zinc-900 dark:text-foreground group-hover:text-[#0891b2] transition-colors">
-                  Meus Agendamentos
+                  {isPersonalSpace ? "Meus Agendamentos" : "Agendamentos"}
                 </span>
                 <span className="text-xs text-zinc-500 dark:text-muted-foreground leading-relaxed">
                   Gira automações programadas no tempo

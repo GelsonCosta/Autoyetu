@@ -91,7 +91,7 @@ export const CustomNodesExportDialog = ({
               disabled={isExporting}
               className="w-full justify-start gap-3 h-12 text-left"
             >
-              <Folder className="size-5 text-amber-500 shrink-0" />
+              <Folder className="size-5 text-primary shrink-0" />
               <div>
                 <div className="font-semibold text-xs">Exportar Pasta Atual</div>
                 <div className="text-[11px] text-muted-foreground line-clamp-1">

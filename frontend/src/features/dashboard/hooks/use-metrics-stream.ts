@@ -26,25 +26,23 @@ export interface DashboardMetrics {
   executions_per_sec?: number;
 }
 
-export function useMetricsStream(initialData?: DashboardMetrics | null) {
+export function useMetricsStream(initialData?: DashboardMetrics | null, workspaceIdParam?: string) {
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(initialData || null);
   const [isConnected, setIsConnected] = useState(false);
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync initialData when provided or updated via query
+  // Sync initialData when provided or updated via query (or when workspace changes)
   useEffect(() => {
-    if (initialData && !metrics) {
-      setMetrics(initialData);
-    }
-  }, [initialData, metrics]);
+    setMetrics(initialData ?? null);
+  }, [initialData, workspaceIdParam]);
 
   useEffect(() => {
     function connect() {
       if (typeof window === "undefined") return;
 
       const token = Cookies.get("token");
-      const workspaceId = Cookies.get("x-workspace-id");
+      const workspaceId = workspaceIdParam || Cookies.get("x-workspace-id");
 
       let apiBase = "/api";
       if (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_API_URL) {
@@ -71,10 +69,7 @@ export function useMetricsStream(initialData?: DashboardMetrics | null) {
         try {
           if (!event.data) return;
           const data: DashboardMetrics = JSON.parse(event.data);
-          setMetrics((prev) => ({
-            ...prev,
-            ...data,
-          }));
+          setMetrics(data);
         } catch {
           // ignore malformed frame
         }
@@ -108,7 +103,7 @@ export function useMetricsStream(initialData?: DashboardMetrics | null) {
       }
       setIsConnected(false);
     };
-  }, []);
+  }, [workspaceIdParam]);
 
   return { metrics, isConnected };
 }

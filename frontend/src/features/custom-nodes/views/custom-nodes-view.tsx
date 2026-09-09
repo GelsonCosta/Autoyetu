@@ -323,7 +323,7 @@ export function CustomNodesView() {
                 }}
                 className="gap-1.5 text-xs h-8"
               >
-                <FolderPlus className="size-3.5 text-amber-500" /> Nova Pasta
+                <FolderPlus className="size-3.5 text-primary" /> Nova Pasta
               </Button>
               <Link to="/custom-nodes/new">
                 <Button size="sm" className="gap-1.5 text-xs h-8">
@@ -354,7 +354,7 @@ export function CustomNodesView() {
               </div>
               {triggerCount > 0 && (
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <ZapIcon className="size-3.5 text-amber-500" />
+                  <ZapIcon className="size-3.5 text-primary" />
                   <span>
                     <strong className="text-foreground">{triggerCount}</strong>{" "}
                     triggers
@@ -512,7 +512,7 @@ export function CustomNodesView() {
                       onClick={() => setShowFolderDialog(true)}
                       className="gap-1.5 text-xs h-8"
                     >
-                      <FolderPlus className="size-3.5 text-amber-500" /> Nova
+                      <FolderPlus className="size-3.5 text-primary" /> Nova
                       Pasta
                     </Button>
                     <Button
@@ -538,21 +538,21 @@ export function CustomNodesView() {
               {folders.length > 0 && (
                 <div className="space-y-2.5">
                   <h2 className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
-                    <Folder className="size-3.5 text-amber-500" />
+                    <Folder className="size-3.5 text-primary" />
                     Diretórios ({folders.length})
                   </h2>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
                     {folders.map((folder) => (
                       <button
                         key={folder.id}
-                        className="group border rounded-xl p-3.5 flex items-center gap-3 hover:border-amber-500/40 hover:bg-amber-500/5 transition-all text-left bg-card"
+                        className="group border rounded-xl p-3.5 flex items-center gap-3 hover:border-primary/50 hover:bg-primary/5 transition-all text-left bg-card"
                         onClick={() => handleNavigateToFolder(folder)}
                       >
-                        <div className="size-9 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
-                          <Folder className="size-4 text-amber-500" />
+                        <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+                          <Folder className="size-4 text-primary" />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="text-xs font-semibold truncate group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
+                          <div className="text-xs font-semibold truncate group-hover:text-primary transition-colors">
                             {folder.name}
                           </div>
                         </div>
@@ -790,7 +790,7 @@ export function CustomNodesView() {
                 onClick={() => handleMoveNodeConfirm(f.id)}
                 className="w-full justify-start gap-2 text-xs h-9"
               >
-                <Folder className="size-3.5 text-amber-500 fill-amber-500/20" />{" "}
+                <Folder className="size-3.5 text-primary fill-primary/20" />{" "}
                 {f.name}
               </Button>
             ))}
