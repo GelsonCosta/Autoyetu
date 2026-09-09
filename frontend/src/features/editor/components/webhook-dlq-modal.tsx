@@ -207,7 +207,7 @@ export function WebhookDLQModal({
               A carregar eventos da fila morta...
             </div>
           ) : items.length === 0 ? (
-            <div className="p-12 text-center border border-dashed rounded-xl bg-muted/10 text-muted-foreground">
+            <div className="p-12 text-center border border-dashed rounded-lg bg-muted/10 text-muted-foreground">
               <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-500 mb-2 opacity-80" />
               <p className="font-semibold text-foreground text-sm">Nenhum webhook retido</p>
               <p className="text-xs text-muted-foreground mt-1">
@@ -222,12 +222,12 @@ export function WebhookDLQModal({
               return (
                 <div
                   key={item.id}
-                  className="border rounded-xl bg-card overflow-hidden transition-all shadow-2xs hover:border-primary/30"
+                  className="border rounded-lg bg-card overflow-hidden transition-all shadow-xs hover:border-border/80"
                 >
                   {/* Header do Item */}
                   <div className="p-3.5 flex items-center justify-between gap-3 bg-muted/20">
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-background border text-foreground">
+                      <span className="font-mono text-xs font-semibold px-1.5 py-0.5 rounded bg-muted border border-border text-foreground">
                         {item.method}
                       </span>
 
@@ -247,18 +247,17 @@ export function WebhookDLQModal({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <Badge
-                        variant="outline"
-                        className={`text-[10px] uppercase font-bold ${
+                      <span
+                        className={`text-[10px] font-mono font-medium uppercase px-1.5 py-0.5 rounded border ${
                           item.status === "PENDING"
-                            ? "bg-amber-500/15 text-amber-600 border-amber-500/30"
+                            ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
                             : item.status === "REPROCESSED"
-                            ? "bg-emerald-500/15 text-emerald-600 border-emerald-500/30"
-                            : "bg-muted text-muted-foreground"
+                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                            : "bg-muted text-muted-foreground border-border"
                         }`}
                       >
                         {item.status}
-                      </Badge>
+                      </span>
 
                       {item.status === "PENDING" && (
                         <div className="flex items-center gap-1.5 ml-2">

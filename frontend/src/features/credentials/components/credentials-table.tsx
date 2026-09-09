@@ -144,8 +144,9 @@ export function CredentialsTable({ data, isArchived }: CredentialsTableProps) {
                   </TableCell>
                   <TableCell className="py-3.5 px-3 sm:px-4 font-mono text-xs min-w-0 max-w-0">
                     {cred.type === "oauth2" ? (
-                      <span className="text-emerald-500 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 truncate inline-block max-w-full">
-                        Conectado (Token Activo)
+                      <span className="inline-flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400 text-xs truncate">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                        <span className="truncate">Conectado (Token Ativo)</span>
                       </span>
                     ) : revealedCreds[cred.id] ? (
                       <span 

@@ -7,11 +7,10 @@ import {
   EyeOff,
   Copy,
   Check,
+  Archive,
   ArchiveRestore,
-  Plus,
   Shield,
   Clock,
-  Sparkles,
   RefreshCw,
 } from "lucide-react";
 import {
@@ -54,14 +53,12 @@ interface SavedCredentialsTabProps {
   data: CredentialListResponse | null;
   isLoading: boolean;
   isArchived: boolean;
-  onNavigateToSetup: () => void;
 }
 
 export function SavedCredentialsTab({
   data,
   isLoading,
   isArchived,
-  onNavigateToSetup,
 }: SavedCredentialsTabProps) {
   const [isPending, startTransition] = useTransition();
   const [credToDelete, setCredToDelete] = useState<{ id: string; name: string } | null>(null);
@@ -172,42 +169,32 @@ export function SavedCredentialsTab({
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card/60 border border-border/60 p-4 rounded-xl backdrop-blur-xs">
         <div className="space-y-1">
           <h3 className="text-base font-semibold flex items-center gap-2">
-            <Shield className="w-4 h-4 text-emerald-500" />
+            <Shield className="w-4 h-4 text-primary" />
             {isArchived ? "Credenciais Arquivadas" : "Cofre de Credenciais Ativas"}
           </h3>
           <p className="text-xs text-muted-foreground">
             Todas as chaves e tokens são armazenados com encriptação avançada AES-256-GCM.
           </p>
         </div>
-        {!isArchived && (
-          <Button
-            onClick={onNavigateToSetup}
-            size="sm"
-            className="gap-2 shrink-0 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs font-medium"
-          >
-            <Plus className="w-4 h-4" />
-            Adicionar Nova Credencial
-          </Button>
-        )}
       </div>
 
-      <div className="border rounded-xl bg-card shadow-xs overflow-hidden">
+      <div className="border border-border rounded-lg bg-card shadow-xs overflow-hidden">
         <Table className="table-fixed w-full">
           <TableHeader>
-            <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead className="py-3.5 px-3 sm:px-5 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-[34%] sm:w-[30%] min-w-0">
+            <TableRow className="bg-muted/40 hover:bg-muted/40 border-b border-border">
+              <TableHead className="py-2.5 px-3 sm:px-4 font-semibold text-[11px] text-muted-foreground uppercase tracking-wider w-[34%] sm:w-[30%] min-w-0">
                 Nome da Credencial
               </TableHead>
-              <TableHead className="py-3.5 px-2 sm:px-4 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-[24%] sm:w-[22%] min-w-0">
+              <TableHead className="py-2.5 px-2 sm:px-3 font-semibold text-[11px] text-muted-foreground uppercase tracking-wider w-[24%] sm:w-[22%] min-w-0">
                 Tipo / Provedor
               </TableHead>
-              <TableHead className="py-3.5 px-2 sm:px-4 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-[26%] sm:w-[26%] min-w-0">
+              <TableHead className="py-2.5 px-2 sm:px-3 font-semibold text-[11px] text-muted-foreground uppercase tracking-wider w-[26%] sm:w-[26%] min-w-0">
                 Segredo / Valor
               </TableHead>
-              <TableHead className="py-3.5 px-3 sm:px-4 font-semibold text-xs text-muted-foreground uppercase tracking-wider hidden md:table-cell w-[130px]">
+              <TableHead className="py-2.5 px-3 sm:px-4 font-semibold text-[11px] text-muted-foreground uppercase tracking-wider hidden md:table-cell w-[130px]">
                 Criada em
               </TableHead>
-              <TableHead className="text-right py-3.5 px-3 sm:px-5 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-[84px] sm:w-[94px] shrink-0">
+              <TableHead className="text-right py-2.5 px-3 sm:px-4 font-semibold text-[11px] text-muted-foreground uppercase tracking-wider w-[84px] sm:w-[94px] shrink-0">
                 Ações
               </TableHead>
             </TableRow>
@@ -236,20 +223,9 @@ export function SavedCredentialsTab({
                       <p className="text-xs text-muted-foreground max-w-sm">
                         {isArchived
                           ? "Credenciais eliminadas ou arquivadas aparecerão aqui para restauração."
-                          : "Adicione chaves de API manuais ou conecte aplicações OAuth2 para usar nos seus nós."}
+                          : "Utilize o botão 'Adicionar Nova Credencial' no topo para cadastrar chaves ou integrações."}
                       </p>
                     </div>
-                    {!isArchived && (
-                      <Button
-                        onClick={onNavigateToSetup}
-                        variant="outline"
-                        size="sm"
-                        className="mt-2 gap-1.5 text-xs"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Criar Primeira Credencial
-                      </Button>
-                    )}
                   </div>
                 </TableCell>
               </TableRow>
@@ -261,19 +237,19 @@ export function SavedCredentialsTab({
                 const isRevealing = Boolean(loadingReveals[cred.id]);
 
                 return (
-                  <TableRow key={cred.id} className="hover:bg-muted/40 transition-colors">
-                    <TableCell className="font-medium py-3.5 px-3 sm:px-5 min-w-0 max-w-0">
-                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                        <div className="p-1.5 rounded-md bg-muted/60 border shrink-0 flex items-center justify-center">
+                  <TableRow key={cred.id} className="hover:bg-muted/40 transition-colors border-b border-border/60">
+                    <TableCell className="font-medium py-2.5 px-3 sm:px-4 min-w-0 max-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="p-1 rounded bg-muted/60 border shrink-0 flex items-center justify-center">
                           {isOAuth ? (
-                            preset.logo("w-4 h-4")
+                            preset.logo("w-3.5 h-3.5")
                           ) : (
-                            <KeyRound className="w-4 h-4 text-primary" />
+                            <KeyRound className="w-3.5 h-3.5 text-primary" />
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div 
-                            className="font-semibold text-sm truncate" 
+                            className="font-medium text-xs text-foreground truncate" 
                             title={cred.name}
                           >
                             {cred.name}
@@ -282,14 +258,14 @@ export function SavedCredentialsTab({
                       </div>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-2 sm:px-4 min-w-0 max-w-0">
+                    <TableCell className="py-2.5 px-2 sm:px-3 min-w-0 max-w-0">
                       <span 
-                        className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md text-xs font-medium bg-muted/60 text-foreground border max-w-full truncate"
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-muted/60 text-muted-foreground border border-border/80 max-w-full truncate"
                         title={isOAuth && cred.provider ? `OAuth2 (${cred.provider})` : cred.type || "API_KEY"}
                       >
                         {isOAuth && cred.provider ? (
                           <>
-                            <Sparkles className="w-3 h-3 text-amber-500 shrink-0" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
                             <span className="truncate">OAuth2 ({cred.provider})</span>
                           </>
                         ) : (
@@ -298,49 +274,33 @@ export function SavedCredentialsTab({
                       </span>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-2 sm:px-4 font-mono text-xs min-w-0 max-w-0">
+                    <TableCell className="py-2.5 px-2 sm:px-3 font-mono text-xs min-w-0 max-w-0">
                       {isOAuth ? (
-                        <div className="flex items-center gap-1.5 flex-wrap">
+                        <div className="flex items-center gap-1.5">
                           {cred.status === "expired" ? (
                             <span
-                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-medium text-destructive bg-destructive/10 border border-destructive/20 max-w-full truncate text-[11px]"
-                              title="Token expirado (+7 dias no ambiente de teste). Clique em Reconectar para renovar."
+                              className="inline-flex items-center gap-1.5 font-medium text-destructive text-xs truncate"
+                              title="Token expirado (+7 dias no ambiente de teste). Use a ação de Reconectar para renovar."
                             >
                               <span className="w-1.5 h-1.5 rounded-full bg-destructive shrink-0" />
-                              <span className="truncate">Expirado (Reconectar)</span>
+                              <span className="truncate">Expirado</span>
                             </span>
                           ) : cred.status === "expiring_soon" ? (
                             <span
-                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-medium text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 max-w-full truncate text-[11px]"
-                              title={`Token expira em aproximadamente ${cred.expires_in_days} dia(s) (limite de 7 dias de teste do Google).`}
+                              className="inline-flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400 text-xs truncate"
+                              title={`Token expira em aproximadamente ${cred.expires_in_days} dia(s).`}
                             >
                               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                               <span className="truncate">Expira em {cred.expires_in_days}d</span>
                             </span>
                           ) : (
                             <span
-                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 max-w-full truncate text-[11px]"
+                              className="inline-flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400 text-xs truncate"
                               title="Sessão autorizada e token OAuth2 ativo."
                             >
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                               <span className="truncate">Conectado (Token Ativo)</span>
                             </span>
-                          )}
-                          {!isArchived && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="xs"
-                              onClick={() => handleReconnect(cred)}
-                              disabled={reconnectingId === cred.id}
-                              className="h-6 px-1.5 text-[10.5px] gap-1 text-primary hover:bg-primary/10 border-primary/30"
-                              title="Reconectar e renovar token OAuth2"
-                            >
-                              <RefreshCw
-                                className={cn("w-3 h-3", reconnectingId === cred.id && "animate-spin")}
-                              />
-                              Reconectar
-                            </Button>
                           )}
                         </div>
                       ) : isRevealed ? (
@@ -485,6 +445,17 @@ export function SavedCredentialsTab({
             )}
           </TableBody>
         </Table>
+
+        {/* Bottom Security Footer (Stitch style) */}
+        <div className="px-4 sm:px-6 py-3 bg-muted/30 border-t border-border/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>
+            Apresentando {credentials.length} credencia{credentials.length === 1 ? "l" : "is"} {isArchived ? "arquivada" : "ativa"}{credentials.length === 1 ? "" : "s"}
+          </span>
+          <div className="flex items-center gap-1.5 text-muted-foreground">
+            <Shield className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>Encriptação ponta-a-ponta certificada AES-256-GCM</span>
+          </div>
+        </div>
       </div>
 
       {/* Delete Confirmation Modal */}

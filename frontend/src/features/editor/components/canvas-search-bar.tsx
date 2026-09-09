@@ -110,7 +110,7 @@ export function CanvasSearchBar({
   if (!isOpen) return null;
 
   return (
-    <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1.5 bg-background/95 backdrop-blur-md border border-border/80 rounded-xl shadow-lg px-3 py-1.5 min-w-72 max-w-96 text-xs transition-all animate-in fade-in slide-in-from-top-2 duration-150">
+    <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1.5 bg-background/95 backdrop-blur-md border border-border rounded-lg shadow-md px-3 py-1.5 min-w-72 max-w-96 text-xs transition-all animate-in fade-in slide-in-from-top-2 duration-150">
       <SearchIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
       <input
         ref={inputRef}

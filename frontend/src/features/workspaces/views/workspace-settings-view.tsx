@@ -77,28 +77,35 @@ export function WorkspaceSettingsView() {
   }
 
   return (
-    <div className="flex-1 space-y-4 p-8 pt-6">
-      <div className="flex items-center justify-between space-y-2">
-        <h2 className="text-3xl font-bold tracking-tight">Configurações do Workspace</h2>
+    <div className="flex-1 space-y-6 p-4 md:p-8 max-w-6xl mx-auto w-full">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight">Configurações do Workspace</h2>
+          <p className="text-sm text-muted-foreground mt-1">Gerencie os detalhes e a equipa do seu espaço de trabalho.</p>
+        </div>
       </div>
       
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-7">
-        <Card className="col-span-4">
-          <CardHeader>
-            <CardTitle>{activeWorkspace.name}</CardTitle>
-            <CardDescription>
-              Tipo: <span className="capitalize">{activeWorkspace.type}</span>
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-7">
+        <Card className="col-span-4 border border-border shadow-xs rounded-lg">
+          <CardHeader className="p-5 pb-3">
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-base font-semibold">{activeWorkspace.name}</CardTitle>
+              <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono capitalize bg-muted/60 text-muted-foreground border border-border">
+                {activeWorkspace.type}
+              </span>
+            </div>
+            <CardDescription className="text-xs">
+              Membros com acesso a este workspace e suas permissões
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="p-5 pt-0">
             <div className="space-y-4">
-              <h3 className="font-semibold text-lg">Membros</h3>
-              <div className="flex flex-col gap-4">
+              <div className="flex flex-col divide-y divide-border border border-border rounded-lg overflow-hidden">
                 {members.map((member) => (
-                  <div key={member.id} className="flex items-center justify-between p-4 border rounded-lg">
+                  <div key={member.id} className="flex items-center justify-between p-3 bg-card hover:bg-muted/30 transition-colors">
                     <div>
-                      <p className="font-medium">{member.user?.name || "Utilizador"}</p>
-                      <p className="text-sm text-muted-foreground">{member.user?.email || "Email indisponível"}</p>
+                      <p className="text-xs font-medium text-foreground">{member.user?.name || "Utilizador"}</p>
+                      <p className="text-[11px] font-mono text-muted-foreground">{member.user?.email || "Email indisponível"}</p>
                     </div>
                     <div>
                       <Select
@@ -111,7 +118,7 @@ export function WorkspaceSettingsView() {
                         }}
                         disabled={member.role === "owner" || activeWorkspace.type === "personal"}
                       >
-                        <SelectTrigger className="w-[120px]">
+                        <SelectTrigger className="w-[105px] h-7 text-xs font-mono rounded">
                           <SelectValue placeholder="Papel" />
                         </SelectTrigger>
                         <SelectContent>
@@ -129,26 +136,27 @@ export function WorkspaceSettingsView() {
         </Card>
 
         {activeWorkspace.type !== "personal" && (
-          <Card className="col-span-3">
-            <CardHeader>
-              <CardTitle>Convidar Membro</CardTitle>
-              <CardDescription>Adicione novos membros ao workspace</CardDescription>
+          <Card className="col-span-3 border border-border shadow-xs rounded-lg">
+            <CardHeader className="p-5 pb-3">
+              <CardTitle className="text-base font-semibold">Convidar Membro</CardTitle>
+              <CardDescription className="text-xs">Adicione novos colaboradores ao workspace</CardDescription>
             </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Email</label>
+            <CardContent className="p-5 pt-0">
+              <div className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">Endereço de Email</label>
                   <Input 
                     type="email" 
                     placeholder="email@exemplo.com" 
                     value={inviteEmail}
                     onChange={(e) => setInviteEmail(e.target.value)}
+                    className="h-8 text-xs font-mono"
                   />
                 </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Papel</label>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">Papel</label>
                   <Select value={inviteRole} onValueChange={(val) => val && setInviteRole(val)}>
-                    <SelectTrigger>
+                    <SelectTrigger className="h-8 text-xs font-mono">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -158,7 +166,7 @@ export function WorkspaceSettingsView() {
                     </SelectContent>
                   </Select>
                 </div>
-                <Button className="w-full" onClick={handleInvite} disabled={inviting || !inviteEmail}>
+                <Button className="w-full h-8 text-xs font-medium mt-2" onClick={handleInvite} disabled={inviting || !inviteEmail}>
                   {inviting ? "A convidar..." : "Enviar Convite"}
                 </Button>
               </div>

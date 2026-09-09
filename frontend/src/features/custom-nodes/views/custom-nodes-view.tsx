@@ -25,7 +25,6 @@ import {
   ClockIcon,
   BrainIcon,
   ZapIcon,
-  SparklesIcon,
   Layers2,
   CheckCircle2,
   AlertCircle,
@@ -74,37 +73,37 @@ const NODE_TYPE_META: Record<
   HTTP: {
     label: "HTTP",
     icon: GlobeIcon,
-    color: "text-blue-500",
-    bg: "bg-blue-500/10",
-    border: "border-blue-500/20",
+    color: "text-primary",
+    bg: "bg-primary/10",
+    border: "border-primary/20",
   },
   CODE: {
     label: "JS",
     icon: Code2,
-    color: "text-yellow-500",
-    bg: "bg-yellow-500/10",
-    border: "border-yellow-500/20",
+    color: "text-foreground",
+    bg: "bg-muted",
+    border: "border-border",
   },
   EXPR: {
     label: "Go Expr",
     icon: BrainIcon,
-    color: "text-purple-500",
-    bg: "bg-purple-500/10",
-    border: "border-purple-500/20",
+    color: "text-foreground",
+    bg: "bg-muted",
+    border: "border-border",
   },
   WEBHOOK: {
     label: "Webhook",
     icon: WebhookIcon,
-    color: "text-emerald-500",
+    color: "text-emerald-600 dark:text-emerald-400",
     bg: "bg-emerald-500/10",
     border: "border-emerald-500/20",
   },
   POLLING: {
     label: "Polling",
     icon: ClockIcon,
-    color: "text-orange-500",
-    bg: "bg-orange-500/10",
-    border: "border-orange-500/20",
+    color: "text-muted-foreground",
+    bg: "bg-muted",
+    border: "border-border",
   },
 };
 
@@ -289,7 +288,7 @@ export function CustomNodesView() {
             <div className="space-y-1">
               <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
                 <span className="size-7 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center">
-                  <SparklesIcon className="size-4 text-primary" />
+                  <Code2 className="size-4 text-primary" />
                 </span>
                 {pageTitle}
               </h1>
@@ -445,10 +444,10 @@ export function CustomNodesView() {
                   >
                     {label}
                     <span
-                      className={`text-[10px] px-1.5 rounded-full font-bold ${
+                      className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-medium ${
                         activeFilter === id
                           ? "bg-primary/10 text-primary"
-                          : "bg-muted/80 text-muted-foreground"
+                          : "bg-muted text-muted-foreground"
                       }`}
                     >
                       {count}
@@ -494,7 +493,7 @@ export function CustomNodesView() {
               ) : (
                 <>
                   <div className="size-16 rounded-2xl bg-primary/5 border border-primary/20 flex items-center justify-center">
-                    <SparklesIcon className="size-7 text-primary/60" />
+                    <Code2 className="size-7 text-primary/60" />
                   </div>
                   <div>
                     <h3 className="font-semibold text-base">
@@ -601,23 +600,23 @@ export function CustomNodesView() {
                       return (
                         <div
                           key={node.id}
-                          className="group border rounded-xl bg-card flex flex-col hover:border-primary/30 hover:shadow-sm transition-all overflow-hidden"
+                          className="group border border-border rounded-lg bg-card flex flex-col hover:border-primary/40 hover:shadow-xs transition-all overflow-hidden"
                         >
-                          <div className="p-4 flex items-start gap-3 flex-1">
+                          <div className="p-3.5 flex items-start gap-3 flex-1">
                             <div
-                              className={`size-9 rounded-lg border flex items-center justify-center shrink-0 ${meta.bg} ${meta.border}`}
+                              className={`size-8 rounded-md border flex items-center justify-center shrink-0 ${meta.bg} ${meta.border}`}
                             >
                               <Icon className={`size-4 ${meta.color}`} />
                             </div>
                             <div className="flex-1 min-w-0 space-y-1">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-sm font-semibold truncate">
+                                <span className="text-xs font-semibold text-foreground truncate">
                                   {node.name}
                                 </span>
                                 {isTrigger && (
-                                  <Badge className="text-[9px] px-1.5 py-0 bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 font-bold uppercase">
+                                  <span className="text-[9px] px-1.5 py-0.2 rounded font-mono font-medium bg-muted/70 text-muted-foreground border border-border uppercase">
                                     Trigger
-                                  </Badge>
+                                  </span>
                                 )}
                               </div>
                               <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed">
@@ -627,21 +626,20 @@ export function CustomNodesView() {
                             </div>
                           </div>
 
-                          <div className="px-4 pb-3 flex items-center justify-between border-t border-border/50 pt-3">
+                          <div className="px-3.5 pb-2.5 flex items-center justify-between border-t border-border/50 pt-2.5">
                             <div className="flex items-center gap-2">
-                              <Badge
-                                variant="outline"
-                                className={`text-[9px] px-1.5 py-0 font-mono ${meta.color} ${meta.border} ${meta.bg}`}
+                              <span
+                                className={`text-[9px] px-1.5 py-0.2 rounded font-mono font-medium ${meta.color} ${meta.border} ${meta.bg}`}
                               >
                                 {meta.label}
-                              </Badge>
+                              </span>
                               {isPublished ? (
-                                <div className="flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400">
+                                <div className="flex items-center gap-1 text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
                                   <CheckCircle2 className="size-3" />v
                                   {node.active_version}
                                 </div>
                               ) : (
-                                <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                                <div className="flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
                                   <AlertCircle className="size-3" />
                                   Rascunho
                                 </div>

@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/breadcrumb";
 import { Input } from "@/components/ui/input";
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { Link } from "@/lib/next-compat";
 import {
   useSuspenseWorkflow,
   useUpdateWorkflow,
@@ -122,15 +122,18 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
   return (
     <div className="ml-auto flex items-center gap-2">
       {workflow.draft_version > workflow.active_version && workflow.active_version > 0 ? (
-        <span className="text-xs font-semibold text-amber-600 bg-amber-500/10 px-2 py-1 rounded-md border border-amber-500/20 mr-2">
-          Editando Rascunho (v{workflow.draft_version}) | Publicado: v{workflow.active_version}
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20 mr-1">
+          <span className="size-1.5 rounded-full bg-amber-500" />
+          Rascunho v{workflow.draft_version} · Publicado v{workflow.active_version}
         </span>
       ) : workflow.active_version > 0 ? (
-        <span className="text-xs font-semibold text-emerald-600 bg-emerald-500/10 px-2 py-1 rounded-md border border-emerald-500/20 mr-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 mr-1">
+          <span className="size-1.5 rounded-full bg-emerald-500" />
           Publicado v{workflow.active_version}
         </span>
       ) : (
-        <span className="text-xs font-semibold text-amber-600 bg-amber-500/10 px-2 py-1 rounded-md border border-amber-500/20 mr-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium text-muted-foreground bg-muted px-2 py-0.5 rounded border border-border mr-1">
+          <span className="size-1.5 rounded-full bg-muted-foreground" />
           Rascunho v{workflow.draft_version}
         </span>
       )}
@@ -141,9 +144,9 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
           size="sm"
           variant="outline"
           onClick={() => setIsChatOpen(true)}
-          className="cursor-pointer border-violet-500/40 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 hover:border-violet-500 gap-1.5 shadow-xs font-medium"
+          className="cursor-pointer border-border hover:bg-accent hover:text-foreground gap-1.5 shadow-xs font-medium"
         >
-          <MessageSquare className="size-4 text-violet-500" />
+          <MessageSquare className="size-3.5 text-muted-foreground" />
           Testar Chat
         </Button>
       )}
@@ -158,13 +161,13 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         size="sm"
         onClick={handleSave}
         disabled={saveWorkflow.isPending}
-        className="cursor-pointer"
+        className="cursor-pointer gap-1.5 shadow-xs font-medium"
         variant="outline"
       >
         {saveWorkflow.isPending ? (
-          <Loader2Icon className="size-4 animate-spin" />
+          <Loader2Icon className="size-3.5 animate-spin" />
         ) : (
-          <SaveIcon className="size-4" />
+          <SaveIcon className="size-3.5" />
         )}
         Guardar
       </Button>
@@ -173,19 +176,23 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         size="sm"
         onClick={handlePublish}
         disabled={publishWorkflow.isPending}
-        className="cursor-pointer"
+        className="cursor-pointer bg-[#0891b2] hover:bg-[#0e7490] text-white shadow-xs font-medium gap-1.5"
       >
         {publishWorkflow.isPending ? (
-          <Loader2Icon className="size-4 animate-spin" />
+          <Loader2Icon className="size-3.5 animate-spin" />
         ) : (
-          <UploadCloud className="size-4" />
+          <UploadCloud className="size-3.5" />
         )}
         Publicar
       </Button>
 
       <DropdownMenu>
-        <DropdownMenuTrigger className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 border border-input bg-background shadow-xs hover:bg-accent hover:text-accent-foreground h-9 w-9">
-          <MoreVertical className="h-4 w-4" />
+        <DropdownMenuTrigger
+          render={
+            <Button variant="outline" size="icon" className="h-8 w-8 cursor-pointer shadow-xs" />
+          }
+        >
+          <MoreVertical className="h-3.5 w-3.5" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem className="gap-2 cursor-pointer" onClick={() => setIsHistoryOpen(true)}>

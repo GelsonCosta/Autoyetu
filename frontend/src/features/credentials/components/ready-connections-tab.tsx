@@ -3,15 +3,25 @@ import { toast } from "sonner";
 import {
   ExternalLink,
   ShieldCheck,
-  Plus,
-  Sparkles,
   Link as LinkIcon,
   CheckCircle2,
   Lock,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { connectOAuthAppAction } from "../actions/credential.actions";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { connectOAuthAppAction, deleteOAuthAppAction } from "../actions/credential.actions";
 import { OAuthApp } from "../types/credential.types";
 import { getOAuthPresetByApp } from "../config/oauth-presets";
 import { useQueryClient } from "@tanstack/react-query";
@@ -19,15 +29,16 @@ import { useQueryClient } from "@tanstack/react-query";
 interface ReadyConnectionsTabProps {
   oauthApps: OAuthApp[];
   isLoading: boolean;
-  onNavigateToSetup: () => void;
+  onEditApp?: (app: OAuthApp) => void;
 }
 
 export function ReadyConnectionsTab({
   oauthApps,
   isLoading,
-  onNavigateToSetup,
+  onEditApp,
 }: ReadyConnectionsTabProps) {
   const [connectingAppId, setConnectingAppId] = useState<string | null>(null);
+  const [appToDelete, setAppToDelete] = useState<{ id: string; name: string } | null>(null);
   const [isPending, startTransition] = useTransition();
   const queryClient = useQueryClient();
 
@@ -61,7 +72,6 @@ export function ReadyConnectionsTab({
           `width=${width},height=${height},top=${top},left=${left},scrollbars=yes,status=yes`
         );
 
-        // Fallback popup check interval
         const timer = setInterval(() => {
           if (popup && popup.closed) {
             clearInterval(timer);
@@ -76,6 +86,23 @@ export function ReadyConnectionsTab({
     });
   };
 
+  const handleDeleteApp = (id: string) => {
+    startTransition(async () => {
+      const res = await deleteOAuthAppAction(id);
+      if (res.success) {
+        toast.success("Aplicação OAuth2 excluída com sucesso");
+        queryClient.invalidateQueries({ queryKey: ["oauth-apps"] });
+      } else {
+        toast.error(res.error || "Erro ao excluir aplicação");
+      }
+      setAppToDelete(null);
+    });
+  };
+
+  const handleOpenEdit = (app: OAuthApp) => {
+    onEditApp?.(app);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card/60 border border-border/60 p-4 rounded-xl backdrop-blur-xs">
@@ -88,15 +115,6 @@ export function ReadyConnectionsTab({
             Escolha uma das suas integrações já configuradas e clique em conectar para autorizar uma nova conta via OAuth2.
           </p>
         </div>
-        <Button
-          onClick={onNavigateToSetup}
-          variant="outline"
-          size="sm"
-          className="gap-2 shrink-0 border-dashed hover:border-primary text-xs"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          Configurar Nova Integração
-        </Button>
       </div>
 
       {isLoading ? (
@@ -118,17 +136,9 @@ export function ReadyConnectionsTab({
           <div className="space-y-1.5 max-w-md mx-auto">
             <h4 className="text-sm font-semibold">Nenhuma Aplicação OAuth2 Configurada</h4>
             <p className="text-xs text-muted-foreground">
-              Para conectar contas com 1 clique (Google, AppyPay, Shopify, GitHub, etc.), configure primeiro a sua aplicação na aba de Presets.
+              Para conectar contas com 1 clique (Google, GitHub, Slack, Notion, etc.), utilize o botão 'Adicionar Nova Credencial' no topo da página.
             </p>
           </div>
-          <Button
-            onClick={onNavigateToSetup}
-            size="sm"
-            className="gap-2 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
-          >
-            <Plus className="w-4 h-4" />
-            Configurar Minha Primeira Integração
-          </Button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -139,17 +149,39 @@ export function ReadyConnectionsTab({
             return (
               <Card
                 key={app.id}
-                className="flex flex-col justify-between border-border/80 bg-card/80 hover:bg-card hover:border-primary/50 hover:shadow-md transition-all group"
+                className="flex flex-col justify-between border-border/80 bg-card hover:border-primary/50 hover:shadow-sm transition-all group"
               >
                 <CardHeader className="p-4 pb-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="p-2.5 rounded-lg bg-muted/60 border border-border shrink-0 flex items-center justify-center">
                       {preset.logo("w-6 h-6")}
                     </div>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                      <CheckCircle2 className="w-3 h-3" />
-                      Pronto para Conectar
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Pronto</span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleOpenEdit(app)}
+                        className="size-7 text-muted-foreground hover:text-foreground"
+                        title="Editar integração"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setAppToDelete({ id: app.id, name: app.name })}
+                        className="size-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                        title="Excluir integração"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </Button>
+                    </div>
                   </div>
                   <div className="space-y-1 mt-3">
                     <CardTitle className="text-sm font-bold truncate group-hover:text-primary transition-colors">
@@ -190,7 +222,7 @@ export function ReadyConnectionsTab({
                     ) : (
                       <>
                         <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Conectar Conta</span>
+                        <span>Conectar Conta (1-Clique)</span>
                       </>
                     )}
                   </Button>
@@ -200,6 +232,33 @@ export function ReadyConnectionsTab({
           })}
         </div>
       )}
+
+      {/* Delete App Confirmation */}
+      <AlertDialog
+        open={Boolean(appToDelete)}
+        onOpenChange={(open) => !open && setAppToDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir Integração OAuth2</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tem a certeza que deseja excluir a integração{" "}
+              <strong>{appToDelete?.name}</strong>? As contas já conectadas que utilizam esta
+              aplicação poderão perder acesso após a expiração dos tokens.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isPending}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={isPending}
+              onClick={() => appToDelete && handleDeleteApp(appToDelete.id)}
+            >
+              {isPending ? "A excluir..." : "Sim, excluir"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

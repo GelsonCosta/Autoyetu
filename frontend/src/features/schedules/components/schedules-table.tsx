@@ -64,16 +64,16 @@ export function SchedulesTable({ data }: SchedulesTableProps) {
 
   return (
     <div className="space-y-6">
-      <div className="border rounded-xl bg-card shadow-xs overflow-hidden">
+      <div className="border border-border rounded-lg bg-card shadow-xs overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="py-4 px-6">Workflow</TableHead>
-              <TableHead className="py-4 px-6">Cron Expression</TableHead>
-              <TableHead className="py-4 px-6">Estado</TableHead>
-              <TableHead className="py-4 px-6">Próxima Execução</TableHead>
-              <TableHead className="py-4 px-6">Última Execução</TableHead>
-              <TableHead className="text-right py-4 px-6">Ações</TableHead>
+            <TableRow className="hover:bg-transparent border-b border-border bg-muted/40">
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Workflow</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Cron Expression</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Estado</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Próxima Execução</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Última Execução</TableHead>
+              <TableHead className="text-right py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -81,10 +81,10 @@ export function SchedulesTable({ data }: SchedulesTableProps) {
               <TableRow>
                 <TableCell
                   colSpan={6}
-                  className="text-center h-36 text-muted-foreground"
+                  className="text-center h-32 text-muted-foreground text-xs"
                 >
                   <div className="flex flex-col items-center justify-center gap-2">
-                    <CalendarClock className="w-8 h-8 text-muted-foreground/50" />
+                    <CalendarClock className="w-6 h-6 text-muted-foreground/50" />
                     <p>Nenhum agendamento encontrado.</p>
                   </div>
                 </TableCell>
@@ -95,48 +95,50 @@ export function SchedulesTable({ data }: SchedulesTableProps) {
                   key={schedule.id}
                   className={`${
                     isPending ? "opacity-50 pointer-events-none" : ""
-                  } hover:bg-muted/50 transition-colors`}
+                  } hover:bg-muted/40 transition-colors border-b border-border/60`}
                 >
-                  <TableCell className="font-medium py-4 px-6">
+                  <TableCell className="font-medium py-2.5 px-4 text-xs">
                     <Link 
                       to="/workflows/$workflowId"
                       params={{ workflowId: schedule.workflow_id }}
-                      className="hover:underline text-primary"
+                      className="hover:underline text-foreground font-medium"
                     >
                       {schedule.workflow?.name || "Workflow Removido"}
                     </Link>
                   </TableCell>
-                  <TableCell className="py-4 px-6 font-mono text-sm">
-                    {schedule.cron_expr}
+                  <TableCell className="py-2.5 px-4">
+                    <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-muted/60 text-foreground border border-border/70">
+                      {schedule.cron_expr}
+                    </span>
                   </TableCell>
-                  <TableCell className="py-4 px-6">
+                  <TableCell className="py-2.5 px-4">
                     {schedule.enabled ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                         <Play className="w-3 h-3" />
                         Ativo
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-muted text-muted-foreground border border-border">
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-muted/70 text-muted-foreground border border-border">
                         <Pause className="w-3 h-3" />
                         Pausado
                       </span>
                     )}
                   </TableCell>
-                  <TableCell className="py-4 px-6 text-sm text-muted-foreground">
+                  <TableCell className="py-2.5 px-4 text-xs font-mono text-muted-foreground">
                     {formatDate(schedule.next_run)}
                   </TableCell>
-                  <TableCell className="py-4 px-6 text-sm text-muted-foreground">
+                  <TableCell className="py-2.5 px-4 text-xs font-mono text-muted-foreground">
                     {formatDate(schedule.last_run)}
                   </TableCell>
-                  <TableCell className="text-right py-4 px-6">
+                  <TableCell className="text-right py-2.5 px-4">
                     <Button
                       variant="ghost"
                       size="icon"
                       onClick={() => setScheduleToDelete(schedule.id)}
                       disabled={isPending}
-                      className="h-9 w-9 rounded-lg hover:bg-destructive/10 hover:text-destructive"
+                      className="h-7 w-7 rounded-md hover:bg-destructive/10 hover:text-destructive"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5" />
                       <span className="sr-only">Eliminar</span>
                     </Button>
                   </TableCell>

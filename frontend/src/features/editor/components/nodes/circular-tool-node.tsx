@@ -1,6 +1,6 @@
 import { type NodeProps, Handle, Position } from "@xyflow/react";
 import { memo, useState, useMemo } from "react";
-import { Wrench, Sparkles, Database, FileText, Layers, Cpu, Loader2, Check, AlertCircle } from "lucide-react";
+import { Wrench, Database, FileText, Layers, Cpu, Loader2, Check, AlertCircle } from "lucide-react";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
 import type { NodeDescriptor } from "../../types/node-descriptor.types";
@@ -57,7 +57,7 @@ export const CircularToolNode = memo((props: CircularToolNodeProps) => {
         gradientClass: "from-purple-500/15 via-violet-500/5 to-transparent",
         dotBg: "bg-purple-500",
         labelBorderHover: "group-hover:border-purple-500/50",
-        DefaultIcon: Sparkles,
+        DefaultIcon: Cpu,
         iconColor: "text-purple-400",
       };
     }
@@ -96,7 +96,7 @@ export const CircularToolNode = memo((props: CircularToolNodeProps) => {
         gradientClass: "from-emerald-500/15 via-green-500/5 to-transparent",
         dotBg: "bg-emerald-500",
         labelBorderHover: "group-hover:border-emerald-500/50",
-        DefaultIcon: Sparkles,
+        DefaultIcon: Layers,
         iconColor: "text-emerald-400",
       };
     }
@@ -175,62 +175,45 @@ export const CircularToolNode = memo((props: CircularToolNodeProps) => {
           position={Position.Top}
           id={theme.handleId}
           isConnectable={true}
-          className={`!w-2.5 !h-2.5 ${theme.handleBg} !border-2 !border-background shadow-xs hover:scale-125 transition-transform cursor-crosshair z-30`}
+          className={`!w-2 !h-2 ${theme.handleBg} !border-2 !border-background shadow-2xs hover:scale-125 transition-transform cursor-crosshair z-30`}
         />
 
-        {/* Circular Badge (Compact) */}
+        {/* Squircle Badge (Technical Sub-node) */}
         <div
-          className={`relative w-11 h-11 rounded-full bg-card/95 border-2 ${statusBorderClass} ${statusGlowClass} group-hover:scale-105 transition-all duration-150 flex items-center justify-center backdrop-blur-md ${
-            isLoading ? "animate-pulse" : ""
+          className={`relative w-10 h-10 rounded-lg bg-card border border-border shadow-xs hover:border-primary/50 hover:shadow-sm transition-all duration-150 flex items-center justify-center ${
+            isLoading ? "border-amber-500/80 ring-1 ring-amber-500/30" : isSuccess ? "border-emerald-500/60" : isError ? "border-destructive/60" : ""
           }`}
         >
-          {/* Subtle Ambient Inner Glow */}
-          <div
-            className={`absolute inset-0.5 rounded-full bg-gradient-to-tr ${theme.gradientClass} pointer-events-none`}
-          />
-
           {/* Service / Node Icon */}
           <div className="relative z-10 w-5 h-5 flex items-center justify-center">
             {icon ? (
-              <NodeIcon icon={icon} className="w-4.5 h-4.5 object-contain" />
+              <NodeIcon icon={icon} className="w-4 h-4 object-contain" />
             ) : (
               <IconComponent className={`w-4 h-4 ${theme.iconColor}`} />
             )}
           </div>
 
-          {/* Mini Indicator Dot */}
-          <div
-            className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full ${
-              isLoading
-                ? "bg-amber-500 ring-2 ring-amber-600/30 dark:ring-amber-400/50 shadow-md"
-                : `${dotBg} border border-card`
-            } flex items-center justify-center transition-all ${
-              isLoading ? "animate-pulse" : ""
-            }`}
-          >
-            {isLoading ? (
-              <Loader2 className="w-2.5 h-2.5 text-white dark:text-zinc-950 stroke-[3] animate-spin drop-shadow-xs" />
-            ) : isSuccess ? (
-              <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
-            ) : isError ? (
-              <AlertCircle className="w-2.5 h-2.5 text-white" />
-            ) : (
-              <IconComponent className="w-2 h-2 text-white" />
-            )}
-          </div>
+          {/* Mini Status Indicator */}
+          {(isLoading || isSuccess || isError) && (
+            <div
+              className={`absolute -bottom-1 -right-1 size-3.5 rounded-full bg-card border border-border flex items-center justify-center shadow-2xs ${
+                isLoading ? "text-amber-500" : isSuccess ? "text-emerald-500" : "text-destructive"
+              }`}
+            >
+              {isLoading ? (
+                <Loader2 className="w-2.5 h-2.5 animate-spin" />
+              ) : isSuccess ? (
+                <Check className="w-2.5 h-2.5 stroke-[3]" />
+              ) : (
+                <AlertCircle className="w-2.5 h-2.5" />
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Clean Label Text below the circle (sem badge/box) */}
+        {/* Clean Label Text below the squircle */}
         <span
-          className={`mt-1.5 max-w-[120px] text-[10px] font-medium text-center truncate select-none transition-colors ${
-            isLoading
-              ? "text-amber-600 dark:text-amber-400 font-semibold"
-              : isSuccess
-              ? "text-emerald-600 dark:text-emerald-400"
-              : isError
-              ? "text-rose-600 dark:text-rose-400"
-              : "text-foreground/80 group-hover:text-foreground"
-          }`}
+          className="mt-1 max-w-[110px] text-[10px] font-mono text-center truncate select-none text-muted-foreground group-hover:text-foreground transition-colors"
           title={nodeName}
         >
           {nodeName}

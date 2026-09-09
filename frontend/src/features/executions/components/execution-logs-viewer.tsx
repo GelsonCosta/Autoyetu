@@ -17,7 +17,6 @@ import {
   Wrench,
   Timer,
   Cpu,
-  Sparkles,
   Bot,
   Coins,
   RotateCcw,
@@ -270,22 +269,22 @@ export function ExecutionLogsViewer({
     switch (status) {
       case "SUCCESS":
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-            <CheckCircle2 className="w-4 h-4" />
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-mono font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+            <CheckCircle2 className="w-3.5 h-3.5" />
             Concluída com Sucesso
           </span>
         );
       case "FAILED":
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-destructive/10 text-destructive border border-destructive/20">
-            <XCircle className="w-4 h-4" />
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-mono font-medium bg-destructive/10 text-destructive border border-destructive/20">
+            <XCircle className="w-3.5 h-3.5" />
             Falha na Execução
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-500 border border-blue-500/20">
-            <Clock className="w-4 h-4 animate-spin" />
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-mono font-medium bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20">
+            <Clock className="w-3.5 h-3.5 animate-spin" />
             {status}
           </span>
         );
@@ -546,7 +545,7 @@ export function ExecutionLogsViewer({
                                   Modelo LLM:
                                 </span>
                                 <span className="inline-flex items-center gap-1 text-xs font-mono font-bold bg-background text-primary border border-primary/30 px-2 py-0.5 rounded shadow-2xs">
-                                  <Sparkles className="w-3 h-3 text-amber-500" />
+                                  <Bot className="w-3 h-3 text-amber-500" />
                                   {agentAux.modelName || agentAux.modelLog?.node_name || "Modelo IA"}
                                 </span>
                                 {agentAux.provider && (

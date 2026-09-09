@@ -15,7 +15,7 @@ import {
   EyeOffIcon,
   EyeIcon,
   PlayIcon,
-  SparklesIcon,
+  PlusIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useNodeDescriptors } from "../hooks/use-node-descriptors";
@@ -130,7 +130,16 @@ export const EditorContextMenu = () => {
       setPosition({ x: info.clientX + 10, y: info.clientY });
       setConnectSource({ sourceNodeId: info.sourceNodeId, sourceHandle: info.sourceHandle });
       setSearchQuery("");
-      setSelectedCategory("all");
+      if (
+        info.sourceHandle === "model" ||
+        info.sourceHandle === "memory" ||
+        info.sourceHandle === "tools" ||
+        info.sourceHandle === "tool"
+      ) {
+        setSelectedCategory("ai");
+      } else {
+        setSelectedCategory("all");
+      }
       setMenuType("connect");
     },
     [],
@@ -353,17 +362,112 @@ export const EditorContextMenu = () => {
 
       addNodes(newNode);
 
-      setEdges((edges) => [
-        ...edges,
-        {
-          id: `edge-${connectSource.sourceNodeId}-${newNodeId}`,
-          source: connectSource.sourceNodeId,
-          sourceHandle: connectSource.sourceHandle || "main",
-          target: newNodeId,
-          targetHandle: "main",
-          type: "smart",
-        },
-      ]);
+      // Check if this connection is between an AI Agent and an AI Sub-node
+      const isSubSocket =
+        connectSource.sourceHandle === "model" ||
+        connectSource.sourceHandle === "memory" ||
+        connectSource.sourceHandle === "tools" ||
+        connectSource.sourceHandle === "tool";
+
+      const isSubNode =
+        descriptor.type.endsWith("_CHAT_MODEL") ||
+        descriptor.type.startsWith("AI_MODEL_") ||
+        descriptor.type.startsWith("AI_MEMORY_") ||
+        descriptor.type.startsWith("AI_TOOL_") ||
+        descriptor.type.startsWith("AI_VECTOR_STORE_") ||
+        descriptor.type.startsWith("AI_EMBEDDINGS_") ||
+        descriptor.type.startsWith("AI_DOCUMENT_LOADER_") ||
+        descriptor.rootCategoryId === "ai_models" ||
+        descriptor.rootCategoryId === "ai_memory" ||
+        descriptor.rootCategoryId === "ai_tool" ||
+        descriptor.rootCategoryId === "ai_tools" ||
+        descriptor.integrationId === "ai_models" ||
+        descriptor.integrationId === "ai_memory" ||
+        descriptor.integrationId === "ai_tools";
+
+      let subHandleId = "tool";
+      if (
+        descriptor.type.endsWith("_CHAT_MODEL") ||
+        descriptor.type.startsWith("AI_MODEL_") ||
+        descriptor.rootCategoryId === "ai_models" ||
+        descriptor.integrationId === "ai_models"
+      ) {
+        subHandleId = "model";
+      } else if (
+        descriptor.type.startsWith("AI_MEMORY_") ||
+        descriptor.rootCategoryId === "ai_memory" ||
+        descriptor.integrationId === "ai_memory"
+      ) {
+        subHandleId = "memory";
+      } else if (
+        descriptor.type.startsWith("AI_VECTOR_STORE_") ||
+        descriptor.rootCategoryId === "ai_vector_stores" ||
+        descriptor.integrationId === "ai_vector_stores"
+      ) {
+        subHandleId = "vectorStore";
+      } else if (
+        descriptor.type.startsWith("AI_EMBEDDINGS_") ||
+        descriptor.rootCategoryId === "ai_embeddings" ||
+        descriptor.integrationId === "ai_embeddings"
+      ) {
+        subHandleId = "embedding";
+      } else if (
+        descriptor.type.startsWith("AI_DOCUMENT_LOADER_") ||
+        descriptor.rootCategoryId === "ai_documents" ||
+        descriptor.integrationId === "ai_documents"
+      ) {
+        subHandleId = "document";
+      }
+
+      setEdges((edges) => {
+        if (isSubSocket || isSubNode) {
+          const agentTargetHandle =
+            connectSource.sourceHandle === "model" ||
+            connectSource.sourceHandle === "memory" ||
+            connectSource.sourceHandle === "tools"
+              ? connectSource.sourceHandle
+              : subHandleId === "model"
+              ? "model"
+              : subHandleId === "memory"
+              ? "memory"
+              : "tools";
+
+          const baseEdges =
+            agentTargetHandle === "model" || agentTargetHandle === "memory"
+              ? edges.filter(
+                  (e) =>
+                    !(
+                      e.target === connectSource.sourceNodeId &&
+                      e.targetHandle === agentTargetHandle
+                    ),
+                )
+              : edges;
+
+          return [
+            ...baseEdges,
+            {
+              id: `edge-${newNodeId}-${connectSource.sourceNodeId}`,
+              source: newNodeId,
+              sourceHandle: subHandleId,
+              target: connectSource.sourceNodeId,
+              targetHandle: agentTargetHandle,
+              type: "smart",
+            },
+          ];
+        }
+
+        return [
+          ...edges,
+          {
+            id: `edge-${connectSource.sourceNodeId}-${newNodeId}`,
+            source: connectSource.sourceNodeId,
+            sourceHandle: connectSource.sourceHandle || "main",
+            target: newNodeId,
+            targetHandle: "main",
+            type: "smart",
+          },
+        ];
+      });
 
       toast.success(`Nó '${descriptor.displayName}' conectado!`);
       handleClose();
@@ -549,7 +653,7 @@ export const EditorContextMenu = () => {
           {/* Connect Mode Banner */}
           {menuType === "connect" && (
             <div className="px-3 py-1.5 bg-primary/10 border-b border-primary/20 text-xs font-medium text-primary flex items-center gap-1.5">
-              <SparklesIcon className="size-3.5" />
+              <PlusIcon className="size-3.5" />
               <span>Conectar novo passo a partir da saída</span>
             </div>
           )}

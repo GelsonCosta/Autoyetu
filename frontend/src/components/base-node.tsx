@@ -13,8 +13,8 @@ export const BaseNode = forwardRef<HTMLDivElement, BaseNodeProps>(
     <div
       ref={ref}
       className={cn(
-        "relative rounded-sm border bg-card text-card-foreground hover:bg-accent",
-        hasWarning ? "border-yellow-500 border-2" : "border-muted-foreground",
+        "relative rounded-lg border bg-card text-card-foreground shadow-xs hover:border-primary/50 hover:shadow-sm transition-all",
+        hasWarning ? "border-amber-500/80 border-2" : "border-border",
         className,
       )}
       tabIndex={0}
@@ -22,13 +22,13 @@ export const BaseNode = forwardRef<HTMLDivElement, BaseNodeProps>(
     >
       {children}
       {status === "error" && (
-        <XCircleIcon className="absolute right-0.5 bottom-0.5 size-2 text-red-700 stroke-3" />
+        <XCircleIcon className="absolute -right-1 -bottom-1 size-3.5 text-destructive bg-card rounded-full shadow-2xs" />
       )}
       {status === "success" && (
-        <CheckCircle2Icon className="absolute right-0.5 bottom-0.5 size-2 text-green-700 stroke-3" />
+        <CheckCircle2Icon className="absolute -right-1 -bottom-1 size-3.5 text-emerald-500 bg-card rounded-full shadow-2xs" />
       )}
       {status === "loading" && (
-        <Loader2Icon className="absolute -right-0.5 -bottom-0.5 size-2 text-blue-700 stroke-3 animate-spin" />
+        <Loader2Icon className="absolute -right-1 -bottom-1 size-3.5 text-primary bg-card rounded-full shadow-2xs animate-spin" />
       )}
     </div>
   ),

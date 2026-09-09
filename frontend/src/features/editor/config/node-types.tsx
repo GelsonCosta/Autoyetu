@@ -97,17 +97,19 @@ export function mapWorkflowNodesToReactFlowNodes(
  * - Red (#dc2626) for FALSE and LOOP
  * - Slate/Indigo (#6366f1) for other branches
  */
+const CONDITIONAL_BRANCH_COLORS: Record<string, string> = {
+  true: "#16a34a",
+  done: "#16a34a",
+  false: "#dc2626",
+  loop: "#dc2626",
+};
+
 export function getEdgeLabelConfig(sourceHandle?: string | null) {
-  if (!sourceHandle || sourceHandle === "main") return {};
+  if (!sourceHandle) return {};
 
   const name = sourceHandle.toLowerCase();
-  let bgColor = "#6366f1"; // Default indigo/slate for other branches
-
-  if (name === "true" || name === "done") {
-    bgColor = "#16a34a"; // Green
-  } else if (name === "false" || name === "loop") {
-    bgColor = "#dc2626"; // Red
-  }
+  const bgColor = CONDITIONAL_BRANCH_COLORS[name];
+  if (!bgColor) return {};
 
   return {
     label: sourceHandle.toUpperCase(),

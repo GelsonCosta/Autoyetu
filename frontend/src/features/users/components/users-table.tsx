@@ -110,49 +110,49 @@ export function UsersTable({ data }: UsersTableProps) {
         <CreateUserModal />
       </div>
 
-      <div className="border rounded-xl bg-card shadow-xs overflow-hidden">
+      <div className="border border-border rounded-lg bg-card shadow-xs overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="py-4 px-6">ID</TableHead>
-              <TableHead className="py-4 px-6">Nome</TableHead>
-              <TableHead className="py-4 px-6">Email</TableHead>
-              <TableHead className="py-4 px-6">Cargo</TableHead>
-              <TableHead className="text-right py-4 px-6">Ações</TableHead>
+            <TableRow className="hover:bg-transparent bg-muted/40 border-b border-border">
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">ID</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Nome</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Email</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Cargo</TableHead>
+              <TableHead className="text-right py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {(!data || !data.users || data.users.length === 0) ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center h-32 text-muted-foreground">
+                <TableCell colSpan={5} className="text-center h-28 text-muted-foreground text-xs">
                   Nenhum utilizador encontrado.
                 </TableCell>
               </TableRow>
             ) : (
               data.users.map((user) => (
-                <TableRow key={user.id} className={`${isPending ? "opacity-50 pointer-events-none" : ""} hover:bg-muted/50 transition-colors`}>
-                  <TableCell className="py-4 px-6">{user.id}</TableCell>
-                  <TableCell className="font-medium py-4 px-6">{user.name}</TableCell>
-                  <TableCell className="py-4 px-6 text-muted-foreground">{user.email}</TableCell>
-                  <TableCell className="py-4 px-6">
-                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                <TableRow key={user.id} className={`${isPending ? "opacity-50 pointer-events-none" : ""} hover:bg-muted/40 transition-colors border-b border-border/50`}>
+                  <TableCell className="py-2.5 px-4 font-mono text-xs text-muted-foreground">#{user.id}</TableCell>
+                  <TableCell className="font-medium py-2.5 px-4 text-xs">{user.name}</TableCell>
+                  <TableCell className="py-2.5 px-4 text-xs text-muted-foreground font-mono">{user.email}</TableCell>
+                  <TableCell className="py-2.5 px-4">
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-medium border ${
                       user.role === "admin" 
-                        ? "bg-primary/10 text-primary border border-primary/20" 
-                        : "bg-muted text-muted-foreground"
+                        ? "bg-primary/10 text-primary border-primary/20" 
+                        : "bg-muted/70 text-muted-foreground border-border"
                     }`}>
                       {user.role === "admin" ? "Administrador" : "Utilizador"}
                     </span>
                   </TableCell>
-                  <TableCell className="text-right py-4 px-6">
+                  <TableCell className="text-right py-2.5 px-4">
                     <div className="flex justify-end gap-1">
                       <Button
                         variant="ghost"
                         size="icon"
                         onClick={() => handleOpenEdit(user)}
                         disabled={isPending}
-                        className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground"
+                        className="h-7 w-7 rounded text-muted-foreground hover:text-foreground hover:bg-muted"
                       >
-                        <Edit className="w-4 h-4" />
+                        <Edit className="w-3.5 h-3.5" />
                         <span className="sr-only">Editar</span>
                       </Button>
                       <Button 
@@ -160,9 +160,9 @@ export function UsersTable({ data }: UsersTableProps) {
                         size="icon"
                         onClick={() => setUserToDelete(user.id)}
                         disabled={isPending || user.role === "admin"}
-                        className={`h-8 w-8 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive ${user.role === "admin" ? "invisible" : ""}`}
+                        className={`h-7 w-7 rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive ${user.role === "admin" ? "invisible" : ""}`}
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
                         <span className="sr-only">Eliminar</span>
                       </Button>
                     </div>

@@ -20,7 +20,7 @@ import {
   GlobeIcon,
   MousePointerIcon,
   WebhookIcon,
-  SparklesIcon,
+  BrainCircuit,
   MessageCircleIcon,
   HashIcon,
   CopyIcon,
@@ -49,6 +49,7 @@ import {
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -129,7 +130,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   globe: GlobeIcon,
   "mouse-pointer": MousePointerIcon,
   webhook: WebhookIcon,
-  sparkles: SparklesIcon,
+  sparkles: BrainCircuit,
   "message-circle": MessageCircleIcon,
   hash: HashIcon,
   "file-text": FileTextIcon,
@@ -385,7 +386,7 @@ export function NodeSettingsPanel({
 
   const versionSelectorElement =
     publishedVersions && publishedVersions.length > 1 ? (
-      <div className="mb-4 p-2.5 bg-primary/5 rounded-md border border-primary/20 flex items-center justify-between">
+      <div className="mb-4 p-2.5 bg-muted/40 rounded-lg border border-border flex items-center justify-between">
         <div className="flex flex-col">
           <span className="text-xs font-semibold text-foreground uppercase tracking-wider">
             Versão do Nó
@@ -402,7 +403,7 @@ export function NodeSettingsPanel({
           )}
           onValueChange={(val) => handleValuesChange({ version: Number(val) })}
         >
-          <SelectTrigger className="w-40 h-8 text-xs bg-background border-primary/30">
+          <SelectTrigger className="w-40 h-8 text-xs bg-background border-border">
             <SelectValue placeholder="Selecione versão" />
           </SelectTrigger>
           <SelectContent>
@@ -766,19 +767,18 @@ function WebhookNodeHeader({
   return (
     <div className="space-y-4 mb-4">
       {/* URL & Listening Card */}
-      <div className="p-4 rounded-xl bg-linear-to-br from-indigo-500/10 via-purple-500/5 to-transparent border border-indigo-500/20 relative overflow-hidden group">
-        <div className="absolute -right-4 -top-4 w-24 h-24 bg-indigo-500/10 rounded-full blur-2xl group-hover:bg-indigo-500/20 transition-all duration-500" />
-        <div className="relative z-10 space-y-4">
+      <div className="p-4 rounded-lg bg-card border border-border shadow-xs space-y-4">
+        <div className="space-y-4">
           {/* Header Tabs */}
-          <div className="flex items-center justify-between border-b border-indigo-500/10 pb-2">
+          <div className="flex items-center justify-between border-b border-border pb-2">
             <div className="flex items-center gap-4">
               <button
                 type="button"
                 onClick={() => setActiveTab("test")}
-                className={`text-xs font-bold uppercase tracking-wider pb-2 -mb-2.25 transition-all border-b-2 ${
+                className={`text-xs font-semibold uppercase tracking-wider pb-2 -mb-2.25 transition-all border-b-2 ${
                   activeTab === "test"
-                    ? "text-indigo-600 dark:text-indigo-400 border-indigo-500"
-                    : "text-muted-foreground border-transparent hover:text-indigo-500"
+                    ? "text-primary border-primary"
+                    : "text-muted-foreground border-transparent hover:text-foreground"
                 }`}
               >
                 Test URL
@@ -786,25 +786,22 @@ function WebhookNodeHeader({
               <button
                 type="button"
                 onClick={() => setActiveTab("prod")}
-                className={`text-xs font-bold uppercase tracking-wider pb-2 -mb-2.25 transition-all border-b-2 ${
+                className={`text-xs font-semibold uppercase tracking-wider pb-2 -mb-2.25 transition-all border-b-2 ${
                   activeTab === "prod"
-                    ? "text-indigo-600 dark:text-indigo-400 border-indigo-500"
-                    : "text-muted-foreground border-transparent hover:text-indigo-500"
+                    ? "text-primary border-primary"
+                    : "text-muted-foreground border-transparent hover:text-foreground"
                 }`}
               >
                 Production URL
               </button>
             </div>
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                </span>
-                Radar Ativo
+              <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                <span>Radar Ativo</span>
               </div>
-              <div className="p-1 bg-indigo-500/20 rounded-md">
-                <WebhookIcon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <div className="p-1 bg-muted rounded border border-border text-muted-foreground">
+                <WebhookIcon className="w-3.5 h-3.5" />
               </div>
             </div>
           </div>
@@ -815,32 +812,35 @@ function WebhookNodeHeader({
               <Input
                 readOnly
                 value={currentUrl}
-                className="font-mono text-xs bg-background/60 border-indigo-500/20 focus-visible:ring-indigo-500/30 h-9"
+                className="font-mono text-xs bg-muted/30 border-border h-8"
               />
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="icon"
                 onClick={handleCopy}
-                className="shrink-0 h-9 w-9 flex items-center justify-center rounded-md bg-background/60 border border-indigo-500/20 hover:bg-indigo-500 hover:text-white transition-all duration-300 text-muted-foreground"
+                className="shrink-0 h-8 w-8 text-muted-foreground hover:text-foreground"
               >
-                {copied ? <CheckIcon className="w-4 h-4" /> : <CopyIcon className="w-4 h-4" />}
-              </button>
+                {copied ? <CheckIcon className="w-4 h-4 text-emerald-500" /> : <CopyIcon className="w-4 h-4" />}
+              </Button>
             </div>
 
             {activeTab === "test" ? (
-              <div className="flex items-center justify-between bg-indigo-500/5 p-3 rounded-lg border border-indigo-500/10">
-                <div className="space-y-1">
-                  <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+              <div className="flex items-center justify-between bg-muted/40 p-3 rounded-lg border border-border">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-foreground">
                     {listening ? `À escuta de eventos... (${timeLeft}s)` : "A aguardar teste..."}
                   </p>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground">
                     Envia um request HTTP para a URL acima para simular a execução.
                   </p>
                 </div>
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   onClick={handleListen}
                   disabled={listening}
-                  className="shrink-0 h-8 px-3 flex items-center gap-1.5 rounded-md bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 text-white text-xs font-semibold transition-all duration-300"
+                  className="shrink-0 h-8 px-3 text-xs font-medium"
                 >
                   {listening ? (
                     <>
@@ -851,11 +851,11 @@ function WebhookNodeHeader({
                       <PlayIcon className="w-3.5 h-3.5" /> Escutar Teste
                     </>
                   )}
-                </button>
+                </Button>
               </div>
             ) : (
               <div className="bg-amber-500/10 p-3 rounded-lg border border-amber-500/20">
-                <p className="text-[10px] text-amber-700 dark:text-amber-400 leading-relaxed">
+                <p className="text-[11px] text-amber-700 dark:text-amber-400 leading-relaxed">
                   Esta URL executará a <strong>versão publicada</strong> do workflow em background. Apenas funcionará se o workflow estiver <strong>Ativo</strong>.
                 </p>
               </div>
@@ -863,34 +863,34 @@ function WebhookNodeHeader({
           </div>
 
           {/* Variáveis Injetadas */}
-          <div className="pt-2 mt-2 border-t border-indigo-500/10">
-            <p className="text-[10px] font-semibold text-indigo-700/80 dark:text-indigo-300/80 uppercase tracking-wider mb-2">
+          <div className="pt-2 mt-2 border-t border-border">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2">
               Variáveis Injetadas no Contexto
             </p>
-            <div className="grid grid-cols-2 gap-2 text-[10px]">
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div className="flex items-center gap-1.5">
-                <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                <code className="bg-muted px-1.5 py-0.5 rounded font-mono border border-border text-foreground">
                   {"{{webhook.body}}"}
                 </code>
-                <span className="text-muted-foreground">Payload</span>
+                <span className="text-muted-foreground text-xs">Payload</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                <code className="bg-muted px-1.5 py-0.5 rounded font-mono border border-border text-foreground">
                   {"{{webhook.headers}}"}
                 </code>
-                <span className="text-muted-foreground">Cabeçalhos</span>
+                <span className="text-muted-foreground text-xs">Cabeçalhos</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                <code className="bg-muted px-1.5 py-0.5 rounded font-mono border border-border text-foreground">
                   {"{{webhook.method}}"}
                 </code>
-                <span className="text-muted-foreground">Método</span>
+                <span className="text-muted-foreground text-xs">Método</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <code className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-mono">
+                <code className="bg-muted px-1.5 py-0.5 rounded font-mono border border-border text-foreground">
                   {"{{webhook.path}}"}
                 </code>
-                <span className="text-muted-foreground">Caminho</span>
+                <span className="text-muted-foreground text-xs">Caminho</span>
               </div>
             </div>
           </div>
@@ -898,14 +898,14 @@ function WebhookNodeHeader({
       </div>
 
       {/* Live Event Recorder & Inspection Panel */}
-      <div className="p-4 rounded-xl bg-background border border-border shadow-xs space-y-3">
+      <div className="p-4 rounded-lg bg-card border border-border shadow-xs space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <RadioIcon className="w-4 h-4 text-primary" />
-            <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-foreground">
               Eventos Capturados em Tempo Real
             </h4>
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-primary/10 text-primary">
+            <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-medium bg-muted border border-border text-muted-foreground">
               {events.length}/10
             </span>
           </div>

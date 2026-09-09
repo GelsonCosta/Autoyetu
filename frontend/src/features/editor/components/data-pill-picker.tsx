@@ -17,7 +17,6 @@ import {
   ToggleLeft,
   Braces,
   List,
-  Sparkles,
   Clock,
   Globe,
   Database,

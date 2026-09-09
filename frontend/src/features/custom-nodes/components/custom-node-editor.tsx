@@ -17,7 +17,6 @@ import { toast } from "sonner";
 import {
   ArrowLeftIcon,
   SaveIcon,
-  SparklesIcon,
   Code2Icon,
   SlidersIcon,
   LayersIcon,
@@ -855,7 +854,7 @@ export const CustomNodeEditor = ({
                     ? "Criar Novo Nó Nativo"
                     : "Criar Novo Custom Node"
                   : `Editar: ${initialData?.name}`}
-                <SparklesIcon className="size-4 text-primary" />
+                <Code2Icon className="size-4 text-primary" />
               </h1>
               {!isNew && initialData && (
                 <div className="flex items-center gap-1.5 ml-2">

@@ -98,12 +98,12 @@ export function VersionHistoryDialog({ workflowId, open, onOpenChange }: Version
                     <div className="flex items-center gap-2">
                       <span className="font-semibold">Versão {v.version}</span>
                       {isCurrentActive && (
-                        <span className="text-[10px] uppercase font-bold text-emerald-600 bg-emerald-500/10 px-2 py-0.5 rounded-full">
+                        <span className="text-[10px] uppercase font-mono font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded">
                           Publicada
                         </span>
                       )}
                       {isCurrentDraft && (
-                        <span className="text-[10px] uppercase font-bold text-amber-600 bg-amber-500/10 px-2 py-0.5 rounded-full">
+                        <span className="text-[10px] uppercase font-mono font-medium text-muted-foreground bg-muted/70 border border-border px-1.5 py-0.5 rounded">
                           Rascunho Atual
                         </span>
                       )}

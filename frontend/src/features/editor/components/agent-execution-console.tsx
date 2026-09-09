@@ -9,7 +9,7 @@ import {
 } from "../store/atoms";
 import {
   Bot,
-  Sparkles,
+  BrainCircuit,
   Wrench,
   MessageSquare,
   ChevronDown,
@@ -108,22 +108,22 @@ export function AgentExecutionConsole() {
         className={`fixed z-40 bg-card/95 backdrop-blur-md border border-border shadow-xl flex items-center justify-between cursor-pointer hover:bg-card transition-all ${
           consoleState.mode === "bottom"
             ? "bottom-0 left-0 right-0 h-9 px-4 border-t"
-            : "bottom-4 right-4 rounded-xl px-3 py-2 border shadow-2xl"
+            : "bottom-4 right-4 rounded-lg px-3 py-2 border shadow-lg"
         }`}
       >
         <div className="flex items-center gap-2.5 text-xs">
-          <div className="w-5 h-5 rounded bg-violet-600/20 text-violet-500 flex items-center justify-center">
+          <div className="w-5 h-5 rounded-md bg-primary/10 text-primary flex items-center justify-center">
             <Bot className="w-3.5 h-3.5" />
           </div>
           <span className="font-semibold text-foreground">{nodeName} Console</span>
 
           {isStreaming ? (
-            <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-500 text-[11px] font-medium animate-pulse border border-amber-500/20">
+            <span className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-mono font-medium animate-pulse border border-amber-500/20">
               <Loader2 className="w-2.5 h-2.5 animate-spin" />
               Executando...
             </span>
           ) : (
-            <span className="flex items-center gap-1 text-[11px] text-emerald-500 font-medium">
+            <span className="flex items-center gap-1 text-[10px] font-mono font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
               <CheckCircle2 className="w-3 h-3" />
               Pronto
             </span>
@@ -167,7 +167,7 @@ export function AgentExecutionConsole() {
         {/* Lado Esquerdo: Identificador & Abas */}
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex items-center gap-1.5 text-foreground font-semibold text-xs shrink-0">
-            <div className="w-5 h-5 rounded bg-gradient-to-tr from-violet-600 to-purple-500 flex items-center justify-center text-white shadow-xs">
+            <div className="w-5 h-5 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shadow-2xs">
               <Bot className="w-3 h-3" />
             </div>
             <span className="truncate">{nodeName}</span>
@@ -182,14 +182,14 @@ export function AgentExecutionConsole() {
               onClick={() => setConsoleState((prev) => ({ ...prev, activeTab: "thought" }))}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all ${
                 consoleState.activeTab === "thought"
-                  ? "bg-card text-purple-400 shadow-xs border border-border/60"
+                  ? "bg-card text-foreground shadow-xs border border-border"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
               }`}
             >
-              <Sparkles className={`w-3.5 h-3.5 ${isStreaming && streamingData?.thought ? "animate-pulse text-purple-400" : ""}`} />
+              <BrainCircuit className={`w-3.5 h-3.5 text-primary ${isStreaming && streamingData?.thought ? "animate-pulse" : ""}`} />
               <span>Raciocínio</span>
               {streamingData?.thought && (
-                <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                <span className="w-1.5 h-1.5 rounded-full bg-primary" />
               )}
             </button>
 
@@ -198,14 +198,14 @@ export function AgentExecutionConsole() {
               onClick={() => setConsoleState((prev) => ({ ...prev, activeTab: "tools" }))}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all ${
                 consoleState.activeTab === "tools"
-                  ? "bg-card text-amber-500 shadow-xs border border-border/60"
+                  ? "bg-card text-foreground shadow-xs border border-border"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
               }`}
             >
-              <Wrench className="w-3.5 h-3.5" />
+              <Wrench className="w-3.5 h-3.5 text-muted-foreground" />
               <span>Ferramentas</span>
               {toolCalls.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-amber-500/10 text-amber-500 text-[10px] font-mono font-bold border border-amber-500/20">
+                <span className="px-1.5 py-0.2 rounded bg-muted text-muted-foreground text-[10px] font-mono font-medium border border-border">
                   {completedToolsCount}/{toolCalls.length}
                 </span>
               )}
@@ -216,14 +216,14 @@ export function AgentExecutionConsole() {
               onClick={() => setConsoleState((prev) => ({ ...prev, activeTab: "output" }))}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all ${
                 consoleState.activeTab === "output"
-                  ? "bg-card text-emerald-500 shadow-xs border border-border/60"
+                  ? "bg-card text-foreground shadow-xs border border-border"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
               }`}
             >
-              <MessageSquare className="w-3.5 h-3.5" />
+              <MessageSquare className="w-3.5 h-3.5 text-muted-foreground" />
               <span>Resposta</span>
               {streamingData?.text && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span className="w-1.5 h-1.5 rounded-full bg-primary" />
               )}
             </button>
           </div>
@@ -233,15 +233,15 @@ export function AgentExecutionConsole() {
         <div className="flex items-center gap-2 shrink-0">
           {/* Status Badge */}
           {isStreaming ? (
-            <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-500 text-[10px] font-medium border border-amber-500/20">
-              <span className="relative flex h-2 w-2">
+            <span className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-mono font-medium border border-amber-500/20">
+              <span className="relative flex h-1.5 w-1.5">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-500" />
               </span>
               Em Execução...
             </span>
           ) : (
-            <span className="flex items-center gap-1 text-[10px] font-medium text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+            <span className="flex items-center gap-1 text-[10px] font-mono font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
               <CheckCircle2 className="w-3 h-3" />
               Concluído
             </span>

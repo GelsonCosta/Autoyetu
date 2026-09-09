@@ -26,7 +26,7 @@ import { deleteWorkflowAction } from "../actions/workflow.actions";
 import { Workflow, WorkflowListResponse } from "../types/workflow.types";
 import { PaginationControls } from "@/features/users/components/pagination-controls";
 import { SearchInput } from "@/features/users/components/search-input";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/next-compat";
 import { WorkflowDialog } from "./workflow-dialog";
 
 interface WorkflowsTableProps {
@@ -85,14 +85,14 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
         </Button>
       </div>
 
-      <div className="border rounded-xl bg-card shadow-xs overflow-hidden">
+      <div className="border border-border rounded-lg bg-card shadow-xs overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="py-4 px-6">Nome</TableHead>
-              <TableHead className="py-4 px-6">Estado</TableHead>
-              <TableHead className="py-4 px-6">Data de Criação</TableHead>
-              <TableHead className="text-right py-4 px-6">Ações</TableHead>
+            <TableRow className="hover:bg-transparent bg-muted/40 border-b border-border">
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Nome</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Estado</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Data de Criação</TableHead>
+              <TableHead className="text-right py-2.5 px-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -100,11 +100,11 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
               <TableRow>
                 <TableCell
                   colSpan={4}
-                  className="text-center h-36 text-muted-foreground"
+                  className="text-center h-28 text-muted-foreground"
                 >
-                  <div className="flex flex-col items-center justify-center gap-2">
-                    <WorkflowIcon className="w-8 h-8 text-muted-foreground/50" />
-                    <p>Nenhum workflow encontrado.</p>
+                  <div className="flex flex-col items-center justify-center gap-1.5">
+                    <WorkflowIcon className="w-6 h-6 text-muted-foreground/40" />
+                    <p className="text-xs">Nenhum workflow encontrado.</p>
                   </div>
                 </TableCell>
               </TableRow>
@@ -115,31 +115,31 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
                   onClick={() => router.push(`/workflows/${wf.id}`)}
                   className={`${
                     isPending ? "opacity-50 pointer-events-none" : ""
-                  } hover:bg-muted/50 transition-colors cursor-pointer`}
+                  } hover:bg-muted/40 transition-colors cursor-pointer border-b border-border/50`}
                 >
-                  <TableCell className="font-medium py-4 px-6">
-                    <div>
-                      <span>{wf.name}</span>
-                      <span className="block text-xs font-mono text-muted-foreground mt-0.5">{wf.id.substring(0, 8)}...</span>
+                  <TableCell className="py-2.5 px-4">
+                    <div className="flex flex-col">
+                      <span className="font-medium text-xs text-foreground">{wf.name}</span>
+                      <span className="text-[10px] font-mono text-muted-foreground mt-0.5">{wf.id.substring(0, 8)}...</span>
                     </div>
                   </TableCell>
-                  <TableCell className="py-4 px-6">
+                  <TableCell className="py-2.5 px-4">
                     {wf.active_version > 0 ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                         <CheckCircle2 className="w-3 h-3" />
-                        Publicado v{wf.active_version}
+                        v{wf.active_version} Publicado
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-600 border border-amber-500/20">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-muted/70 text-muted-foreground border border-border">
                         <FileEdit className="w-3 h-3" />
-                        Rascunho v{wf.draft_version}
+                        v{wf.draft_version} Rascunho
                       </span>
                     )}
                   </TableCell>
-                  <TableCell className="py-4 px-6 text-muted-foreground text-sm">
+                  <TableCell className="py-2.5 px-4 text-muted-foreground text-xs font-mono">
                     {formatDate(wf.created_at)}
                   </TableCell>
-                  <TableCell className="text-right py-4 px-6" onClick={(e) => e.stopPropagation()}>
+                  <TableCell className="text-right py-2.5 px-4" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center justify-end gap-1">
                       <Button
                         variant="ghost"
@@ -149,9 +149,9 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
                           handleOpenEdit(wf);
                         }}
                         disabled={isPending}
-                        className="h-9 w-9 rounded-lg hover:bg-accent hover:text-accent-foreground"
+                        className="h-7 w-7 rounded text-muted-foreground hover:text-foreground hover:bg-muted"
                       >
-                        <Pencil className="w-4 h-4" />
+                        <Pencil className="w-3.5 h-3.5" />
                         <span className="sr-only">Editar</span>
                       </Button>
                       <Button
@@ -162,9 +162,9 @@ export function WorkflowsTable({ data }: WorkflowsTableProps) {
                           setWorkflowToDelete(wf.id);
                         }}
                         disabled={isPending}
-                        className="h-9 w-9 rounded-lg hover:bg-destructive/10 hover:text-destructive"
+                        className="h-7 w-7 rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
                         <span className="sr-only">Eliminar</span>
                       </Button>
                     </div>

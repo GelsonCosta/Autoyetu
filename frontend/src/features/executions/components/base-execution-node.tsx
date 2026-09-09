@@ -1,5 +1,5 @@
 import { NodeProps, Position, useReactFlow } from "@xyflow/react";
-import { LucideIcon, PauseCircleIcon, EyeOffIcon, PlusIcon } from "lucide-react";
+import { LucideIcon, PauseCircleIcon, EyeOffIcon } from "lucide-react";
 import { memo, ReactNode, useCallback } from "react";
 import { WorkflowNode } from "@/features/editor/components/nodes/node_wrapper";
 import { BaseNode, BaseNodeContent } from "@/components/base-node";
@@ -90,14 +90,14 @@ export const BaseExecutionNode = memo(
             hasWarning={hasWarning}
             onDoubleClick={onDoubleClick}
             className={cn(
-              "relative group transition-[height,min-height] duration-200",
+              "w-[54px] h-[54px] min-w-[54px] rounded-xl relative group transition-[height,min-height] duration-200",
               (data as any)?.disabled && "opacity-55 grayscale-[40%] border-dashed"
             )}
             style={{ minHeight }}
           >
             {(data as any)?.disabled && (
               <div
-                className="absolute -top-2 -left-2 z-20 bg-muted-foreground text-background rounded-full p-0.5 shadow-xs border border-background"
+                className="absolute -top-1.5 -left-1.5 z-20 bg-muted-foreground text-background rounded p-0.5 shadow-xs border border-background"
                 title="Nó desativado: ignorará processamento e repassará dados"
               >
                 <EyeOffIcon className="w-3.5 h-3.5" />
@@ -105,17 +105,17 @@ export const BaseExecutionNode = memo(
             )}
             {(data as any)?.pauseBeforeExecution && (
               <div
-                className="absolute -top-2 -right-2 z-20 bg-amber-500 text-white rounded-full p-0.5 shadow-xs border border-background"
+                className="absolute -top-1.5 -right-1.5 z-20 bg-amber-500 text-white rounded p-0.5 shadow-xs border border-background"
                 title="Ponto de verificação: pausa antes deste nó"
               >
                 <PauseCircleIcon className="w-3.5 h-3.5" />
               </div>
             )}
-            <BaseNodeContent className="h-full min-h-[inherit] justify-center items-center">
+            <BaseNodeContent className="size-full justify-center items-center p-0">
               {typeof Icon === "string" ? (
-                <img src={Icon} alt={name} className="size-5.5 object-contain" />
+                <img src={Icon} alt={name} className="size-6 object-contain" />
               ) : (
-                <Icon className="size-5.5 text-muted-foreground" />
+                <Icon className="size-6 text-foreground/85" />
               )}
               {children}
 
@@ -154,41 +154,21 @@ export const BaseExecutionNode = memo(
               {/* Main Outputs (Right) */}
               {mainOutputs.map((output, index) => {
                 const isError = output.name.toLowerCase() === "error";
-                const topPos =
-                  mainOutputs.length === 1
-                    ? "50%"
-                    : `${((index + 1) / (mainOutputs.length + 1)) * 100}%`;
                 return (
-                  <div key={`output-container-${output.name}`}>
-                    <BaseHandle
-                      id={output.name}
-                      type="source"
-                      position={Position.Right}
-                      title={output.name}
-                      className={isError ? "!bg-destructive border-destructive" : ""}
-                      style={{ top: topPos }}
-                    />
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        (window as any).__editorQuickAddNode?.({
-                          sourceNodeId: id,
-                          sourceHandle: output.name,
-                          clientX: e.clientX,
-                          clientY: e.clientY,
-                        });
-                      }}
-                      className="absolute -right-3.5 size-3.5 rounded-full bg-primary text-primary-foreground opacity-0 group-hover:opacity-70 hover:!opacity-100 hover:scale-125 transition-all flex items-center justify-center shadow-xs cursor-pointer z-30"
-                      style={{
-                        top: topPos,
-                        transform: "translateY(-50%)",
-                      }}
-                      title={`Conectar a partir de '${output.name}'`}
-                    >
-                      <PlusIcon className="w-2.5 h-2.5 stroke-[3]" />
-                    </button>
-                  </div>
+                  <BaseHandle
+                    key={`output-${output.name}`}
+                    id={output.name}
+                    type="source"
+                    position={Position.Right}
+                    title={output.name}
+                    className={isError ? "!bg-destructive border-destructive" : ""}
+                    style={{
+                      top:
+                        mainOutputs.length === 1
+                          ? "50%"
+                          : `${((index + 1) / (mainOutputs.length + 1)) * 100}%`,
+                    }}
+                  />
                 );
               })}
 

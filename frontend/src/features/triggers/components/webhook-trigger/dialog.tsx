@@ -106,11 +106,11 @@ export const WebhookTriggerDialog = ({
           <DialogTitle className="flex items-center justify-between gap-2">
             <span>Webhook Trigger</span>
             {requireSignature ? (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20">
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono font-medium px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                 <ShieldCheck className="w-3.5 h-3.5" /> Assinatura HMAC Ativa
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono font-medium px-2 py-0.5 rounded bg-muted/70 text-muted-foreground border border-border">
                 <ShieldAlert className="w-3.5 h-3.5" /> Sem Assinatura (Público)
               </span>
             )}

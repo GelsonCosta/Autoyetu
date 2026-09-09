@@ -1,11 +1,11 @@
-import { type NodeProps, Handle, Position } from "@xyflow/react";
-import { memo, useState } from "react";
+import { type NodeProps, Handle, Position, useEdges } from "@xyflow/react";
+import { memo, useState, useMemo } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
-import { Bot, Sparkles, Database, Wrench, Settings } from "lucide-react";
-import type { NodeStatus } from "@/components/node-status-indicator";
+import { Bot, BrainCircuit, Settings, Plus } from "lucide-react";
 import { NodeSettingsPanel } from "../node-settings-panel";
 import { nodeStreamingStateAtom, agentConsoleStateAtom } from "../../store/atoms";
 import type { NodeDescriptor } from "../../types/node-descriptor.types";
+import { cn } from "@/lib/utils";
 
 interface AIAgentNodeProps extends NodeProps {
   descriptor: NodeDescriptor;
@@ -21,7 +21,46 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
 
   const nodeData = (props.data as Record<string, any>) || {};
   const nodeName = nodeData.name || props.descriptor?.displayName || "AI Agent";
-  const nodeStatus = (nodeData.status as NodeStatus) || "initial";
+  const nodeStatus = (nodeData.status as string) || "initial";
+
+  const subtitle =
+    (nodeData.agentType as string) ||
+    props.descriptor?.description ||
+    "Conversational Agent";
+
+  const edges = useEdges();
+
+  const hasModelConnection = useMemo(
+    () =>
+      edges.some(
+        (e) =>
+          (e.target === props.id && e.targetHandle === "model") ||
+          (e.source === props.id && e.sourceHandle === "model"),
+      ),
+    [edges, props.id],
+  );
+
+  const hasMemoryConnection = useMemo(
+    () =>
+      edges.some(
+        (e) =>
+          (e.target === props.id && e.targetHandle === "memory") ||
+          (e.source === props.id && e.sourceHandle === "memory"),
+      ),
+    [edges, props.id],
+  );
+
+  const hasToolConnection = useMemo(
+    () =>
+      edges.some(
+        (e) =>
+          (e.target === props.id &&
+            (e.targetHandle === "tools" || e.targetHandle === "tool")) ||
+          (e.source === props.id &&
+            (e.sourceHandle === "tools" || e.sourceHandle === "tool")),
+      ),
+    [edges, props.id],
+  );
 
   const handleOpenSettings = () => {
     setSettingsOpen(true);
@@ -58,32 +97,21 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
 
       <div
         onDoubleClick={handleOpenSettings}
-        className="group relative min-w-[130px] max-w-[145px] rounded-xl border border-violet-500/60 bg-card/95 backdrop-blur-md p-1.5 shadow-[0_2px_10px_-2px_rgba(139,92,246,0.25)] hover:shadow-[0_4px_16px_-2px_rgba(139,92,246,0.35)] hover:border-violet-400 transition-all duration-200 select-none cursor-pointer overflow-hidden"
+        className={cn(
+          "group relative w-[220px] h-[68px] rounded-xl border border-border/80 bg-card shadow-xs hover:border-primary/50 hover:shadow-sm transition-all select-none cursor-pointer flex items-center px-4 gap-3",
+          props.selected && "ring-2 ring-primary/80 border-primary",
+        )}
       >
-        {/* Efeito Único Interno de Execução do AI Agent (Borda permanece CONSTANTE!) */}
+        {/* Efeito Interno de Execução do AI Agent */}
         {isRunning && (
-          <>
-            {/* Feixe de luz de varredura interna (Cognitive Sweep Shimmer) */}
-            <div className="absolute inset-0 pointer-events-none overflow-hidden rounded-xl">
-              <div
-                className="absolute inset-0 bg-gradient-to-r from-transparent via-violet-500/20 to-transparent -translate-x-full"
-                style={{
-                  animation: "agentShimmer 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite",
-                }}
-              />
-            </div>
-
-            {/* Pulso respiratório no interior do card */}
+          <div className="absolute inset-0 rounded-xl overflow-hidden pointer-events-none">
             <div
-              className="absolute inset-0 rounded-xl pointer-events-none"
+              className="absolute inset-0 bg-gradient-to-r from-transparent via-primary/10 to-transparent -translate-x-full"
               style={{
-                boxShadow: "inset 0 0 14px rgba(139, 92, 246, 0.35)",
-                animation: "agentPulse 2s ease-in-out infinite",
+                animation: "agentShimmer 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite",
               }}
             />
-
-            {/* Linha de feixe neural superior ultrafina */}
-            <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-gradient-to-r from-violet-500 via-fuchsia-400 to-violet-500 opacity-80 animate-pulse pointer-events-none" />
+            <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-primary/70 pointer-events-none" />
 
             <style>
               {`
@@ -91,13 +119,9 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
                   0% { transform: translateX(-100%); }
                   50%, 100% { transform: translateX(100%); }
                 }
-                @keyframes agentPulse {
-                  0%, 100% { opacity: 0.3; }
-                  50% { opacity: 0.85; }
-                }
               `}
             </style>
-          </>
+          </div>
         )}
 
         {/* Main Linear Input (Left) */}
@@ -105,7 +129,8 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
           type="target"
           position={Position.Left}
           id="main"
-          className="!w-2.5 !h-2.5 !bg-violet-500 !border-2 !border-background shadow-xs hover:scale-125 transition-transform z-30"
+          className="!w-2.5 !h-3 !rounded-[2px] !bg-muted-foreground/60 !border-2 !border-background hover:!bg-primary hover:scale-125 transition-all z-20 before:content-[''] before:absolute before:-inset-2 before:cursor-crosshair"
+          title="Entrada Principal"
         />
 
         {/* Main Linear Output (Right) */}
@@ -113,113 +138,206 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
           type="source"
           position={Position.Right}
           id="main"
-          className="!w-2.5 !h-2.5 !bg-violet-500 !border-2 !border-background shadow-xs hover:scale-125 transition-transform z-30"
+          className="!w-2.5 !h-2.5 !rounded-full !bg-muted-foreground/60 !border-2 !border-background hover:!bg-primary hover:scale-125 transition-all z-20 before:content-[''] before:absolute before:-inset-2 before:cursor-crosshair"
+          title="Saída Principal"
         />
 
-        {/* Compact Header */}
-        <div className="relative flex items-center justify-between gap-1 pb-1 border-b border-border/40">
-          <div className="flex items-center gap-1.5 min-w-0">
-            {/* Bot Avatar Icon com Animação Única do Núcleo do Agente */}
-            <div
-              className={`relative w-5 h-5 rounded-md bg-gradient-to-tr from-violet-600 to-purple-500 flex items-center justify-center text-white shrink-0 shadow-xs transition-shadow ${
-                isRunning ? "shadow-[0_0_10px_rgba(168,85,247,0.7)]" : ""
-              }`}
+        {/* Quick Add Next Step (Right Hover Button) */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            (window as any).__editorQuickAddNode?.({
+              sourceNodeId: props.id,
+              sourceHandle: "main",
+              clientX: e.clientX,
+              clientY: e.clientY,
+            });
+          }}
+          className="absolute -right-4 top-1/2 -translate-y-1/2 size-4 rounded-full bg-primary text-primary-foreground opacity-0 group-hover:opacity-100 hover:scale-125 transition-all flex items-center justify-center shadow-xs cursor-pointer z-30"
+          title="Conectar próximo passo"
+        >
+          <Plus className="w-2.5 h-2.5 stroke-[3]" />
+        </button>
+
+        {/* Icon Robot (Clean monochrome style like n8n) */}
+        <Bot className="w-7 h-7 text-foreground/85 shrink-0 stroke-[1.75]" />
+
+        {/* Content stack (Node Name + Subtitle/Agent Type) */}
+        <div className="flex flex-col justify-center min-w-0 flex-1 leading-tight">
+          <h4
+            className="text-[13px] font-semibold text-foreground tracking-tight truncate"
+            title={nodeName}
+          >
+            {nodeName}
+          </h4>
+          <p
+            className="text-[11px] text-muted-foreground truncate mt-0.5"
+            title={subtitle}
+          >
+            {subtitle}
+          </p>
+        </div>
+
+        {/* Top-Right Quick Actions */}
+        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+          {hasActivity && (
+            <button
+              type="button"
+              onClick={handleOpenConsole}
+              className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+              title="Abrir Console de Execução"
             >
-              {isRunning && (
-                <span className="absolute -inset-0.5 rounded-md bg-violet-500/50 blur-xs animate-pulse" />
-              )}
-              <Bot className={`relative z-10 w-3 h-3 ${isRunning ? "animate-pulse" : ""}`} />
+              <BrainCircuit className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOpenSettings();
+            }}
+            className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+            title="Configurações do Agente"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+        </div>
 
-              {/* Indicador de pulso neural exclusivo do robô */}
-              {isRunning && (
-                <span
-                  className="absolute -top-1 -right-1 w-2 h-2 rounded-full border border-card bg-amber-400 flex items-center justify-center shadow-xs"
-                  title="Agente em processamento cognitivo"
-                >
-                  <span className="w-1 h-1 rounded-full bg-amber-600 animate-ping" />
-                </span>
-              )}
-            </div>
+        {/* Sockets de Sub-nós (Borda Inferior, estilo n8n) */}
+        {/* Socket 1: Chat Model */}
+        <Handle
+          type="target"
+          position={Position.Bottom}
+          id="model"
+          isConnectable={!hasModelConnection}
+          isConnectableEnd={!hasModelConnection}
+          style={{ left: "22%" }}
+          className={cn(
+            "!w-2.5 !h-2.5 !rotate-45 !rounded-[2px] !border-2 !border-background shadow-xs transition-all cursor-crosshair z-20 before:content-[''] before:absolute before:-inset-2.5 before:cursor-crosshair",
+            hasModelConnection
+              ? "!bg-primary !border-background"
+              : "!bg-muted-foreground/60 hover:!bg-primary",
+          )}
+          title="Chat Model"
+        />
 
-            <div className="min-w-0 flex items-center gap-1">
-              <h4 className="text-[11px] font-bold text-foreground leading-tight truncate">
-                {nodeName}
-              </h4>
-            </div>
-          </div>
+        {/* Socket 2: Memory */}
+        <Handle
+          type="target"
+          position={Position.Bottom}
+          id="memory"
+          isConnectable={!hasMemoryConnection}
+          isConnectableEnd={!hasMemoryConnection}
+          style={{ left: "50%" }}
+          className={cn(
+            "!w-2.5 !h-2.5 !rotate-45 !rounded-[2px] !border-2 !border-background shadow-xs transition-all cursor-crosshair z-20 before:content-[''] before:absolute before:-inset-2.5 before:cursor-crosshair",
+            hasMemoryConnection
+              ? "!bg-primary !border-background"
+              : "!bg-muted-foreground/60 hover:!bg-primary",
+          )}
+          title="Memory"
+        />
 
-          <div className="flex items-center gap-0.5 shrink-0">
-            {hasActivity && (
-              <button
-                type="button"
-                onClick={handleOpenConsole}
-                className="p-0.5 rounded text-purple-400 hover:text-purple-300 hover:bg-purple-500/20 transition-colors shrink-0"
-                title="Abrir Console de Execução (Raciocínio & Ferramentas)"
-              >
-                <Sparkles className="w-3 h-3 animate-pulse" />
-              </button>
-            )}
+        {/* Socket 3: Tools */}
+        <Handle
+          type="target"
+          position={Position.Bottom}
+          id="tools"
+          isConnectable={true}
+          isConnectableStart={true}
+          isConnectableEnd={true}
+          style={{ left: "78%" }}
+          className={cn(
+            "!w-2.5 !h-2.5 !rotate-45 !rounded-[2px] !border-2 !border-background shadow-xs transition-all cursor-crosshair z-20 before:content-[''] before:absolute before:-inset-2.5 before:cursor-crosshair",
+            hasToolConnection
+              ? "!bg-primary !border-background"
+              : "!bg-muted-foreground/60 hover:!bg-primary",
+          )}
+          title="Tools"
+        />
 
+        {/* Rótulos e Botões [+] Externos (Inferiores, estilo n8n) */}
+        {/* Label & Add 1: Chat Model */}
+        <div
+          style={{ left: "22%" }}
+          className="absolute top-[calc(100%+6px)] -translate-x-1/2 flex flex-col items-center pointer-events-auto select-none group/socket z-10"
+        >
+          <span className="text-[11px] font-normal text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap leading-none mb-1">
+            Chat Model
+          </span>
+          {!hasModelConnection && (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                handleOpenSettings();
+                (window as any).__editorQuickAddNode?.({
+                  sourceNodeId: props.id,
+                  sourceHandle: "model",
+                  clientX: e.clientX,
+                  clientY: e.clientY + 20,
+                });
               }}
-              className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors shrink-0"
-              title="Configurações do Agente"
+              className="size-4.5 rounded-md border border-border/90 bg-card hover:bg-accent hover:border-primary/60 hover:text-primary flex items-center justify-center text-muted-foreground shadow-2xs transition-all cursor-pointer opacity-80 group-hover:opacity-100 hover:scale-110"
+              title="Adicionar Chat Model"
             >
-              <Settings className="w-3 h-3" />
+              <Plus className="size-2.5 stroke-[2.5]" />
             </button>
-          </div>
+          )}
         </div>
 
-        {/* Bottom Sockets Section (Compact n8n Iconic Ports) */}
-        <div className="relative pt-1 flex items-center justify-between px-0.5 text-[8px] font-medium text-muted-foreground">
-          {/* Socket 1: Chat Model */}
-          <div className="relative flex flex-col items-center group/socket" title="Modelo LLM">
-            <div className="flex items-center gap-0.5 text-purple-400 font-semibold mb-0.5">
-              <Sparkles className="w-2 h-2" />
-              <span className="text-[8px]">Model</span>
-            </div>
-            <Handle
-              type="target"
-              position={Position.Bottom}
-              id="model"
-              isConnectable={true}
-              className="!relative !bottom-auto !left-auto !transform-none !w-2.5 !h-2.5 !bg-purple-500 !border-2 !border-background shadow-xs hover:scale-125 transition-transform cursor-crosshair z-30"
-            />
-          </div>
+        {/* Label & Add 2: Memory */}
+        <div
+          style={{ left: "50%" }}
+          className="absolute top-[calc(100%+6px)] -translate-x-1/2 flex flex-col items-center pointer-events-auto select-none group/socket z-10"
+        >
+          <span className="text-[11px] font-normal text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap leading-none mb-1">
+            Memory
+          </span>
+          {!hasMemoryConnection && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                (window as any).__editorQuickAddNode?.({
+                  sourceNodeId: props.id,
+                  sourceHandle: "memory",
+                  clientX: e.clientX,
+                  clientY: e.clientY + 20,
+                });
+              }}
+              className="size-4.5 rounded-md border border-border/90 bg-card hover:bg-accent hover:border-primary/60 hover:text-primary flex items-center justify-center text-muted-foreground shadow-2xs transition-all cursor-pointer opacity-80 group-hover:opacity-100 hover:scale-110"
+              title="Adicionar Memory"
+            >
+              <Plus className="size-2.5 stroke-[2.5]" />
+            </button>
+          )}
+        </div>
 
-          {/* Socket 2: Memory */}
-          <div className="relative flex flex-col items-center group/socket" title="Memória">
-            <div className="flex items-center gap-0.5 text-blue-400 font-semibold mb-0.5">
-              <Database className="w-2 h-2" />
-              <span className="text-[8px]">Memory</span>
-            </div>
-            <Handle
-              type="target"
-              position={Position.Bottom}
-              id="memory"
-              isConnectable={true}
-              className="!relative !bottom-auto !left-auto !transform-none !w-2.5 !h-2.5 !bg-blue-500 !border-2 !border-background shadow-xs hover:scale-125 transition-transform cursor-crosshair z-30"
-            />
-          </div>
-
-          {/* Socket 3: Tools */}
-          <div className="relative flex flex-col items-center group/socket" title="Ferramentas">
-            <div className="flex items-center gap-0.5 text-amber-400 font-semibold mb-0.5">
-              <Wrench className="w-2 h-2" />
-              <span className="text-[8px]">Tools</span>
-            </div>
-            <Handle
-              type="target"
-              position={Position.Bottom}
-              id="tools"
-              isConnectable={true}
-              className="!relative !bottom-auto !left-auto !transform-none !w-2.5 !h-2.5 !bg-amber-500 !border-2 !border-background shadow-xs hover:scale-125 transition-transform cursor-crosshair z-30"
-            />
-          </div>
+        {/* Label & Add 3: Tool */}
+        <div
+          style={{ left: "78%" }}
+          className="absolute top-[calc(100%+6px)] -translate-x-1/2 flex flex-col items-center pointer-events-auto select-none group/socket z-10"
+        >
+          <span className="text-[11px] font-normal text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap leading-none mb-1">
+            Tool
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              (window as any).__editorQuickAddNode?.({
+                sourceNodeId: props.id,
+                sourceHandle: "tools",
+                clientX: e.clientX,
+                clientY: e.clientY + 20,
+              });
+            }}
+            className="size-4.5 rounded-md border border-border/90 bg-card hover:bg-accent hover:border-primary/60 hover:text-primary flex items-center justify-center text-muted-foreground shadow-2xs transition-all cursor-pointer hover:scale-110"
+            title="Adicionar Tool"
+          >
+            <Plus className="size-2.5 stroke-[2.5]" />
+          </button>
         </div>
       </div>
     </>
@@ -227,4 +345,3 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
 });
 
 AIAgentNode.displayName = "AIAgentNode";
-

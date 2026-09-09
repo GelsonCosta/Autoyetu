@@ -172,13 +172,13 @@ export function FileExplorer({
         </div>
       </div>
 
-      <div className="border bg-card shadow-xs overflow-hidden flex flex-col flex-1 min-h-0">
+      <div className="border border-border rounded-lg bg-card shadow-xs overflow-hidden flex flex-col flex-1 min-h-0">
         <Table>
-          <TableHeader className="sticky  top-0 bg-card z-10">
+          <TableHeader className="sticky top-0 bg-card z-10 border-b border-border">
             <TableRow className="hover:bg-transparent">
-              <TableHead className="py-4 px-6 w-[50%]">Nome</TableHead>
-              <TableHead className="py-4 px-6">Estado / Tipo</TableHead>
-              <TableHead className="py-4 px-6">Data de Modificação</TableHead>
+              <TableHead className="py-2.5 px-4 w-[50%] text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Nome</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Estado / Tipo</TableHead>
+              <TableHead className="py-2.5 px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Data de Modificação</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -186,11 +186,11 @@ export function FileExplorer({
               <TableRow>
                 <TableCell
                   colSpan={3}
-                  className="text-center h-36 text-muted-foreground"
+                  className="text-center h-32 text-muted-foreground"
                 >
                   <div className="flex flex-col items-center justify-center gap-2">
-                    <FolderIcon className="w-8 h-8 text-muted-foreground/50" />
-                    <p>Esta pasta está vazia.</p>
+                    <FolderIcon className="w-6 h-6 text-muted-foreground/50" />
+                    <p className="text-xs">Esta pasta está vazia.</p>
                   </div>
                 </TableCell>
               </TableRow>
@@ -201,26 +201,26 @@ export function FileExplorer({
                     <ContextMenuTrigger
                       render={
                         <TableRow
-                          className="hover:bg-muted/50 cursor-pointer transition-colors"
+                          className="hover:bg-muted/40 cursor-pointer transition-colors border-b border-border/60"
                           onClick={() => onRowClick("folder", folder.id)}
                         />
                       }
                     >
-                      <TableCell className="font-medium py-4 px-6">
-                        <div className="flex items-center gap-3">
-                          <FolderIcon className="w-5 h-5 text-primary fill-primary/20 shrink-0" />
+                      <TableCell className="font-medium py-2.5 px-4">
+                        <div className="flex items-center gap-2.5">
+                          <FolderIcon className="w-4 h-4 text-primary shrink-0" />
                           <span
-                            className="truncate max-w-[200px] sm:max-w-[300px] block"
+                            className="truncate max-w-[200px] sm:max-w-[300px] block text-xs font-medium text-foreground"
                             title={folder.name}
                           >
                             {folder.name}
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell className="py-4 px-6 text-muted-foreground">
+                      <TableCell className="py-2.5 px-4 text-muted-foreground text-xs font-mono">
                         Pasta
                       </TableCell>
-                      <TableCell className="py-4 px-6 text-muted-foreground text-sm">
+                      <TableCell className="py-2.5 px-4 text-muted-foreground text-xs font-mono">
                         {formatDate(folder.updated_at || folder.created_at)}
                       </TableCell>
                     </ContextMenuTrigger>
@@ -264,17 +264,17 @@ export function FileExplorer({
                     <ContextMenuTrigger
                       render={
                         <TableRow
-                          className="hover:bg-muted/50 cursor-pointer transition-colors"
+                          className="hover:bg-muted/40 cursor-pointer transition-colors border-b border-border/60"
                           onClick={() => onRowClick("workflow", wf.id)}
                         />
                       }
                     >
-                      <TableCell className="font-medium py-4 px-6">
-                        <div className="flex items-center gap-3">
-                          <WorkflowIcon className="w-5 h-5 text-amber-500 shrink-0" />
+                      <TableCell className="font-medium py-2.5 px-4">
+                        <div className="flex items-center gap-2.5">
+                          <WorkflowIcon className="w-4 h-4 text-primary shrink-0" />
                           <div className="flex flex-col overflow-hidden">
                             <span
-                              className="truncate max-w-[200px] sm:max-w-[300px] block"
+                              className="truncate max-w-[200px] sm:max-w-[300px] block text-xs font-medium text-foreground"
                               title={wf.name}
                             >
                               {wf.name}
@@ -282,7 +282,7 @@ export function FileExplorer({
                             {folderPaths &&
                               wf.folder_id &&
                               folderPaths[wf.folder_id] && (
-                                <span className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+                                <span className="text-[11px] text-muted-foreground flex items-center gap-1 mt-0.5 font-mono">
                                   <FolderIcon className="w-3 h-3" />
                                   {folderPaths[wf.folder_id]}
                                 </span>
@@ -290,20 +290,20 @@ export function FileExplorer({
                           </div>
                         </div>
                       </TableCell>
-                      <TableCell className="py-4 px-6">
+                      <TableCell className="py-2.5 px-4">
                         {wf.active_version > 0 ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                             <CheckCircle2 className="w-3 h-3" />
                             Publicado v{wf.active_version}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-600 border border-amber-500/20">
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-muted/70 text-muted-foreground border border-border">
                             <FileEdit className="w-3 h-3" />
                             Rascunho v{wf.draft_version}
                           </span>
                         )}
                       </TableCell>
-                      <TableCell className="py-4 px-6 text-muted-foreground text-sm">
+                      <TableCell className="py-2.5 px-4 text-muted-foreground text-xs font-mono">
                         {formatDate(wf.updated_at || wf.created_at)}
                       </TableCell>
                     </ContextMenuTrigger>

@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   MessageSquare,
   Send,
-  Sparkles,
+  BrainCircuit,
   Wrench,
   RotateCcw,
   Bot,
@@ -305,19 +305,16 @@ export function ChatTestModal({
         <DialogHeader className="p-4 border-b border-border/60 bg-muted/30">
           <div className="flex items-center justify-between pr-6">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-violet-600/10 border border-violet-500/20 flex items-center justify-center text-violet-500">
+              <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
                 <MessageSquare className="w-4 h-4" />
               </div>
               <div>
                 <DialogTitle className="text-base font-semibold flex items-center gap-2">
                   Testar Chat Workflow
-                  <Badge
-                    variant="outline"
-                    className="text-[10px] px-1.5 py-0 border-emerald-500/30 text-emerald-500 bg-emerald-500/10 gap-1 font-medium"
-                  >
+                  <span className="inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.5 rounded border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                     SSE Stream
-                  </Badge>
+                  </span>
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
                   Sessão: <span className="font-mono text-foreground/80">{sessionId}</span>
@@ -359,8 +356,8 @@ export function ChatTestModal({
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center p-6 text-muted-foreground">
-              <div className="w-12 h-12 rounded-2xl bg-violet-500/10 border border-violet-500/20 flex items-center justify-center text-violet-500 mb-3 shadow-inner">
-                <Bot className="w-6 h-6" />
+              <div className="w-10 h-10 rounded-lg bg-muted/60 border border-border flex items-center justify-center text-foreground mb-3 shadow-2xs">
+                <Bot className="w-5 h-5" />
               </div>
               <h3 className="text-sm font-semibold text-foreground mb-1">
                 Ambiente de Teste Interativo
@@ -382,7 +379,7 @@ export function ChatTestModal({
                       setInput(prompt);
                       inputRef.current?.focus();
                     }}
-                    className="text-[11px] px-2.5 py-1 rounded-full bg-secondary hover:bg-secondary/80 text-secondary-foreground transition-colors border border-border/60 cursor-pointer"
+                    className="text-[11px] px-2.5 py-1 rounded bg-muted/60 hover:bg-muted text-foreground transition-colors border border-border cursor-pointer font-medium"
                   >
                     &ldquo;{prompt}&rdquo;
                   </button>
@@ -394,10 +391,10 @@ export function ChatTestModal({
               if (msg.role === "user") {
                 return (
                   <div key={msg.id} className="flex justify-end gap-2.5">
-                    <div className="max-w-[80%] rounded-2xl rounded-tr-xs bg-violet-600 text-white px-3.5 py-2.5 shadow-sm text-xs leading-relaxed whitespace-pre-wrap">
+                    <div className="max-w-[80%] rounded-lg bg-[#0891b2] text-white px-3.5 py-2 shadow-xs text-xs leading-relaxed whitespace-pre-wrap">
                       {msg.content}
                     </div>
-                    <div className="w-7 h-7 rounded-full bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-600 shrink-0 text-xs">
+                    <div className="w-6 h-6 rounded-md bg-muted border border-border flex items-center justify-center text-muted-foreground shrink-0 text-xs mt-0.5">
                       <User className="w-3.5 h-3.5" />
                     </div>
                   </div>
@@ -408,7 +405,7 @@ export function ChatTestModal({
                 return (
                   <div
                     key={msg.id}
-                    className="p-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-xs leading-relaxed"
+                    className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs leading-relaxed"
                   >
                     ⚠️ {msg.content}
                   </div>
@@ -418,7 +415,7 @@ export function ChatTestModal({
               // Assistant message
               return (
                 <div key={msg.id} className="flex gap-2.5">
-                  <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-violet-600 to-purple-500 flex items-center justify-center text-white shrink-0 shadow-sm text-xs mt-0.5">
+                  <div className="w-6 h-6 rounded-md bg-muted/80 border border-border flex items-center justify-center text-foreground shrink-0 shadow-xs text-xs mt-0.5">
                     <Bot className="w-3.5 h-3.5" />
                   </div>
 
@@ -426,11 +423,11 @@ export function ChatTestModal({
                     {/* Reasoning Block */}
                     {msg.thought && (
                       <details
-                        className="rounded-xl bg-secondary/50 border border-border/50 p-2 text-xs"
+                        className="rounded-lg bg-muted/30 border border-border p-2 text-xs"
                         open={isStreaming && !msg.content}
                       >
-                        <summary className="cursor-pointer font-medium text-purple-500 hover:text-purple-400 text-[11px] flex items-center gap-1.5 select-none">
-                          <Sparkles className="w-3 h-3" />
+                        <summary className="cursor-pointer font-medium text-primary hover:text-primary/80 text-[11px] flex items-center gap-1.5 select-none">
+                          <BrainCircuit className="w-3 h-3" />
                           Raciocínio Interno
                         </summary>
                         <div className="mt-1.5 max-h-36 overflow-y-auto font-mono italic text-[11px] text-muted-foreground whitespace-pre-wrap leading-tight">
@@ -463,7 +460,7 @@ export function ChatTestModal({
                         )
                       )}
                       {isStreaming && msg.content && (
-                        <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-violet-500 animate-pulse align-middle" />
+                        <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-primary animate-pulse align-middle" />
                       )}
                     </div>
 
@@ -491,7 +488,7 @@ export function ChatTestModal({
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Escreva uma mensagem para o Chat Workflow... (Enter para enviar, Shift+Enter para nova linha)"
-              className="min-h-[44px] max-h-32 text-xs resize-none pr-20 bg-background/80 focus-visible:ring-violet-500"
+              className="min-h-[44px] max-h-32 text-xs resize-none pr-20 bg-background/80 focus-visible:ring-primary"
               rows={1}
             />
 
@@ -513,7 +510,7 @@ export function ChatTestModal({
                   size="sm"
                   disabled={!input.trim()}
                   onClick={handleSendMessage}
-                  className="h-8 px-2.5 text-xs cursor-pointer bg-violet-600 hover:bg-violet-700 text-white gap-1"
+                  className="h-8 px-2.5 text-xs cursor-pointer bg-[#0891b2] hover:bg-[#0e7490] text-white gap-1 shadow-xs"
                 >
                   <Send className="w-3.5 h-3.5" />
                   Enviar

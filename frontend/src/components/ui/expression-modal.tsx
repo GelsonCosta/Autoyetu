@@ -22,7 +22,6 @@ import { useAppTheme } from "@/lib/theme-store";
 import {
   ChevronRight,
   ChevronDown,
-  Sparkles,
   Play,
   CheckCircle2,
   AlertCircle,
@@ -264,7 +263,7 @@ export function ExpressionModal({
         <DialogHeader className="p-4 border-b border-border bg-muted/20 shrink-0 flex flex-row items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-linear-to-tr from-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-xs">
-              <Sparkles className="w-5 h-5" />
+              <Code2 className="w-5 h-5" />
             </div>
             <div>
               <DialogTitle className="text-sm font-bold flex items-center gap-2">

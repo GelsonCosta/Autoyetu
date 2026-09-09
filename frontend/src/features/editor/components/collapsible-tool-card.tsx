@@ -65,7 +65,7 @@ export function CollapsibleToolCard({
 
   return (
     <div
-      className={`rounded-xl border transition-all duration-200 text-xs overflow-hidden ${
+      className={`rounded-lg border transition-all duration-200 text-xs overflow-hidden ${
         isRunning
           ? "border-amber-500/40 bg-amber-500/5 shadow-xs"
           : isSuccess
@@ -80,7 +80,7 @@ export function CollapsibleToolCard({
       >
         <div className="flex items-center gap-2 min-w-0">
           <div
-            className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
               isRunning
                 ? "bg-amber-500/20 text-amber-500"
                 : isSuccess
@@ -103,7 +103,7 @@ export function CollapsibleToolCard({
             </span>
 
             {toolCall.iteration && (
-              <span className="px-1.5 py-0.2 rounded-md bg-secondary text-[9px] font-mono text-muted-foreground border border-border/40">
+              <span className="px-1.5 py-0.2 rounded bg-muted text-[9px] font-mono text-muted-foreground border border-border">
                 Passo {toolCall.iteration}
               </span>
             )}
@@ -151,11 +151,11 @@ export function CollapsibleToolCard({
 
           {/* Tab Selector: Entrada vs Saída */}
           <div className="flex items-center justify-between border-b border-border/30 pb-1.5 pt-1">
-            <div className="flex items-center gap-1 bg-secondary/50 p-0.5 rounded-lg border border-border/40 text-[10px]">
+            <div className="flex items-center gap-1 bg-muted/50 p-0.5 rounded-md border border-border text-[10px]">
               <button
                 type="button"
                 onClick={() => setActiveTab("output")}
-                className={`px-2 py-0.5 rounded-md font-medium transition-all ${
+                className={`px-2 py-0.5 rounded font-medium transition-all ${
                   activeTab === "output"
                     ? "bg-card text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
@@ -166,7 +166,7 @@ export function CollapsibleToolCard({
               <button
                 type="button"
                 onClick={() => setActiveTab("input")}
-                className={`px-2 py-0.5 rounded-md font-medium transition-all ${
+                className={`px-2 py-0.5 rounded font-medium transition-all ${
                   activeTab === "input"
                     ? "bg-card text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"

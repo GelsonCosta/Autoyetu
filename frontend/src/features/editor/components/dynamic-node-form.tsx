@@ -24,7 +24,6 @@ import {
   BracesIcon,
   Loader2,
   RefreshCw,
-  SparklesIcon,
   BotIcon,
   CheckCircle2Icon,
   XCircleIcon,
@@ -936,16 +935,16 @@ function AIContextField({
   const [editorOpen, setEditorOpen] = useState(false);
 
   return (
-    <div className="flex flex-col gap-2.5 p-3.5 rounded-xl border border-primary/25 bg-primary/5 shadow-2xs transition-all">
+    <div className="flex flex-col gap-2.5 p-3.5 rounded-lg border border-border bg-muted/20 shadow-2xs transition-all">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="p-1 rounded-md bg-primary/15 text-primary">
-            <SparklesIcon className="w-3.5 h-3.5" />
+          <div className="p-1 rounded bg-muted text-foreground">
+            <BotIcon className="w-3.5 h-3.5" />
           </div>
           <span className="text-[12px] font-semibold text-foreground flex items-center gap-1.5">
             {property.displayName}
           </span>
-          <span className="inline-flex items-center px-1.5 py-0.2 rounded-full text-[9.5px] font-medium bg-primary/15 text-primary border border-primary/20">
+          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-mono font-medium bg-muted border border-border text-muted-foreground">
             AI Agent Tool
           </span>
         </div>

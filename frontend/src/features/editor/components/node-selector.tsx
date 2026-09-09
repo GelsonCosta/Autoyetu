@@ -38,7 +38,6 @@ import {
   Plus,
   Wrench,
   Bot,
-  Sparkles,
 } from "lucide-react";
 
 interface NodeSelectorProps {
@@ -256,13 +255,13 @@ export function NodeSelector({
 
           {/* Mode Switch: Todos os Nós vs AI Tools */}
           {!selectedRootCategory && !selectedIntegration && !isSearching && (
-            <div className="flex rounded-lg bg-secondary/60 p-1 border border-border/50 text-xs">
+            <div className="flex rounded-lg bg-muted/60 p-1 border border-border text-xs">
               <button
                 type="button"
                 onClick={() => setActiveTab("all")}
-                className={`flex-1 py-1 px-2.5 rounded-md font-medium transition-all ${
+                className={`flex-1 py-1 px-2.5 rounded-md font-medium text-xs transition-all ${
                   activeTab === "all"
-                    ? "bg-card text-foreground shadow-sm font-semibold"
+                    ? "bg-background text-foreground shadow-xs font-semibold"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -271,9 +270,9 @@ export function NodeSelector({
               <button
                 type="button"
                 onClick={() => setActiveTab("tools")}
-                className={`flex-1 py-1 px-2.5 rounded-md font-medium flex items-center justify-center gap-1.5 transition-all ${
+                className={`flex-1 py-1 px-2.5 rounded-md font-medium text-xs flex items-center justify-center gap-1.5 transition-all ${
                   activeTab === "tools"
-                    ? "bg-amber-500/20 text-amber-500 dark:text-amber-400 border border-amber-500/40 shadow-sm font-semibold"
+                    ? "bg-background text-foreground shadow-xs font-semibold"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -388,9 +387,9 @@ export function NodeSelector({
           ) : activeTab === "tools" ? (
             /* Dedicated AI Tools Mode View */
             <div className="space-y-4 animate-in fade-in duration-200">
-              <div className="p-3 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-500/30">
-                <div className="flex items-center gap-2 text-amber-500 dark:text-amber-400 font-bold text-xs uppercase tracking-wider">
-                  <Wrench className="size-3.5" />
+              <div className="p-3 rounded-lg bg-muted/40 border border-border">
+                <div className="flex items-center gap-2 text-foreground font-semibold text-xs tracking-tight">
+                  <Wrench className="size-3.5 text-muted-foreground" />
                   <span>Ferramentas para o AI Agent</span>
                 </div>
                 <p className="text-[11px] text-muted-foreground mt-1">
@@ -400,7 +399,7 @@ export function NodeSelector({
 
               {/* 1. Dedicated AI Tools */}
               <div className="space-y-1.5">
-                <div className="text-[11px] font-bold text-muted-foreground uppercase px-2">
+                <div className="text-[11px] font-semibold text-muted-foreground uppercase px-2">
                   Ferramentas Nativas de IA
                 </div>
                 {(descriptors ?? [])
@@ -422,11 +421,11 @@ export function NodeSelector({
 
               {/* 2. All Action Nodes as Tools */}
               <div className="space-y-1.5 pt-2 border-t border-border/50">
-                <div className="text-[11px] font-bold text-muted-foreground uppercase px-2 flex items-center justify-between">
+                <div className="text-[11px] font-semibold text-muted-foreground uppercase px-2 flex items-center justify-between">
                   <span>Ações & Integrações (como Tool)</span>
-                  <Badge variant="outline" className="text-[10px] text-amber-500 border-amber-500/40">
+                  <span className="text-[10px] font-mono font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
                     Auto-Tool
-                  </Badge>
+                  </span>
                 </div>
                 {(descriptors ?? [])
                   .filter(
@@ -570,14 +569,14 @@ function IntegrationSubmenuItem({
               {formatDisplayName(singleNode ? singleNode.displayName : integration.displayName)}
             </span>
             {singleNode && formatDisplayName(singleNode.displayName) !== formatDisplayName(integration.displayName) && (
-              <Badge variant="outline" className="text-[9px] px-1.5 py-0 uppercase font-semibold text-muted-foreground border-border/80">
+              <span className="text-[9px] font-mono font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border/80 uppercase">
                 {formatDisplayName(integration.displayName)}
-              </Badge>
+              </span>
             )}
             {isComingSoon && (
-              <Badge variant="secondary" className="text-[9px] px-1.5 py-0 uppercase font-semibold">
+              <span className="text-[9px] font-mono font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border uppercase">
                 Em breve
-              </Badge>
+              </span>
             )}
           </div>
           <span className="text-xs text-muted-foreground line-clamp-1 block">
@@ -676,13 +675,13 @@ function NodeItem({
             {node.displayName}
           </span>
           {isComingSoon ? (
-            <Badge variant="outline" className="text-[9px] px-1.5 py-0 uppercase font-semibold text-amber-500 border-amber-500/30 bg-amber-500/10">
+            <span className="text-[9px] font-mono font-medium px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 uppercase">
               Em breve
-            </Badge>
+            </span>
           ) : (node.isCustom || node.type.startsWith("CUSTOM_")) ? (
-            <Badge variant="outline" className="text-[9px] px-1.5 py-0 uppercase font-semibold text-purple-600 border-purple-500/30 bg-purple-500/10">
+            <span className="text-[9px] font-mono font-medium px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 uppercase">
               Custom
-            </Badge>
+            </span>
           ) : null}
         </div>
         {node.description && (

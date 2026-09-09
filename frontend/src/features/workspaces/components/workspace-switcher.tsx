@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { ChevronsUpDown, Plus, Settings } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/next-compat";
 import { useState } from "react";
 import { toast } from "sonner";
 

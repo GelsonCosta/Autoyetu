@@ -15,6 +15,7 @@ import {
   type NodeChange,
   type EdgeChange,
   type Connection,
+  type Edge,
   applyNodeChanges,
   applyEdgeChanges,
   addEdge,
@@ -121,17 +122,63 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
     },
     [setEdges, isEditingAllowed],
   );
+  const isValidConnection = useCallback(
+    (connection: Connection | Edge) => {
+      if (connection.source === connection.target) return false;
+
+      // 1:1 relationship: model and memory can have at most 1 connection
+      const isTargetSingle = connection.targetHandle === "model" || connection.targetHandle === "memory";
+      const isSourceSingle = connection.sourceHandle === "model" || connection.sourceHandle === "memory";
+
+      if (isTargetSingle) {
+        const hasExisting = edges.some(
+          (e) =>
+            e.target === connection.target &&
+            e.targetHandle === connection.targetHandle &&
+            e.id !== (connection as Edge).id,
+        );
+        if (hasExisting) return false;
+      }
+
+      if (isSourceSingle) {
+        const hasExisting = edges.some(
+          (e) =>
+            e.source === connection.source &&
+            e.sourceHandle === connection.sourceHandle &&
+            e.id !== (connection as Edge).id,
+        );
+        if (hasExisting) return false;
+      }
+
+      return true;
+    },
+    [edges],
+  );
+
   const onConnect = useCallback(
     (params: Connection) => {
       if (!isEditingAllowed) return;
       setEdges((edgesSnapshot) => {
+        // Enforce 1:1 relationship for model and memory handles by replacing any prior edge
+        let cleanedEdges = edgesSnapshot;
+        if (params.targetHandle === "model" || params.targetHandle === "memory") {
+          cleanedEdges = cleanedEdges.filter(
+            (e) => !(e.target === params.target && e.targetHandle === params.targetHandle),
+          );
+        }
+        if (params.sourceHandle === "model" || params.sourceHandle === "memory") {
+          cleanedEdges = cleanedEdges.filter(
+            (e) => !(e.source === params.source && e.sourceHandle === params.sourceHandle),
+          );
+        }
+
         const edgeStyleConfig = getEdgeLabelConfig(params.sourceHandle);
         const edgeParam = {
           ...params,
           type: "smart",
           ...edgeStyleConfig,
         };
-        return addEdge(edgeParam, edgesSnapshot);
+        return addEdge(edgeParam, cleanedEdges);
       });
     },
     [setEdges, isEditingAllowed],
@@ -350,6 +397,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         onConnectEnd={onConnectEnd}
+        isValidConnection={isValidConnection}
         onDragOver={onDragOver}
         onDrop={onDrop}
         onPaneClick={onPaneClick}

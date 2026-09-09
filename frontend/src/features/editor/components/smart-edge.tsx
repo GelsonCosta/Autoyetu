@@ -302,7 +302,7 @@ export default function SmartEdge({
       />
 
       <EdgeLabelRenderer>
-        {label && (
+        {label && !isSubNodeConnection && (
           <div
             style={{
               position: "absolute",

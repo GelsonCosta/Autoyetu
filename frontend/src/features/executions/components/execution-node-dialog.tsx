@@ -95,12 +95,12 @@ export const ExecutionNodeDialog = ({
         {/* Left Column: Input (28%) */}
         {!hideInput && (
           <aside className="w-[28%] shrink-0 border-r border-border flex flex-col bg-muted/20">
-          <div className="p-4 border-b border-border flex justify-between items-center">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">
+          <div className="p-3.5 border-b border-border flex justify-between items-center bg-card/60">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
                 Input
               </span>
-              <ArrowRightIcon className="w-4 h-4 text-muted-foreground" />
+              <ArrowRightIcon className="w-3.5 h-3.5 text-muted-foreground" />
             </div>
             <div className="flex gap-1">
               {leftTabs.map((tab) => (
@@ -109,12 +109,12 @@ export const ExecutionNodeDialog = ({
                   type="button"
                   onClick={() => setLeftTab(tab)}
                   className={cn(
-                    "text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all",
+                    "text-[10px] uppercase font-mono font-medium px-2 py-0.5 rounded transition-all",
                     leftTab === tab
                       ? tab === "binary"
-                        ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
-                        : "bg-primary/20 text-primary"
-                      : "text-muted-foreground hover:text-foreground",
+                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25"
+                        : "bg-primary/15 text-primary border border-primary/25"
+                      : "text-muted-foreground hover:text-foreground border border-transparent",
                   )}
                 >
                   {tab === "binary" ? "$binary" : tab}
@@ -125,8 +125,8 @@ export const ExecutionNodeDialog = ({
           <div className="flex-1 relative overflow-hidden bg-background flex flex-col min-h-0">
             {!inputData || (typeof inputData === "object" && Object.keys(inputData).length === 0) ? (
               <div className="flex-1 p-6 flex flex-col items-center justify-center text-center gap-3.5 bg-muted/5">
-                <div className="w-11 h-11 rounded-full bg-primary/10 flex items-center justify-center text-primary">
-                  <StepForwardIcon className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-md bg-muted/60 flex items-center justify-center text-muted-foreground">
+                  <StepForwardIcon className="w-4 h-4" />
                 </div>
                 <div className="space-y-1 max-w-[220px]">
                   <h4 className="text-xs font-semibold text-foreground">
@@ -142,7 +142,7 @@ export const ExecutionNodeDialog = ({
                     size="sm"
                     disabled={isExecuting}
                     onClick={() => onExecuteStep("upto")}
-                    className="text-xs font-medium border-primary/40 hover:bg-primary/10 hover:text-primary gap-1.5 shadow-xs"
+                    className="text-xs font-medium border-border hover:bg-muted gap-1.5 shadow-xs h-8"
                   >
                     {isExecuting ? (
                       <>
@@ -151,7 +151,7 @@ export const ExecutionNodeDialog = ({
                       </>
                     ) : (
                       <>
-                        <PlayIcon className="w-3.5 h-3.5 fill-current" />
+                        <PlayIcon className="w-3.5 h-3.5 fill-current text-primary" />
                         <span>Obter Dados Anteriores</span>
                       </>
                     )}
@@ -184,16 +184,16 @@ export const ExecutionNodeDialog = ({
 
         {/* Center Column: Settings */}
         <main className="grow flex flex-col bg-background min-w-0">
-          <header className="px-6 py-4 border-b border-border flex items-center justify-between bg-muted/10">
+          <header className="px-5 py-3 border-b border-border flex items-center justify-between bg-card/60">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded bg-primary/20 flex items-center justify-center text-primary">
+              <div className="w-9 h-9 rounded-md bg-muted/60 border border-border flex items-center justify-center text-foreground shrink-0">
                 {nodeIcon}
               </div>
               <div>
-                <h1 className="text-lg font-semibold text-foreground leading-none">
+                <h1 className="text-sm font-semibold text-foreground leading-tight">
                   {nodeName}
                 </h1>
-                <span className="font-mono text-[11px] text-muted-foreground mt-1 block">
+                <span className="font-mono text-[10px] text-muted-foreground mt-0.5 block">
                   {nodeVersion} • Node ID: {nodeId}
                 </span>
               </div>
@@ -204,22 +204,22 @@ export const ExecutionNodeDialog = ({
                 size="sm"
                 onClick={onPinData}
                 className={cn(
-                  "flex items-center gap-2 transition-colors",
+                  "flex items-center gap-1.5 transition-colors h-8 text-xs font-mono",
                   isPinned
-                    ? "bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/40 hover:bg-amber-500/30"
+                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25"
                     : ""
                 )}
                 type="button"
                 title={isPinned ? "Dados fixados (Pinned). Clique para editar ou remover" : "Fixar dados (Mock) para este nó"}
               >
-                <PinIcon className={cn("w-4 h-4", isPinned && "fill-current")} />
+                <PinIcon className={cn("w-3.5 h-3.5", isPinned && "fill-current")} />
                 <span>{isPinned ? "Pinned Data" : "Pin Data"}</span>
               </Button>
               <div className="flex items-center">
                 <Button
                   onClick={() => !isExecuting && onExecuteStep?.("single")}
                   className={cn(
-                    "flex items-center gap-2 font-bold rounded-r-none transition-colors",
+                    "flex items-center gap-2 font-medium rounded-r-none transition-colors h-8 text-xs bg-[#0891b2] hover:bg-[#0e7490] text-white shadow-xs",
                     isSuccess && !isExecuting && "bg-emerald-600 hover:bg-emerald-700 text-white",
                     hasError && !isExecuting && "bg-destructive hover:bg-destructive/90 text-destructive-foreground"
                   )}
@@ -228,13 +228,13 @@ export const ExecutionNodeDialog = ({
                   disabled={isExecuting}
                 >
                   {isExecuting ? (
-                    <Loader2Icon className="w-4 h-4 animate-spin" />
+                    <Loader2Icon className="w-3.5 h-3.5 animate-spin" />
                   ) : isSuccess ? (
-                    <CheckCircle2Icon className="w-4 h-4" />
+                    <CheckCircle2Icon className="w-3.5 h-3.5" />
                   ) : hasError ? (
-                    <AlertCircleIcon className="w-4 h-4" />
+                    <AlertCircleIcon className="w-3.5 h-3.5" />
                   ) : (
-                    <PlayIcon className="w-4 h-4" />
+                    <PlayIcon className="w-3.5 h-3.5 fill-current" />
                   )}
                   Execute Step
                 </Button>
@@ -242,21 +242,21 @@ export const ExecutionNodeDialog = ({
                   <DropdownMenuTrigger
                     className={cn(
                       buttonVariants({ size: "sm" }),
-                      "px-2 rounded-l-none border-l border-primary/20",
-                      isSuccess && !isExecuting && "bg-emerald-600 hover:bg-emerald-700 border-emerald-500",
-                      hasError && !isExecuting && "bg-destructive hover:bg-destructive/90 border-destructive-foreground/20"
+                      "px-2 rounded-l-none border-l border-white/20 h-8 bg-[#0891b2] hover:bg-[#0e7490] text-white shadow-xs",
+                      isSuccess && !isExecuting && "bg-emerald-600 hover:bg-emerald-700 border-white/20",
+                      hasError && !isExecuting && "bg-destructive hover:bg-destructive/90 border-white/20"
                     )}
                     disabled={isExecuting}
                   >
-                    <ChevronDownIcon className="w-4 h-4" />
+                    <ChevronDownIcon className="w-3.5 h-3.5" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => onExecuteStep?.("single")}>
-                      <PlaySquareIcon className="w-4 h-4 mr-2" />
+                    <DropdownMenuItem onClick={() => onExecuteStep?.("single")} className="text-xs">
+                      <PlaySquareIcon className="w-3.5 h-3.5 mr-2" />
                       Execute this node
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onExecuteStep?.("upto")}>
-                      <StepForwardIcon className="w-4 h-4 mr-2" />
+                    <DropdownMenuItem onClick={() => onExecuteStep?.("upto")} className="text-xs">
+                      <StepForwardIcon className="w-3.5 h-3.5 mr-2" />
                       Execute up to here
                     </DropdownMenuItem>
                   </DropdownMenuContent>
@@ -332,20 +332,20 @@ export const ExecutionNodeDialog = ({
 
         {/* Right Column: Output (28%) */}
         <section className="w-[28%] shrink-0 border-l border-border flex flex-col bg-muted/20">
-          <div className="p-4 border-b border-border flex justify-between items-center">
-            <div className="flex items-center gap-2">
+          <div className="p-3.5 border-b border-border flex justify-between items-center bg-card/60">
+            <div className="flex items-center gap-1.5">
               <span
                 className={cn(
-                  "text-[11px] font-bold uppercase tracking-widest",
+                  "text-[11px] font-semibold uppercase tracking-wider",
                   hasError ? "text-destructive" : "text-muted-foreground",
                 )}
               >
                 {hasError ? "Output Error" : "Output"}
               </span>
               {hasError ? (
-                <AlertCircleIcon className="w-4 h-4 text-destructive" />
+                <AlertCircleIcon className="w-3.5 h-3.5 text-destructive" />
               ) : (
-                <ArrowLeftIcon className="w-4 h-4 text-muted-foreground rotate-180" />
+                <ArrowLeftIcon className="w-3.5 h-3.5 text-muted-foreground rotate-180" />
               )}
             </div>
             <div className="flex gap-1 items-center">
@@ -355,12 +355,12 @@ export const ExecutionNodeDialog = ({
                   type="button"
                   onClick={() => setRightTab(tab)}
                   className={cn(
-                    "text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all",
+                    "text-[10px] uppercase font-mono font-medium px-2 py-0.5 rounded transition-all",
                     rightTab === tab
                       ? tab === "binary"
-                        ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
-                        : "bg-primary/20 text-primary"
-                      : "text-muted-foreground hover:text-foreground",
+                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25"
+                        : "bg-primary/15 text-primary border border-primary/25"
+                      : "text-muted-foreground hover:text-foreground border border-transparent",
                   )}
                 >
                   {tab === "binary" ? "$binary" : tab}
@@ -370,10 +370,10 @@ export const ExecutionNodeDialog = ({
                 type="button"
                 onClick={() => setRightTab("error")}
                 className={cn(
-                  "text-[10px] uppercase font-bold px-2 py-0.5 rounded transition-all",
+                  "text-[10px] uppercase font-mono font-medium px-2 py-0.5 rounded transition-all",
                   rightTab === "error"
-                    ? "bg-destructive/20 text-destructive"
-                    : "text-muted-foreground hover:text-destructive",
+                    ? "bg-destructive/15 text-destructive border border-destructive/25"
+                    : "text-muted-foreground hover:text-destructive border border-transparent",
                 )}
               >
                 Error

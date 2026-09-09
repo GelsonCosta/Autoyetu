@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Pagination } from "../types/user.types";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "@/lib/next-compat";
 
 interface PaginationProps {
   pagination?: Pagination;

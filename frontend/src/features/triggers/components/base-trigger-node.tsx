@@ -58,20 +58,20 @@ export const BaseTriggerNode = memo(
         <NodeStatusIndicator
           status={status}
           variant="border"
-          className="rounded-l-2xl"
+          className="rounded-lg"
         >
           <BaseNode
             status={status}
             hasWarning={hasWarning}
             onDoubleClick={onDoubleClick}
-            className="rounded-l-2xl relative group transition-[height,min-height] duration-200"
+            className="w-[54px] h-[54px] min-w-[54px] rounded-lg border-l-3 border-l-primary relative group transition-[height,min-height] duration-200"
             style={{ minHeight }}
           >
-            <BaseNodeContent className="h-full min-h-[inherit] justify-center items-center">
+            <BaseNodeContent className="size-full justify-center items-center p-0">
               {typeof Icon === "string" ? (
-                <img src={Icon} alt={name} className="size-5.5 object-contain" />
+                <img src={Icon} alt={name} className="size-6 object-contain" />
               ) : (
-                <Icon className="size-5.5 text-muted-foreground" />
+                <Icon className="size-6 text-foreground/85" />
               )}
               {children}
               {outputs.map((output, index) => (

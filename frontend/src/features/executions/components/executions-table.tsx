@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@tanstack/react-router";
 import { useTransition, useState } from "react";
 import { toast } from "sonner";
 import { CheckCircle2, XCircle, Clock, PlayCircle, Eye, Play, Filter } from "lucide-react";
@@ -73,43 +73,42 @@ export function ExecutionsTable({ data }: ExecutionsTableProps) {
     switch (status) {
       case "SUCCESS":
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-            <CheckCircle2 className="w-3.5 h-3.5" />
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+            <CheckCircle2 className="w-3 h-3" />
             Sucesso
           </span>
         );
       case "FAILED":
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-destructive/10 text-destructive border border-destructive/20">
-            <XCircle className="w-3.5 h-3.5" />
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+            <XCircle className="w-3 h-3" />
             Falhou
           </span>
         );
       case "RUNNING":
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-500 border border-blue-500/20 animate-pulse">
-            <Clock className="w-3.5 h-3.5 animate-spin" />
-            A Executar
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
+            <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-ping" />
+            Executando
           </span>
         );
       case "PAUSED":
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-500 border border-amber-500/20">
-            <Clock className="w-3.5 h-3.5" />
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-muted/70 text-muted-foreground border border-border">
+            <Clock className="w-3 h-3" />
             Pausado
           </span>
         );
       case "RETRYING":
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-orange-500/10 text-orange-500 border border-orange-500/20">
-            <Clock className="w-3.5 h-3.5" />
-            A Retentar
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+            <Clock className="w-3 h-3" />
+            Retentando
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-500/10 text-slate-500 border border-slate-500/20">
-            <PlayCircle className="w-3.5 h-3.5" />
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-muted text-muted-foreground border border-border">
             {status}
           </span>
         );
@@ -154,64 +153,64 @@ export function ExecutionsTable({ data }: ExecutionsTableProps) {
         </div>
       </div>
 
-      <div className="border rounded-xl bg-card shadow-xs overflow-hidden">
+      <div className="border border-border rounded-lg bg-card shadow-xs overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="py-4 px-6">ID da Execução</TableHead>
-              <TableHead className="py-4 px-6">Workflow</TableHead>
-              <TableHead className="py-4 px-6">Estado</TableHead>
-              <TableHead className="py-4 px-6">Duração</TableHead>
-              <TableHead className="py-4 px-6">Iniciado em</TableHead>
-              <TableHead className="text-right py-4 px-6">Logs</TableHead>
+            <TableRow className="hover:bg-transparent border-b border-border bg-muted/40">
+              <TableHead className="py-2.5 px-3 sm:px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">ID da Execução</TableHead>
+              <TableHead className="py-2.5 px-3 sm:px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Workflow</TableHead>
+              <TableHead className="py-2.5 px-3 sm:px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Estado</TableHead>
+              <TableHead className="py-2.5 px-3 sm:px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Duração</TableHead>
+              <TableHead className="py-2.5 px-3 sm:px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Iniciado em</TableHead>
+              <TableHead className="text-right py-2.5 px-3 sm:px-4 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Logs</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {(!data || !data.executions || data.executions.length === 0) ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center h-32 text-muted-foreground">
+                <TableCell colSpan={6} className="text-center h-32 text-muted-foreground text-xs">
                   Nenhuma execução registada até ao momento.
                 </TableCell>
               </TableRow>
             ) : (
               data.executions.map((exec: Execution) => (
-                <TableRow key={exec.id} className="hover:bg-muted/50 transition-colors">
-                  <TableCell className="font-mono text-xs py-4 px-6 font-semibold">
-                    {exec.id.substring(0, 8)}...
+                <TableRow key={exec.id} className="hover:bg-muted/40 transition-colors border-b border-border/60">
+                  <TableCell className="font-mono text-[11px] py-2.5 px-3 sm:px-4 font-semibold text-muted-foreground">
+                    #{exec.id.substring(0, 8)}
                   </TableCell>
-                  <TableCell className="font-medium py-4 px-6">
+                  <TableCell className="font-medium text-xs py-2.5 px-3 sm:px-4 text-foreground">
                     {exec.workflow?.name || "Workflow Removido"}
                   </TableCell>
-                  <TableCell className="py-4 px-6">
+                  <TableCell className="py-2.5 px-3 sm:px-4">
                     {renderStatusBadge(exec.status)}
                   </TableCell>
-                  <TableCell className="py-4 px-6 text-xs font-mono text-muted-foreground">
+                  <TableCell className="py-2.5 px-3 sm:px-4 text-[11px] font-mono text-muted-foreground">
                     {formatDuration(exec.duration_ms)}
                   </TableCell>
-                  <TableCell className="py-4 px-6 text-sm text-muted-foreground">
+                  <TableCell className="py-2.5 px-3 sm:px-4 text-xs text-muted-foreground font-mono">
                     {new Date(exec.started_at).toLocaleString("pt-PT")}
                   </TableCell>
-                  <TableCell className="text-right py-4 px-6">
-                    <div className="flex items-center justify-end gap-2">
+                  <TableCell className="text-right py-2.5 px-3 sm:px-4">
+                    <div className="flex items-center justify-end gap-1.5">
                       {exec.status === "PAUSED" && (
                         <Button
                           variant="ghost"
                           size="sm"
                           onClick={() => setExecutionToResume(exec.id)}
                           disabled={isPending}
-                          className="gap-1.5 text-xs text-amber-600 hover:text-amber-700 hover:bg-amber-500/10"
+                          className="h-7 px-2 text-[11px] gap-1 text-amber-600 hover:text-amber-700 hover:bg-amber-500/10"
                         >
-                          <Play className="w-3.5 h-3.5" />
+                          <Play className="w-3 h-3" />
                           Retomar
                         </Button>
                       )}
-                      <Link href={`/executions/${exec.id}`}>
+                      <Link to="/executions/$id" params={{ id: exec.id }}>
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="gap-1.5 text-xs text-primary hover:text-primary hover:bg-primary/10"
+                          className="h-7 px-2 text-[11px] gap-1 text-primary hover:text-primary hover:bg-primary/10"
                         >
-                          <Eye className="w-3.5 h-3.5" />
+                          <Eye className="w-3 h-3" />
                           Ver Logs
                         </Button>
                       </Link>

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fetchApi } from "@/lib/api";
 import { SavedCredentialsTab } from "@/features/credentials/components/saved-credentials-tab";
 import { ReadyConnectionsTab } from "@/features/credentials/components/ready-connections-tab";
-import { SetupIntegrationsTab } from "@/features/credentials/components/setup-integrations-tab";
+import { CredentialDrawer } from "@/features/credentials/components/credential-drawer";
 import { CredentialListResponse, OAuthApp } from "@/features/credentials/types/credential.types";
 import {
   Breadcrumb,
@@ -12,11 +12,12 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
+import { Button } from "@/components/ui/button";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useQuery } from "@tanstack/react-query";
 import { useDocumentTitle } from "@/hooks/use-document-title";
-import { KeyRound, ShieldCheck, Sparkles, Archive, Shield } from "lucide-react";
+import { KeyRound, ShieldCheck, Archive, Shield, Plus } from "lucide-react";
 
 export function CredentialsView() {
   useDocumentTitle("Credenciais");
@@ -24,6 +25,31 @@ export function CredentialsView() {
   const isArchived = searchParams.archived === "true";
 
   const [activeMainTab, setActiveMainTab] = useState<string>("saved");
+
+  // Drawer slide-over state
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMode, setDrawerMode] = useState<"preset" | "manual">("preset");
+  const [drawerPresetId, setDrawerPresetId] = useState<string | null>(null);
+  const [editingApp, setEditingApp] = useState<OAuthApp | null>(null);
+
+  const handleOpenDrawer = (options?: {
+    mode?: "preset" | "manual";
+    presetId?: string;
+    editingApp?: OAuthApp;
+  }) => {
+    setDrawerMode(options?.mode || "preset");
+    setDrawerPresetId(options?.presetId || null);
+    setEditingApp(options?.editingApp || null);
+    setDrawerOpen(true);
+  };
+
+  const handleDrawerOpenChange = (open: boolean) => {
+    setDrawerOpen(open);
+    if (!open) {
+      setEditingApp(null);
+      setDrawerPresetId(null);
+    }
+  };
 
   // Query 1: Credentials (Saved Vault)
   const { data: credData, isLoading: isLoadingCreds } = useQuery<CredentialListResponse | null>({
@@ -65,50 +91,52 @@ export function CredentialsView() {
               Gerencie chaves de API encriptadas (AES-256-GCM) e integrações OAuth2 de alta segurança.
             </p>
           </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <Button
+              onClick={() => handleOpenDrawer({ mode: "preset" })}
+              className="gap-2 font-semibold shadow-xs"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Adicionar Nova Credencial</span>
+            </Button>
+          </div>
         </div>
 
-        {/* 3 TABS PRINCIPAIS */}
+        {/* 2 TABS LIMPAS: Credenciais Guardadas e Conexões Prontas */}
         <Tabs
           value={activeMainTab}
           onValueChange={setActiveMainTab}
           className="w-full space-y-6"
         >
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-            <TabsList className="grid grid-cols-3 w-full sm:w-auto min-w-[340px] sm:min-w-[500px] h-11 p-1 bg-muted/60 border">
+            <TabsList className="grid grid-cols-2 w-full sm:w-auto min-w-[300px] sm:min-w-[400px] h-10 p-1 bg-muted/60 border rounded-lg">
               <TabsTrigger
                 value="saved"
-                className="gap-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:shadow-xs"
+                className="gap-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:shadow-xs rounded-md"
               >
-                <KeyRound className="w-4 h-4" />
+                <KeyRound className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Credenciais</span> Guardadas
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-muted border font-bold">
+                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-muted border font-medium">
                   {credentialsCount}
                 </span>
               </TabsTrigger>
 
               <TabsTrigger
                 value="ready"
-                className="gap-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:shadow-xs"
+                className="gap-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:shadow-xs rounded-md"
               >
-                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                <ShieldCheck className="w-3.5 h-3.5 text-muted-foreground" />
                 <span className="hidden sm:inline">Conexões</span> Prontas
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-muted border font-bold">
+                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-muted border font-medium">
                   {oauthApps.length}
                 </span>
-              </TabsTrigger>
-
-              <TabsTrigger
-                value="setup"
-                className="gap-2 text-xs font-semibold data-[state=active]:bg-background data-[state=active]:shadow-xs"
-              >
-                <Sparkles className="w-4 h-4 text-amber-500" />
-                Configurar <span className="hidden sm:inline">& Presets</span>
               </TabsTrigger>
             </TabsList>
 
             {/* Sub-filtro de Ativas / Arquivadas visível apenas na Tab 1 */}
             {activeMainTab === "saved" && (
-              <div className="flex items-center gap-1.5 p-1 bg-muted/40 rounded-lg border text-xs shrink-0 self-end sm:self-auto">
+              <div className="flex items-center gap-1.5 p-1 bg-muted/40 rounded-md border text-xs shrink-0 self-end sm:self-auto">
                 <Link to="/credentials">
                   <button
                     type="button"
@@ -138,13 +166,12 @@ export function CredentialsView() {
             )}
           </div>
 
-          {/* TAB 1: Credenciais Guardadas */}
+          {/* TAB 1: Credenciais Guardadas (Cofre Seguro) */}
           <TabsContent value="saved" className="mt-0 focus-visible:outline-none">
             <SavedCredentialsTab
               data={credData || null}
               isLoading={isLoadingCreds}
               isArchived={isArchived}
-              onNavigateToSetup={() => setActiveMainTab("setup")}
             />
           </TabsContent>
 
@@ -153,21 +180,20 @@ export function CredentialsView() {
             <ReadyConnectionsTab
               oauthApps={oauthApps}
               isLoading={isLoadingOAuth}
-              onNavigateToSetup={() => setActiveMainTab("setup")}
-            />
-          </TabsContent>
-
-          {/* TAB 3: Configurar Integrações & Presets (CRUD) */}
-          <TabsContent value="setup" className="mt-0 focus-visible:outline-none">
-            <SetupIntegrationsTab
-              oauthApps={oauthApps}
-              isLoading={isLoadingOAuth}
-              onNavigateToReady={() => setActiveMainTab("ready")}
-              onNavigateToSaved={() => setActiveMainTab("saved")}
+              onEditApp={(app) => handleOpenDrawer({ mode: "preset", editingApp: app })}
             />
           </TabsContent>
         </Tabs>
       </div>
+
+      {/* Gaveta Lateral (Slide-over Drawer com Catálogo e Configuração) */}
+      <CredentialDrawer
+        open={drawerOpen}
+        onOpenChange={handleDrawerOpenChange}
+        initialMode={drawerMode}
+        initialPresetId={drawerPresetId ?? undefined}
+        editingApp={editingApp}
+      />
     </div>
   );
 }
