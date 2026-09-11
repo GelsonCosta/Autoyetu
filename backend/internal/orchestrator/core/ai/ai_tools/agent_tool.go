@@ -58,25 +58,28 @@ func GetAgentToolDescriptor(icon string) node_definition.NodeDescriptor {
 				Type:        "options",
 				Default:     "subworkflow",
 				Options: []node_definition.OptionValue{
-					{Name: "Sub-Workflow Isolado (Recomendado - Clean UI)", Value: "subworkflow"},
-					{Name: "Inline (No mesmo Canvas)", Value: "inline"},
+					{Name: "Sub-Workflow Isolado (Clean UI)", Value: "subworkflow"},
 				},
-				Description: "Sub-Workflow mantém o canvas principal limpo e modular. Inline utiliza os sockets inferiores deste nó.",
+				Description: "Sub-agentes correm sempre num sub-workflow isolado, mantendo o canvas principal limpo e modular.",
 			},
 			{
 				DisplayName: "Sub-Workflow do Especialista",
 				Name:        "workflowId",
 				Type:        "string",
-				Placeholder: "Selecione ou informe o ID do workflow do sub-agente",
-				Description: "ID do workflow iniciado pelo trigger 'Ao ser chamado por Agente / Workflow'.",
+				Placeholder: "Selecione um workflow iniciado por 'Called by Agent'",
+				Description: "ID do workflow iniciado pelo trigger 'Called by Agent'. A lista mostra apenas workflows elegíveis.",
+				// Consumed by the editor: restricts the workflow picker to workflows that start with
+				// CALLED_BY_AGENT_TRIGGER, so a supervisor cannot delegate to a workflow that is not
+				// callable by an agent.
+				TypeOptions: map[string]any{"onlyAgentCallable": true},
 			},
 			{
-				DisplayName: "System Instructions / Persona (Inline)",
+				DisplayName: "System Instructions / Persona (Fallback)",
 				Name:        "systemMessage",
 				Type:        "string",
 				TypeOptions: map[string]any{"rows": 3},
 				Default:     "Você é um agente especialista autônomo e altamente preciso. Resolva a solicitação com excelência.",
-				Description: "Instruções específicas para o sub-agente (usado se modo Inline ou como fallback).",
+				Description: "Instruções específicas para o sub-agente, usadas quando o sub-workflow não define a sua própria persona.",
 			},
 			{
 				DisplayName: "Max Iterations",

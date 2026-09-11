@@ -1,5 +1,7 @@
 import axios, { AxiosError, AxiosRequestConfig } from "axios";
 import Cookies from "js-cookie";
+import { appPath } from "./app-path";
+import { clearStoredSession } from "./session-storage";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8080/api";
 
@@ -24,6 +26,27 @@ api.interceptors.request.use((config) => {
 
   return config;
 });
+
+// A rejected token must end the session on the client too, otherwise the app keeps rendering
+// authenticated pages whose every request fails. The guard on /auth/me is excluded so the router can
+// perform its own client-side redirect instead of fighting a full page reload.
+api.interceptors.response.use(
+  (response) => response,
+  (error: AxiosError) => {
+    const status = error.response?.status;
+    const url = error.config?.url || "";
+
+    if (status === 401 && !url.includes("/auth/me") && !url.includes("/auth/login")) {
+      clearStoredSession();
+
+      if (typeof window !== "undefined" && !window.location.pathname.startsWith(appPath("/login"))) {
+        window.location.href = appPath("/login");
+      }
+    }
+
+    return Promise.reject(error);
+  },
+);
 
 export async function fetchApi(endpoint: string, options: AxiosRequestConfig & { body?: any; cache?: any } = {}) {
   try {

@@ -27,7 +27,11 @@ var CodeNodeDescriptor = NodeDescriptor{
 			Name:        "variableName",
 			Type:        "string",
 			Default:     "items", // Padrão para manter compatibilidade
-			Description: "The name to store the result in the workflow context (e.g. use {{processedUsers[0]}} in next nodes).",
+			// The engine publishes the node's whole output object under this name, so the returned
+			// items end up one level deeper: <name>.<name>[i]. The previous example
+			// ({{processedUsers[0]}}) did not match the runtime and produced "cannot use int to get
+			// an element from map" errors.
+			Description: "Key where the result is published. Returned items are addressed as {{name.name[0]}} (e.g. {{processedUsers.processedUsers[0]}}), the item count as {{name.count}} and console logs as {{name.logs}}.",
 		},
 		{
 			DisplayName: "Execution Mode",

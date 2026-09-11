@@ -166,14 +166,17 @@ export function useWorkflows({
   limit = 10,
   all = false,
   folderId = "",
+  triggerType = "",
 }: {
   page?: number;
   limit?: number;
   all?: boolean;
   folderId?: string;
+  /** Only return workflows whose trigger matches this node type (e.g. CALLED_BY_AGENT_TRIGGER). */
+  triggerType?: string;
 } = {}) {
   return useQuery({
-    queryKey: ["workflows", page, limit, all, folderId],
+    queryKey: ["workflows", page, limit, all, folderId, triggerType],
     queryFn: async () => {
       const query = new URLSearchParams({
         page: page.toString(),
@@ -181,6 +184,7 @@ export function useWorkflows({
       });
       if (all) query.append("all", "true");
       if (folderId) query.append("folder_id", folderId);
+      if (triggerType) query.append("trigger_type", triggerType);
 
       const res = await clientFetchApi(`/workflows?${query.toString()}`);
       if (!res) {

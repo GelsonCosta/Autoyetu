@@ -48,11 +48,13 @@ func (gv *GraphValidator) ValidateAndHeal(graph *domain.GeneratedWorkflowGraph, 
 		}
 
 		desc, exists := node_definition.GetGlobalDescriptor(node.Type)
-		if !exists && node.Type == "" {
-			node.Type = "CUSTOM_NODE"
+		if !exists {
+			// Unknown types are reported by Validate() with actionable suggestions. The node is
+			// kept so the user can see what the model intended instead of losing it silently.
+			desc = node_definition.NodeDescriptor{}
 		}
 
-		if node.Name == "" {
+		if node.Name == "" && desc.DisplayName != "" {
 			node.Name = desc.DisplayName
 		}
 
@@ -88,14 +90,16 @@ func (gv *GraphValidator) ValidateAndHeal(graph *domain.GeneratedWorkflowGraph, 
 			}
 		}
 
-		// Check required properties and populate warnings
+		// Deterministically fill declared per-property defaults for values the model left empty.
+		// This removes a whole class of avoidable LLM repair round-trips.
 		for _, prop := range desc.Properties {
-			if prop.Required && prop.Name != "variableName" && prop.Name != "aiDescription" {
-				val, exists := node.Data[prop.Name]
-				if !exists || val == nil || val == "" {
-					graph.Warnings = append(graph.Warnings, fmt.Sprintf("Nó '%s' (%s): campo obrigatório '%s' precisa ser configurado.", node.Name, desc.DisplayName, prop.DisplayName))
-				}
+			if prop.Default == nil {
+				continue
 			}
+			if val, ok := node.Data[prop.Name]; ok && val != nil && val != "" {
+				continue
+			}
+			node.Data[prop.Name] = prop.Default
 		}
 
 		filteredNodes = append(filteredNodes, node)
@@ -272,38 +276,28 @@ func isSatelliteSubNode(nodeType string) bool {
 }
 
 func healNodeType(t string) string {
-	upper := strings.ToUpper(t)
-	switch upper {
-	case "GEMINI", "GOOGLE_GEMINI", "GEMINI_MODEL", "GEMINI_CHAT":
-		return "GEMINI_CHAT_MODEL"
-	case "OPENAI", "OPENAI_MODEL", "GPT4", "GPT-4":
-		return "OPENAI_CHAT_MODEL"
-	case "DEEPSEEK", "DEEPSEEK_CHAT":
-		return "DEEPSEEK_CHAT_MODEL"
-	case "MEMORY", "BUFFER_MEMORY", "WINDOW_MEMORY":
-		return "AI_MEMORY_WINDOW_BUFFER"
-	case "SUBAGENT", "SUB_AGENT", "AGENT_TOOL":
-		return "AI_TOOL_AGENT"
-	case "IF", "CONDITION", "BRANCH", "IF_CONDITION":
-		return "IF"
-	case "WEBHOOK", "WEBHOOK_TRIGGER":
-		return "WEBHOOK_TRIGGER"
-	case "SCHEDULE", "CRON", "CRON_TRIGGER", "SCHEDULE_TRIGGER":
-		return "SCHEDULE_TRIGGER"
-	case "MANUAL", "MANUAL_TRIGGER":
-		return "MANUAL_TRIGGER"
-	case "CALLED_BY_AGENT", "SUBWORKFLOW_TRIGGER":
-		return "CALLED_BY_AGENT_TRIGGER"
-	case "GOOGLE_SHEETS", "SHEETS", "GOOGLE_SHEETS_APPEND", "SHEETS_APPEND", "GOOGLE_SHEETS_ROW":
-		return "GOOGLE_SHEETS_APPEND_ROW"
-	case "SLACK", "SLACK_MESSAGE", "SLACK_SEND":
-		return "SLACK_SEND_MESSAGE"
-	case "HTTP", "REST_API", "API_REQUEST":
-		return "HTTP_REQUEST"
-	case "INITIAL":
+	trimmed := strings.TrimSpace(t)
+	if trimmed == "" {
+		return ""
+	}
+
+	if strings.EqualFold(trimmed, "INITIAL") {
 		return "INITIAL"
 	}
-	return t
+
+	// Resolve against the live registry: exact match, alias table, normalization, conservative
+	// containment. Unknown identifiers fall through unchanged and are reported by Validate().
+	if canonical, ok := node_definition.ResolveNodeType(trimmed, ""); ok {
+		return canonical
+	}
+
+	// Registry-free fallback: still map well-known aliases so behaviour is stable when the
+	// registry is not initialised (unit tests, workers bootstrapping).
+	if target, ok := node_definition.NodeTypeAliases[node_definition.NormalizeTypeKey(trimmed)]; ok {
+		return target
+	}
+
+	return trimmed
 }
 
 func healSourceHandle(sourceType string, handle string) string {

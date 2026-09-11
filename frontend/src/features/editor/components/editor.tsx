@@ -493,7 +493,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         </Panel>
         <Panel position="top-right">
           <div className="flex items-center gap-2">
-            <AIAssistantButton />
+            <AIAssistantButton workflowId={workflowId} />
             <WorkflowImportExport workflowId={workflowId} />
             <AddNodeButton />
           </div>

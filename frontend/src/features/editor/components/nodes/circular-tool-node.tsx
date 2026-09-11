@@ -200,7 +200,7 @@ export const CircularToolNode = memo((props: CircularToolNodeProps) => {
         <div
           className={`relative w-10 h-10 rounded-lg bg-card border border-border shadow-xs hover:border-primary/50 hover:shadow-sm transition-all duration-150 flex items-center justify-center ${
             isLoading ? "border-amber-500/80 ring-1 ring-amber-500/30" : isSuccess ? "border-emerald-500/60" : isError ? "border-destructive/60" : ""
-          }`}
+          } ${props.selected ? "ring-2 ring-primary/80 border-primary" : ""}`}
         >
           {/* Service / Node Icon */}
           <div className="relative z-10 w-5 h-5 flex items-center justify-center">

@@ -70,18 +70,25 @@ export interface AIAssistantMessage {
   role: "user" | "assistant";
   content: string;
   thinking?: string;
-  architectureType?: "deterministic" | "agentic" | "multi_agent_subworkflow" | "multi_agent_inline";
+  architectureType?: "deterministic" | "agentic" | "multi_agent_subworkflow";
   subWorkflows?: { id: string; name: string; description: string }[];
   plan?: any;
   warnings?: string[];
   timestamp: number;
 }
 
-export const aiAssistantOpenAtom = atom<boolean>(false);
+/**
+ * Open state of the copilot, keyed by workflow id.
+ *
+ * A single boolean made the drawer open/closed state leak across workflows: leaving it open in one
+ * workflow forced it open in every other one. Each workflow now remembers its own state, so opening
+ * another workflow starts closed while returning to the previous one restores what it had.
+ */
+export const aiAssistantOpenByWorkflowAtom = atom<Record<string, boolean>>({});
 export const aiAssistantMessagesAtom = atom<AIAssistantMessage[]>([]);
 export const aiAssistantGeneratingAtom = atom<boolean>(false);
 export const aiAssistantCurrentStageAtom = atom<string>("");
-export const aiAssistantModelAtom = atom<string>("deepseek-v4-flash");
+export const aiAssistantModelAtom = atom<string>("deepseek-flash");
 
 // New streaming & review state atoms
 export const aiAssistantThinkingAtom = atom<string>("");
@@ -90,5 +97,6 @@ export const aiAssistantPlanAtom = atom<any | null>(null);
 export const aiAssistantWarningsAtom = atom<string[]>([]);
 export const aiAssistantAutoApplyAtom = atom<boolean>(false);
 export const aiAssistantConversationIdAtom = atom<string | null>(null);
+export const aiAssistantToolActivityAtom = atom<{ tool: string; status: string; summary: string }[]>([]);
 
 

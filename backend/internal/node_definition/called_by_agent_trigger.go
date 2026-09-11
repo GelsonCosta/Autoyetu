@@ -2,10 +2,13 @@ package node_definition
 
 import "github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
 
+// CalledByAgentTriggerDescriptor starts a sub-workflow invoked by an AI Agent (or by another
+// workflow's "Call Workflow" node). Display names are kept in English for consistency with the rest
+// of the catalog; the copilot's own narrative stays in Portuguese.
 var CalledByAgentTriggerDescriptor = NodeDescriptor{
 	Type:           "CALLED_BY_AGENT_TRIGGER",
-	DisplayName:    "Ao ser chamado por Agente / Workflow",
-	Description:    "Inicia este workflow quando invocado autonomamente como ferramenta por outro AI Agent ou por uma chamada de sub-workflow.",
+	DisplayName:    "Called by Agent",
+	Description:    "Starts this workflow when another AI Agent invokes it as a tool, or when another workflow calls it as a sub-workflow.",
 	Icon:           "bot",
 	Category:       "trigger",
 	RootCategoryID: "triggers",
@@ -21,15 +24,15 @@ var CalledByAgentTriggerDescriptor = NodeDescriptor{
 			DisplayName: "Node Name",
 			Name:        "name",
 			Type:        "string",
-			Default:     "Ao ser chamado por Agente",
-			Description: "Nome descritivo para o gatilho deste sub-agente.",
+			Default:     "Called by Agent",
+			Description: "Descriptive name for this sub-agent trigger.",
 		},
 		{
 			DisplayName: "Variable Name",
 			Name:        "variableName",
 			Type:        "string",
 			Default:     "input",
-			Description: "Nome para referenciar a instrução/query enviada pelo agente supervisor: {{input.query}} ou {{input.caller}}.",
+			Description: "Key used to reference the instruction sent by the supervisor agent: {{input.query}} or {{input.caller}}.",
 		},
 	},
 }

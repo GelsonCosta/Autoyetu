@@ -6,6 +6,7 @@ import (
 
 	json "github.com/goccy/go-json"
 
+	"github.com/gelsoncosta/autoyetu/pkg/template"
 	"github.com/tidwall/sjson"
 )
 
@@ -23,11 +24,13 @@ func getArrayFromContext(ctx map[string]any, path string) ([]any, error) {
 			return nil, nil
 		}
 		if idx, err := strconv.Atoi(part); err == nil {
-			if arr, ok := current.([]any); ok && idx >= 0 && idx < len(arr) {
-				current = arr[idx]
-			} else {
+			// Nodes publish typed slices ([]map[string]any); indexing only []any silently broke every
+			// path with an explicit index.
+			indexed := template.IndexValue(current, idx)
+			if indexed == nil {
 				return nil, nil
 			}
+			current = indexed
 		} else {
 			if m, ok := current.(map[string]any); ok {
 				current = m[part]
@@ -64,11 +67,11 @@ func getValueByPath(current any, path string) any {
 			return nil
 		}
 		if idx, err := strconv.Atoi(part); err == nil {
-			if arr, ok := current.([]any); ok && idx >= 0 && idx < len(arr) {
-				current = arr[idx]
-			} else {
+			indexed := template.IndexValue(current, idx)
+			if indexed == nil {
 				return nil
 			}
+			current = indexed
 		} else {
 			if m, ok := current.(map[string]any); ok {
 				current = m[part]

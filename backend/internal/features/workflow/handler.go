@@ -62,8 +62,9 @@ func (h *Handler) List(c *gin.Context) {
 	search := strings.TrimSpace(c.Query("search"))
 	folderID := c.Query("folder_id")
 	all := c.Query("all") == "true" || folderID == "all" || folderID == "*"
+	triggerType := strings.TrimSpace(c.Query("trigger_type"))
 
-	workflows, total, folderPaths, err := h.service.List(workspaceID, roleStr, page, limit, search, folderID, all)
+	workflows, total, folderPaths, err := h.service.List(workspaceID, roleStr, page, limit, search, folderID, all, triggerType)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao listar workflows"})
 		return

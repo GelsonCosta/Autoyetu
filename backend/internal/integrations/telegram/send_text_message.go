@@ -208,7 +208,11 @@ func ExecuteSendMessage(ctx context.Context, params orchestrator.ExecutorParams)
 		return nil, fmt.Errorf("chatId é obrigatório — configure o campo Chat ID ou conecte a um trigger do Telegram")
 	}
 
-	text, _ := template.Render(getString(params.Data, "text", ""), params.Context)
+	// A blank variable would reach the chat unnoticed; the reporter leaves a trace of what came out
+	// empty without changing the message.
+	messageReporter := template.NewReporter()
+	text := messageReporter.Render(getString(params.Data, "text", ""), params.Context)
+	messageReporter.LogMissing("Telegram Send Message", params.NodeID)
 	text = strings.TrimSpace(text)
 
 	// Fallback para output de nó AI Agent ou texto anterior se não configurado explicitamente

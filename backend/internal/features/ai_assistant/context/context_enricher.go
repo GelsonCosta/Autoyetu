@@ -102,12 +102,110 @@ func (ce *ContextEnricher) BuildEnrichedContext(ctx context.Context, req domain.
 	}
 
 	return &domain.EnrichedContext{
+		WorkspaceID:          req.WorkspaceID,
 		CatalogSummary:       catalogSummary,
 		CredentialsSummary:   credsBuilder.String(),
 		AvailableCredentials: creds,
 		NodePropertySchemas:  nodeSchemas,
 		CurrentCanvasState:   canvasBuilder.String(),
+		ObservedOutputs:      ce.buildObservedOutputs(ctx, req.WorkflowID),
 	}, nil
+}
+
+// observedOutputsLimit bounds how much real data is sent to the model.
+const (
+	observedOutputsMaxNodes = 8
+	observedOutputMaxChars  = 900
+)
+
+// buildObservedOutputs renders the actual node outputs of the last execution of the workflow.
+//
+// Paths are the single most error-prone part of generated workflows, and they cannot be derived
+// from the catalog alone: a node's shape is only known after it runs. The engine already persists
+// that (model.NodeIOData), so the copilot can ground its bindings in evidence instead of guessing.
+func (ce *ContextEnricher) buildObservedOutputs(ctx context.Context, workflowID string) string {
+	if ce.db == nil || workflowID == "" {
+		return ""
+	}
+
+	var executionID string
+	if err := ce.db.WithContext(ctx).
+		Model(&model.Execution{}).
+		Select("id").
+		Where("workflow_id = ?", workflowID).
+		Order("started_at desc").
+		Limit(1).
+		Scan(&executionID).Error; err != nil || executionID == "" {
+		return ""
+	}
+
+	var records []model.NodeIOData
+	if err := ce.db.WithContext(ctx).
+		Where("execution_id = ?", executionID).
+		Order("created_at asc").
+		Limit(observedOutputsMaxNodes * 3).
+		Find(&records).Error; err != nil || len(records) == 0 {
+		return ""
+	}
+
+	// Nodes of the current draft: only they can appear in a new plan.
+	var workflow model.Workflow
+	nodeNames := map[string]string{}
+	if err := ce.db.WithContext(ctx).
+		Preload("Nodes").
+		First(&workflow, "id = ?", workflowID).Error; err == nil {
+		for _, node := range workflow.Nodes {
+			variableName, _ := node.Data["variableName"].(string)
+			label := node.Name
+			if variableName != "" {
+				label = fmt.Sprintf("%s (%s)", node.Name, variableName)
+			}
+			nodeNames[node.ID] = label
+		}
+	}
+
+	var sb strings.Builder
+	rendered := 0
+	for _, record := range records {
+		if rendered >= observedOutputsMaxNodes {
+			break
+		}
+		if len(record.OutputData) == 0 {
+			continue
+		}
+
+		label := nodeNames[record.NodeID]
+		if label == "" {
+			label = record.NodeID
+		}
+
+		sb.WriteString(fmt.Sprintf("- %s (run %d): %s\n",
+			label, record.RunIndex, truncateJSON(encodeJSON(record.OutputData), observedOutputMaxChars)))
+		rendered++
+	}
+
+	if rendered == 0 {
+		return ""
+	}
+
+	return sb.String()
+}
+
+// truncateJSON keeps the beginning of a payload, which is where the top-level shape lives.
+func encodeJSON(payload model.JSON) string {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
+}
+
+func truncateJSON(payload string, maxChars int) string {
+	trimmed := strings.TrimSpace(payload)
+	if len(trimmed) <= maxChars {
+		return trimmed
+	}
+	return trimmed[:maxChars] + "... [truncado]"
 }
 
 // buildNodePropertySchemasForDescriptors generates compact schemas for selected relevant descriptors only

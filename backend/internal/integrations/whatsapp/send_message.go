@@ -129,7 +129,11 @@ func ExecuteSendMessage(ctx context.Context, params orchestrator.ExecutorParams)
 		}
 	}
 
-	text, _ := template.Render(getString(params.Data, "text", ""), params.Context)
+	// A blank variable would reach the recipient unnoticed; the reporter leaves a trace of what came
+	// out empty without changing the message.
+	messageReporter := template.NewReporter()
+	text := messageReporter.Render(getString(params.Data, "text", ""), params.Context)
+	messageReporter.LogMissing("WhatsApp Send Message", params.NodeID)
 	text = strings.TrimSpace(text)
 
 	// Fallbacks para texto da mensagem (output do AI Agent ou text)
@@ -195,4 +199,3 @@ func ExecuteSendMessage(ctx context.Context, params orchestrator.ExecutorParams)
 		"to":    to,
 	}, nil
 }
-

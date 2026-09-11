@@ -34,6 +34,7 @@ export const BaseTriggerNode = memo(
     onSettings,
     onDoubleClick,
     hasWarning,
+    selected,
   }: BaseTriggerNodeProps) => {
     const { setNodes, setEdges } = useReactFlow();
 
@@ -63,6 +64,7 @@ export const BaseTriggerNode = memo(
           <BaseNode
             status={status}
             hasWarning={hasWarning}
+            selected={selected}
             onDoubleClick={onDoubleClick}
             className="w-[54px] h-[54px] min-w-[54px] rounded-lg border-l-3 border-l-primary relative group transition-[height,min-height] duration-200"
             style={{ minHeight }}

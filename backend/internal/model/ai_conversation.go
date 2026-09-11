@@ -29,5 +29,9 @@ type AIMessage struct {
 	Content        string         `json:"content" gorm:"type:text;not null"`
 	Thinking       string         `json:"thinking,omitempty" gorm:"type:text"`
 	PlanJSON       datatypes.JSON `json:"plan,omitempty" gorm:"type:jsonb"`
+	// CanvasJSON snapshots the editor state associated with this turn, enabling "restore to this
+	// message". On a user message it holds the canvas as it was before the prompt; on an assistant
+	// message it holds the canvas produced by the plan.
+	CanvasJSON     datatypes.JSON `json:"canvas,omitempty" gorm:"type:jsonb"`
 	CreatedAt      time.Time      `json:"created_at" gorm:"index"`
 }

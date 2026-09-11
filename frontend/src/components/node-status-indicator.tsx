@@ -41,8 +41,11 @@ export const BorderLoadingIndicator = ({
   className?: string;
 }) => {
   return (
-    <>
-      <div className="absolute -left-[2px] -top-[2px] h-[calc(100%+4px)] w-[calc(100%+4px)]">
+    // The wrapper is `relative` on purpose: the ring below is absolutely positioned, and without a
+    // positioned parent it measures itself against the whole React Flow node element (which is larger
+    // than the card), so the outline did not match the node's size.
+    <div className="relative">
+      <div className="pointer-events-none absolute -left-[2px] -top-[2px] h-[calc(100%+4px)] w-[calc(100%+4px)]">
         <style>
           {`
         @keyframes spin {
@@ -70,7 +73,7 @@ export const BorderLoadingIndicator = ({
         </div>
       </div>
       {children}
-    </>
+    </div>
   );
 };
 
@@ -82,15 +85,17 @@ const StatusBorder = ({
   className?: string;
 }) => {
   return (
-    <>
+    <div className="relative">
       <div
         className={cn(
-          "absolute -left-[2px] -top-[2px] h-[calc(100%+4px)] w-[calc(100%+4px)] rounded-md border-3",
+          // The radius comes from the caller so the outline always matches the card it surrounds;
+          // a fixed radius here disagreed with the node's own rounding (rounded-lg / rounded-xl).
+          "pointer-events-none absolute -left-[2px] -top-[2px] h-[calc(100%+4px)] w-[calc(100%+4px)] rounded-lg border-3",
           className,
         )}
       />
       {children}
-    </>
+    </div>
   );
 };
 

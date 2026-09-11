@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
@@ -21,13 +22,22 @@ type NodeRegistry struct {
 var (
 	globalRegistry   *NodeRegistry
 	globalRegistryMu sync.RWMutex
+	registryRevision atomic.Uint64
 )
+
+// RegistryRevision returns a monotonically increasing counter that changes whenever the node
+// catalog is modified. Caches keyed by it are invalidated automatically when custom nodes are
+// created, updated or removed.
+func RegistryRevision() uint64 {
+	return registryRevision.Load()
+}
 
 // SetGlobalRegistry sets the singleton global node registry
 func SetGlobalRegistry(r *NodeRegistry) {
 	globalRegistryMu.Lock()
 	defer globalRegistryMu.Unlock()
 	globalRegistry = r
+	registryRevision.Add(1)
 }
 
 // GetGlobalExecutor retrieves the registered executor for any node type globally
@@ -106,6 +116,7 @@ func (r *NodeRegistry) Register(desc NodeDescriptor, exec orchestrator.Executor)
 	if exec != nil {
 		r.executors[desc.Type] = exec
 	}
+	registryRevision.Add(1)
 }
 
 // RegisterComingSoon registers a descriptor without an executor (for "Coming Soon" nodes).
@@ -116,6 +127,7 @@ func (r *NodeRegistry) RegisterComingSoon(desc NodeDescriptor) {
 	defer r.mu.Unlock()
 	r.descriptors[desc.Type] = desc
 	r.builtinTypes[desc.Type] = true
+	registryRevision.Add(1)
 }
 
 // RegisterCustom registers or updates a custom node type dynamically.
@@ -134,6 +146,7 @@ func (r *NodeRegistry) RegisterCustom(desc NodeDescriptor, exec orchestrator.Exe
 			r.executors[versionKey] = exec
 		}
 	}
+	registryRevision.Add(1)
 }
 
 
@@ -149,6 +162,7 @@ func (r *NodeRegistry) UnregisterCustom(nodeType string) {
 			delete(r.executors, k)
 		}
 	}
+	registryRevision.Add(1)
 }
 
 // GetDescriptor returns the descriptor for a node type.

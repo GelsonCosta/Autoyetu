@@ -12,8 +12,22 @@ import (
 
 // CatalogProvider implements domain.ICatalogProvider
 type CatalogProvider struct {
-	mu            sync.RWMutex
-	cachedSummary map[string]string // key = workspaceID
+	mu sync.RWMutex
+
+	// Caches are invalidated automatically through node_definition.RegistryRevision(), which changes
+	// whenever the catalog is modified (custom nodes created, updated or removed).
+	descriptors map[string]cachedDescriptors
+	summaries   map[string]cachedSummary
+}
+
+type cachedDescriptors struct {
+	revision    uint64
+	descriptors []node_definition.NodeDescriptor
+}
+
+type cachedSummary struct {
+	revision uint64
+	summary  string
 }
 
 var _ domain.ICatalogProvider = (*CatalogProvider)(nil)
@@ -21,29 +35,55 @@ var _ domain.ICatalogProvider = (*CatalogProvider)(nil)
 // NewCatalogProvider creates a new CatalogProvider instance
 func NewCatalogProvider() *CatalogProvider {
 	return &CatalogProvider{
-		cachedSummary: make(map[string]string),
+		descriptors: make(map[string]cachedDescriptors),
+		summaries:   make(map[string]cachedSummary),
 	}
+}
+
+// descriptorsForWorkspace returns the workspace catalog, reusing the previous result while the
+// registry revision is unchanged.
+func (cp *CatalogProvider) descriptorsForWorkspace(workspaceID string) []node_definition.NodeDescriptor {
+	revision := node_definition.RegistryRevision()
+
+	cp.mu.RLock()
+	entry, ok := cp.descriptors[workspaceID]
+	cp.mu.RUnlock()
+	if ok && entry.revision == revision {
+		return entry.descriptors
+	}
+
+	descriptors := node_definition.GetGlobalRegistryDescriptors(workspaceID)
+
+	cp.mu.Lock()
+	cp.descriptors[workspaceID] = cachedDescriptors{revision: revision, descriptors: descriptors}
+	cp.mu.Unlock()
+
+	return descriptors
 }
 
 // IsValidNodeType checks whether a node type is recognized in the global registry
 func (cp *CatalogProvider) IsValidNodeType(nodeType string, workspaceID string) bool {
-	desc, exists := node_definition.GetGlobalDescriptor(nodeType)
-	if !exists {
-		return false
-	}
-	if desc.ComingSoon {
-		return false
-	}
-	if desc.IsCustom && workspaceID != "" && desc.WorkspaceID != workspaceID {
-		return false
-	}
-	return true
+	return node_definition.IsTypeAllowed(nodeType, workspaceID)
 }
 
 // GetSummarizedCatalog generates a complete summary of all available nodes
 func (cp *CatalogProvider) GetSummarizedCatalog(workspaceID string) (string, error) {
-	descriptors := node_definition.GetGlobalRegistryDescriptors(workspaceID)
-	return formatCatalogOutput(descriptors), nil
+	revision := node_definition.RegistryRevision()
+
+	cp.mu.RLock()
+	entry, ok := cp.summaries[workspaceID]
+	cp.mu.RUnlock()
+	if ok && entry.revision == revision {
+		return entry.summary, nil
+	}
+
+	summary := formatCatalogOutput(cp.descriptorsForWorkspace(workspaceID))
+
+	cp.mu.Lock()
+	cp.summaries[workspaceID] = cachedSummary{revision: revision, summary: summary}
+	cp.mu.Unlock()
+
+	return summary, nil
 }
 
 // GetRelevantCatalog dynamically retrieves token-optimized nodes matching the user query
@@ -51,7 +91,7 @@ func (cp *CatalogProvider) GetRelevantCatalog(
 	workspaceID string,
 	query string,
 ) (string, []node_definition.NodeDescriptor, error) {
-	descriptors := node_definition.GetGlobalRegistryDescriptors(workspaceID)
+	descriptors := cp.descriptorsForWorkspace(workspaceID)
 
 	// 1. Core nodes that are always included in the prompt
 	alwaysIncluded := map[string]bool{

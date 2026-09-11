@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -98,6 +99,14 @@ func (r *ConversationRepository) SaveMessage(ctx context.Context, msg domain.AIM
 		}
 	}
 
+	var canvasJSON datatypes.JSON
+	if msg.Canvas != nil {
+		bytes, err := json.Marshal(msg.Canvas)
+		if err == nil {
+			canvasJSON = datatypes.JSON(bytes)
+		}
+	}
+
 	dbMsg := model.AIMessage{
 		ID:             msg.ID,
 		ConversationID: msg.ConversationID,
@@ -105,6 +114,7 @@ func (r *ConversationRepository) SaveMessage(ctx context.Context, msg domain.AIM
 		Content:        msg.Content,
 		Thinking:       msg.Thinking,
 		PlanJSON:       planJSON,
+		CanvasJSON:     canvasJSON,
 		CreatedAt:      msg.CreatedAt,
 	}
 
@@ -147,10 +157,108 @@ func (r *ConversationRepository) GetConversationHistory(ctx context.Context, con
 			Content:        m.Content,
 			Thinking:       m.Thinking,
 			Plan:           plan,
+			Canvas:         decodeJSON(m.CanvasJSON),
 			CreatedAt:      m.CreatedAt,
 		}
 	}
 	return dtos, nil
+}
+
+// RewindConversation deletes every message created after the target one (including same-instant
+// siblings) and returns the target message, which carries the canvas snapshot to restore.
+func (r *ConversationRepository) RewindConversation(
+	ctx context.Context,
+	conversationID string,
+	messageID string,
+) (*domain.AIMessageDTO, error) {
+	if r.db == nil {
+		return nil, fmt.Errorf("base de dados não configurada")
+	}
+	if conversationID == "" || messageID == "" {
+		return nil, fmt.Errorf("conversa e mensagem são obrigatórias")
+	}
+
+	var target model.AIMessage
+	if err := r.db.WithContext(ctx).
+		Where("id = ? AND conversation_id = ?", messageID, conversationID).
+		First(&target).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("mensagem não encontrada nesta conversa")
+		}
+		return nil, fmt.Errorf("falha ao carregar a mensagem: %w", err)
+	}
+
+	return r.rewindAfter(ctx, &target)
+}
+
+// RewindConversationByIndex is the positional variant used by editors that track the conversation
+// locally: the index is the 0-based position of the message in chronological order.
+func (r *ConversationRepository) RewindConversationByIndex(
+	ctx context.Context,
+	conversationID string,
+	index int,
+) (*domain.AIMessageDTO, error) {
+	if r.db == nil {
+		return nil, fmt.Errorf("base de dados não configurada")
+	}
+	if conversationID == "" {
+		return nil, fmt.Errorf("conversa é obrigatória")
+	}
+	if index < 0 {
+		return nil, fmt.Errorf("índice de mensagem inválido")
+	}
+
+	var messages []model.AIMessage
+	if err := r.db.WithContext(ctx).
+		Where("conversation_id = ?", conversationID).
+		Order("created_at asc, id asc").
+		Find(&messages).Error; err != nil {
+		return nil, fmt.Errorf("falha ao carregar a conversa: %w", err)
+	}
+	if index >= len(messages) {
+		return nil, fmt.Errorf("a mensagem %d não existe nesta conversa", index)
+	}
+
+	target := messages[index]
+	return r.rewindAfter(ctx, &target)
+}
+
+// rewindAfter deletes every message that came after the target and returns it.
+func (r *ConversationRepository) rewindAfter(ctx context.Context, target *model.AIMessage) (*domain.AIMessageDTO, error) {
+	if err := r.db.WithContext(ctx).
+		Where("conversation_id = ?", target.ConversationID).
+		Where("created_at > ? OR (created_at = ? AND id <> ?)", target.CreatedAt, target.CreatedAt, target.ID).
+		Delete(&model.AIMessage{}).Error; err != nil {
+		return nil, fmt.Errorf("falha ao remover as mensagens seguintes: %w", err)
+	}
+
+	var plan any
+	if len(target.PlanJSON) > 0 {
+		_ = json.Unmarshal(target.PlanJSON, &plan)
+	}
+
+	return &domain.AIMessageDTO{
+		ID:             target.ID,
+		ConversationID: target.ConversationID,
+		Role:           target.Role,
+		Content:        target.Content,
+		Thinking:       target.Thinking,
+		Plan:           plan,
+		Canvas:         decodeJSON(target.CanvasJSON),
+		CreatedAt:      target.CreatedAt,
+	}, nil
+}
+
+// decodeJSON turns a stored JSON column into a generic value for API responses.
+func decodeJSON(raw datatypes.JSON) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return nil
+	}
+	return decoded
 }
 
 func (r *ConversationRepository) ListConversations(ctx context.Context, workflowID string) ([]domain.AIConversationDTO, error) {
@@ -197,6 +305,7 @@ func mapConversationToDTO(c *model.AIConversation) *domain.AIConversationDTO {
 			Content:        m.Content,
 			Thinking:       m.Thinking,
 			Plan:           plan,
+			Canvas:         decodeJSON(m.CanvasJSON),
 			CreatedAt:      m.CreatedAt,
 		})
 	}

@@ -9,10 +9,92 @@ import {
   ArrowRight,
   ShieldCheck,
   Check,
+  ChevronDown,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { CredentialBindingDropdown, WorkspaceCredentialItem } from "./credential-binding-dropdown";
+import { ResourceBindingDropdown, PendingResourceField } from "./resource-binding-dropdown";
+import { useNodeDescriptors, findDescriptor } from "../../hooks/use-node-descriptors";
 import { cn } from "@/lib/utils";
+
+/** Fields the model manages itself and that must not be edited in the review panel. */
+const INTERNAL_FIELDS = new Set(["label", "variableName", "status", "workflowId", "credentialId", "aiDescription"]);
+
+interface NodeParamsEditorProps {
+  node: any;
+  onChange: (nodeId: string, key: string, value: any) => void;
+}
+
+/**
+ * Minimal parameter editor: lets the user fix a URL, a condition or a message before applying the
+ * plan, instead of having to apply it and edit the node afterwards.
+ */
+const NodeParamsEditor: React.FC<NodeParamsEditorProps> = ({ node, onChange }) => {
+  const [open, setOpen] = useState(false);
+
+  const entries = Object.entries(node.data || {}).filter(([key]) => !INTERNAL_FIELDS.has(key));
+  if (entries.length === 0) return null;
+
+  return (
+    <div className="rounded-lg border border-border/50 bg-muted/20">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        className="w-full flex items-center justify-between px-2 py-1.5 text-[10.5px] text-muted-foreground hover:text-foreground transition-colors"
+      >
+        <span className="flex items-center gap-1.5">
+          <SlidersHorizontal className="size-2.5" />
+          <span className="font-mono">{node.type}</span>
+          <span className="truncate max-w-[180px]">{node.name || node.data?.label}</span>
+        </span>
+        <ChevronDown className={cn("size-3 transition-transform", open && "rotate-180")} />
+      </button>
+
+      {open && (
+        <div className="px-2 pb-2 space-y-1.5">
+          {entries.map(([key, value]) => {
+            const isStructured = typeof value === "object" && value !== null;
+            return (
+              <div key={key} className="space-y-0.5">
+                <label className="text-[10px] font-mono text-muted-foreground/80">{key}</label>
+                {isStructured ? (
+                  <Textarea
+                    value={typeof value === "string" ? value : JSON.stringify(value, null, 0)}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      try {
+                        onChange(node.id, key, JSON.parse(raw));
+                      } catch {
+                        onChange(node.id, key, raw);
+                      }
+                    }}
+                    rows={2}
+                    className="text-[10.5px] font-mono min-h-[38px]"
+                  />
+                ) : (
+                  <input
+                    type={typeof value === "number" ? "number" : "text"}
+                    value={value === null || value === undefined ? "" : String(value)}
+                    onChange={(event) =>
+                      onChange(
+                        node.id,
+                        key,
+                        typeof value === "number" ? Number(event.target.value) : event.target.value,
+                      )
+                    }
+                    className="w-full rounded border border-border/60 bg-background px-1.5 py-1 text-[10.5px] font-mono focus:outline-none focus:border-primary/50"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface PlanReviewPanelProps {
   plan: any;
@@ -28,6 +110,7 @@ export const PlanReviewPanel: React.FC<PlanReviewPanelProps> = ({
   onCancel,
 }) => {
   const [currentPlan, setCurrentPlan] = useState(plan);
+  const { data: descriptors } = useNodeDescriptors();
 
   if (!plan) return null;
 
@@ -53,6 +136,21 @@ export const PlanReviewPanel: React.FC<PlanReviewPanelProps> = ({
     }));
   };
 
+  const handleParamChange = (nodeId: string, key: string, value: any) => {
+    setCurrentPlan((prev: any) => ({
+      ...prev,
+      nodes: prev.nodes.map((node: any) =>
+        node.id === nodeId
+          ? { ...node, data: { ...node.data, [key]: value } }
+          : node,
+      ),
+    }));
+  };
+
+  const editableNodes = nodes.filter(
+    (node: any) => node.data && Object.keys(node.data).some((key) => !INTERNAL_FIELDS.has(key)),
+  );
+
   const nodesNeedingCredentials = nodes.filter(
     (n: any) =>
       n.type?.includes("GOOGLE") ||
@@ -61,6 +159,44 @@ export const PlanReviewPanel: React.FC<PlanReviewPanelProps> = ({
       n.type?.includes("NOTION") ||
       n.data?.credentialId !== undefined
   );
+
+  /**
+   * Dynamic selectors (spreadsheet, worksheet, channel, label…) that the copilot could not fill,
+   * because the values only exist in the user's account. They are resolved here, at review time,
+   * instead of after applying the plan.
+   */
+  const pendingResourceFields: PendingResourceField[] = [];
+  for (const node of nodes) {
+    const descriptor = findDescriptor(descriptors ?? [], node.type);
+    if (!descriptor?.properties) continue;
+
+    for (const property of descriptor.properties) {
+      if (!property.loadOptions?.resourceType) continue;
+
+      const rawValue = node.data?.[property.name];
+      const hasValue =
+        rawValue !== undefined &&
+        rawValue !== null &&
+        String(rawValue).trim() !== "" &&
+        !String(rawValue).includes("{{");
+      if (hasValue) continue;
+
+      pendingResourceFields.push({
+        nodeId: node.id,
+        nodeName: node.name || node.data?.label || node.type,
+        nodeType: node.type,
+        fieldName: property.name,
+        fieldLabel: property.displayName || property.name,
+        resourceType: property.loadOptions.resourceType,
+        dependsOn: property.loadOptions.dependsOn || { credentialId: "credentialId" },
+        currentValue: rawValue,
+      });
+    }
+  }
+
+  const handleResourceBind = (nodeId: string, fieldName: string, value: any) => {
+    handleParamChange(nodeId, fieldName, value);
+  };
 
   return (
     <div className="rounded-xl border border-border/80 bg-card/95 backdrop-blur-md p-3.5 shadow-xl space-y-3 my-2 text-card-foreground">
@@ -148,6 +284,47 @@ export const PlanReviewPanel: React.FC<PlanReviewPanelProps> = ({
                 availableCredentials={availableCredentials}
                 onBind={handleBindCredential}
               />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Parameter editing: fix values before applying instead of after */}
+      {pendingResourceFields.length > 0 && (
+        <div className="space-y-1.5 pt-1 border-t border-border/40">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+              A Escolher Antes de Aplicar
+            </span>
+            <span className="text-[10px] font-mono text-amber-500">
+              {pendingResourceFields.length} campo(s)
+            </span>
+          </div>
+          <p className="text-[10.5px] text-muted-foreground leading-relaxed">
+            Estes campos pertencem à tua conta (planilhas, canais, etiquetas…). O copilot não os
+            inventa: escolhe-os aqui ou aplica o plano e configura-os depois no painel do nó.
+          </p>
+          <div className="space-y-1 max-h-44 overflow-y-auto">
+            {pendingResourceFields.map((field) => (
+              <ResourceBindingDropdown
+                key={`${field.nodeId}-${field.fieldName}`}
+                field={field}
+                nodeData={nodes.find((n: any) => n.id === field.nodeId)?.data || {}}
+                onBind={handleResourceBind}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {editableNodes.length > 0 && (
+        <div className="space-y-1.5 pt-1 border-t border-border/40">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+            Parâmetros do Plano
+          </span>
+          <div className="space-y-1.5 max-h-56 overflow-y-auto">
+            {editableNodes.map((node: any) => (
+              <NodeParamsEditor key={node.id} node={node} onChange={handleParamChange} />
             ))}
           </div>
         </div>

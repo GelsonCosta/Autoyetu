@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Workspace } from "../types";
 import { setActiveWorkspace, createWorkspace } from "../actions/workspace.actions";
+import { appPath } from "@/lib/app-path";
 
 export function WorkspaceSwitcher({
   workspaces,
@@ -53,7 +54,7 @@ export function WorkspaceSwitcher({
 
   const handleSelectWorkspace = async (id: string) => {
     await setActiveWorkspace(id);
-    window.location.href = "/app/dashboard";
+    window.location.href = appPath("/dashboard");
   };
 
   const handleCreateWorkspace = async () => {
@@ -68,7 +69,7 @@ export function WorkspaceSwitcher({
       // Select the new workspace
       if (res.data && res.data.id) {
         await setActiveWorkspace(res.data.id);
-        window.location.href = "/app/dashboard";
+        window.location.href = appPath("/dashboard");
       }
     } else {
       toast.error(res.error || "Falha ao criar workspace");

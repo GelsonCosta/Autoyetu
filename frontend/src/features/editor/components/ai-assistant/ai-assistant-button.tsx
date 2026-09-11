@@ -1,16 +1,14 @@
 "use client";
 
-import { useAtom, useAtomValue } from "jotai";
-import {
-  aiAssistantOpenAtom,
-  aiAssistantGeneratingAtom,
-} from "../../store/atoms";
+import { useAtomValue } from "jotai";
+import { aiAssistantGeneratingAtom } from "../../store/atoms";
+import { useAssistantOpen } from "../../hooks/use-assistant-open";
 import { Bot, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export function AIAssistantButton() {
-  const [isOpen, setIsOpen] = useAtom(aiAssistantOpenAtom);
+export function AIAssistantButton({ workflowId }: { workflowId: string }) {
+  const { isOpen, toggle } = useAssistantOpen(workflowId);
   const isGenerating = useAtomValue(aiAssistantGeneratingAtom);
 
   return (
@@ -18,7 +16,7 @@ export function AIAssistantButton() {
       type="button"
       variant="outline"
       size="sm"
-      onClick={() => setIsOpen(!isOpen)}
+      onClick={toggle}
       className={cn(
         "h-8 px-2.5 gap-2 text-xs font-medium rounded-lg transition-colors border shadow-xs",
         isOpen

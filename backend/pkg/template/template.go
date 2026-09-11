@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -222,6 +223,42 @@ func convertPathToTemplate(expr string) string {
 	return normalizeToken(expr)
 }
 
+// IndexValue indexes any slice type.
+//
+// This used to accept only []any, but the engine publishes slices as []map[string]any (node outputs,
+// input items, sandbox results, HTTP payloads...). Every template such as "codigoRegistos.codigoRegistos[0].entity"
+// or "items[0].id" therefore resolved to nothing at runtime while the editor preview — which is
+// TypeScript and does not care about Go slice types — resolved it correctly. That mismatch is what
+// made dynamic values silently disappear from sent emails and messages.
+func IndexValue(value any, index int) any {
+	if index < 0 {
+		return nil
+	}
+
+	switch typed := value.(type) {
+	case []any:
+		if index < len(typed) {
+			return typed[index]
+		}
+		return nil
+	case []map[string]any:
+		if index < len(typed) {
+			return typed[index]
+		}
+		return nil
+	}
+
+	reflected := reflect.ValueOf(value)
+	switch reflected.Kind() {
+	case reflect.Slice, reflect.Array:
+		if index < reflected.Len() {
+			return reflected.Index(index).Interface()
+		}
+	}
+
+	return nil
+}
+
 // normalizeTemplate garante suporte a JSONPath ($.users.data[0].id) e notação de ponto (my.var)
 func normalizeTemplate(tmpl string) string {
 	return exprRegex.ReplaceAllStringFunc(tmpl, func(match string) string {
@@ -385,11 +422,11 @@ var globalFuncMap = template.FuncMap{
 				return ""
 			}
 			if tok.isIndex {
-				if arr, ok := current.([]any); ok && tok.numVal >= 0 && tok.numVal < len(arr) {
-					current = arr[tok.numVal]
-				} else {
+				indexed := IndexValue(current, tok.numVal)
+				if indexed == nil {
 					return ""
 				}
+				current = indexed
 			} else {
 				if valMap, ok := current.(map[string]any); ok {
 					current = valMap[tok.strVal]

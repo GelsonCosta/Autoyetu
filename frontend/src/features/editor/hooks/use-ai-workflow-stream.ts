@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import Cookies from "js-cookie";
 import { useSetAtom, useAtomValue } from "jotai";
 import {
@@ -13,9 +13,11 @@ import {
   aiAssistantWarningsAtom,
   aiAssistantAutoApplyAtom,
   aiAssistantConversationIdAtom,
+  aiAssistantToolActivityAtom,
   AIAssistantMessage,
 } from "../store/atoms";
 import { fetchApi } from "@/lib/api";
+import { toast } from "sonner";
 
 const getBaseApiUrl = (): string => {
   if (typeof window !== "undefined") {
@@ -28,10 +30,71 @@ const getBaseApiUrl = (): string => {
 
 export interface StreamCallbacks {
   onSubWorkflowCreated?: (subWorkflow: { id: string; name: string; description: string }) => void;
-  onNodeAdded?: (node: any) => void;
-  onEdgeAdded?: (edge: any) => void;
   onPlanCompleted?: (graph: any) => Promise<void> | void;
   onError?: (error: string) => void;
+}
+
+/** Resolves the bearer token used for the SSE request. */
+async function resolveToken(): Promise<string> {
+  let token = Cookies.get("token") || "";
+  if (!token && typeof window !== "undefined") {
+    token = localStorage.getItem("token") || sessionStorage.getItem("token") || "";
+  }
+  if (token) return token;
+
+  try {
+    const wsRes = await fetchApi("/auth/ws-token");
+    token = wsRes?.token || ws_res_token(wsRes) || "";
+    if (token) {
+      Cookies.set("token", token, { path: "/", sameSite: "lax" });
+      localStorage.setItem("token", token);
+    }
+  } catch {
+    // Ignored: the request will fail with a clear 401.
+  }
+  return token;
+}
+
+function ws_res_token(response: any): string {
+  return response?.ws_token || response?.wsToken || "";
+}
+
+/**
+ * Materializes the specialists of a plan that is about to be applied.
+ *
+ * Child workflows are only created here — never during generation — so discarding a plan leaves no
+ * orphan workflows behind.
+ */
+async function materializeSubWorkflows(plan: any): Promise<any> {
+  const specs = plan?.subWorkflowSpecs;
+  if (!Array.isArray(specs) || specs.length === 0) {
+    return plan;
+  }
+
+  const response = await fetchApi("/ai-assistant/subworkflows", {
+    method: "POST",
+    body: { specs },
+  });
+
+  const created: { id: string; name: string; description: string }[] = response?.subWorkflows || [];
+
+  return {
+    ...plan,
+    subWorkflowSpecs: [],
+    subWorkflows: created,
+    nodes: (plan.nodes || []).map((node: any) => {
+      if (node.subWorkflowIndex === undefined || node.subWorkflowIndex === null) {
+        return node;
+      }
+      const created_ = created[node.subWorkflowIndex];
+      if (!created_) return node;
+      return {
+        ...node,
+        workflowId: created_.id,
+        data: { ...node.data, workflowId: created_.id, mode: "subworkflow" },
+      };
+    }),
+  };
 }
 
 export function useAIWorkflowStream(workflowId: string) {
@@ -42,48 +105,45 @@ export function useAIWorkflowStream(workflowId: string) {
   const setStreamingText = useSetAtom(aiAssistantStreamingTextAtom);
   const setPendingPlan = useSetAtom(aiAssistantPlanAtom);
   const setWarnings = useSetAtom(aiAssistantWarningsAtom);
+  const setToolActivity = useSetAtom(aiAssistantToolActivityAtom);
   const autoApply = useAtomValue(aiAssistantAutoApplyAtom);
-  const [conversationId, setConversationId] = [
-    useAtomValue(aiAssistantConversationIdAtom),
-    useSetAtom(aiAssistantConversationIdAtom),
-  ];
+  const conversationId = useAtomValue(aiAssistantConversationIdAtom);
+  const setConversationId = useSetAtom(aiAssistantConversationIdAtom);
+
+  // Holds the in-flight request so the user can stop generation at any time.
+  const abortRef = useRef<AbortController | null>(null);
+  const conversationIdRef = useRef<string | null>(conversationId);
+  conversationIdRef.current = conversationId;
+
+  const stop = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsGenerating(false);
+    setCurrentStage("");
+  }, [setCurrentStage, setIsGenerating]);
 
   const applyPlan = useCallback(
     async (plan: any, callbacks?: StreamCallbacks) => {
       if (!plan) return;
       setCurrentStage("A montar nós no canvas...");
 
-      // If subworkflows exist
-      if (plan.subWorkflows && Array.isArray(plan.subWorkflows)) {
-        for (const sw of plan.subWorkflows) {
-          callbacks?.onSubWorkflowCreated?.(sw);
-        }
-      }
-
-      // Stream nodes with smooth stagger
-      if (plan.nodes && Array.isArray(plan.nodes)) {
-        for (const n of plan.nodes) {
-          callbacks?.onNodeAdded?.(n);
-          await new Promise((r) => setTimeout(r, 60));
-        }
-      }
-
-      // Stream edges with smooth stagger
-      if (plan.edges && Array.isArray(plan.edges)) {
-        for (const e of plan.edges) {
-          callbacks?.onEdgeAdded?.(e);
-          await new Promise((r) => setTimeout(r, 40));
-        }
+      let resolvedPlan = plan;
+      try {
+        resolvedPlan = await materializeSubWorkflows(plan);
+      } catch (error: any) {
+        callbacks?.onError?.(
+          error?.message || "Não foi possível criar os sub-workflows do plano.",
+        );
       }
 
       if (callbacks?.onPlanCompleted) {
-        await callbacks.onPlanCompleted(plan);
+        await callbacks.onPlanCompleted(resolvedPlan);
       }
 
       setPendingPlan(null);
       setCurrentStage("");
     },
-    [callbacksReferenceHelper, setCurrentStage, setPendingPlan]
+    [setCurrentStage, setPendingPlan],
   );
 
   const sendPrompt = useCallback(
@@ -92,15 +152,29 @@ export function useAIWorkflowStream(workflowId: string) {
       currentNodes: any[],
       currentEdges: any[],
       callbacks?: StreamCallbacks,
-      model?: string
+      model?: string,
     ) => {
       if (!prompt.trim()) return;
+
+      // Warnings are also shown as toasts: some of them (a rejected credential, missing parameters)
+      // never reach the review panel, and silently keeping them in an atom is the same as hiding
+      // them. Duplicates are collapsed and the list is capped so a bad plan cannot spam the user.
+      const shownWarnings = new Set<string>();
+      const showWarning = (message: string) => {
+        if (!message || shownWarnings.has(message) || shownWarnings.size >= 4) return;
+        shownWarnings.add(message);
+        toast.warning(message);
+      };
+
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       setIsGenerating(true);
       setCurrentStage("A conectar ao orquestrador de IA...");
       setThinking("");
       setStreamingText("");
       setWarnings([]);
+      setToolActivity([]);
 
       const userMsg: AIAssistantMessage = {
         id: crypto.randomUUID(),
@@ -110,30 +184,13 @@ export function useAIWorkflowStream(workflowId: string) {
       };
       setMessages((prev) => [...prev, userMsg]);
 
-      // Multi-layer token resolution: cookies -> localStorage -> sessionStorage -> /auth/ws-token
-      let token = Cookies.get("token") || "";
-      if (!token && typeof window !== "undefined") {
-        token = localStorage.getItem("token") || sessionStorage.getItem("token") || "";
-      }
-      if (!token) {
-        try {
-          const wsRes = await fetchApi("/auth/ws-token");
-          token = wsRes?.token || wsRes?.ws_token || "";
-          if (token) {
-            Cookies.set("token", token, { path: "/", sameSite: "lax" });
-            localStorage.setItem("token", token);
-          }
-        } catch {
-          // Ignore
-        }
-      }
-
+      const token = await resolveToken();
       const workspaceId = Cookies.get("x-workspace-id");
 
       const payload = {
-        conversationId: conversationId || undefined,
+        conversationId: conversationIdRef.current || undefined,
         prompt,
-        model: model || "deepseek-v4-flash",
+        model: model || "deepseek-flash",
         workflowId,
         workspaceId,
         autoApply,
@@ -157,9 +214,9 @@ export function useAIWorkflowStream(workflowId: string) {
 
       try {
         const baseApiUrl = getBaseApiUrl();
-        const endpoint = `${baseApiUrl}/workflows/${workflowId}/assistant/chat${
-          token ? `?token=${encodeURIComponent(token)}` : ""
-        }`;
+        // The token travels in the Authorization header only: query strings end up in access logs
+        // and browser history.
+        const endpoint = `${baseApiUrl}/workflows/${workflowId}/assistant/chat`;
 
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
@@ -176,6 +233,7 @@ export function useAIWorkflowStream(workflowId: string) {
           headers,
           credentials: "include",
           body: JSON.stringify(payload),
+          signal: controller.signal,
         });
 
         if (!response.ok || !response.body) {
@@ -226,6 +284,13 @@ export function useAIWorkflowStream(workflowId: string) {
             }
 
             switch (eventType) {
+              case "conversation":
+                if (parsedPayload?.conversationId) {
+                  conversationIdRef.current = parsedPayload.conversationId;
+                  setConversationId(parsedPayload.conversationId);
+                }
+                break;
+
               case "thinking":
                 if (typeof parsedPayload === "object" && parsedPayload.message) {
                   setCurrentStage(parsedPayload.message);
@@ -243,14 +308,29 @@ export function useAIWorkflowStream(workflowId: string) {
                 setStreamingText((prev) => prev + String(parsedPayload));
                 break;
 
+              case "tool_activity":
+                if (parsedPayload?.tool) {
+                  setToolActivity((prev) => [
+                    ...prev,
+                    {
+                      tool: String(parsedPayload.tool),
+                      status: String(parsedPayload.status || ""),
+                      summary: String(parsedPayload.summary || ""),
+                    },
+                  ]);
+                }
+                break;
+
               case "warning":
                 setWarnings((prev) => [...prev, String(parsedPayload)]);
+                showWarning(String(parsedPayload));
                 break;
 
               case "plan_ready":
                 setPendingPlan(parsedPayload);
                 if (parsedPayload.warnings && Array.isArray(parsedPayload.warnings)) {
                   setWarnings(parsedPayload.warnings);
+                  parsedPayload.warnings.forEach((warning: any) => showWarning(String(warning)));
                 }
                 break;
 
@@ -258,15 +338,7 @@ export function useAIWorkflowStream(workflowId: string) {
                 callbacks?.onSubWorkflowCreated?.(parsedPayload);
                 break;
 
-              case "node_added":
-                callbacks?.onNodeAdded?.(parsedPayload);
-                break;
-
-              case "edge_added":
-                callbacks?.onEdgeAdded?.(parsedPayload);
-                break;
-
-              case "completed":
+              case "completed": {
                 setCurrentStage("Concluído!");
                 const planGraph = parsedPayload;
                 const assistantMsg: AIAssistantMessage = {
@@ -283,9 +355,10 @@ export function useAIWorkflowStream(workflowId: string) {
                 setMessages((prev) => [...prev, assistantMsg]);
 
                 if (autoApply) {
-                  await callbacks?.onPlanCompleted?.(planGraph);
+                  await applyPlan(planGraph, callbacks);
                 }
                 break;
+              }
 
               case "error":
                 callbacks?.onError?.(String(parsedPayload));
@@ -294,6 +367,10 @@ export function useAIWorkflowStream(workflowId: string) {
           }
         }
       } catch (err: any) {
+        if (err?.name === "AbortError") {
+          setCurrentStage("");
+          return;
+        }
         const errMsg = err.message || "Erro inesperado ao gerar automação.";
         callbacks?.onError?.(errMsg);
         const errAssistantMsg: AIAssistantMessage = {
@@ -304,6 +381,7 @@ export function useAIWorkflowStream(workflowId: string) {
         };
         setMessages((prev) => [...prev, errAssistantMsg]);
       } finally {
+        abortRef.current = null;
         setIsGenerating(false);
         setCurrentStage("");
         setStreamingText("");
@@ -311,7 +389,6 @@ export function useAIWorkflowStream(workflowId: string) {
     },
     [
       workflowId,
-      conversationId,
       autoApply,
       setIsGenerating,
       setCurrentStage,
@@ -320,13 +397,15 @@ export function useAIWorkflowStream(workflowId: string) {
       setStreamingText,
       setPendingPlan,
       setWarnings,
-    ]
+      setToolActivity,
+      setConversationId,
+      applyPlan,
+    ],
   );
 
   return {
     sendPrompt,
     applyPlan,
+    stop,
   };
 }
-
-function callbacksReferenceHelper() {}

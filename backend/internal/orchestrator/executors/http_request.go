@@ -242,10 +242,11 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			default:
 				rawBody := getStr(data, "body", "")
 				if rawBody != "" {
-					renderedBody, err := template.Render(rawBody, params.Context)
-					if err != nil {
-						return nil, fmt.Errorf("failed to render body template: %w", err)
-					}
+					// A missing variable used to travel to the API as a blank, silently. The reporter
+					// keeps the request identical and leaves a trace of what came out empty.
+					bodyReporter := template.NewReporter()
+					renderedBody := bodyReporter.Render(rawBody, params.Context)
+					bodyReporter.LogMissing("HTTP Request (body)", params.NodeID)
 					finalRenderedBody = renderedBody
 
 					switch contentType {
@@ -274,7 +275,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 			} else if b, err := json.Marshal(data["body"]); err == nil {
 				legacyBody = string(b)
 			}
-			
+
 			if legacyBody != "" {
 				renderedBody, _ := template.Render(legacyBody, params.Context)
 				finalRenderedBody = renderedBody
@@ -321,7 +322,7 @@ func HTTPRequest(ctx context.Context, params orchestrator.ExecutorParams) (orche
 		if !sendHeaders && data["headers"] != nil {
 			sendHeaders = true // Allow passing headers without explicitly setting sendHeaders=true (for $http sandbox)
 		}
-		
+
 		if sendHeaders {
 			if kvPairs := getKeyValuePairs(data, "headers"); len(kvPairs) > 0 {
 				for _, kv := range kvPairs {

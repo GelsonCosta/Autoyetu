@@ -9,6 +9,8 @@ const (
 	RoleUser      ChatRole = "user"
 	RoleAssistant ChatRole = "assistant"
 	RoleSystem    ChatRole = "system"
+	// RoleTool carries the result of a tool invocation back to the model.
+	RoleTool ChatRole = "tool"
 )
 
 // ChatMessage represents a conversational turn in the AI Assistant
@@ -16,6 +18,14 @@ type ChatMessage struct {
 	Role      ChatRole  `json:"role"`
 	Content   string    `json:"content"`
 	Timestamp time.Time `json:"timestamp,omitempty"`
+
+	// ToolCalls is set on assistant messages that request tool invocations.
+	ToolCalls []ToolCall `json:"toolCalls,omitempty"`
+	// ToolCallID links a tool result message to the invocation it answers.
+	ToolCallID string `json:"toolCallId,omitempty"`
+	// ToolName is the invoked function name, required by providers (e.g. Gemini) that identify
+	// function responses by name instead of by call id.
+	ToolName string `json:"toolName,omitempty"`
 }
 
 // Position coordinates on the ReactFlow canvas
@@ -51,8 +61,8 @@ type AssistantChatRequest struct {
 	CurrentNodes   []CanvasNodeInput `json:"currentNodes"`
 	CurrentEdges   []CanvasEdgeInput `json:"currentEdges"`
 	History        []ChatMessage     `json:"history"`
-	PreferredMode  string            `json:"preferredMode,omitempty"` // "auto", "deterministic", "agentic", "multi_agent_subworkflow", "multi_agent_inline"
-	Model          string            `json:"model,omitempty"`         // e.g. "deepseek-v4-flash", "deepseek-v4-pro"
+	PreferredMode  string            `json:"preferredMode,omitempty"` // "auto", "deterministic", "agentic", "multi_agent_subworkflow"
+	Model          string            `json:"model,omitempty"`         // e.g. "deepseek-flash", "deepseek-v4-pro"
 	AutoApply      bool              `json:"autoApply,omitempty"`
 }
 
@@ -81,6 +91,9 @@ type GeneratedNode struct {
 	Position   Position       `json:"position"`
 	IsSubAgent bool           `json:"isSubAgent,omitempty"`
 	WorkflowID string         `json:"workflowId,omitempty"` // For AI_TOOL_AGENT pointing to a child sub-workflow
+	// SubWorkflowIndex links this node to GeneratedWorkflowGraph.SubWorkflowSpecs. The child
+	// workflow is only persisted when the user applies the plan, so discarding it leaves no orphan.
+	SubWorkflowIndex *int `json:"subWorkflowIndex,omitempty"`
 }
 
 // GeneratedEdge represents a connecting edge planned by the AI Assistant
@@ -99,7 +112,6 @@ const (
 	ArchDeterministic         ArchitectureType = "deterministic"
 	ArchAgentic               ArchitectureType = "agentic"
 	ArchMultiAgentSubWorkflow ArchitectureType = "multi_agent_subworkflow"
-	ArchMultiAgentInline      ArchitectureType = "multi_agent_inline"
 )
 
 // GeneratedWorkflowGraph is the fully planned and validated graph
@@ -108,9 +120,12 @@ type GeneratedWorkflowGraph struct {
 	Explanation      string              `json:"explanation"`
 	ArchitectureType ArchitectureType    `json:"architectureType"`
 	SubWorkflows     []SubWorkflowResult `json:"subWorkflows,omitempty"`
-	Nodes            []GeneratedNode     `json:"nodes"`
-	Edges            []GeneratedEdge     `json:"edges"`
-	Warnings         []string            `json:"warnings,omitempty"`
+	// SubWorkflowSpecs are the specialists proposed by the plan. They are materialized into real
+	// child workflows only when the plan is applied.
+	SubWorkflowSpecs []SubWorkflowSpec `json:"subWorkflowSpecs,omitempty"`
+	Nodes            []GeneratedNode   `json:"nodes"`
+	Edges            []GeneratedEdge   `json:"edges"`
+	Warnings         []string          `json:"warnings,omitempty"`
 }
 
 // StreamEventType defines the step in the progressive assembly
@@ -120,6 +135,8 @@ const (
 	EventThinking           StreamEventType = "thinking"
 	EventThinkingChunk      StreamEventType = "thinking_chunk"
 	EventToken              StreamEventType = "token"
+	EventToolActivity       StreamEventType = "tool_activity"
+	EventConversation       StreamEventType = "conversation"
 	EventPlanReady          StreamEventType = "plan_ready"
 	EventApplyStart         StreamEventType = "apply_start"
 	EventSubWorkflowCreated StreamEventType = "subworkflow_created"
@@ -135,6 +152,78 @@ const (
 type StreamEvent struct {
 	Type    StreamEventType `json:"type"`
 	Payload any             `json:"payload"`
+}
+
+// ValidationSeverity classifies a validation finding as blocking or informational.
+type ValidationSeverity string
+
+const (
+	// SeverityError marks a problem that prevents the workflow from executing correctly.
+	SeverityError ValidationSeverity = "error"
+	// SeverityWarning marks something the user should fix manually but that does not block execution.
+	SeverityWarning ValidationSeverity = "warning"
+)
+
+// Validation issue codes emitted by the deterministic graph compiler.
+const (
+	CodeInvalidJSON       = "INVALID_JSON"
+	CodeNodeTypeUnknown   = "NODE_TYPE_UNKNOWN"
+	CodeMissingRequired   = "MISSING_REQUIRED_PROPERTY"
+	CodeDuplicateVariable = "DUPLICATE_VARIABLE"
+	CodeExprSyntax        = "EXPR_SYNTAX_INVALID"
+	CodeUnknownVariable   = "UNKNOWN_VARIABLE"
+	CodeCycleDetected     = "CYCLE_DETECTED"
+	CodeBranchMissing     = "BRANCH_MISSING"
+	CodeNodeUnreachable   = "NODE_UNREACHABLE"
+	CodeEdgeInvalid       = "EDGE_INVALID"
+	CodeTriggerMissing    = "TRIGGER_MISSING"
+	CodeCredentialMissing = "CREDENTIAL_MISSING"
+)
+
+// ValidationError is a machine-actionable finding produced by the deterministic validator.
+// The same structure feeds the review panel and the LLM self-repair prompt.
+type ValidationError struct {
+	Code     string             `json:"code"`
+	Severity ValidationSeverity `json:"severity"`
+	NodeID   string             `json:"nodeId,omitempty"`
+	NodeType string             `json:"nodeType,omitempty"`
+	Field    string             `json:"field,omitempty"`
+	Message  string             `json:"message"`
+	Hint     string             `json:"hint,omitempty"`
+	Allowed  []string           `json:"allowed,omitempty"`
+}
+
+// IsBlocking reports whether the issue must prevent the graph from being applied as-is.
+func (v ValidationError) IsBlocking() bool {
+	return v.Severity != SeverityWarning
+}
+
+// BlockingIssues filters the blocking findings of a validation pass.
+func BlockingIssues(issues []ValidationError) []ValidationError {
+	blocking := make([]ValidationError, 0, len(issues))
+	for _, issue := range issues {
+		if issue.IsBlocking() {
+			blocking = append(blocking, issue)
+		}
+	}
+	return blocking
+}
+
+// IssueMessages renders validation findings as human-readable strings for canvas warnings.
+func IssueMessages(issues []ValidationError) []string {
+	messages := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		prefix := ""
+		if issue.NodeType != "" {
+			prefix = issue.NodeType + ": "
+		}
+		msg := prefix + issue.Message
+		if issue.Hint != "" {
+			msg += " " + issue.Hint
+		}
+		messages = append(messages, msg)
+	}
+	return messages
 }
 
 // WorkspaceCredentialSummary provides safe descriptor metadata of a user's credential
@@ -174,11 +263,20 @@ type AIConversationDTO struct {
 
 // AIMessageDTO represents a single message in a conversation session
 type AIMessageDTO struct {
-	ID             string    `json:"id"`
-	ConversationID string    `json:"conversationId"`
-	Role           string    `json:"role"`
-	Content        string    `json:"content"`
-	Thinking       string    `json:"thinking,omitempty"`
-	Plan           any       `json:"plan,omitempty"`
-	CreatedAt      time.Time `json:"createdAt"`
+	ID             string `json:"id"`
+	ConversationID string `json:"conversationId"`
+	Role           string `json:"role"`
+	Content        string `json:"content"`
+	Thinking       string `json:"thinking,omitempty"`
+	Plan           any    `json:"plan,omitempty"`
+	// Canvas is the editor state associated with this turn, used to restore the workspace
+	// ("voltar até esta mensagem").
+	Canvas    any       `json:"canvas,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// CanvasSnapshot is the editor state stored with a message.
+type CanvasSnapshot struct {
+	Nodes []CanvasNodeInput `json:"nodes"`
+	Edges []CanvasEdgeInput `json:"edges"`
 }

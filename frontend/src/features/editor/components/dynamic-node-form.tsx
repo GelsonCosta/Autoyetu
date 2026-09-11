@@ -50,6 +50,7 @@ import { useQuery } from "@tanstack/react-query";
 import { clientFetchApi } from "@/lib/client-api";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { appPath } from "@/lib/app-path";
 
 
 interface DynamicNodeFormProps {
@@ -705,7 +706,16 @@ function WorkflowSelectField({
   value: any;
   onChange: (v: any) => void;
 }) {
-  const { data } = useWorkflows({ page: 1, limit: 100, all: true });
+  // A sub-agent (AI_TOOL_AGENT) can only delegate to workflows that start with
+  // CALLED_BY_AGENT_TRIGGER, so the picker must not offer anything else. The restriction is
+  // descriptor-driven (typeOptions.onlyAgentCallable) rather than hardcoded per node type.
+  const onlyAgentCallable = property.typeOptions?.onlyAgentCallable === true;
+  const { data } = useWorkflows({
+    page: 1,
+    limit: 100,
+    all: true,
+    triggerType: onlyAgentCallable ? "CALLED_BY_AGENT_TRIGGER" : "",
+  });
   const currentValue = String(value ?? property.default ?? "");
   const workflows = data?.workflows ?? [];
   const folderPaths = data?.folder_paths ?? {};
@@ -745,7 +755,7 @@ function WorkflowSelectField({
             type="button"
             variant="outline"
             size="xs"
-            onClick={() => window.open(`/workflows/${currentValue}`, "_blank")}
+            onClick={() => window.open(appPath(`/workflows/${currentValue}`), "_blank")}
             className="h-6 px-2 text-[11px] gap-1 text-primary hover:bg-primary/10 border-primary/30"
             title="Abrir Sub-Agente em novo separador do Editor"
           >

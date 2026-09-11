@@ -12,6 +12,11 @@ func Register(r *node_definition.NodeRegistry) {
 	r.Register(node_definition.WebhookTriggerDescriptor, executors.WebhookTrigger)
 	r.Register(node_definition.PollingTriggerDescriptor, executors.PollingTrigger)
 	r.Register(node_definition.CronTriggerDescriptor, executors.CronTrigger)
+	// These two live next to the other builtins in node_definition.RegisterBuiltinNodes; they were
+	// missing from this list, so production never registered them: the editor could not render
+	// "Called by Agent" as a trigger and the engine had no executor for it.
+	node_definition.RegisterChatTrigger(r)
+	node_definition.RegisterCalledByAgentTrigger(r)
 
 	// Core Actions
 	r.Register(node_definition.HTTPRequestDescriptor, executors.HTTPRequest)

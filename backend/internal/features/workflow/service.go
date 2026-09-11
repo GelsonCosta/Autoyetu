@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/internal/scheduler"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	json "github.com/goccy/go-json"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -93,7 +93,7 @@ func (s *Service) Create(input CreateWorkflowInput) (*model.Workflow, error) {
 	return &workflow, nil
 }
 
-func (s *Service) List(workspaceID string, userRole string, page, limit int, search, folderID string, all bool) ([]model.Workflow, int64, map[string]string, error) {
+func (s *Service) List(workspaceID string, userRole string, page, limit int, search, folderID string, all bool, triggerType string) ([]model.Workflow, int64, map[string]string, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -107,6 +107,15 @@ func (s *Service) List(workspaceID string, userRole string, page, limit int, sea
 		query = s.db.Model(&model.Workflow{})
 	} else {
 		query = s.db.Model(&model.Workflow{}).Where("workspace_id = ?", workspaceID)
+	}
+
+	// Restrict the list to workflows that can actually be invoked in a given role. The workflow
+	// picker of an AI_TOOL_AGENT uses it to show only workflows started by CALLED_BY_AGENT_TRIGGER.
+	if triggerType != "" {
+		query = query.Where(
+			"id IN (SELECT workflow_id FROM nodes WHERE type = ?)",
+			triggerType,
+		)
 	}
 
 	if search != "" {

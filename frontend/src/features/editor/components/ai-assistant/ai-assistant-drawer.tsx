@@ -3,7 +3,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useAtom, useAtomValue } from "jotai";
 import {
-  aiAssistantOpenAtom,
   aiAssistantMessagesAtom,
   aiAssistantGeneratingAtom,
   aiAssistantCurrentStageAtom,
@@ -12,9 +11,14 @@ import {
   aiAssistantStreamingTextAtom,
   aiAssistantPlanAtom,
   aiAssistantAutoApplyAtom,
+  aiAssistantConversationIdAtom,
+  aiAssistantToolActivityAtom,
+  aiAssistantWarningsAtom,
   nodesAtom,
   edgesAtom,
+  AIAssistantMessage,
 } from "../../store/atoms";
+import { useAssistantOpen } from "../../hooks/use-assistant-open";
 import { useAIWorkflowStream } from "../../hooks/use-ai-workflow-stream";
 import { useWorkflowAnimationPlayer } from "../../hooks/use-workflow-animation-player";
 import { useUpdateWorkflow } from "@/features/workflows/hooks/use-workflows";
@@ -37,6 +41,9 @@ import {
   ArrowUp,
   Workflow,
   Bot,
+  Square,
+  History,
+  Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -48,6 +55,7 @@ import { PlanReviewPanel } from "./plan-review-panel";
 import { MarkdownMessage } from "./markdown-message";
 import { WorkspaceCredentialItem } from "./credential-binding-dropdown";
 import { useCanvasHistory } from "../../hooks/use-canvas-history";
+import { appPath } from "@/lib/app-path";
 
 interface AIAssistantDrawerProps {
   workflowId: string;
@@ -55,8 +63,8 @@ interface AIAssistantDrawerProps {
 
 const AVAILABLE_MODELS = [
   {
-    id: "deepseek-v4-flash",
-    label: "DeepSeek V4 Flash",
+    id: "deepseek-flash",
+    label: "DeepSeek V4.1 Flash",
     shortLabel: "Flash",
     tag: "Rápido",
   },
@@ -69,16 +77,19 @@ const AVAILABLE_MODELS = [
 ];
 
 export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
-  const [isOpen, setIsOpen] = useAtom(aiAssistantOpenAtom);
+  const { isOpen, setOpen } = useAssistantOpen(workflowId);
   const [messages, setMessages] = useAtom(aiAssistantMessagesAtom);
   const isGenerating = useAtomValue(aiAssistantGeneratingAtom);
   const currentStage = useAtomValue(aiAssistantCurrentStageAtom);
   const [selectedModel, setSelectedModel] = useAtom(aiAssistantModelAtom);
 
-  const thinkingText = useAtomValue(aiAssistantThinkingAtom);
-  const streamingText = useAtomValue(aiAssistantStreamingTextAtom);
+  const [thinkingText, setThinking] = useAtom(aiAssistantThinkingAtom);
+  const [streamingText, setStreamingText] = useAtom(aiAssistantStreamingTextAtom);
   const [pendingPlan, setPendingPlan] = useAtom(aiAssistantPlanAtom);
   const [autoApply, setAutoApply] = useAtom(aiAssistantAutoApplyAtom);
+  const [conversationId, setConversationId] = useAtom(aiAssistantConversationIdAtom);
+  const [toolActivity, setToolActivity] = useAtom(aiAssistantToolActivityAtom);
+  const [, setWarnings] = useAtom(aiAssistantWarningsAtom);
 
   const [nodes, setNodes] = useAtom(nodesAtom);
   const [edges, setEdges] = useAtom(edgesAtom);
@@ -121,7 +132,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     },
   });
 
-  const { sendPrompt, applyPlan } = useAIWorkflowStream(workflowId);
+  const { sendPrompt, applyPlan, stop } = useAIWorkflowStream(workflowId);
 
   // Load workspace context (credentials and dynamic suggestions)
   useEffect(() => {
@@ -154,6 +165,86 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
       mounted = false;
     };
   }, [isOpen, workflowId]);
+
+  // Rehydrate the most recent conversation so the chat — and with it the ability to restore the
+  // canvas to any previous message — survives a page reload.
+  // The chat state lives in global atoms and TanStack Router reuses the editor component when only
+  // the route param changes. Without binding the chat to the workflow being edited, opening another
+  // workflow kept showing the previous conversation and its conversationId — so the next prompt was
+  // appended to the wrong thread. Here the state is reset per workflow and rehydrated from the
+  // server, which also makes the thread (and "restore to this message") survive a reload.
+  const boundWorkflowRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (boundWorkflowRef.current === workflowId) return;
+    boundWorkflowRef.current = workflowId;
+
+    // A stream from the previous workflow must not keep writing into the new one's thread.
+    stop();
+
+    // Reset everything that belongs to the previous workflow's thread.
+    setMessages([]);
+    setPendingPlan(null);
+    setConversationId(null);
+    setThinking("");
+    setStreamingText("");
+    setWarnings([]);
+    setToolActivity([]);
+    setInputPrompt("");
+    setAvailableCredentials([]);
+    setSuggestedPrompts([]);
+
+    let mounted = true;
+    const loadConversation = async () => {
+      try {
+        const conversations = await fetchApi(
+          `/workflows/${workflowId}/assistant/conversations`,
+        );
+        const latest = Array.isArray(conversations) ? conversations[0] : null;
+        if (!latest?.id || !mounted) return;
+
+        const stored = await fetchApi(
+          `/workflows/${workflowId}/assistant/conversations/${latest.id}`,
+        );
+        if (!mounted || !Array.isArray(stored)) return;
+
+        setConversationId(latest.id);
+        setMessages(
+          stored.map((message: any): AIAssistantMessage => ({
+            id: message.id,
+            role: message.role === "assistant" ? "assistant" : "user",
+            content: message.content || "",
+            thinking: message.thinking,
+            architectureType: message.plan?.architectureType,
+            subWorkflows: message.plan?.subWorkflows,
+            plan: message.plan,
+            warnings: message.plan?.warnings,
+            timestamp: message.createdAt ? Date.parse(message.createdAt) : Date.now(),
+          })),
+        );
+      } catch {
+        // Sem histórico guardado: começa uma sessão nova.
+      }
+    };
+
+    loadConversation();
+
+    return () => {
+      mounted = false;
+    };
+  }, [
+    isOpen,
+    workflowId,
+    stop,
+    setConversationId,
+    setMessages,
+    setPendingPlan,
+    setThinking,
+    setStreamingText,
+    setWarnings,
+    setToolActivity,
+  ]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -212,6 +303,85 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     toast.info("Histórico da sessão limpo.");
   };
 
+  /**
+   * Restores the editor to the state captured at a given message of the conversation.
+   *
+   * The backend removes every message after the target one and returns the canvas snapshot of that
+   * turn, so the canvas and the chat stay in sync — the same "go back to this point" behaviour a
+   * chat interface offers.
+   */
+  const handleRestoreToMessage = async (index: number) => {
+    if (!conversationId) {
+      toast.error("Esta sessão ainda não tem histórico guardado.");
+      return;
+    }
+
+    const target = messages[index];
+    const confirmed = window.confirm(
+      "Restaurar o canvas até esta mensagem?\n\nAs mensagens seguintes serão removidas da conversa.",
+    );
+    if (!confirmed) return;
+
+    try {
+      const response = await fetchApi(
+        `/ai-assistant/conversations/${conversationId}/rewind`,
+        { method: "POST", body: { index } },
+      );
+
+      setMessages((prev) => prev.slice(0, index + 1));
+      setPendingPlan(null);
+
+      const canvas = response?.canvas;
+      const snapshotNodes = Array.isArray(canvas?.nodes) ? canvas.nodes : [];
+      const snapshotEdges = Array.isArray(canvas?.edges) ? canvas.edges : [];
+
+      if (snapshotNodes.length === 0) {
+        setNodes(mapWorkflowNodesToReactFlowNodes([]));
+        setEdges([]);
+        toast.info("Canvas limpo até este ponto da conversa.");
+        return;
+      }
+
+      setNodes(
+        snapshotNodes.map((node: any) => ({
+          id: node.id,
+          type: node.type,
+          position: node.position || { x: 0, y: 0 },
+          data: node.data || { label: node.name || node.type },
+        })),
+      );
+      setEdges(
+        snapshotEdges.map((edge: any) => ({
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          sourceHandle: edge.sourceHandle,
+          targetHandle: edge.targetHandle,
+          type: "smart",
+        })),
+      );
+
+      // Persist the restored canvas so the workflow matches what the user sees.
+      try {
+        await saveWorkflow.mutateAsync({
+          id: workflowId,
+          nodes: snapshotNodes,
+          edges: snapshotEdges,
+        });
+      } catch {
+        toast.warning("Canvas restaurado. Guarde o workflow manualmente.");
+      }
+
+      toast.success(
+        target?.role === "user"
+          ? "Canvas restaurado para o estado anterior a este pedido."
+          : "Canvas restaurado para o estado gerado nesta resposta.",
+      );
+    } catch (error: any) {
+      toast.error(error?.message || "Não foi possível restaurar o estado.");
+    }
+  };
+
   const handleSaveCanvas = async () => {
     try {
       await saveWorkflow.mutateAsync({
@@ -252,6 +422,21 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
         </div>
 
         <div className="flex items-center gap-1">
+          {isGenerating && (
+            <button
+              type="button"
+              onClick={() => {
+                stop();
+                toast.info("Geração interrompida.");
+              }}
+              className="px-2 py-0.5 text-[10.5px] font-mono rounded border border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20 transition-colors flex items-center gap-1"
+              title="Parar a geração em curso"
+            >
+              <Square className="size-2.5 fill-current" />
+              <span>Parar</span>
+            </button>
+          )}
+
           {/* Review mode toggle */}
           <button
             type="button"
@@ -290,7 +475,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => setIsOpen(false)}
+            onClick={() => setOpen(false)}
             className="size-7 text-muted-foreground hover:text-foreground"
           >
             <X className="size-3.5" />
@@ -362,14 +547,25 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
             </div>
           </div>
         ) : (
-          messages.map((m) => (
+          messages.map((m, messageIndex) => (
             <div key={m.id} className="space-y-1.5">
               {m.role === "user" ? (
                 /* User Prompt Card: Sleek command block */
-                <div className="flex items-start gap-2 max-w-[95%] ml-auto justify-end">
+                <div className="flex flex-col items-end gap-1 max-w-[95%] ml-auto">
                   <div className="bg-muted/70 border border-border/70 rounded-xl px-3 py-2 text-xs text-foreground leading-relaxed font-medium shadow-2xs">
                     {m.content}
                   </div>
+                  {conversationId && (
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreToMessage(messageIndex)}
+                      className="flex items-center gap-1 text-[10.5px] text-muted-foreground/60 hover:text-primary transition-colors pr-1"
+                      title="Restaurar o canvas ao estado anterior a este pedido"
+                    >
+                      <History className="size-2.5" />
+                      <span>Restaurar até aqui</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 /* Assistant Turn: Clean document-like layout */
@@ -406,7 +602,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
                             size="xs"
                             className="h-5 text-[10px] gap-1 text-primary hover:text-primary/80"
                             onClick={() =>
-                              window.open(`/workflows/${sw.id}`, "_blank")
+                              window.open(appPath(`/workflows/${sw.id}`), "_blank")
                             }
                           >
                             <ExternalLink className="size-2.5" />
@@ -414,6 +610,41 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
                           </Button>
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {/* Restore the workspace to this point of the conversation */}
+                  {conversationId && (
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreToMessage(messageIndex)}
+                        className="flex items-center gap-1 text-[10.5px] text-muted-foreground/70 hover:text-primary transition-colors"
+                        title="Restaurar o canvas ao estado desta mensagem"
+                      >
+                        <History className="size-2.5" />
+                        <span>Restaurar até aqui</span>
+                      </button>
+
+                      {/* Regenerate is offered on the last answer only: it re-runs the prompt that
+                          produced it, reusing the conversation memory. */}
+                      {messageIndex === messages.length - 1 && !isGenerating && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const previousUser = [...messages]
+                              .slice(0, messageIndex)
+                              .reverse()
+                              .find((item) => item.role === "user");
+                            if (previousUser) handleSubmit(previousUser.content);
+                          }}
+                          className="flex items-center gap-1 text-[10.5px] text-muted-foreground/70 hover:text-primary transition-colors"
+                          title="Gerar novamente a partir do último pedido"
+                        >
+                          <RotateCcw className="size-2.5" />
+                          <span>Regenerar</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -434,6 +665,28 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
               <ThinkingBlock thinking={thinkingText} isStreaming={true} />
             )}
 
+            {toolActivity.length > 0 && (
+              <div className="space-y-1 border-t border-border/30 pt-2">
+                {toolActivity.slice(-4).map((activity, index) => (
+                  <div
+                    key={`${activity.tool}-${index}`}
+                    className="flex items-center gap-1.5 text-[10.5px] font-mono text-muted-foreground"
+                  >
+                    <Wrench
+                      className={cn(
+                        "size-2.5 shrink-0",
+                        activity.status === "error" ? "text-amber-500" : "text-primary/70",
+                      )}
+                    />
+                    <span className="truncate">{activity.summary || activity.tool}</span>
+                    {activity.status === "running" && (
+                      <Loader2 className="size-2.5 animate-spin shrink-0" />
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
             {streamingText && (
               <div className="text-xs text-muted-foreground font-mono leading-relaxed bg-muted/30 p-2 rounded border border-border/30 whitespace-pre-wrap max-h-36 overflow-y-auto">
                 {streamingText}
@@ -445,6 +698,9 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
         {/* Pending Plan Review Panel */}
         {pendingPlan && !autoApply && (
           <PlanReviewPanel
+            // Remounting per plan keeps the panel's local editing state in sync with the plan it
+            // is showing (a new plan must never render stale edits from the previous one).
+            key={pendingPlan.revision ?? pendingPlan.explanation ?? "plan"}
             plan={pendingPlan}
             availableCredentials={availableCredentials}
             onApply={handleApplyReviewedPlan}

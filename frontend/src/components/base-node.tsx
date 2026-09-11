@@ -6,15 +6,18 @@ import { CheckCircle2Icon, Loader2Icon, XCircleIcon } from "lucide-react";
 interface BaseNodeProps extends HTMLAttributes<HTMLDivElement> {
   status?: NodeStatus;
   hasWarning?: boolean;
+  /** React Flow selection state; every node shares the same highlight. */
+  selected?: boolean;
 }
 
 export const BaseNode = forwardRef<HTMLDivElement, BaseNodeProps>(
-  ({ className, status, hasWarning, children, ...props }, ref) => (
+  ({ className, status, hasWarning, selected, children, ...props }, ref) => (
     <div
       ref={ref}
       className={cn(
         "relative rounded-lg border bg-card text-card-foreground shadow-xs hover:border-primary/50 hover:shadow-sm transition-all",
         hasWarning ? "border-amber-500/80 border-2" : "border-border",
+        selected && "ring-2 ring-primary/80 border-primary",
         className,
       )}
       tabIndex={0}

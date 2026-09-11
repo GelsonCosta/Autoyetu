@@ -37,6 +37,7 @@ export const BaseExecutionNode = memo(
     onSettings,
     onDoubleClick,
     hasWarning,
+    selected,
     data,
   }: BaseExecutionNodeProps) => {
     const { setNodes, setEdges } = useReactFlow();
@@ -84,10 +85,11 @@ export const BaseExecutionNode = memo(
         onDelete={handleDelete}
         onSettings={onSettings}
       >
-        <NodeStatusIndicator status={status} variant="border">
+        <NodeStatusIndicator status={status} variant="border" className="rounded-xl">
           <BaseNode
             status={status}
             hasWarning={hasWarning}
+            selected={selected}
             onDoubleClick={onDoubleClick}
             className={cn(
               "w-[54px] h-[54px] min-w-[54px] rounded-xl relative group transition-[height,min-height] duration-200",

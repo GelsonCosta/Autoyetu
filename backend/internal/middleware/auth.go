@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/gelsoncosta/autoyetu/pkg/jwt"
@@ -33,13 +32,11 @@ func AuthRequired(secret string) gin.HandlerFunc {
 		}
 
 		if token == "" {
-			// In local development, allow default admin access if token is missing
-			if os.Getenv("APP_ENV") == "development" {
-				c.Set("userID", uint(1))
-				c.Set("userRole", "admin")
-				c.Next()
-				return
-			}
+			// No implicit identity, ever. A previous version granted admin access whenever
+			// APP_ENV=development and no token was sent, which made every protected endpoint public in
+			// any deployment shipping a development .env: the SPA's own /auth/me succeeded, so the
+			// route guard let unauthenticated visitors into the dashboard and logout appeared broken
+			// (the next /auth/me returned the default admin again).
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "token não fornecido ou inválido"})
 			return
 		}

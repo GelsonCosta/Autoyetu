@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useEffect, useState } from "react";
+import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { useAtomValue, useAtom, useSetAtom } from "jotai";
 import { DynamicNodeForm } from "./dynamic-node-form";
@@ -8,6 +8,7 @@ import type { NodeDescriptor, NodeProperty } from "../types/node-descriptor.type
 import { nodeIODataAtom, activeExecutionIdAtom, editorModeAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import { ExecutionNodeDialog } from "@/features/executions/components/execution-node-dialog";
 import { useParams } from "@tanstack/react-router";
+import { appPath } from "@/lib/app-path";
 import { useExecuteWorkflow, useUpdateWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { PinDataModal } from "./pin-data-modal";
 import {
@@ -202,23 +203,31 @@ export function NodeSettingsPanel({
     ...nodeData,
   }));
 
+  // `nodeData` comes from the React Flow store, so its identity changes on every canvas update. Using
+  // it as an effect dependency re-ran the sync on each render: setDraftValues -> render -> new
+  // reference -> effect again, which is what made the panel stop rendering while typing. A ref keeps
+  // the latest value available without feeding the render loop.
+  const nodeDataRef = useRef(nodeData);
+  nodeDataRef.current = nodeData;
+
   useEffect(() => {
     if (open) {
-      setDraftValues({ cleanedOutput: true, ...nodeData });
+      setDraftValues({ cleanedOutput: true, ...nodeDataRef.current });
     }
-  }, [open, nodeId, nodeData]);
+  }, [open, nodeId]);
 
   const handleValuesChange = useCallback(
     (newValues: Record<string, any>) => {
-      setDraftValues((prev) => {
-        const updated = { ...prev, ...newValues };
-        setNodes((nodes) =>
-          nodes.map((n) =>
-            n.id === nodeId ? { ...n, data: { ...n.data, ...updated } } : n,
-          ),
-        );
-        return updated;
-      });
+      // State updaters must be pure: calling setNodes inside the setDraftValues updater ran a side
+      // effect during render (twice under StrictMode), which React reports as "cannot update a
+      // component while rendering a different component" and breaks the tree.
+      setDraftValues((prev) => ({ ...prev, ...newValues }));
+
+      setNodes((currentNodes) =>
+        currentNodes.map((n) =>
+          n.id === nodeId ? { ...n, data: { ...n.data, ...newValues } } : n,
+        ),
+      );
     },
     [nodeId, setNodes],
   );
@@ -581,7 +590,7 @@ export function NodeSettingsPanel({
                     type="button"
                     variant="outline"
                     size="xs"
-                    onClick={() => window.open(`/workflows/${draftValues.workflowId}`, "_blank")}
+                    onClick={() => window.open(appPath(`/workflows/${draftValues.workflowId}`), "_blank")}
                     className="h-6 px-2 text-[11px] gap-1 text-primary hover:bg-primary/10 border-primary/30"
                   >
                     <ExternalLink className="w-3 h-3" />

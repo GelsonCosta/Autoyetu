@@ -6,10 +6,10 @@ import (
 	"regexp"
 	"strings"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	json "github.com/goccy/go-json"
 	"gorm.io/gorm"
 )
 
@@ -146,17 +146,8 @@ func (s *Service) GetAllDescriptors(workspaceID string) []node_definition.NodeDe
 }
 
 func (s *Service) FetchResourceOptions(ctx context.Context, resourceType, credentialID, workspaceID string, params map[string]any) ([]node_definition.OptionValue, error) {
-	var cred model.Credential
-	if err := s.db.Where("id = ? AND workspace_id = ?", credentialID, workspaceID).First(&cred).Error; err != nil {
-		return nil, fmt.Errorf("Credencial não encontrada")
-	}
-
-	fetcher, ok := node_definition.GetResourceFetcher(resourceType)
-	if !ok {
-		return nil, fmt.Errorf("Recurso dinâmico não suportado")
-	}
-
-	return fetcher(ctx, s.db, &cred, params)
+	// Shared with the copilot tool so both see exactly the same options.
+	return node_definition.FetchResourceOptions(ctx, s.db, workspaceID, resourceType, credentialID, params)
 }
 
 func (s *Service) BuildTemplateSuggestions(workflowID, nodeID string) ([]VariableNode, []FunctionDef) {

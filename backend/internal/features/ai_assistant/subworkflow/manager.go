@@ -7,6 +7,7 @@ import (
 
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/domain"
 	"github.com/gelsoncosta/autoyetu/internal/model"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	json "github.com/goccy/go-json"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -47,17 +48,19 @@ func (m *Manager) CreateSubWorkflow(
 
 	// 1. Setup Trigger node (CALLED_BY_AGENT_TRIGGER)
 	triggerNodeID := uuid.New().String()
+	// Use the canonical descriptor name so the node created here can never drift from the catalog.
+	triggerName := node_definition.CalledByAgentTriggerDescriptor.DisplayName
 	nodes := []model.Node{
 		{
 			ID:          triggerNodeID,
 			WorkflowID:  wfID,
-			Name:        "Ao ser chamado por Agente",
+			Name:        triggerName,
 			Type:        "CALLED_BY_AGENT_TRIGGER",
 			PositionX:   100,
 			PositionY:   220,
 			Data: model.JSON{
-				"label":        "Ao ser chamado por Agente",
-				"name":         "Ao ser chamado por Agente",
+				"label":        triggerName,
+				"name":         triggerName,
 				"variableName": "calledByAgentTrigger1",
 				"status":       "initial",
 			},

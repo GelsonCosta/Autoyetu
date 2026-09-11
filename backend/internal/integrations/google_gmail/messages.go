@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
+	json "github.com/goccy/go-json"
 )
 
 // ── 1. SEND EMAIL ──────────────────────────────────────────────
@@ -111,15 +111,21 @@ func SendEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 	}
 
 	to, _ := template.Render(getString(params.Data, "to", ""), params.Context)
-	subject, _ := template.Render(getString(params.Data, "subject", ""), params.Context)
-	msgBody, _ := template.Render(getString(params.Data, "message", ""), params.Context)
+	// The body is where a missing variable hurts most: it is delivered to a human and nobody sees it
+	// until the email is already sent. The reporter keeps the rendering identical but leaves a trace
+	// of every expression that produced nothing.
+	reporter := template.NewReporter()
+
+	subject := reporter.Render(getString(params.Data, "subject", ""), params.Context)
+	msgBody := reporter.Render(getString(params.Data, "message", ""), params.Context)
 	if msgBody == "" {
-		msgBody, _ = template.Render(getString(params.Data, "body", ""), params.Context)
+		msgBody = reporter.Render(getString(params.Data, "body", ""), params.Context)
 	}
-	cc, _ := template.Render(getString(params.Data, "cc", ""), params.Context)
-	bcc, _ := template.Render(getString(params.Data, "bcc", ""), params.Context)
-	sendAs, _ := template.Render(getString(params.Data, "sendAs", ""), params.Context)
-	threadID, _ := template.Render(getString(params.Data, "threadId", ""), params.Context)
+	cc := reporter.Render(getString(params.Data, "cc", ""), params.Context)
+	bcc := reporter.Render(getString(params.Data, "bcc", ""), params.Context)
+	sendAs := reporter.Render(getString(params.Data, "sendAs", ""), params.Context)
+	threadID := reporter.Render(getString(params.Data, "threadId", ""), params.Context)
+	reporter.LogMissing("Gmail Send", params.NodeID)
 	emailType := getString(params.Data, "emailType", "html")
 
 	var attachments []string
@@ -170,7 +176,7 @@ func SendEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 	_ = json.Unmarshal(respBytes, &result)
 
 	varName := getString(params.Data, "variableName", "gmailSend")
-	return orchestrator.WorkflowContext{
+	output := orchestrator.WorkflowContext{
 		varName: map[string]any{
 			"status":   "sent",
 			"id":       result["id"],
@@ -179,7 +185,13 @@ func SendEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 			"subject":  subject,
 			"raw":      result,
 		},
-	}, nil
+	}
+	// Surfaced in the node's output so the blanks are visible in the IO panel, not only in the logs.
+	if missing := reporter.Missing(); len(missing) > 0 {
+		output[varName].(map[string]any)["warnings"] = missing
+	}
+
+	return output, nil
 }
 
 // ── 2. REPLY TO EMAIL ──────────────────────────────────────────
@@ -308,15 +320,15 @@ func ReplyEmailExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 	emailType := getString(params.Data, "emailType", "html")
 
 	rawBase64, err := buildMimeMessage(ctx, EmailMessageOptions{
-		To:          origTo,
-		Cc:          cc,
-		Bcc:         bcc,
-		Subject:     replySubject,
-		Body:        replyBody,
-		IsHTML:      emailType == "html",
-		InReplyTo:   origMsgIDHeader,
-		References:  origMsgIDHeader,
-		WfContext:   params.Context,
+		To:         origTo,
+		Cc:         cc,
+		Bcc:        bcc,
+		Subject:    replySubject,
+		Body:       replyBody,
+		IsHTML:     emailType == "html",
+		InReplyTo:  origMsgIDHeader,
+		References: origMsgIDHeader,
+		WfContext:  params.Context,
 	})
 	if err != nil {
 		return nil, err
@@ -847,7 +859,6 @@ func RemoveLabelMessageExecutor(ctx context.Context, params orchestrator.Executo
 		varName: result,
 	}, nil
 }
-
 
 // ── Helpers ────────────────────────────────────────────────────
 

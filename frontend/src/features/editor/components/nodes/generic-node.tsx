@@ -5,7 +5,6 @@ import { memo, useState, useMemo } from "react";
 import { BaseExecutionNode } from "@/features/executions/components/base-execution-node";
 import { BaseTriggerNode } from "@/features/triggers/components/base-trigger-node";
 import { AIAgentNode } from "./ai-agent-node";
-import { AIAgentToolNode } from "./ai-agent-tool-node";
 import { CircularToolNode } from "./circular-tool-node";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
@@ -174,9 +173,10 @@ export const GenericNode = memo((props: NodeProps) => {
     return <AIAgentNode {...props} descriptor={descriptor} />;
   }
 
-  // If this node is an AI Agent Tool (Sub-Agent), render the specialized AIAgentToolNode
+  // Sub-agents always run as an isolated sub-workflow, so they render like any other tool attached
+  // to an agent: a small squircle with the bot icon, single "tool" socket pointing upwards.
   if (descriptor.type === "AI_TOOL_AGENT" || props.type === "AI_TOOL_AGENT") {
-    return <AIAgentToolNode {...props} descriptor={descriptor} />;
+    return <CircularToolNode {...props} descriptor={descriptor} />;
   }
 
   const edges = useEdges();

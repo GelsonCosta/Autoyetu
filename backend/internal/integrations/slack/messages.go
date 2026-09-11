@@ -72,7 +72,11 @@ func ExecuteSendMessage(ctx context.Context, params orchestrator.ExecutorParams)
 	}
 
 	textRaw, _ := params.Data["text"].(string)
-	text, _ := template.Render(textRaw, params.Context)
+	// A blank variable would reach the channel unnoticed; the reporter leaves a trace of what came out
+	// empty without changing the message.
+	messageReporter := template.NewReporter()
+	text := messageReporter.Render(textRaw, params.Context)
+	messageReporter.LogMissing("Slack Send Message", params.NodeID)
 
 	bodyMap := map[string]any{
 		"channel": channelID,

@@ -1,5 +1,6 @@
 import React from "react";
 import { Link } from "@tanstack/react-router";
+import { appPath } from "@/lib/app-path";
 
 export function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -10,7 +11,7 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
 
       <div className="flex w-full max-w-md flex-col gap-8 z-10">
         <Link to="/" className="flex items-center self-center transition-transform hover:scale-102 duration-200">
-          <img src="/logo.png" alt="Autoyetu" className="h-auto max-h-16 w-auto object-contain drop-shadow-sm" />
+          <img src={appPath("/logo.png")} alt="Autoyetu" className="h-auto max-h-16 w-auto object-contain drop-shadow-sm" />
         </Link>
         {children}
       </div>

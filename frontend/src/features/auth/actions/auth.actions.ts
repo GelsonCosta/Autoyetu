@@ -1,6 +1,7 @@
 import { fetchApi } from "@/lib/api";
 import Cookies from "js-cookie";
 import { LoginFormValues, RegisterFormValues } from "../schemas/auth.schema";
+import { clearSession } from "@/lib/session";
 
 export async function loginAction(data: LoginFormValues) {
   try {
@@ -58,5 +59,6 @@ export async function logoutAction() {
   } catch (error) {
     console.error("Erro ao efetuar logout:", error);
   }
-  Cookies.remove("x-workspace-id");
+  // The server clears the httpOnly cookie; the copy written by js-cookie is only reachable here.
+  clearSession();
 }
