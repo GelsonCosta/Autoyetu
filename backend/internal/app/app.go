@@ -77,6 +77,8 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 		&model.CustomNode{},
 		&model.CustomNodeVersion{},
 		&model.ChatMessage{},
+		&model.AIConversation{},
+		&model.AIMessage{},
 		&model.VectorDocument{},
 		&orchestrator.StepResult{},
 		&model.WebhookDeadLetter{},

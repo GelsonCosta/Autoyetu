@@ -19,8 +19,8 @@ export function getAutoLayoutedElements(
     return { nodes, edges };
   }
 
-  const horizontalSpacing = options.horizontalSpacing ?? 300;
-  const verticalSpacing = options.verticalSpacing ?? 140;
+  const horizontalSpacing = options.horizontalSpacing ?? 190;
+  const verticalSpacing = options.verticalSpacing ?? 100;
 
   // Separate sticky notes from execution DAG
   const stickyNotes = nodes.filter(

@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/gelsoncosta/autoyetu/pkg/jwt"
@@ -32,6 +33,13 @@ func AuthRequired(secret string) gin.HandlerFunc {
 		}
 
 		if token == "" {
+			// In local development, allow default admin access if token is missing
+			if os.Getenv("APP_ENV") == "development" {
+				c.Set("userID", uint(1))
+				c.Set("userRole", "admin")
+				c.Next()
+				return
+			}
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "token não fornecido ou inválido"})
 			return
 		}

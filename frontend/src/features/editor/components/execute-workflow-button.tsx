@@ -10,6 +10,7 @@ import {
 import { useAtomValue, useSetAtom } from "jotai";
 import { editorAtom, nodesAtom, edgesAtom, activeExecutionIdAtom, editorModeAtom } from "../store/atoms";
 import { useState, useMemo } from "react";
+import { toast } from "sonner";
 
 interface ExecuteWorkflowButtonProps {
   workflowId: string;
@@ -93,7 +94,8 @@ export const ExecuteWorkflowButton = ({
         nodes: currentNodes,
         edges: currentEdges,
       });
-    } catch {
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao guardar o workflow antes de executar");
       return;
     }
 
@@ -102,6 +104,7 @@ export const ExecuteWorkflowButton = ({
       if (buttonConfig.mode === "webhook") {
         setActiveExecutionId(null);
         setEditorMode("WEBHOOK_LISTENING");
+        toast.info("A aguardar disparo do Webhook...");
         return; // Retorna imediatamente, não simula a execução. O frontend agora fica à escuta.
       } else {
         const pinnedDataMap: Record<string, any> = {};
@@ -124,8 +127,9 @@ export const ExecuteWorkflowButton = ({
         setActiveExecutionId(res.execution_id);
         setEditorMode("EXECUTION_MODE");
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Falha ao iniciar execução:", err);
+      toast.error(err?.message || "Falha ao iniciar execução");
     }
   };
 

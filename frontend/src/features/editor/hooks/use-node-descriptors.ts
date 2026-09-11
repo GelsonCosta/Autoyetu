@@ -66,5 +66,6 @@ export function findDescriptor(
   descriptors: NodeDescriptor[],
   nodeType: string,
 ): NodeDescriptor | undefined {
-  return descriptors.find((d) => d.type === nodeType);
+  const targetType = nodeType === "IF_CONDITION" ? "IF" : nodeType;
+  return descriptors.find((d) => d.type === targetType);
 }

@@ -1,0 +1,205 @@
+package validator
+
+import (
+	"testing"
+
+	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/domain"
+)
+
+func TestValidatorHealsHandlesAndNodes(t *testing.T) {
+	v := NewGraphValidator()
+
+	graph := &domain.GeneratedWorkflowGraph{
+		Explanation:      "Test graph",
+		ArchitectureType: domain.ArchDeterministic,
+		Nodes: []domain.GeneratedNode{
+			{
+				ID:   "n1",
+				Type: "IF", // should heal to IF_CONDITION
+				Name: "Condition",
+			},
+			{
+				ID:   "n2",
+				Type: "GOOGLE_SHEETS_APPEND_ROW",
+				Name: "Sheets",
+			},
+			{
+				ID:   "n3",
+				Type: "SLACK_SEND_MESSAGE",
+				Name: "Slack",
+			},
+		},
+		Edges: []domain.GeneratedEdge{
+			{
+				Source:       "n1",
+				Target:       "n2",
+				SourceHandle: "yes", // should heal to "true"
+				TargetHandle: "input", // should heal to "main"
+			},
+			{
+				Source:       "n1",
+				Target:       "n3",
+				SourceHandle: "false_case", // should heal to "false"
+				TargetHandle: "", // should heal to "main"
+			},
+			{
+				Source: "n1",
+				Target: "non_existent", // should be pruned
+			},
+		},
+	}
+
+	err := v.ValidateAndHeal(graph, "ws-123")
+	if err != nil {
+		t.Fatalf("validation error: %v", err)
+	}
+
+	// 1. Check healed node type (in Autoyetu the registered type is "IF")
+	if graph.Nodes[0].Type != "IF" {
+		t.Errorf("expected IF to heal to IF, got %s", graph.Nodes[0].Type)
+	}
+
+	// 2. Check variableName assignment
+	if graph.Nodes[0].Data["variableName"] == nil {
+		t.Errorf("expected variableName to be generated")
+	}
+
+	// 3. Check healed edge handles
+	if len(graph.Edges) != 2 {
+		t.Fatalf("expected 2 valid edges after pruning non_existent, got %d", len(graph.Edges))
+	}
+
+	if graph.Edges[0].SourceHandle != "true" || graph.Edges[0].TargetHandle != "main" {
+		t.Errorf("expected edge[0] (true -> main), got (%s -> %s)", graph.Edges[0].SourceHandle, graph.Edges[0].TargetHandle)
+	}
+
+	if graph.Edges[1].SourceHandle != "false" || graph.Edges[1].TargetHandle != "main" {
+		t.Errorf("expected edge[1] (false -> main), got (%s -> %s)", graph.Edges[1].SourceHandle, graph.Edges[1].TargetHandle)
+	}
+}
+
+func TestValidatorHealsAIAgentHandles(t *testing.T) {
+	v := NewGraphValidator()
+
+	graph := &domain.GeneratedWorkflowGraph{
+		Explanation:      "Agent test",
+		ArchitectureType: domain.ArchAgentic,
+		Nodes: []domain.GeneratedNode{
+			{ID: "agent", Type: "AI_AGENT", Name: "Supervisor"},
+			{ID: "model", Type: "GEMINI_CHAT_MODEL", Name: "Gemini"},
+			{ID: "tool", Type: "AI_TOOL_AGENT", Name: "SubAgent"},
+		},
+		Edges: []domain.GeneratedEdge{
+			{
+				Source:       "model",
+				Target:       "agent",
+				SourceHandle: "main", // should heal to "model"
+				TargetHandle: "main", // should heal to "model"
+			},
+			{
+				Source:       "tool",
+				Target:       "agent",
+				SourceHandle: "main", // should heal to "tool"
+				TargetHandle: "tool", // should heal to "tools"
+			},
+		},
+	}
+
+	if err := v.ValidateAndHeal(graph, "ws-123"); err != nil {
+		t.Fatalf("validation error: %v", err)
+	}
+
+	if graph.Edges[0].SourceHandle != "model" || graph.Edges[0].TargetHandle != "model" {
+		t.Errorf("expected model edge to heal to model -> model, got %s -> %s", graph.Edges[0].SourceHandle, graph.Edges[0].TargetHandle)
+	}
+
+	if graph.Edges[1].SourceHandle != "tool" || graph.Edges[1].TargetHandle != "tools" {
+		t.Errorf("expected tool edge to heal to tool -> tools, got %s -> %s", graph.Edges[1].SourceHandle, graph.Edges[1].TargetHandle)
+	}
+}
+
+func TestValidatorInvertsSubNodeEdgeDirection(t *testing.T) {
+	v := NewGraphValidator()
+
+	// Inverted case: LLM generated Agent -> Model and Agent -> Tool
+	graph := &domain.GeneratedWorkflowGraph{
+		Explanation:      "Agent inverted test",
+		ArchitectureType: domain.ArchAgentic,
+		Nodes: []domain.GeneratedNode{
+			{ID: "agent", Type: "AI_AGENT", Name: "Supervisor"},
+			{ID: "model", Type: "OPENAI_CHAT_MODEL", Name: "OpenAI"},
+			{ID: "tool", Type: "AI_TOOL_AGENT", Name: "SubAgent"},
+		},
+		Edges: []domain.GeneratedEdge{
+			{
+				Source:       "agent",
+				Target:       "model",
+				SourceHandle: "model",
+				TargetHandle: "model",
+			},
+			{
+				Source:       "agent",
+				Target:       "tool",
+				SourceHandle: "tools",
+				TargetHandle: "tool",
+			},
+		},
+	}
+
+	if err := v.ValidateAndHeal(graph, "ws-123"); err != nil {
+		t.Fatalf("validation error: %v", err)
+	}
+
+	// Inverted edges should be flipped so sub-nodes are Source and Agent is Target
+	for _, e := range graph.Edges {
+		if e.Target != graph.Nodes[0].ID {
+			t.Errorf("expected target to be agent (%s), got %s", graph.Nodes[0].ID, e.Target)
+		}
+	}
+}
+
+func TestValidatorEnsureTrigger(t *testing.T) {
+	v := NewGraphValidator()
+
+	graph := &domain.GeneratedWorkflowGraph{
+		Nodes: []domain.GeneratedNode{
+			{ID: "agent", Type: "AI_AGENT", Name: "Supervisor"},
+			{ID: "model", Type: "OPENAI_CHAT_MODEL", Name: "OpenAI"},
+		},
+		Edges: []domain.GeneratedEdge{},
+	}
+
+	v.EnsureTrigger(graph)
+	if err := v.ValidateAndHeal(graph, "ws-123"); err != nil {
+		t.Fatalf("validation error: %v", err)
+	}
+
+	// 1. Should have injected MANUAL_TRIGGER as first node
+	if graph.Nodes[0].Type != "MANUAL_TRIGGER" {
+		t.Errorf("expected first node to be MANUAL_TRIGGER, got %s", graph.Nodes[0].Type)
+	}
+
+	// 2. Should have connected MANUAL_TRIGGER to AI_AGENT
+	var triggerToAgentEdge bool
+	for _, e := range graph.Edges {
+		if e.Source == graph.Nodes[0].ID && e.Target == graph.Nodes[1].ID {
+			triggerToAgentEdge = true
+			break
+		}
+	}
+	if !triggerToAgentEdge {
+		t.Errorf("expected edge from MANUAL_TRIGGER to AI_AGENT")
+	}
+
+	// 3. Zero-edge healing should have automatically connected OPENAI_CHAT_MODEL to AI_AGENT
+	var modelToAgentEdge bool
+	for _, e := range graph.Edges {
+		if e.Source == graph.Nodes[2].ID && e.Target == graph.Nodes[1].ID && e.SourceHandle == "model" && e.TargetHandle == "model" {
+			modelToAgentEdge = true
+			break
+		}
+	}
+	if !modelToAgentEdge {
+		t.Errorf("expected zero-edge healing to connect OPENAI_CHAT_MODEL to AI_AGENT")
+	}
+}

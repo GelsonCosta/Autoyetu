@@ -62,8 +62,9 @@ export function useUpdateWorkflow() {
       nodes?: Node[];
       edges?: Edge[];
     }) => {
-      const dbNodes = nodes ? mapReactFlowNodesToDBNodes(nodes, id) : undefined;
-      const dbConnections = edges ? mapReactFlowEdgesToDBConnections(edges, id) : undefined;
+      const idMap = new Map<string, string>();
+      const dbNodes = nodes ? mapReactFlowNodesToDBNodes(nodes, id, idMap) : undefined;
+      const dbConnections = edges ? mapReactFlowEdgesToDBConnections(edges, id, idMap) : undefined;
 
       const payload: Record<string, any> = {};
       if (name !== undefined) payload.name = name;

@@ -41,6 +41,8 @@ import { useKeyboardShortcuts } from "../hooks/use-keyboard-shortcuts";
 import { WorkflowImportExport } from "./workflow-import-export";
 import { EditorContextMenu } from "./editor-context-menu";
 import { AgentExecutionConsole } from "./agent-execution-console";
+import { AIAssistantButton } from "./ai-assistant/ai-assistant-button";
+import { AIAssistantDrawer } from "./ai-assistant/ai-assistant-drawer";
 import { agentConsoleStateAtom } from "../store/atoms";
 import { useNodeDescriptors, findDescriptor } from "../hooks/use-node-descriptors";
 import { generateUniqueVariableName } from "../utils/naming";
@@ -243,8 +245,8 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   const handleRunAutoLayout = useCallback(() => {
     if (!isEditingAllowed || nodes.length === 0) return;
     const newNodes = applyAutoLayout(nodes, edges, {
-      horizontalSpacing: 220,
-      verticalSpacing: 110,
+      horizontalSpacing: 190,
+      verticalSpacing: 100,
     });
     setNodes(newNodes);
     toast.success("Workflow auto-organizado!");
@@ -491,6 +493,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         </Panel>
         <Panel position="top-right">
           <div className="flex items-center gap-2">
+            <AIAssistantButton />
             <WorkflowImportExport workflowId={workflowId} />
             <AddNodeButton />
           </div>
@@ -510,6 +513,7 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
       <CanvasSearchBar />
       <EditorContextMenu />
       <AgentExecutionConsole />
+      <AIAssistantDrawer workflowId={workflowId} />
     </div>
   );
 };

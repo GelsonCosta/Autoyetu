@@ -159,23 +159,37 @@ export function mapWorkflowConnectionsToReactFlowEdges(
 export function mapReactFlowNodesToDBNodes(
   nodes: Node[],
   workflowId: string,
+  idMap?: Map<string, string>,
 ): WorkflowNode[] {
-  return nodes.map((n) => ({
-    id: ensureUUID(n.id),
-    workflow_id: workflowId,
-    name:
-      (n.data?.label as string) ||
-      (n.data?.name as string) ||
-      (n.type as string) ||
-      "Node",
-    type: (n.type as NodeType) || "INITIAL",
-    position_x: n.position.x,
-    position_y: n.position.y,
-    position: { x: n.position.x, y: n.position.y },
-    data: n.data || {},
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  }));
+  return nodes
+    .filter((n) => n.type !== "INITIAL" && (n.type as any) !== NodeType.INITIAL)
+    .map((n) => {
+      let nodeId = n.id;
+      if (!UUID_REGEX.test(nodeId)) {
+        const generated = crypto.randomUUID();
+        idMap?.set(nodeId, generated);
+        nodeId = generated;
+      } else {
+        idMap?.set(nodeId, nodeId);
+      }
+
+      return {
+        id: nodeId,
+        workflow_id: workflowId,
+        name:
+          (n.data?.label as string) ||
+          (n.data?.name as string) ||
+          (n.type as string) ||
+          "Node",
+        type: (n.type as NodeType) || "INITIAL",
+        position_x: n.position.x,
+        position_y: n.position.y,
+        position: { x: n.position.x, y: n.position.y },
+        data: n.data || {},
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+    });
 }
 
 /**
@@ -184,15 +198,21 @@ export function mapReactFlowNodesToDBNodes(
 export function mapReactFlowEdgesToDBConnections(
   edges: Edge[],
   workflowId: string,
+  idMap?: Map<string, string>,
 ): WorkflowConnection[] {
-  return edges.map((e) => ({
-    id: ensureUUID(e.id),
-    workflow_id: workflowId,
-    from_node_id: e.source,
-    to_node_id: e.target,
-    from_output: e.sourceHandle || "main",
-    to_input: e.targetHandle || "main",
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  }));
+  return edges.map((e) => {
+    const fromId = idMap?.get(e.source) || e.source;
+    const toId = idMap?.get(e.target) || e.target;
+
+    return {
+      id: ensureUUID(e.id),
+      workflow_id: workflowId,
+      from_node_id: fromId,
+      to_node_id: toId,
+      from_output: e.sourceHandle || "main",
+      to_input: e.targetHandle || "main",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+  });
 }

@@ -65,3 +65,30 @@ export const agentConsoleStateAtom = atom<AgentConsoleState>({
   activeNodeId: null,
 });
 
+export interface AIAssistantMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  thinking?: string;
+  architectureType?: "deterministic" | "agentic" | "multi_agent_subworkflow" | "multi_agent_inline";
+  subWorkflows?: { id: string; name: string; description: string }[];
+  plan?: any;
+  warnings?: string[];
+  timestamp: number;
+}
+
+export const aiAssistantOpenAtom = atom<boolean>(false);
+export const aiAssistantMessagesAtom = atom<AIAssistantMessage[]>([]);
+export const aiAssistantGeneratingAtom = atom<boolean>(false);
+export const aiAssistantCurrentStageAtom = atom<string>("");
+export const aiAssistantModelAtom = atom<string>("deepseek-v4-flash");
+
+// New streaming & review state atoms
+export const aiAssistantThinkingAtom = atom<string>("");
+export const aiAssistantStreamingTextAtom = atom<string>("");
+export const aiAssistantPlanAtom = atom<any | null>(null);
+export const aiAssistantWarningsAtom = atom<string[]>([]);
+export const aiAssistantAutoApplyAtom = atom<boolean>(false);
+export const aiAssistantConversationIdAtom = atom<string | null>(null);
+
+

@@ -2,7 +2,7 @@
 
 import { type NodeProps, Handle, Position } from "@xyflow/react";
 import { memo, useState, useMemo } from "react";
-import { Bot, ExternalLink, Settings, Wrench, Sparkles, Layers, Cpu, Database } from "lucide-react";
+import { Bot, ExternalLink, Settings, Wrench, Layers, Cpu, Database } from "lucide-react";
 import { NodeSettingsPanel } from "../node-settings-panel";
 import type { NodeDescriptor } from "../../types/node-descriptor.types";
 import { useWorkflows } from "@/features/workflows/hooks/use-workflows";
@@ -69,7 +69,7 @@ export const AIAgentToolNode = memo((props: AIAgentToolNodeProps) => {
         {/* Header Row: Icon, Title, and Settings */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center shrink-0 text-amber-500 shadow-2xs">
+            <div className="w-7 h-7 rounded-lg bg-muted border border-border flex items-center justify-center shrink-0 text-foreground shadow-2xs">
               <Bot className="w-4 h-4 stroke-[2]" />
             </div>
             <div className="flex flex-col min-w-0 leading-tight">
@@ -77,7 +77,7 @@ export const AIAgentToolNode = memo((props: AIAgentToolNodeProps) => {
                 {nodeName}
               </span>
               <span className="text-[10px] font-mono text-muted-foreground flex items-center gap-1">
-                <Sparkles className="w-2.5 h-2.5 text-amber-500" />
+                <Layers className="w-2.5 h-2.5 text-muted-foreground" />
                 {isInline ? "Agente Inline" : "Sub-Workflow"}
               </span>
             </div>
@@ -103,25 +103,25 @@ export const AIAgentToolNode = memo((props: AIAgentToolNodeProps) => {
               <button
                 type="button"
                 onClick={handleOpenWorkflowEditor}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-muted/40 hover:bg-muted/80 border border-border/60 hover:border-primary/40 text-[11px] font-medium text-foreground transition-all group/btn"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-muted/40 hover:bg-muted/80 border border-border/60 hover:border-border text-[11px] font-medium text-foreground transition-all group/btn"
                 title="Abrir este sub-agente em um editor de workflow separado"
               >
                 <div className="flex items-center gap-1.5 truncate pr-1">
-                  <Layers className="w-3 h-3 text-primary shrink-0" />
+                  <Layers className="w-3 h-3 text-muted-foreground shrink-0" />
                   <span className="truncate">
                     {matchedWorkflow?.name || "Abrir Sub-Agente"}
                   </span>
                 </div>
-                <ExternalLink className="w-3 h-3 text-muted-foreground group-hover/btn:text-primary shrink-0 transition-colors" />
+                <ExternalLink className="w-3 h-3 text-muted-foreground group-hover/btn:text-foreground shrink-0 transition-colors" />
               </button>
             ) : (
               <button
                 type="button"
                 onClick={handleOpenSettings}
-                className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-[11px] font-medium text-amber-600 dark:text-amber-400 transition-colors"
+                className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-muted/50 hover:bg-muted border border-border text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
                 title="Vincular Workflow para este Sub-Agente"
               >
-                <span>Vincular Workflow ⚙️</span>
+                <span>Vincular Workflow</span>
               </button>
             )}
           </div>

@@ -60,6 +60,16 @@ func GetGlobalDescriptorVersion(nodeType string, version int) (NodeDescriptor, b
 	return globalRegistry.GetDescriptorVersion(nodeType, version)
 }
 
+// GetGlobalRegistryDescriptors returns all accessible descriptors for a workspace from the global registry
+func GetGlobalRegistryDescriptors(workspaceID string) []NodeDescriptor {
+	globalRegistryMu.RLock()
+	defer globalRegistryMu.RUnlock()
+	if globalRegistry == nil {
+		return nil
+	}
+	return globalRegistry.AllDescriptorsForWorkspace(workspaceID)
+}
+
 // NewNodeRegistry creates a new empty registry.
 func NewNodeRegistry() *NodeRegistry {
 	r := &NodeRegistry{
