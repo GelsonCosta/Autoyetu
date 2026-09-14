@@ -265,7 +265,7 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 
 	var nodes []NodeData
 	for _, n := range snapshot.Nodes {
-		nodes = append(nodes, NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
+		nodes = append(nodes, NodeData{ID: n.ID, Type: ResolveDeprecatedNodeType(n.Type), Data: map[string]any(n.Data)})
 	}
 
 	var conns []ConnectionData

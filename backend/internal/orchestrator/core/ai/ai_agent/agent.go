@@ -55,6 +55,17 @@ func GetAIAgentDescriptor(icon string) node_definition.NodeDescriptor {
 				Description: "Mensagem ou comando que o agente irá processar.",
 			},
 			{
+				// Multi-agent is inline, so this same node doubles as a specialist: wired into
+				// another agent's "Tool" socket, this text is what the supervisor reads to decide
+				// when to delegate to it.
+				DisplayName: "Tool Description (When to Call)",
+				Name:        "description",
+				Type:        "string",
+				TypeOptions: map[string]any{"rows": 3},
+				Placeholder: "Descreva o que este agente faz e em que situações outro agente deve delegar-lhe trabalho...",
+				Description: "Só é usado quando este agente é ligado à porta 'Tool' de outro agente: explica ao agente supervisor quando deve delegar-lhe a tarefa.",
+			},
+			{
 				DisplayName: "Max Iterations",
 				Name:        "maxIterations",
 				Type:        "number",

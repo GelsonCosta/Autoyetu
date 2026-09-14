@@ -74,20 +74,7 @@ func BuildPlanJSONSchema(workspaceID string) map[string]any {
 				"enum": []string{
 					string(domain.ArchDeterministic),
 					string(domain.ArchAgentic),
-					string(domain.ArchMultiAgentSubWorkflow),
-				},
-			},
-			"subWorkflows": map[string]any{
-				"type":        "array",
-				"description": "Especialistas isolados (apenas em multi_agent_subworkflow).",
-				"items": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"name":           map[string]any{"type": "string"},
-						"description":    map[string]any{"type": "string"},
-						"specialistGoal": map[string]any{"type": "string"},
-					},
-					"required": []string{"name", "description"},
+					string(domain.ArchMultiAgent),
 				},
 			},
 			"steps": map[string]any{
@@ -103,10 +90,6 @@ func BuildPlanJSONSchema(workspaceID string) map[string]any {
 						"params": map[string]any{
 							"type":        "object",
 							"description": "Parâmetros reais do nó (chaves definidas pelos schemas de propriedades).",
-						},
-						"subWorkflowIndex": map[string]any{
-							"type":        "integer",
-							"description": "Índice do sub-workflow, quando aplicável.",
 						},
 					},
 					"required": []string{"id", "capability"},

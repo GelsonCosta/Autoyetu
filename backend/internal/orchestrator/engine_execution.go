@@ -37,6 +37,112 @@ func collectInputItems(nodeID string, incomingConns map[string][]ConnectionData,
 	return inputItems
 }
 
+// storeToolDefinition publishes the tool definition a node exposes through an agent's tool socket.
+//
+// A node wired into a "tools" port is never executed as a standalone step: it becomes a function the
+// calling agent may invoke. The definition is cached in nodeOutputs, so the walk over an agent's
+// sockets can visit the same node more than once without building it twice.
+func (e *Engine) storeToolDefinition(state *executionCtx, fromNode NodeData, stepOrder int) map[string]any {
+	if cached, ok := state.nodeOutputs[fromNode.ID]; ok {
+		if def, ok := cached["ai_tool_definition"].(map[string]any); ok && def != nil {
+			return def
+		}
+	}
+
+	toolName := fromNode.Type
+	if n, ok := fromNode.Data["name"].(string); ok && n != "" {
+		toolName = n
+	}
+	desc := fmt.Sprintf("Executa a ação '%s' autonomamente.", toolName)
+	if d, ok := fromNode.Data["aiDescription"].(string); ok && d != "" {
+		desc = d
+	} else if d, ok := fromNode.Data["description"].(string); ok && d != "" {
+		desc = d
+	}
+
+	toolDef := map[string]any{
+		"nodeId":         fromNode.ID,
+		"type":           "action",
+		"name":           toolName,
+		"description":    desc,
+		"targetNodeType": fromNode.Type,
+		"nodeData":       fromNode.Data,
+	}
+
+	if fromNode.Type == "AI_AGENT" {
+		toolDef["type"] = "agent"
+		// Multi-agent is inline: the specialist lives on this same canvas, so it brings its own
+		// model, memory and nested tools. They are resolved here, while the graph is at hand, and
+		// travel inside the tool definition for the delegation to use.
+		e.attachSubAgentSatellites(state, fromNode, toolDef, stepOrder)
+	}
+
+	state.nodeOutputs[fromNode.ID] = WorkflowContext{"ai_tool_definition": toolDef}
+	return toolDef
+}
+
+// attachSubAgentSatellites resolves the sub-nodes wired to an inline sub-agent — its language
+// model, its memory and its own nested tools — and writes them into the tool definition handed to
+// the supervisor.
+//
+// The engine is the last place that still sees the graph, so the satellites are resolved here
+// (exactly as a direct run of that agent would) and the runtime replays them into the child agent's
+// params. Resolving them here is also what keeps a nested team working at any depth: a specialist
+// used by another specialist is turned into a tool definition too, never executed as a step.
+func (e *Engine) attachSubAgentSatellites(
+	state *executionCtx,
+	agent NodeData,
+	toolDef map[string]any,
+	stepOrder int,
+) {
+	var toolItems []map[string]any
+
+	for _, conn := range state.incomingConns[agent.ID] {
+		if !isSubConnection(conn) {
+			continue
+		}
+
+		port := strings.ToLower(conn.ToPort)
+		if port != "model" && port != "memory" && port != "tools" && port != "tool" {
+			continue
+		}
+
+		if port == "tools" || port == "tool" {
+			e.storeToolDefinition(state, state.nodeMap[conn.FromNodeID], stepOrder)
+		} else if _, executed := state.nodeOutputs[conn.FromNodeID]; !executed {
+			// Models and memories are plain configuration nodes: running them just publishes the
+			// config the child agent needs.
+			e.executeNodeSync(state, ExecTask{
+				State:     state,
+				NodeID:    conn.FromNodeID,
+				StepOrder: stepOrder,
+				IsSubTask: true,
+			})
+		}
+
+		output := state.nodeOutputs[conn.FromNodeID]
+		if output == nil {
+			continue
+		}
+
+		if modelCfg, ok := output["ai_model"].(map[string]any); ok && modelCfg != nil {
+			toolDef["modelConfig"] = modelCfg
+			continue
+		}
+		if memoryDef, ok := output["ai_memory_definition"].(map[string]any); ok && memoryDef != nil {
+			toolDef["memoryDefinition"] = memoryDef
+			continue
+		}
+		if toolItem, ok := output["ai_tool_definition"].(map[string]any); ok && toolItem != nil {
+			toolItems = append(toolItems, output)
+		}
+	}
+
+	if len(toolItems) > 0 {
+		toolDef["subTools"] = toolItems
+	}
+}
+
 // runSequential processa todos os nós de uma execução em uma única goroutine,
 // usando uma pilha explícita (DFS LIFO). Sem locks, sem goroutines extras.
 func (e *Engine) runSequential(state *executionCtx, startNodes []string) {
@@ -91,31 +197,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 			// Se estiver conectado à porta "tools" ou "tool" e não for um wrapper AI_TOOL_*,
 			// converte SEMPRE em tool definition para o AI Agent (nunca executa como ação avulsa)
 			if (conn.ToPort == "tools" || conn.ToPort == "tool") && !strings.HasPrefix(fromNode.Type, "AI_TOOL_") {
-				toolName := fromNode.Type
-				if n, ok := fromNode.Data["name"].(string); ok && n != "" {
-					toolName = n
-				}
-				desc := fmt.Sprintf("Executa a ação '%s' autonomamente.", toolName)
-				if d, ok := fromNode.Data["aiDescription"].(string); ok && d != "" {
-					desc = d
-				} else if d, ok := fromNode.Data["description"].(string); ok && d != "" {
-					desc = d
-				}
-				toolType := "action"
-				if fromNode.Type == "AI_AGENT" {
-					toolType = "agent"
-				}
-
-				state.nodeOutputs[conn.FromNodeID] = WorkflowContext{
-					"ai_tool_definition": map[string]any{
-						"nodeId":         fromNode.ID,
-						"type":           toolType,
-						"name":           toolName,
-						"description":    desc,
-						"targetNodeType": fromNode.Type,
-						"nodeData":       fromNode.Data,
-					},
-				}
+				e.storeToolDefinition(state, fromNode, task.StepOrder)
 				continue
 			}
 

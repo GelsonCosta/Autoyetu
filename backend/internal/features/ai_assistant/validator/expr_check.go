@@ -104,7 +104,7 @@ func buildAncestorSymbols(graph *domain.GeneratedWorkflowGraph) map[string]map[s
 	// Reverse flow adjacency (satellite sub-node edges are not execution flow).
 	incoming := make(map[string][]string, len(graph.Nodes))
 	for _, edge := range graph.Edges {
-		if isSatelliteSubNode(edge.Source) || isSatelliteSubNode(edge.Target) {
+		if isSatelliteEdge(edge) {
 			continue
 		}
 		if _, ok := nodeByID[edge.Source]; !ok {

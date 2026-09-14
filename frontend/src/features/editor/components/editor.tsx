@@ -46,6 +46,7 @@ import { AIAssistantDrawer } from "./ai-assistant/ai-assistant-drawer";
 import { agentConsoleStateAtom } from "../store/atoms";
 import { useNodeDescriptors, findDescriptor } from "../hooks/use-node-descriptors";
 import { generateUniqueVariableName } from "../utils/naming";
+import { applyCollapsedView, isAgentUsedAsTool } from "../utils/collapsed-view";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import SmartEdge from "./smart-edge";
@@ -139,7 +140,29 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         targetNode?.type?.startsWith("AI_TOOL_MCP_") ||
         targetNode?.data?.isMCPTool === true;
 
-      const isAgentLike = (t?: string) => t === "AI_AGENT" || t === "AI_TOOL_AGENT";
+      const isAgentLike = (t?: string) => t === "AI_AGENT";
+
+      // A specialist is a tool of another agent: it is invoked through that link and holds no place
+      // in the main flow. Its main sockets are hidden for exactly this reason, and the rule is
+      // enforced here too so a dragged or reconnected edge cannot slip past the missing handle.
+      const isSubAgent = (node?: Node) =>
+        !!node && isAgentUsedAsTool(node.id, edges);
+      if (isSubAgent(sourceNode) && connection.sourceHandle === "main") return false;
+      if (isSubAgent(targetNode) && connection.targetHandle === "main") return false;
+
+      // The same invariant, from the other side: an agent that already holds a place in the flow
+      // cannot become a tool of another agent, or it would keep main edges it can no longer show.
+      const isToolLink =
+        isAgentLike(sourceNode?.type) &&
+        (connection.targetHandle === "tools" || connection.targetHandle === "tool");
+      const holdsPlaceInFlow = (nodeId?: string) =>
+        !!nodeId &&
+        edges.some(
+          (e) =>
+            (e.source === nodeId && (e.sourceHandle === "main" || !e.sourceHandle)) ||
+            (e.target === nodeId && (e.targetHandle === "main" || !e.targetHandle)),
+        );
+      if (isToolLink && holdsPlaceInFlow(connection.source)) return false;
 
       // MCP Tools are strictly exclusive to the AI Agent node's tools socket
       if (isSourceMCP) {
@@ -414,6 +437,13 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
     });
   }, [nodes]);
 
+  // Collapsed agents fold their own wiring away. The nodes and edges stay in the canvas — they are
+  // only flagged as hidden — so saving, exporting and running are unaffected either way.
+  const collapsedCanvas = useMemo(
+    () => applyCollapsedView(nodesWithWarnings, edges),
+    [nodesWithWarnings, edges],
+  );
+
   if (isDescriptorsLoading || !descriptors || descriptors.length === 0) {
     return <EditorLoading />;
   }
@@ -421,8 +451,8 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   return (
     <div className="w-full h-full flex-1 relative bg-slate-50/80 dark:bg-slate-950/80">
       <ReactFlow
-        nodes={nodesWithWarnings}
-        edges={edges}
+        nodes={collapsedCanvas.nodes}
+        edges={collapsedCanvas.edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         defaultEdgeOptions={{ type: "smart" }}

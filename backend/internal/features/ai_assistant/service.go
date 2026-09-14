@@ -15,7 +15,6 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/llm"
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/plan"
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/recipes"
-	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/subworkflow"
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/tools"
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/validator"
 	json "github.com/goccy/go-json"
@@ -40,7 +39,6 @@ type Service struct {
 	contextEnricher    domain.IContextEnricher
 	credentialResolver domain.ICredentialResolver
 	conversationRepo   domain.IConversationRepository
-	subWfManager       domain.ISubWorkflowManager
 	validator          domain.IGraphValidator
 	layoutEngine       domain.ILayoutEngine
 	telemetry          *Recorder
@@ -58,7 +56,6 @@ func NewService(db *gorm.DB) *Service {
 		contextEnricher:    aiContext.NewContextEnricher(db, catProvider),
 		credentialResolver: aiContext.NewCredentialResolver(db),
 		conversationRepo:   data.NewConversationRepository(db),
-		subWfManager:       subworkflow.NewManager(db),
 		validator:          validator.NewGraphValidator(),
 		layoutEngine:       layout.NewLayoutEngine(),
 		telemetry:          NewRecorder(),
@@ -78,28 +75,6 @@ func NewServiceWithClient(db *gorm.DB, client domain.ILLMClient) *Service {
 // Telemetry exposes the copilot counters for the metrics endpoint.
 func (s *Service) Telemetry() *Recorder {
 	return s.telemetry
-}
-
-// MaterializeSubWorkflows persists the specialists of an applied plan and returns their ids, in the
-// same order as the specs. Child workflows are created here — and only here — so a generated plan
-// that the user discards leaves nothing behind.
-func (s *Service) MaterializeSubWorkflows(
-	ctx context.Context,
-	workspaceID string,
-	userID uint,
-	specs []domain.SubWorkflowSpec,
-) ([]domain.SubWorkflowResult, error) {
-	created := make([]domain.SubWorkflowResult, 0, len(specs))
-	for _, spec := range specs {
-		result, err := s.subWfManager.CreateSubWorkflow(ctx, workspaceID, userID, spec)
-		if err != nil {
-			return created, err
-		}
-		if result != nil {
-			created = append(created, *result)
-		}
-	}
-	return created, nil
 }
 
 // eventSink delivers stream events, aborting as soon as the client disconnects.

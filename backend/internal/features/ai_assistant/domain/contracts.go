@@ -84,12 +84,6 @@ type ICatalogProvider interface {
 	IsValidNodeType(nodeType string, workspaceID string) bool
 }
 
-// ISubWorkflowManager handles transactional creation of child workflows for multi-agent sub-workflows
-type ISubWorkflowManager interface {
-	// CreateSubWorkflow creates a child workflow in DB initiated with CALLED_BY_AGENT_TRIGGER
-	CreateSubWorkflow(ctx context.Context, workspaceID string, userID uint, spec SubWorkflowSpec) (*SubWorkflowResult, error)
-}
-
 // IGraphValidator verifies topological consistency, handle compatibility, and repairs minor hallucinations
 type IGraphValidator interface {
 	// ValidateAndHeal validates handles and fixes common LLM discrepancies (e.g. normalizing handle names)

@@ -50,11 +50,14 @@ var CapabilityAliases = map[string][]string{
 	"NOTIFY_SMS":      {"KAMBA_SMS_SEND_SMS", "KAMBA_SEND_SMS"},
 
 	// AI
-	"AI_AGENT":          {"AI_AGENT"},
-	"AI_TOOL_AGENT":     {"AI_TOOL_AGENT"},
+	"AI_AGENT": {"AI_AGENT"},
+	// A specialist is an AI_AGENT used as a tool of another agent: same node, wired into the
+	// supervisor's "tool" socket instead of the main flow.
+	"AI_SUB_AGENT":      {"AI_AGENT"},
+	"AI_AGENT_TOOL":     {"AI_AGENT"},
+	"AI_MODEL_DEEPSEEK": {"DEEPSEEK_CHAT_MODEL"},
 	"AI_MODEL_GEMINI":   {"GEMINI_CHAT_MODEL"},
 	"AI_MODEL_OPENAI":   {"OPENAI_CHAT_MODEL"},
-	"AI_MODEL_DEEPSEEK": {"DEEPSEEK_CHAT_MODEL"},
 	"AI_MEMORY":         {"AI_MEMORY_WINDOW_BUFFER", "AI_MEMORY_SUMMARY_BUFFER"},
 
 	// Documents / CRM helpers frequently requested
@@ -81,7 +84,7 @@ var capabilityOverrides = map[string]string{
 	"NOTIFY_TELEGRAM":    "Enviar mensagem no Telegram",
 	"NOTIFY_WHATSAPP":    "Enviar mensagem no WhatsApp",
 	"AI_AGENT":           "Agente de IA autónomo",
-	"AI_TOOL_AGENT":      "Sub-agente especialista (ferramenta)",
+	"AI_SUB_AGENT":       "Sub-agente especialista (ferramenta do supervisor)",
 	"AI_MODEL_GEMINI":    "Modelo de linguagem Gemini",
 	"AI_MODEL_OPENAI":    "Modelo de linguagem OpenAI",
 	"AI_MODEL_DEEPSEEK":  "Modelo de linguagem DeepSeek",

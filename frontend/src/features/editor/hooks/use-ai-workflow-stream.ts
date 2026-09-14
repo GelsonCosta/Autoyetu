@@ -29,7 +29,6 @@ const getBaseApiUrl = (): string => {
 };
 
 export interface StreamCallbacks {
-  onSubWorkflowCreated?: (subWorkflow: { id: string; name: string; description: string }) => void;
   onPlanCompleted?: (graph: any) => Promise<void> | void;
   onError?: (error: string) => void;
 }
@@ -57,44 +56,6 @@ async function resolveToken(): Promise<string> {
 
 function ws_res_token(response: any): string {
   return response?.ws_token || response?.wsToken || "";
-}
-
-/**
- * Materializes the specialists of a plan that is about to be applied.
- *
- * Child workflows are only created here — never during generation — so discarding a plan leaves no
- * orphan workflows behind.
- */
-async function materializeSubWorkflows(plan: any): Promise<any> {
-  const specs = plan?.subWorkflowSpecs;
-  if (!Array.isArray(specs) || specs.length === 0) {
-    return plan;
-  }
-
-  const response = await fetchApi("/ai-assistant/subworkflows", {
-    method: "POST",
-    body: { specs },
-  });
-
-  const created: { id: string; name: string; description: string }[] = response?.subWorkflows || [];
-
-  return {
-    ...plan,
-    subWorkflowSpecs: [],
-    subWorkflows: created,
-    nodes: (plan.nodes || []).map((node: any) => {
-      if (node.subWorkflowIndex === undefined || node.subWorkflowIndex === null) {
-        return node;
-      }
-      const created_ = created[node.subWorkflowIndex];
-      if (!created_) return node;
-      return {
-        ...node,
-        workflowId: created_.id,
-        data: { ...node.data, workflowId: created_.id, mode: "subworkflow" },
-      };
-    }),
-  };
 }
 
 export function useAIWorkflowStream(workflowId: string) {
@@ -127,17 +88,10 @@ export function useAIWorkflowStream(workflowId: string) {
       if (!plan) return;
       setCurrentStage("A montar nós no canvas...");
 
-      let resolvedPlan = plan;
-      try {
-        resolvedPlan = await materializeSubWorkflows(plan);
-      } catch (error: any) {
-        callbacks?.onError?.(
-          error?.message || "Não foi possível criar os sub-workflows do plano.",
-        );
-      }
-
+      // Multi-agent is inline: the whole team — supervisor and specialists — is part of this plan
+      // and lands on this canvas.
       if (callbacks?.onPlanCompleted) {
-        await callbacks.onPlanCompleted(resolvedPlan);
+        await callbacks.onPlanCompleted(plan);
       }
 
       setPendingPlan(null);
@@ -334,10 +288,6 @@ export function useAIWorkflowStream(workflowId: string) {
                 }
                 break;
 
-              case "subworkflow_created":
-                callbacks?.onSubWorkflowCreated?.(parsedPayload);
-                break;
-
               case "completed": {
                 setCurrentStage("Concluído!");
                 const planGraph = parsedPayload;
@@ -347,7 +297,6 @@ export function useAIWorkflowStream(workflowId: string) {
                   content: planGraph.explanation || "Automação concebida com sucesso!",
                   thinking: planGraph.thinking,
                   architectureType: planGraph.architectureType,
-                  subWorkflows: planGraph.subWorkflows,
                   plan: planGraph,
                   warnings: planGraph.warnings,
                   timestamp: Date.now(),

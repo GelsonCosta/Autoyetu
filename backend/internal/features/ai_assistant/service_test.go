@@ -138,7 +138,7 @@ func TestServiceProcessChatStreamMultiAgent(t *testing.T) {
 		t.Fatalf("expected EventCompleted with GeneratedWorkflowGraph")
 	}
 
-	if completedGraph.ArchitectureType != domain.ArchMultiAgentSubWorkflow {
+	if completedGraph.ArchitectureType != domain.ArchMultiAgent {
 		t.Errorf("expected multi-agent architecture, got %s", completedGraph.ArchitectureType)
 	}
 }
@@ -654,20 +654,19 @@ func TestServiceToolLoopIsBoundedAndFallsBack(t *testing.T) {
 	}
 }
 
-// TestServiceDoesNotPersistSubWorkflowsDuringGeneration is the regression guard for orphaned child
-// workflows: a plan that the user never applies must leave nothing behind in the database.
-func TestServiceDoesNotPersistSubWorkflowsDuringGeneration(t *testing.T) {
+// TestGeneratesInlineMultiAgent is the regression guard for the multi-agent topology: a specialist
+// is an AI_AGENT on the same canvas, wired into the supervisor's tool socket. It must never become
+// a node of its own type, and it must never be pushed into a separate workflow.
+func TestGeneratesInlineMultiAgent(t *testing.T) {
 	t.Setenv("AI_COPILOT_TOOLS", "false")
 	newTestRegistry()
 
 	service := NewService(nil)
-	client := &scriptedLLMClient{responses: []string{}} // unused, the mock drives the plan
-	_ = client
 	service.clientFactory.SetClientOverride(llm.NewMockLLMClient())
 
 	eventChan := make(chan domain.StreamEvent, 300)
 	if err := service.ProcessChatStream(context.Background(), 1, domain.AssistantChatRequest{
-		Prompt:      "Crie uma arquitetura multi-agente em modo sub-workflow com supervisor e especialista",
+		Prompt:      "Crie uma arquitetura multi-agente com supervisor e especialista",
 		WorkspaceID: "ws-subwf",
 	}, eventChan); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -685,27 +684,31 @@ func TestServiceDoesNotPersistSubWorkflowsDuringGeneration(t *testing.T) {
 	if completed == nil {
 		t.Fatal("expected a completed graph")
 	}
-	if len(completed.SubWorkflowSpecs) == 0 {
-		t.Fatal("the plan must carry the specialist specs for the client to materialize")
+
+	agents := 0
+	for _, node := range completed.Nodes {
+		if node.Type == "AI_TOOL_AGENT" {
+			t.Error("a specialist must be a plain AI_AGENT, not a separate node type")
+		}
+		if node.Type == "AI_AGENT" {
+			agents++
+		}
 	}
-	if len(completed.SubWorkflows) != 0 {
-		t.Errorf("generation must not persist child workflows, got %+v", completed.SubWorkflows)
+	if agents < 2 {
+		t.Fatalf("expected a supervisor and a specialist on the same canvas, got %d agent(s)", agents)
 	}
 
-	foundIndex := false
-	for _, node := range completed.Nodes {
-		if node.SubWorkflowIndex == nil {
-			continue
-		}
-		foundIndex = true
-		if node.WorkflowID != "" {
-			t.Error("the node must not reference a workflow id before materialization")
-		}
-		if node.Data["mode"] != "subworkflow" {
-			t.Errorf("expected the node to be configured for subworkflow mode, got %v", node.Data["mode"])
+	toolEdges := 0
+	for _, edge := range completed.Edges {
+		if edge.TargetHandle == "tools" {
+			toolEdges++
 		}
 	}
-	if !foundIndex {
-		t.Error("expected the specialist node to carry its subWorkflowIndex")
+	if toolEdges == 0 {
+		t.Error("expected the specialist to be wired into the supervisor's tool socket")
+	}
+
+	if completed.ArchitectureType != domain.ArchMultiAgent {
+		t.Errorf("expected the multi-agent architecture label, got %s", completed.ArchitectureType)
 	}
 }

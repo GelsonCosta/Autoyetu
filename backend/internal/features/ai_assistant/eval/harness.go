@@ -327,15 +327,39 @@ func reachableFromTrigger(graph *domain.GeneratedWorkflowGraph) map[string]bool 
 		}
 	}
 
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-		for _, next := range adjacency[current] {
-			if reachable[next] {
+	// Sub-node sockets run backwards relative to the flow: a model, a memory or an inline
+	// specialist feeds an agent, so its edge points into the agent instead of out of it. A node
+	// plugged into an agent the flow already reaches belongs to the automation, so it is marked
+	// reachable and the forward walk resumes from it.
+	//
+	// The two steps feed each other (a specialist's own model is another sub-node socket), so this
+	// runs to a fixed point.
+	for changed := true; changed; {
+		changed = false
+
+		for len(queue) > 0 {
+			current := queue[0]
+			queue = queue[1:]
+			for _, next := range adjacency[current] {
+				if reachable[next] {
+					continue
+				}
+				reachable[next] = true
+				queue = append(queue, next)
+				changed = true
+			}
+		}
+
+		for _, edge := range graph.Edges {
+			if reachable[edge.Source] || !reachable[edge.Target] {
 				continue
 			}
-			reachable[next] = true
-			queue = append(queue, next)
+			if plan.SatelliteTargetHandle(edge.TargetHandle) == "main" {
+				continue
+			}
+			reachable[edge.Source] = true
+			queue = append(queue, edge.Source)
+			changed = true
 		}
 	}
 

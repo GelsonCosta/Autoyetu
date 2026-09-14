@@ -262,7 +262,7 @@ func validateCycles(graph *domain.GeneratedWorkflowGraph) []domain.ValidationErr
 		if _, ok := nodeTypes[edge.Target]; !ok {
 			continue
 		}
-		if isSatelliteSubNode(edge.Source) || isSatelliteSubNode(edge.Target) {
+		if isSatelliteEdge(edge) {
 			continue
 		}
 		adjacency[edge.Source] = append(adjacency[edge.Source], edge.Target)
@@ -332,7 +332,7 @@ func validateBranches(graph *domain.GeneratedWorkflowGraph, nodeTypes map[string
 	outgoing := make(map[string]map[string]bool)
 
 	for _, edge := range graph.Edges {
-		if isSatelliteSubNode(edge.Source) || isSatelliteSubNode(edge.Target) {
+		if isSatelliteEdge(edge) {
 			continue
 		}
 		if outgoing[edge.Source] == nil {

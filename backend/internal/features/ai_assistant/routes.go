@@ -19,9 +19,6 @@ func RegisterRoutes(protected *gin.RouterGroup, handler *Handler) {
 	// Conversation rewind: restore the editor to the state of a given message
 	protected.POST("/ai-assistant/conversations/:conversationId/rewind", handler.RewindConversation)
 
-	// Materialize the specialists of a plan the user decided to apply
-	protected.POST("/ai-assistant/subworkflows", handler.MaterializeSubWorkflows)
-
 	// Copilot telemetry
 	protected.GET("/ai-assistant/metrics", handler.Metrics)
 }

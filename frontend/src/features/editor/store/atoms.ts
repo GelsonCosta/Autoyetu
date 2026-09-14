@@ -70,8 +70,7 @@ export interface AIAssistantMessage {
   role: "user" | "assistant";
   content: string;
   thinking?: string;
-  architectureType?: "deterministic" | "agentic" | "multi_agent_subworkflow";
-  subWorkflows?: { id: string; name: string; description: string }[];
+  architectureType?: "deterministic" | "agentic" | "multi_agent";
   plan?: any;
   warnings?: string[];
   timestamp: number;

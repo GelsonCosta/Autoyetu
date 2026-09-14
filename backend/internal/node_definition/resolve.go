@@ -23,9 +23,13 @@ var NodeTypeAliases = map[string]string{
 	"MEMORY":               "AI_MEMORY_WINDOW_BUFFER",
 	"BUFFER_MEMORY":        "AI_MEMORY_WINDOW_BUFFER",
 	"WINDOW_MEMORY":        "AI_MEMORY_WINDOW_BUFFER",
-	"SUBAGENT":             "AI_TOOL_AGENT",
-	"SUB_AGENT":            "AI_TOOL_AGENT",
-	"AGENT_TOOL":           "AI_TOOL_AGENT",
+	// Multi-agent is inline: a specialist is a plain AI_AGENT wired into the supervisor's tool
+	// socket, so the old sub-agent vocabulary resolves to the agent node itself.
+	"SUBAGENT":             "AI_AGENT",
+	"SUB_AGENT":            "AI_AGENT",
+	"AGENT_TOOL":           "AI_AGENT",
+	"AI_TOOL_AGENT":        "AI_AGENT",
+	"AI_AGENT_TOOL":        "AI_AGENT",
 	"CONDITION":            "IF",
 	"BRANCH":               "IF",
 	"IF_CONDITION":         "IF",

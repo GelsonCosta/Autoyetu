@@ -337,94 +337,9 @@ func executeToolByName(
 			}
 		}
 
-		// 4. Modo Sub-Workflow (Padrão n8n com Clean UI)
-		wfID := targetTool.WorkflowID
-		if wfID == "" && targetTool.NodeData != nil {
-			wfID = maputil.GetString(targetTool.NodeData, "workflowId", "")
-		}
-		if wfID != "" {
-			childCtx := make(orchestrator.WorkflowContext)
-			for k, v := range params.Context {
-				if !strings.HasPrefix(k, "__") {
-					childCtx[k] = v
-				}
-			}
-			for k, v := range parsedArgs {
-				childCtx[k] = v
-			}
-			childCtx["query"] = query
-			childCtx["text"] = query
-			childCtx["message"] = query
-			childCtx["prompt"] = query
-			childCtx["args"] = parsedArgs
-			childCtx["json"] = parsedArgs
-			childCtx["$json"] = parsedArgs
-			childCtx["__agentDepth"] = currDepth + 1
-			childCtx["__activeAgents"] = nextActiveAgents
-			childCtx["caller"] = map[string]any{
-				"parentWorkflowId": params.WorkflowID,
-				"parentNodeId":     params.NodeID,
-				"parentAgentName":  maputil.GetString(params.Data, "name", "AI Agent"),
-			}
-
-			resCtx, err := orchestrator.RunSubWorkflowSync(ctx, wfID, childCtx, params)
-			if err != nil {
-				return nil, fmt.Errorf("erro ao executar sub-agente '%s': %w", targetTool.Name, err)
-			}
-
-			textResponse := extractOutputText(resCtx)
-			if textResponse != "" {
-				return textResponse, nil
-			}
-			return resCtx, nil
-		}
-
-		// 5. Modo Inline (Fallback quando sub-agente está configurado no mesmo canvas)
-		var subModelConfig map[string]any
-		if targetTool.NodeData != nil {
-			if m, ok := targetTool.NodeData["modelConfig"].(map[string]any); ok {
-				subModelConfig = m
-			}
-		}
-		if subModelConfig == nil {
-			subModelConfig = resolveConnectedModel(params)
-		}
-		if subModelConfig == nil {
-			return nil, fmt.Errorf("nenhum modelo de linguagem disponível para o sub-agente '%s'", targetTool.Name)
-		}
-
-		subSystemPrompt := "Você é um agente especialista autônomo. Execute as tarefas delegadas com precisão."
-		subMaxIter := 8
-		subMaxTokens := 30000
-		if targetTool.NodeData != nil {
-			subSystemPrompt = maputil.GetString(targetTool.NodeData, "systemMessage", subSystemPrompt)
-			subMaxIter = maputil.GetInt(targetTool.NodeData, "maxIterations", 8)
-			subMaxTokens = maputil.GetInt(targetTool.NodeData, "maxBudgetTokens", 30000)
-		}
-
-		var subTools []ToolDefinition
-		if targetTool.NodeData != nil {
-			if rawTools, ok := targetTool.NodeData["tools"].([]ToolDefinition); ok {
-				subTools = rawTools
-			}
-		}
-
-		subAnswer, _, _, _, subLoopErr := runAgentLoop(
-			ctx,
-			subModelConfig,
-			subSystemPrompt,
-			query,
-			nil,
-			subTools,
-			subMaxIter,
-			subMaxTokens,
-			params,
-		)
-		if subLoopErr != nil {
-			return nil, fmt.Errorf("erro no ciclo do sub-agente '%s': %w", targetTool.Name, subLoopErr)
-		}
-
-		return subAnswer, nil
+		// 4. Modo Inline: o especialista é um AI_AGENT do mesmo canvas, por isso a delegação corre
+		// com o próprio prompt, modelo, memória e ferramentas dele.
+		return runInlineSubAgent(ctx, *targetTool, query, currDepth, nextActiveAgents, params)
 
 	case "workflow":
 		wfID := targetTool.WorkflowID
@@ -681,6 +596,86 @@ func executeToolByName(
 	}
 
 	return nil, fmt.Errorf("tipo de ferramenta não suportado: %s", targetTool.Type)
+}
+
+// runInlineSubAgent delegates a task to a specialist AI_AGENT that lives on the same canvas.
+//
+// Multi-agent is inline: the specialist is an ordinary AI_AGENT node wired into the supervisor's
+// 'tool' socket, so the delegation reuses the agent executor itself. The specialist keeps its own
+// persona, iteration budget, timeout, model, memory and nested tools — the engine resolved those
+// satellites while it still had the graph in hand (see Engine.attachSubAgentSatellites) — and the
+// whole delegation stays visible on the parent canvas instead of hiding inside a child workflow.
+func runInlineSubAgent(
+	ctx context.Context,
+	targetTool ToolDefinition,
+	query string,
+	currDepth int,
+	nextActiveAgents map[string]bool,
+	params orchestrator.ExecutorParams,
+) (any, error) {
+	subData := make(map[string]any, len(targetTool.NodeData)+1)
+	for k, v := range targetTool.NodeData {
+		subData[k] = v
+	}
+	// The supervisor's instruction is the specialist's input. It is injected through a context
+	// reference rather than inlined, so a query that happens to contain template syntax is passed
+	// through verbatim instead of being rendered (and silently emptied) by the template engine.
+	subData["userPrompt"] = "{{ delegatedQuery }}"
+
+	childCtx := make(orchestrator.WorkflowContext, len(params.Context)+10)
+	for k, v := range params.Context {
+		// Internal keys are rebuilt below; inheriting them would leak the supervisor's recursion
+		// guards and its own resolved sub-nodes into the child.
+		if strings.HasPrefix(k, "__") || strings.HasPrefix(k, "ai_") {
+			continue
+		}
+		childCtx[k] = v
+	}
+	childCtx["delegatedQuery"] = query
+	childCtx["query"] = query
+	childCtx["text"] = query
+	childCtx["message"] = query
+	childCtx["prompt"] = query
+	childCtx["args"] = map[string]any{"query": query}
+	childCtx["json"] = map[string]any{"query": query}
+	childCtx["$json"] = childCtx["json"]
+	childCtx["__agentDepth"] = currDepth + 1
+	childCtx["__activeAgents"] = nextActiveAgents
+	childCtx["caller"] = map[string]any{
+		"parentWorkflowId": params.WorkflowID,
+		"parentNodeId":     params.NodeID,
+		"parentAgentName":  maputil.GetString(params.Data, "name", "AI Agent"),
+	}
+
+	// The specialist's own model wins. When it has none wired, it inherits the supervisor's so an
+	// existing single-model canvas keeps working; with neither, ExecuteAIAgent reports it clearly.
+	items := make([]map[string]any, 0, len(targetTool.SubTools)+2)
+	if targetTool.ModelConfig != nil {
+		childCtx["ai_model"] = targetTool.ModelConfig
+		items = append(items, map[string]any{"ai_model": targetTool.ModelConfig})
+	}
+	if targetTool.MemoryDefinition != nil {
+		childCtx["ai_memory_definition"] = targetTool.MemoryDefinition
+		items = append(items, map[string]any{"ai_memory_definition": targetTool.MemoryDefinition})
+	}
+	items = append(items, targetTool.SubTools...)
+
+	subParams := params
+	subParams.NodeID = targetTool.NodeID
+	subParams.NodeType = "AI_AGENT"
+	subParams.Data = subData
+	subParams.Context = childCtx
+	subParams.InputItems = items
+
+	resCtx, err := ExecuteAIAgent(ctx, subParams)
+	if err != nil {
+		return nil, fmt.Errorf("erro no ciclo do sub-agente '%s': %w", targetTool.Name, err)
+	}
+
+	if textResponse := extractOutputText(resCtx); textResponse != "" {
+		return textResponse, nil
+	}
+	return resCtx, nil
 }
 
 type hybridDocResult struct {

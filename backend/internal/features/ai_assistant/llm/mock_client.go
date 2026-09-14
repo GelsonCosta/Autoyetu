@@ -51,7 +51,7 @@ func (m *MockLLMClient) StreamCompletion(
 	var resultJSON string
 	switch {
 	case isMultiAgent:
-		resultJSON = mockMultiAgentSubWorkflow
+		resultJSON = mockMultiAgent
 	case isAgentic:
 		resultJSON = mockAgentic
 	default:
@@ -96,29 +96,24 @@ func isWordRune(r rune) bool {
 		r == '_' || r == '-' || r >= 0x80
 }
 
-const mockMultiAgentSubWorkflow = `{
-  "thinking": "1. Identificada intenção de orquestração multi-agente modular.\n2. Planear sub-workflow dedicado para o especialista.\n3. Ligar o supervisor ao nó AI_TOOL_AGENT em modo sub-workflow.",
-  "explanation": "Estruturei uma arquitetura multi-agente modular em modo sub-workflow: um agente supervisor no canvas principal ligado a um sub-agente especialista isolado no seu próprio fluxo.",
-  "architectureType": "multi_agent_subworkflow",
-  "subWorkflows": [
-    {
-      "name": "Sub-Agente: Especialista de Pesquisa e Análise",
-      "description": "Especialista dedicado a recolher dados, pesquisar registos e produzir conclusões sintetizadas.",
-      "specialistGoal": "Pesquisa e análise aprofundada de informação."
-    }
-  ],
+const mockMultiAgent = `{
+  "thinking": "1. Identificada intenção de orquestração multi-agente.\n2. Planear o especialista como um AI_AGENT no mesmo canvas.\n3. Ligar o especialista à porta de ferramentas do supervisor.",
+  "explanation": "Estruturei uma arquitetura multi-agente em linha: um agente supervisor e um sub-agente especialista no mesmo canvas, ligado à porta de ferramentas do supervisor.",
+  "architectureType": "multi_agent",
   "steps": [
     {"id": "s1", "capability": "TRIGGER_MANUAL", "purpose": "Disparo manual", "variableName": "manualTrigger1"},
     {"id": "s2", "capability": "AI_AGENT", "purpose": "Agente supervisor", "variableName": "supervisorAgent1", "params": {"userPrompt": "{{ items[0] }}", "systemMessage": "És o agente supervisor. Delega as tarefas de investigação ao sub-agente especialista."}},
-    {"id": "s3", "capability": "AI_MODEL_GEMINI", "purpose": "Modelo do supervisor", "variableName": "modeloSupervisor"},
+    {"id": "s3", "capability": "AI_MODEL_DEEPSEEK", "purpose": "Modelo do supervisor", "variableName": "modeloSupervisor"},
     {"id": "s4", "capability": "AI_MEMORY", "purpose": "Memória do supervisor", "variableName": "memoriaSupervisor"},
-    {"id": "s5", "capability": "AI_TOOL_AGENT", "purpose": "Sub-agente especialista", "variableName": "especialistaPesquisa", "subWorkflowIndex": 0, "params": {"name": "especialista_pesquisa", "description": "Usa esta ferramenta quando precisares de investigar e analisar informação em profundidade."}}
+    {"id": "s5", "capability": "AI_SUB_AGENT", "purpose": "Sub-agente especialista", "variableName": "especialistaPesquisa", "params": {"systemMessage": "És um especialista em investigação. Recolhe dados e devolve conclusões sintetizadas.", "description": "Usa esta ferramenta quando precisares de investigar e analisar informação em profundidade."}},
+    {"id": "s6", "capability": "AI_MODEL_DEEPSEEK", "purpose": "Modelo do especialista", "variableName": "modeloEspecialista"}
   ],
   "connections": [
     {"from": "s1", "to": "s2", "branch": "main"},
     {"from": "s3", "to": "s2", "branch": "model"},
     {"from": "s4", "to": "s2", "branch": "memory"},
-    {"from": "s5", "to": "s2", "branch": "tool"}
+    {"from": "s5", "to": "s2", "branch": "tool"},
+    {"from": "s6", "to": "s5", "branch": "model"}
   ]
 }`
 
@@ -126,11 +121,10 @@ const mockAgentic = `{
   "thinking": "1. Identificada necessidade de inteligência agêntica autónoma.\n2. Ligar o AI_AGENT central a modelo de linguagem, memória e ferramentas.",
   "explanation": "Criei um agente autónomo completo, ligado a um modelo de linguagem de ponta, a memória de conversa e às ferramentas necessárias.",
   "architectureType": "agentic",
-  "subWorkflows": [],
   "steps": [
     {"id": "s1", "capability": "TRIGGER_MANUAL", "purpose": "Disparo manual", "variableName": "manualTrigger1"},
     {"id": "s2", "capability": "AI_AGENT", "purpose": "Agente de IA", "variableName": "aiAgent1", "params": {"userPrompt": "{{ items[0] }}", "systemMessage": "És um assistente de IA altamente capacitado. Responde com precisão e objetividade."}},
-    {"id": "s3", "capability": "AI_MODEL_GEMINI", "purpose": "Modelo de linguagem", "variableName": "modeloGemini"},
+    {"id": "s3", "capability": "AI_MODEL_DEEPSEEK", "purpose": "Modelo de linguagem", "variableName": "modeloDeepSeek"},
     {"id": "s4", "capability": "AI_MEMORY", "purpose": "Memória de conversa", "variableName": "memoriaConversa"},
     {"id": "s5", "capability": "AI_TOOL_MCP_GOOGLE_DRIVE", "purpose": "Ferramenta Google Drive", "variableName": "ferramentaDrive"}
   ],
@@ -146,7 +140,6 @@ const mockDeterministic = `{
   "thinking": "1. Analisar automação determinística passo a passo.\n2. Configurar Webhook de entrada com método POST.\n3. Adicionar nó IF de validação com ramos true/false e ações reais.",
   "explanation": "Montei um fluxo determinístico com disparador de entrada, validação lógica (IF) e ações funcionais nos ramos verdadeiro e alternativo.",
   "architectureType": "deterministic",
-  "subWorkflows": [],
   "steps": [
     {"id": "s1", "capability": "TRIGGER_WEBHOOK", "purpose": "Receber os dados", "variableName": "webhookTrigger1", "params": {"path": "receber-dados", "httpMethod": "POST"}},
     {"id": "s2", "capability": "LOGIC_IF", "purpose": "Validar o payload", "variableName": "checkDados", "params": {"mode": "expression", "condition": "webhook.body.valido == true"}},

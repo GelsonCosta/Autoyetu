@@ -12,7 +12,6 @@ package recipes
 import (
 	"strings"
 
-	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/domain"
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/plan"
 	json "github.com/goccy/go-json"
 )
@@ -24,16 +23,14 @@ type Recipe struct {
 	Summary     string
 	Keywords    []string
 	Requires    []string
-	SubWorkflow []domain.SubWorkflowSpec
 	Steps       []plan.Step
 	Connections []plan.Connection
 }
 
 // Skeleton is the JSON representation injected in the prompt.
 type Skeleton struct {
-	Steps        []plan.Step              `json:"steps"`
-	Connections  []plan.Connection        `json:"connections"`
-	SubWorkflows []domain.SubWorkflowSpec `json:"subWorkflows,omitempty"`
+	Steps       []plan.Step       `json:"steps"`
+	Connections []plan.Connection `json:"connections"`
 }
 
 // All returns every curated recipe in a deterministic order.
@@ -107,9 +104,8 @@ func capabilitiesAvailable(recipe *Recipe, workspaceID string) bool {
 // JSON renders the recipe skeleton for prompt injection.
 func (r Recipe) JSON() string {
 	skeleton := Skeleton{
-		Steps:        r.Steps,
-		Connections:  r.Connections,
-		SubWorkflows: r.SubWorkflow,
+		Steps:       r.Steps,
+		Connections: r.Connections,
 	}
 	encoded, err := json.MarshalIndent(skeleton, "", "  ")
 	if err != nil {
@@ -121,11 +117,10 @@ func (r Recipe) JSON() string {
 // Draft converts the recipe into a plan draft, used as the deterministic fallback.
 func (r Recipe) Draft() *plan.Draft {
 	return &plan.Draft{
-		Thinking:     "Estrutura baseada numa receita validada do Autoyetu.",
-		Explanation:  r.Summary,
-		SubWorkflows: r.SubWorkflow,
-		Steps:        r.Steps,
-		Connections:  r.Connections,
+		Thinking:    "Estrutura baseada numa receita validada do Autoyetu.",
+		Explanation: r.Summary,
+		Steps:       r.Steps,
+		Connections: r.Connections,
 	}
 }
 

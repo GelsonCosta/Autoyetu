@@ -61,9 +61,11 @@ func Cases() []Case {
 		},
 		{
 			Name:        "multi_agent_supervisor",
-			Prompt:      "Crie uma arquitetura multi-agente em modo sub-workflow com um supervisor central e um especialista dedicado à análise de dados.",
+			Prompt:      "Crie uma arquitetura multi-agente com um supervisor central e um especialista dedicado à análise de dados, tudo no mesmo canvas.",
 			WorkspaceID: "ws-eval",
-			ExpectAll:   []string{"AI_AGENT", "AI_TOOL_AGENT"},
+			ExpectAll: []string{"AI_AGENT"},
+			// A specialist must never be pushed into a child workflow: multi-agent is inline.
+			Forbid:      []string{"AI_TOOL_AGENT"},
 			MaxAttempts: 3,
 		},
 		{

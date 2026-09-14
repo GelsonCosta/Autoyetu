@@ -565,7 +565,7 @@ func (e *Engine) ExecuteSubWorkflowSync(
 
 	var nodes []NodeData
 	for _, n := range snapshot.Nodes {
-		nodes = append(nodes, NodeData{ID: n.ID, Type: n.Type, Data: map[string]any(n.Data)})
+		nodes = append(nodes, NodeData{ID: n.ID, Type: ResolveDeprecatedNodeType(n.Type), Data: map[string]any(n.Data)})
 	}
 	var connections []ConnectionData
 	for _, c := range snapshot.Connections {

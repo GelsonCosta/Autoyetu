@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/domain"
+	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/plan"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/google/uuid"
 )
@@ -162,6 +163,20 @@ func (gv *GraphValidator) ValidateAndHeal(graph *domain.GeneratedWorkflowGraph, 
 		edge.SourceHandle = healSourceHandle(sourceNode.Type, edge.SourceHandle)
 		edge.TargetHandle = healTargetHandle(targetNode.Type, edge.TargetHandle, sourceNode.Type)
 
+		// Make the two ends of a satellite edge agree. Multi-agent is inline, so an edge can have an
+		// AI_AGENT at both ends and the node types alone cannot say which socket it uses: whichever
+		// end already names a sub-node port decides the other.
+		if isAgentNode(targetNode.Type) || isSatelliteSubNode(targetNode.Type) {
+			if isSatelliteSourceHandle(edge.SourceHandle) && !isSatelliteTargetHandle(edge.TargetHandle) {
+				edge.TargetHandle = plan.SatelliteTargetHandle(edge.SourceHandle)
+			}
+		}
+		if isAgentNode(sourceNode.Type) || isSatelliteSubNode(sourceNode.Type) {
+			if isSatelliteTargetHandle(edge.TargetHandle) && !isSatelliteSourceHandle(edge.SourceHandle) {
+				edge.SourceHandle = satelliteSourceHandle(edge.TargetHandle)
+			}
+		}
+
 		if isSatelliteSubNode(sourceNode.Type) {
 			connectedSatellites[sourceNode.ID] = true
 		}
@@ -264,6 +279,11 @@ func isValidUUID(u string) bool {
 	return err == nil
 }
 
+// isAgentNode reports whether a node is an AI agent, with or without the retired "tool" variant.
+func isAgentNode(nodeType string) bool {
+	return nodeType == "AI_AGENT" || nodeType == "AI_TOOL_AGENT"
+}
+
 func isSatelliteSubNode(nodeType string) bool {
 	upper := strings.ToUpper(nodeType)
 	return strings.HasSuffix(upper, "_CHAT_MODEL") ||
@@ -273,6 +293,53 @@ func isSatelliteSubNode(nodeType string) bool {
 		strings.HasPrefix(upper, "AI_VECTOR_STORE_") ||
 		strings.HasPrefix(upper, "AI_EMBEDDINGS_") ||
 		strings.HasPrefix(upper, "AI_DOCUMENT_LOADER_")
+}
+
+// isSatelliteEdge reports whether an edge plugs a sub-node into an agent socket instead of carrying
+// the main flow.
+//
+// The socket decides it, not the node type: multi-agent is inline, so a specialist is an AI_AGENT
+// exactly like the supervisor, and only the fact that it arrives through a "tool"/"model"/"memory"
+// socket tells the two apart. Treating such an edge as main flow would invent cycles that do not
+// exist at runtime.
+func isSatelliteEdge(edge domain.GeneratedEdge) bool {
+	return isSatelliteSubNode(edge.Source) ||
+		isSatelliteSubNode(edge.Target) ||
+		isSatelliteTargetHandle(edge.TargetHandle)
+}
+
+func isSatelliteTargetHandle(handle string) bool {
+	switch strings.ToLower(strings.TrimSpace(handle)) {
+	case "model", "memory", "tool", "tools", "vectorstore", "embedding", "document":
+		return true
+	default:
+		return false
+	}
+}
+
+// isSatelliteSourceHandle reports whether a source handle already leaves a sub-node port.
+func isSatelliteSourceHandle(handle string) bool {
+	return isSatelliteTargetHandle(handle) || strings.EqualFold(strings.TrimSpace(handle), "vectorstore")
+}
+
+// satelliteSourceHandle maps an agent socket onto the port the sub-node leaves from.
+func satelliteSourceHandle(targetHandle string) string {
+	switch strings.ToLower(strings.TrimSpace(targetHandle)) {
+	case "tools":
+		return "tool"
+	case "model":
+		return "model"
+	case "memory":
+		return "memory"
+	case "vectorstore":
+		return "vectorStore"
+	case "embedding":
+		return "embedding"
+	case "document":
+		return "document"
+	default:
+		return "main"
+	}
 }
 
 func healNodeType(t string) string {
@@ -348,7 +415,10 @@ func healTargetHandle(targetType string, handle string, sourceType string) strin
 		if strings.HasPrefix(sourceType, "AI_MEMORY_") || h == "memory" {
 			return "memory"
 		}
-		if sourceType == "AI_TOOL_AGENT" || strings.HasPrefix(sourceType, "AI_TOOL_") || h == "tool" || h == "tools" {
+		// A specialist is an AI_AGENT connected through the "tool" branch: multi-agent is inline,
+		// so an agent may legitimately arrive at this socket.
+		if sourceType == "AI_TOOL_AGENT" || strings.HasPrefix(sourceType, "AI_TOOL_") ||
+			h == "tool" || h == "tools" {
 			return "tools"
 		}
 		if strings.HasPrefix(sourceType, "AI_VECTOR_STORE_") || h == "vectorstore" {

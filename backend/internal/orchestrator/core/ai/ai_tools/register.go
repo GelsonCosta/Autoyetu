@@ -23,5 +23,4 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	r.Register(GetHTTPToolDescriptor(httpIconDefault), ExecuteHTTPTool)
 	r.Register(GetWorkflowToolDescriptor(workflowIconDefault), ExecuteWorkflowTool)
 	r.Register(GetVectorRetrieverToolDescriptor(retrieverIconDefault), ExecuteVectorRetrieverTool)
-	r.Register(GetAgentToolDescriptor("bot"), ExecuteAgentTool)
 }

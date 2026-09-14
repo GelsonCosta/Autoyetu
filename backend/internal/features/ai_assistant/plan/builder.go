@@ -11,9 +11,9 @@ import (
 
 // Builder materializes a plan draft into a graph, deriving everything mechanical from the registry.
 //
-// The builder is pure: it never persists anything. Child workflows proposed by the plan are kept
-// as specs plus an index on the referencing node, and are only created when the user applies the
-// plan — so discarding a generated plan leaves no orphan workflows behind.
+// The builder is pure: it never persists anything and never reaches outside the canvas. Multi-agent
+// is inline, so a specialist is an ordinary AI_AGENT step and the whole graph — including the
+// delegation edges — is materialized in one pass.
 type Builder struct {
 	WorkspaceID string
 }
@@ -40,7 +40,6 @@ var variableNameBases = map[string]string{
 	"LIMIT":                    "limitado",
 	"REMOVE_DUPLICATES":        "semDuplicados",
 	"AI_AGENT":                 "agente",
-	"AI_TOOL_AGENT":            "subAgente",
 	"AI_MEMORY_WINDOW_BUFFER":  "memoria",
 	"AI_MEMORY_SUMMARY_BUFFER": "memoria",
 	"GOOGLE_SHEETS_APPEND_ROW": "planilha",
@@ -136,32 +135,11 @@ func (b *Builder) Build(draft *Draft) (*domain.GeneratedWorkflowGraph, []domain.
 		data["variableName"] = node_definition.UniqueVariableName(
 			step.VariableName, variableNameBase(nodeType), usedVariables)
 
-		subWorkflowIndex := step.SubWorkflowIndex
-		if subWorkflowIndex != nil {
-			if *subWorkflowIndex < 0 || *subWorkflowIndex >= len(draft.SubWorkflows) {
-				issues = append(issues, domain.ValidationError{
-					Code:     domain.CodeEdgeInvalid,
-					Severity: domain.SeverityError,
-					NodeID:   stepID,
-					Field:    "subWorkflowIndex",
-					Message: fmt.Sprintf(
-						"o passo '%s' referencia o sub-workflow %d, que não existe em 'subWorkflows'.",
-						stepID, *subWorkflowIndex),
-					Hint: "O índice tem de apontar para uma entrada do array 'subWorkflows'.",
-				})
-				subWorkflowIndex = nil
-			} else {
-				data["mode"] = "subworkflow"
-			}
-		}
-
 		nodes = append(nodes, domain.GeneratedNode{
-			ID:               stepID,
-			Type:             nodeType,
-			Name:             label,
-			Data:             data,
-			IsSubAgent:       nodeType == "AI_TOOL_AGENT",
-			SubWorkflowIndex: subWorkflowIndex,
+			ID:   stepID,
+			Type: nodeType,
+			Name: label,
+			Data: data,
 		})
 	}
 
@@ -171,13 +149,11 @@ func (b *Builder) Build(draft *Draft) (*domain.GeneratedWorkflowGraph, []domain.
 	graph := &domain.GeneratedWorkflowGraph{
 		Thinking:         draft.Thinking,
 		Explanation:      draft.Explanation,
-		ArchitectureType: draft.ArchitectureType,
-		SubWorkflowSpecs: draft.SubWorkflows,
+		ArchitectureType: defaultArchitecture(draft.ArchitectureType, nodes),
 		Nodes:            nodes,
 		Edges:            edges,
 		Warnings:         make([]string, 0),
 	}
-	graph.ArchitectureType = defaultArchitecture(graph.ArchitectureType, len(draft.SubWorkflows))
 
 	return graph, issues
 }
@@ -291,11 +267,37 @@ func (b *Builder) buildEdges(
 			Source:       from,
 			Target:       to,
 			SourceHandle: handle,
-			TargetHandle: "main",
+			TargetHandle: SatelliteTargetHandle(handle),
 		})
 	}
 
 	return edges, issues
+}
+
+// satelliteTargetHandle maps a connection branch onto the agent socket it plugs into.
+//
+// A connection into an agent's satellite socket declares that socket through its branch
+// ("model" / "memory" / "tool"), so the port is carried over here instead of relying on the
+// validator to infer it from the source node type — which cannot tell a specialist AI_AGENT
+// apart from a supervisor.
+// SatelliteTargetHandle maps a connection branch onto the agent socket it plugs into.
+func SatelliteTargetHandle(branch string) string {
+	switch strings.ToLower(strings.TrimSpace(branch)) {
+	case "model":
+		return "model"
+	case "memory":
+		return "memory"
+	case "tool", "tools":
+		return "tools"
+	case "vectorstore":
+		return "vectorStore"
+	case "embedding":
+		return "embedding"
+	case "document":
+		return "document"
+	default:
+		return "main"
+	}
 }
 
 // buildLegacy compiles the pre-IR contract (already materialized nodes and edges).
@@ -314,30 +316,22 @@ func (b *Builder) buildLegacy(draft *Draft) *domain.GeneratedWorkflowGraph {
 			usedVariables[requested] = true
 		}
 
-		if node.SubWorkflowIndex != nil {
-			data["mode"] = "subworkflow"
-		}
-
 		nodes = append(nodes, domain.GeneratedNode{
-			ID:               node.ID,
-			Type:             node.Type,
-			Name:             node.Name,
-			Data:             data,
-			IsSubAgent:       node.Type == "AI_TOOL_AGENT",
-			SubWorkflowIndex: node.SubWorkflowIndex,
+			ID:   node.ID,
+			Type: node.Type,
+			Name: node.Name,
+			Data: data,
 		})
 	}
 
 	graph := &domain.GeneratedWorkflowGraph{
 		Thinking:         draft.Thinking,
 		Explanation:      draft.Explanation,
-		ArchitectureType: draft.ArchitectureType,
-		SubWorkflowSpecs: draft.SubWorkflows,
+		ArchitectureType: defaultArchitecture(draft.ArchitectureType, nodes),
 		Nodes:            nodes,
 		Edges:            draft.Edges,
 		Warnings:         make([]string, 0),
 	}
-	graph.ArchitectureType = defaultArchitecture(graph.ArchitectureType, len(draft.SubWorkflows))
 
 	return graph
 }
@@ -375,18 +369,29 @@ func variableNameBase(nodeType string) string {
 	return nodeType
 }
 
-func defaultArchitecture(current domain.ArchitectureType, subWorkflowCount int) domain.ArchitectureType {
-	// "multi_agent_inline" was removed from the product: specialists always live in an isolated
-	// sub-workflow. Older prompts or stored plans may still carry the value, so it is normalised
-	// instead of leaking into the canvas.
-	if current == "multi_agent_inline" {
-		return domain.ArchMultiAgentSubWorkflow
-	}
-	if current != "" {
+// defaultArchitecture normalises the architecture label and infers it when the model omits it.
+func defaultArchitecture(current domain.ArchitectureType, nodes []domain.GeneratedNode) domain.ArchitectureType {
+	switch current {
+	// Multi-agent is inline now — specialists are AI_AGENT nodes wired into the supervisor's tool
+	// socket — so plans stored while it ran as isolated sub-workflows keep opening with the label
+	// the UI currently knows.
+	case "multi_agent_subworkflow", "multi_agent_inline":
+		return domain.ArchMultiAgent
+	case "":
+		// Infer below.
+	default:
 		return current
 	}
-	if subWorkflowCount > 0 {
-		return domain.ArchMultiAgentSubWorkflow
+
+	// More than one agent on the canvas means one of them is delegating to another.
+	agents := 0
+	for _, node := range nodes {
+		if node.Type == "AI_AGENT" {
+			agents++
+		}
+	}
+	if agents > 1 {
+		return domain.ArchMultiAgent
 	}
 	return domain.ArchDeterministic
 }

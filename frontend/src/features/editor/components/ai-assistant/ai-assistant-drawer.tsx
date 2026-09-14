@@ -30,8 +30,6 @@ import {
   X,
   Send,
   Loader2,
-  ExternalLink,
-  Layers,
   Undo2,
   CheckCircle2,
   RotateCcw,
@@ -55,7 +53,6 @@ import { PlanReviewPanel } from "./plan-review-panel";
 import { MarkdownMessage } from "./markdown-message";
 import { WorkspaceCredentialItem } from "./credential-binding-dropdown";
 import { useCanvasHistory } from "../../hooks/use-canvas-history";
-import { appPath } from "@/lib/app-path";
 
 interface AIAssistantDrawerProps {
   workflowId: string;
@@ -217,7 +214,6 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
             content: message.content || "",
             thinking: message.thinking,
             architectureType: message.plan?.architectureType,
-            subWorkflows: message.plan?.subWorkflows,
             plan: message.plan,
             warnings: message.plan?.warnings,
             timestamp: message.createdAt ? Date.parse(message.createdAt) : Date.now(),
@@ -521,7 +517,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
                       {
                         title: "AI Agent com Ferramentas MCP e Memória",
                         prompt:
-                          "Monte um Agente de IA com modelo DeepSeek/Gemini, memória de conversação e ferramentas conectadas para responder a solicitações.",
+                          "Monte um Agente de IA com modelo DeepSeek, memória de conversação e ferramentas conectadas para responder a solicitações.",
                       },
                     ]
                 ).map((sp, idx) => (
@@ -577,41 +573,6 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
                   <div className="p-3 rounded-xl bg-background/60 border border-border/40 shadow-2xs">
                     <MarkdownMessage content={m.content} />
                   </div>
-
-                  {/* Created Sub-Workflows Links (if applicable) */}
-                  {m.subWorkflows && m.subWorkflows.length > 0 && (
-                    <div className="p-2.5 rounded-lg bg-muted/30 border border-border/50 space-y-1.5">
-                      <div className="text-[10.5px] font-medium text-muted-foreground flex items-center gap-1.5">
-                        <Layers className="size-3" />
-                        <span>Sub-workflows gerados:</span>
-                      </div>
-                      {m.subWorkflows.map((sw) => (
-                        <div
-                          key={sw.id}
-                          className="flex items-center justify-between p-1.5 rounded bg-background border border-border/60 text-[11px]"
-                        >
-                          <span
-                            className="font-medium truncate pr-2 text-foreground"
-                            title={sw.name}
-                          >
-                            {sw.name}
-                          </span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            className="h-5 text-[10px] gap-1 text-primary hover:text-primary/80"
-                            onClick={() =>
-                              window.open(appPath(`/workflows/${sw.id}`), "_blank")
-                            }
-                          >
-                            <ExternalLink className="size-2.5" />
-                            Abrir ↗
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
 
                   {/* Restore the workspace to this point of the conversation */}
                   {conversationId && (

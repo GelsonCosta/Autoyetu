@@ -177,26 +177,66 @@ func (le *LayoutEngine) ApplyLayout(
 		agentSubNodeGroups[agentID] = append(agentSubNodeGroups[agentID], subID)
 	}
 
-	for agentID, subIDs := range agentSubNodeGroups {
+	// An inline specialist is a satellite of the agent it serves and has satellites of its own, so
+	// the groups are resolved from the agents that already hold a main-flow position outwards.
+	// Placing them in map order reads a specialist's position before the supervisor's group has
+	// assigned it, which drops the specialist's model and memory at the origin — far to the left of
+	// the agent they belong to.
+	depths := make(map[string]int, len(agentSubNodeMap))
+	for subID := range agentSubNodeMap {
+		satelliteDepth(subID, agentSubNodeMap, depths)
+	}
+
+	agents := make([]string, 0, len(agentSubNodeGroups))
+	for agentID := range agentSubNodeGroups {
+		agents = append(agents, agentID)
+	}
+	sort.Slice(agents, func(i, j int) bool {
+		return depths[agents[i]] < depths[agents[j]]
+	})
+
+	for _, agentID := range agents {
 		agentNode, exists := nodeIndex[agentID]
 		if !exists {
 			continue
 		}
-
-		agentX := agentNode.Position.X
-		agentY := agentNode.Position.Y
-		count := len(subIDs)
-		startOffsetX := -float64(count-1) * 50.0
-
-		for i, subID := range subIDs {
-			if subNode, ok := nodeIndex[subID]; ok {
-				subNode.Position = domain.Position{
-					X: agentX + startOffsetX + float64(i*100),
-					Y: agentY + 130,
-				}
-			}
-		}
+		placeSubNodes(agentNode, agentSubNodeGroups[agentID], nodeIndex)
 	}
 
 	return nodes, nil
+}
+
+// placeSubNodes lays a group of sub-nodes out under the agent they attach to, centred on it.
+func placeSubNodes(agentNode *domain.GeneratedNode, subIDs []string, nodeIndex map[string]*domain.GeneratedNode) {
+	count := len(subIDs)
+	startOffsetX := -float64(count-1) * 50.0
+
+	for i, subID := range subIDs {
+		if subNode, ok := nodeIndex[subID]; ok {
+			subNode.Position = domain.Position{
+				X: agentNode.Position.X + startOffsetX + float64(i*100),
+				Y: agentNode.Position.Y + 130,
+			}
+		}
+	}
+}
+
+// satelliteDepth reports how far a node hangs from the main flow: 0 for a main-flow node, 1 for a
+// sub-node of one, 2 for a sub-node of a sub-node (an inline specialist's own model), and so on.
+func satelliteDepth(id string, subNodeAgent map[string]string, memo map[string]int) int {
+	if depth, ok := memo[id]; ok {
+		return depth
+	}
+
+	agentID, isSubNode := subNodeAgent[id]
+	if !isSubNode {
+		return 0
+	}
+
+	// A malformed graph could loop an agent back into itself; memoising the current node first
+	// keeps the walk finite.
+	memo[id] = 0
+	depth := satelliteDepth(agentID, subNodeAgent, memo) + 1
+	memo[id] = depth
+	return depth
 }

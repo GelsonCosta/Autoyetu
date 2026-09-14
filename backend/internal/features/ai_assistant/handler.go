@@ -153,9 +153,9 @@ func (h *Handler) GetWorkspaceContext(c *gin.Context) {
 			Category:    "AI Agent",
 		},
 		domain.SuggestedPrompt{
-			Title:       "Multi-Agente Modular (Supervisor + Especialista)",
-			Description: "Agente supervisor delegando tarefas complexas para sub-workflows",
-			Prompt:      "Crie uma arquitetura multi-agente em modo sub-workflow com um Supervisor central e um especialista dedicado para análise e processamento.",
+			Title:       "Multi-Agente (Supervisor + Especialista)",
+			Description: "Agente supervisor delegando tarefas complexas a um sub-agente especialista",
+			Prompt:      "Crie uma arquitetura multi-agente no mesmo canvas: um supervisor central que delega as tarefas de análise a um sub-agente especialista ligado à sua porta de ferramentas.",
 			Category:    "Multi-Agente",
 		},
 	)
@@ -166,7 +166,7 @@ func (h *Handler) GetWorkspaceContext(c *gin.Context) {
 		availableNodes = []string{
 			"MANUAL_TRIGGER", "WEBHOOK_TRIGGER", "CRON_TRIGGER",
 			"HTTP_REQUEST", "IF", "FILTER", "LOOP", "CODE",
-			"AI_AGENT", "AI_TOOL_AGENT", "AI_MEMORY_WINDOW_BUFFER",
+			"AI_AGENT", "AI_MEMORY_WINDOW_BUFFER",
 			"DEEPSEEK_CHAT_MODEL", "GEMINI_CHAT_MODEL", "OPENAI_CHAT_MODEL",
 		}
 	}
@@ -247,41 +247,6 @@ func (h *Handler) RewindConversation(c *gin.Context) {
 		"canvas":  message.Canvas,
 		"plan":    message.Plan,
 	})
-}
-
-// MaterializeSubWorkflowsRequest carries the specialists of an applied plan.
-type MaterializeSubWorkflowsRequest struct {
-	Specs []domain.SubWorkflowSpec `json:"specs" binding:"required"`
-}
-
-// MaterializeSubWorkflows creates the child workflows of a plan the user decided to apply.
-//
-// Generation never persists child workflows, so discarding a plan leaves no orphans; this endpoint
-// is called by the editor at apply time.
-func (h *Handler) MaterializeSubWorkflows(c *gin.Context) {
-	workspaceID := c.GetString("workspaceID")
-	if workspaceID == "" {
-		workspaceID = c.Query("workspaceId")
-	}
-	userID := c.GetUint("userID")
-
-	var req MaterializeSubWorkflowsRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	results, err := h.service.MaterializeSubWorkflows(c.Request.Context(), workspaceID, userID, req.Specs)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   err.Error(),
-			"created": results,
-			"partial": len(results) > 0,
-		})
-		return
-	}
-
-	c.JSON(http.StatusCreated, gin.H{"subWorkflows": results})
 }
 
 // Metrics exposes the copilot telemetry counters.

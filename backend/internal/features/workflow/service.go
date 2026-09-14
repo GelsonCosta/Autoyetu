@@ -110,7 +110,8 @@ func (s *Service) List(workspaceID string, userRole string, page, limit int, sea
 	}
 
 	// Restrict the list to workflows that can actually be invoked in a given role. The workflow
-	// picker of an AI_TOOL_AGENT uses it to show only workflows started by CALLED_BY_AGENT_TRIGGER.
+	// picker of the AI Workflow Tool uses it to show only workflows started by
+	// CALLED_BY_AGENT_TRIGGER.
 	if triggerType != "" {
 		query = query.Where(
 			"id IN (SELECT workflow_id FROM nodes WHERE type = ?)",

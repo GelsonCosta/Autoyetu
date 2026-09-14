@@ -8,7 +8,6 @@ import type { NodeDescriptor, NodeProperty } from "../types/node-descriptor.type
 import { nodeIODataAtom, activeExecutionIdAtom, editorModeAtom, nodesAtom, edgesAtom } from "../store/atoms";
 import { ExecutionNodeDialog } from "@/features/executions/components/execution-node-dialog";
 import { useParams } from "@tanstack/react-router";
-import { appPath } from "@/lib/app-path";
 import { useExecuteWorkflow, useUpdateWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { PinDataModal } from "./pin-data-modal";
 import {
@@ -48,7 +47,6 @@ import {
   PauseCircleIcon,
   EyeOffIcon,
   Bot,
-  ExternalLink,
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
@@ -578,28 +576,21 @@ export function NodeSettingsPanel({
               }}
             />
           )}
-          {activeDescriptor.type === "AI_TOOL_AGENT" && (
+          {activeDescriptor.type === "AI_AGENT" && (
             <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/5 space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <Bot className="w-4 h-4 text-amber-500" />
-                  <span>Sub-Agente de IA (Multi-Agent Tool)</span>
-                </div>
-                {draftValues.workflowId && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => window.open(appPath(`/workflows/${draftValues.workflowId}`), "_blank")}
-                    className="h-6 px-2 text-[11px] gap-1 text-primary hover:bg-primary/10 border-primary/30"
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                    Abrir Sub-Agente no Editor ↗
-                  </Button>
-                )}
+              <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                <Bot className="w-4 h-4 text-amber-500" />
+                <span>Sub-Agente de IA (Multi-Agent)</span>
               </div>
               <p className="text-[11.5px] text-muted-foreground leading-relaxed">
-                Este nó atua como um especialista autônomo conectado ao seu Agente Supervisor. Ao ser acionado, executará o sub-workflow isolado (iniciado com o trigger <strong>Ao Ser Chamado por Outro Agente</strong>) ou raciocinará no modo em linha.
+                Este agente pode atuar como especialista de outro agente: ligue a sua porta{" "}
+                <strong>Tool</strong> (topo do nó) à porta <strong>Tool</strong> do agente
+                supervisor. A ligação fica no mesmo canvas e o supervisor chama-o quando a
+                descrição acima se aplicar.
+              </p>
+              <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+                <strong>Alt+clique</strong> no nó para o colapsar num badge compacto, mantendo o
+                canvas limpo. É apenas visual — nada é removido do workflow.
               </p>
             </div>
           )}

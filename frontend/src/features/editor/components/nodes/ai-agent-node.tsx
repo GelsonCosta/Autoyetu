@@ -1,11 +1,16 @@
 import { type NodeProps, Handle, Position, useEdges } from "@xyflow/react";
-import { memo, useState, useMemo } from "react";
+import { memo, useState, useMemo, useCallback } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
-import { Bot, BrainCircuit, Settings, Plus } from "lucide-react";
+import { Bot, BrainCircuit, Settings, Plus, Loader2, Check, AlertCircle } from "lucide-react";
 import { NodeSettingsPanel } from "../node-settings-panel";
-import { nodeStreamingStateAtom, agentConsoleStateAtom } from "../../store/atoms";
+import { nodeStreamingStateAtom, agentConsoleStateAtom, nodesAtom } from "../../store/atoms";
 import type { NodeDescriptor } from "../../types/node-descriptor.types";
 import { cn } from "@/lib/utils";
+import {
+  isAgentUsedAsTool,
+  isCollapsedView,
+  toggleCollapsedView,
+} from "../../utils/collapsed-view";
 
 interface AIAgentNodeProps extends NodeProps {
   descriptor: NodeDescriptor;
@@ -62,10 +67,35 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
     [edges, props.id],
   );
 
+  // An agent wired into another agent's tool socket is invoked by that agent, never by the main
+  // flow, so it is a leaf: it has neither an entry point nor an exit of its own.
+  const usedAsTool = useMemo(
+    () => isAgentUsedAsTool(props.id, edges),
+    [edges, props.id],
+  );
+
   const handleOpenSettings = () => {
     setSettingsOpen(true);
     props.onOpenSettings?.();
   };
+
+  const setNodes = useSetAtom(nodesAtom);
+
+  // Alt+click folds the agent into its compact tool form and back. Multi-agent is inline, so a
+  // specialist is a full agent on this canvas; the compact form is what keeps a team of them from
+  // burying the main flow. Nothing is deleted — only hidden until it is expanded again.
+  //
+  // Only a specialist folds: a supervisor keeps its full shape, because it is where the flow reads
+  // from and a folded badge would hide the step the whole workflow hangs on.
+  const handleClick = useCallback(
+    (event: React.MouseEvent) => {
+      if (!event.altKey || !usedAsTool) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setNodes((current) => toggleCollapsedView(current, props.id));
+    },
+    [props.id, setNodes, usedAsTool],
+  );
 
   const handleOpenConsole = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -86,6 +116,76 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
 
   const isRunning = nodeStatus === "loading" || (streamingData?.isStreaming ?? false);
 
+  // Compact form: the squash a tool badge has, so a collapsed specialist reads as what it is when
+  // it is wired into another agent — a tool hanging off that agent. Guarded by `usedAsTool` so a
+  // flag left on a node that is no longer anybody's tool cannot shrink it.
+  if (usedAsTool && isCollapsedView(props)) {
+    return (
+      <>
+        <NodeSettingsPanel
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          nodeId={props.id}
+          descriptor={props.descriptor}
+        />
+
+        <div
+          onClick={handleClick}
+          onDoubleClick={handleOpenSettings}
+          className="group relative flex flex-col items-center select-none cursor-pointer"
+          title={`${nodeName} — alt+clique para expandir`}
+        >
+          {/* Same "tool" port as the expanded form, so the delegation link stays attached. */}
+          <Handle
+            type="source"
+            position={Position.Top}
+            id="tool"
+            isConnectable={true}
+            className="!w-2 !h-2 !rounded-full !bg-amber-500 !border-2 !border-background shadow-2xs hover:scale-125 transition-transform cursor-crosshair z-30"
+          />
+
+          <div
+            className={cn(
+              "relative w-10 h-10 rounded-lg bg-card border border-border shadow-xs hover:border-primary/50 hover:shadow-sm transition-all duration-150 flex items-center justify-center",
+              isRunning && "border-amber-500/80 ring-1 ring-amber-500/30",
+              props.selected && "ring-2 ring-primary/80 border-primary",
+            )}
+          >
+            <Bot className="w-4.5 h-4.5 text-amber-400" strokeWidth={1.75} />
+
+            {(isRunning || nodeStatus === "success" || nodeStatus === "error") && (
+              <div
+                className={cn(
+                  "absolute -bottom-1 -right-1 size-3.5 rounded-full bg-card border border-border flex items-center justify-center shadow-2xs",
+                  isRunning
+                    ? "text-amber-500"
+                    : nodeStatus === "success"
+                      ? "text-emerald-500"
+                      : "text-destructive",
+                )}
+              >
+                {isRunning ? (
+                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                ) : nodeStatus === "success" ? (
+                  <Check className="w-2.5 h-2.5 stroke-[3]" />
+                ) : (
+                  <AlertCircle className="w-2.5 h-2.5" />
+                )}
+              </div>
+            )}
+          </div>
+
+          <span
+            className="mt-1 max-w-[110px] text-[10px] font-mono text-center truncate select-none text-muted-foreground group-hover:text-foreground transition-colors"
+            title={nodeName}
+          >
+            {nodeName}
+          </span>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       <NodeSettingsPanel
@@ -96,6 +196,7 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
       />
 
       <div
+        onClick={handleClick}
         onDoubleClick={handleOpenSettings}
         className={cn(
           "group relative w-[220px] h-[68px] rounded-xl border border-border/80 bg-card shadow-xs hover:border-primary/50 hover:shadow-sm transition-all select-none cursor-pointer flex items-center px-4 gap-3",
@@ -124,14 +225,16 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
           </div>
         )}
 
-        {/* Main Linear Input (Left) */}
-        <Handle
-          type="target"
-          position={Position.Left}
-          id="main"
-          className="!w-2.5 !h-3 !rounded-[2px] !bg-muted-foreground/60 !border-2 !border-background hover:!bg-primary hover:scale-125 transition-all z-20 before:content-[''] before:absolute before:-inset-2 before:cursor-crosshair"
-          title="Entrada Principal"
-        />
+        {/* Main Linear Input (Left) — absent while this agent is a tool of another agent */}
+        {!usedAsTool && (
+          <Handle
+            type="target"
+            position={Position.Left}
+            id="main"
+            className="!w-2.5 !h-3 !rounded-[2px] !bg-muted-foreground/60 !border-2 !border-background hover:!bg-primary hover:scale-125 transition-all z-20 before:content-[''] before:absolute before:-inset-2 before:cursor-crosshair"
+            title="Entrada Principal"
+          />
+        )}
 
         {/* Tool Output Handle (Top) - Allows this Agent to act as a sub-agent tool */}
         <Handle
@@ -142,32 +245,37 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
           title="Conectar como Tool de outro Agente"
         />
 
-        {/* Main Linear Output (Right) */}
-        <Handle
-          type="source"
-          position={Position.Right}
-          id="main"
-          className="!w-2.5 !h-2.5 !rounded-full !bg-muted-foreground/60 !border-2 !border-background hover:!bg-primary hover:scale-125 transition-all z-20 before:content-[''] before:absolute before:-inset-2 before:cursor-crosshair"
-          title="Saída Principal"
-        />
+        {/* Main Linear Output (Right) — absent while this agent is a tool of another agent */}
+        {!usedAsTool && (
+          <Handle
+            type="source"
+            position={Position.Right}
+            id="main"
+            className="!w-2.5 !h-2.5 !rounded-full !bg-muted-foreground/60 !border-2 !border-background hover:!bg-primary hover:scale-125 transition-all z-20 before:content-[''] before:absolute before:-inset-2 before:cursor-crosshair"
+            title="Saída Principal"
+          />
+        )}
 
-        {/* Quick Add Next Step (Right Hover Button) */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            (window as any).__editorQuickAddNode?.({
-              sourceNodeId: props.id,
-              sourceHandle: "main",
-              clientX: e.clientX,
-              clientY: e.clientY,
-            });
-          }}
-          className="absolute -right-4 top-1/2 -translate-y-1/2 size-4 rounded-full bg-primary text-primary-foreground opacity-0 group-hover:opacity-100 hover:scale-125 transition-all flex items-center justify-center shadow-xs cursor-pointer z-30"
-          title="Conectar próximo passo"
-        >
-          <Plus className="w-2.5 h-2.5 stroke-[3]" />
-        </button>
+        {/* Quick Add Next Step (Right Hover Button) — absent while this agent is a tool, since it
+            has no next step of its own to add. */}
+        {!usedAsTool && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              (window as any).__editorQuickAddNode?.({
+                sourceNodeId: props.id,
+                sourceHandle: "main",
+                clientX: e.clientX,
+                clientY: e.clientY,
+              });
+            }}
+            className="absolute -right-4 top-1/2 -translate-y-1/2 size-4 rounded-full bg-primary text-primary-foreground opacity-0 group-hover:opacity-100 hover:scale-125 transition-all flex items-center justify-center shadow-xs cursor-pointer z-30"
+            title="Conectar próximo passo"
+          >
+            <Plus className="w-2.5 h-2.5 stroke-[3]" />
+          </button>
+        )}
 
         {/* Icon Robot (Clean monochrome style like n8n) */}
         <Bot className="w-7 h-7 text-foreground/85 shrink-0 stroke-[1.75]" />

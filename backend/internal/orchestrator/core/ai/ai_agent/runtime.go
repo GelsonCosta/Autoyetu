@@ -281,6 +281,11 @@ func ResolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition 
 					MCPToolName: maputil.GetString(tDef, "mcpToolName", ""),
 					InputSchema: tSchema,
 					NodeData:    maputil.GetMap(tDef, "nodeData"),
+					// An inline specialist carries its satellites next to its node data; without them
+					// the delegated run would have no model of its own to reason with.
+					ModelConfig:      maputil.GetMap(tDef, "modelConfig"),
+					MemoryDefinition: maputil.GetMap(tDef, "memoryDefinition"),
+					SubTools:         toToolItemList(tDef["subTools"]),
 				})
 			}
 		} else if isTool := maputil.GetBool(raw, "isTool", false); isTool {
@@ -318,6 +323,27 @@ func ResolveConnectedTools(params orchestrator.ExecutorParams) []ToolDefinition 
 	}
 
 	return ensureUniqueToolDefinitions(tools)
+}
+
+// toToolItemList normalises the nested tool items of an inline specialist.
+//
+// The engine passes them as a []map[string]any while everything is in memory, but a definition that
+// went through a snapshot comes back as []any — both shapes have to survive.
+func toToolItemList(raw any) []map[string]any {
+	switch typed := raw.(type) {
+	case []map[string]any:
+		return typed
+	case []any:
+		items := make([]map[string]any, 0, len(typed))
+		for _, entry := range typed {
+			if item, ok := entry.(map[string]any); ok {
+				items = append(items, item)
+			}
+		}
+		return items
+	default:
+		return nil
+	}
 }
 
 // ensureUniqueToolDefinitions ensures each ToolDefinition has a unique, sanitized name for LLM Function Calling.

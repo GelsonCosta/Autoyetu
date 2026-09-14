@@ -706,9 +706,9 @@ function WorkflowSelectField({
   value: any;
   onChange: (v: any) => void;
 }) {
-  // A sub-agent (AI_TOOL_AGENT) can only delegate to workflows that start with
-  // CALLED_BY_AGENT_TRIGGER, so the picker must not offer anything else. The restriction is
-  // descriptor-driven (typeOptions.onlyAgentCallable) rather than hardcoded per node type.
+  // The AI Workflow Tool can only call workflows that start with CALLED_BY_AGENT_TRIGGER, so the
+  // picker must not offer anything else. The restriction is descriptor-driven
+  // (typeOptions.onlyAgentCallable) rather than hardcoded per node type.
   const onlyAgentCallable = property.typeOptions?.onlyAgentCallable === true;
   const { data } = useWorkflows({
     page: 1,

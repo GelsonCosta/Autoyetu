@@ -1,7 +1,6 @@
 package recipes
 
 import (
-	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/domain"
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/plan"
 )
 
@@ -138,9 +137,9 @@ func aiAgentRecipe() Recipe {
 		Summary: "Cria um agente autónomo ligado a um modelo de linguagem e a memória de conversa, pronto a receber ferramentas.",
 		Keywords: []string{
 			"agente", "agentes", "agent", "assistente", "chatbot", "ia", "inteligencia artificial",
-			"modelo de linguagem", "gemini", "gpt", "llm", "memoria", "conversa",
+			"modelo de linguagem", "deepseek", "gemini", "gpt", "llm", "memoria", "conversa",
 		},
-		Requires: []string{"AI_AGENT", "AI_MODEL_GEMINI"},
+		Requires: []string{"AI_AGENT", "AI_MODEL_DEEPSEEK"},
 		Steps: []plan.Step{
 			{
 				ID:           "s1",
@@ -159,9 +158,9 @@ func aiAgentRecipe() Recipe {
 			},
 			{
 				ID:           "s3",
-				Capability:   "AI_MODEL_GEMINI",
+				Capability:   "AI_MODEL_DEEPSEEK",
 				Purpose:      "Modelo de linguagem do agente",
-				VariableName: "modeloGemini",
+				VariableName: "modeloDeepSeek",
 			},
 			{
 				ID:           "s4",
@@ -181,24 +180,17 @@ func aiAgentRecipe() Recipe {
 	}
 }
 
-// multiAgentRecipe: a supervisor delegating to an isolated specialist sub-workflow.
+// multiAgentRecipe: a supervisor delegating to a specialist agent on the same canvas.
 func multiAgentRecipe() Recipe {
 	return Recipe{
 		ID:      "multi_agent_supervisor",
-		Title:   "Multi-agente: supervisor com especialista em sub-workflow",
-		Summary: "Cria um agente supervisor no canvas principal e um sub-agente especialista isolado num sub-workflow próprio.",
+		Title:   "Multi-agente: supervisor com sub-agente especialista",
+		Summary: "Cria um agente supervisor e um sub-agente especialista no mesmo canvas, ligado à porta de ferramentas do supervisor.",
 		Keywords: []string{
 			"multi-agente", "multiagente", "multi agente", "supervisor", "sub-agente",
 			"subagente", "especialista", "delegar", "delegacao", "equipa de agentes", "orquestrar",
 		},
-		Requires: []string{"AI_AGENT", "AI_TOOL_AGENT", "AI_MODEL_GEMINI"},
-		SubWorkflow: []domain.SubWorkflowSpec{
-			{
-				Name:           "Sub-Agente: Especialista de Pesquisa",
-				Description:    "Especialista dedicado a recolher dados, analisar resultados e devolver conclusões sintetizadas ao supervisor.",
-				SpecialistGoal: "Pesquisa e análise aprofundada de informação.",
-			},
-		},
+		Requires: []string{"AI_AGENT", "AI_MODEL_DEEPSEEK"},
 		Steps: []plan.Step{
 			{
 				ID:           "s1",
@@ -218,7 +210,7 @@ func multiAgentRecipe() Recipe {
 			},
 			{
 				ID:           "s3",
-				Capability:   "AI_MODEL_GEMINI",
+				Capability:   "AI_MODEL_DEEPSEEK",
 				Purpose:      "Modelo do supervisor",
 				VariableName: "modeloSupervisor",
 			},
@@ -232,22 +224,32 @@ func multiAgentRecipe() Recipe {
 				},
 			},
 			{
-				ID:               "s4",
-				Capability:       "AI_TOOL_AGENT",
-				Purpose:          "Sub-agente especialista",
-				VariableName:     "especialista",
-				SubWorkflowIndex: intPointer(0),
+				// Multi-agent is inline: the specialist is a full AI_AGENT on the same canvas. Its
+				// "description" is what the supervisor reads to decide when to delegate.
+				ID:           "s4",
+				Capability:   "AI_SUB_AGENT",
+				Purpose:      "Sub-agente especialista",
+				VariableName: "especialista",
 				Params: map[string]any{
-					"name":        "especialista_pesquisa",
-					"description": "Usa esta ferramenta quando precisares de investigar, recolher ou analisar informação em profundidade.",
+					"systemMessage": "És um especialista autónomo em investigação. Recolhe dados, cruza fontes e devolve conclusões sintetizadas com objetividade.",
+					"description":   "Usa esta ferramenta quando precisares de investigar, recolher ou analisar informação em profundidade.",
+					"maxIterations": 8,
 				},
+			},
+			{
+				ID:           "s6",
+				Capability:   "AI_MODEL_DEEPSEEK",
+				Purpose:      "Modelo do sub-agente especialista",
+				VariableName: "modeloEspecialista",
 			},
 		},
 		Connections: []plan.Connection{
 			{From: "s1", To: "s2", Branch: "main"},
 			{From: "s3", To: "s2", Branch: "model"},
 			{From: "s5", To: "s2", Branch: "memory"},
+			// The specialist attaches to the supervisor's tool socket, not to the main flow.
 			{From: "s4", To: "s2", Branch: "tool"},
+			{From: "s6", To: "s4", Branch: "model"},
 		},
 	}
 }

@@ -18,6 +18,13 @@ type ToolDefinition struct {
 	MCPToolName string         `json:"mcpToolName,omitempty"`
 	InputSchema map[string]any `json:"inputSchema,omitempty"`
 	NodeData    map[string]any `json:"nodeData,omitempty"`
+
+	// ModelConfig, MemoryDefinition and SubTools belong to an inline specialist: the engine resolves
+	// the sub-nodes wired to it while it still has the graph and hands them over with the tool, so
+	// the delegated run uses the specialist's own model, memory and tools.
+	ModelConfig      map[string]any   `json:"modelConfig,omitempty"`
+	MemoryDefinition map[string]any   `json:"memoryDefinition,omitempty"`
+	SubTools         []map[string]any `json:"subTools,omitempty"`
 }
 
 // IntermediateStep represents a single step in the reasoning chain

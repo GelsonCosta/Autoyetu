@@ -173,12 +173,6 @@ export const GenericNode = memo((props: NodeProps) => {
     return <AIAgentNode {...props} descriptor={descriptor} />;
   }
 
-  // Sub-agents always run as an isolated sub-workflow, so they render like any other tool attached
-  // to an agent: a small squircle with the bot icon, single "tool" socket pointing upwards.
-  if (descriptor.type === "AI_TOOL_AGENT" || props.type === "AI_TOOL_AGENT") {
-    return <CircularToolNode {...props} descriptor={descriptor} />;
-  }
-
   const edges = useEdges();
   const isConnectedToTools = useMemo(() => {
     if (!edges || edges.length === 0) return false;

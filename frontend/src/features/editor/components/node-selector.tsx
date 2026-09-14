@@ -75,7 +75,6 @@ export function NodeSelector({
       const isMCP = node.type.startsWith("AI_TOOL_MCP_") || (Boolean(node.groupId && node.groupId.startsWith("mcp_")));
       const isAITool = node.type.startsWith("AI_TOOL_");
       if (activeTab === "all") {
-        if (node.type === "AI_TOOL_AGENT") return true;
         return !isMCP && !isAITool;
       }
       return isMCP || isAITool || node.category === "action";

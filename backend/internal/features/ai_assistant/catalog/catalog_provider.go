@@ -223,7 +223,7 @@ func formatCatalogOutput(descriptors []node_definition.NodeDescriptor) string {
 
 		if d.Category == "trigger" || strings.Contains(d.Type, "TRIGGER") {
 			triggers = append(triggers, d)
-		} else if d.Type == "AI_AGENT" || d.Type == "AI_TOOL_AGENT" {
+		} else if d.Type == "AI_AGENT" {
 			aiCore = append(aiCore, d)
 		} else if isAISubNode(d) {
 			aiSubNodes = append(aiSubNodes, d)

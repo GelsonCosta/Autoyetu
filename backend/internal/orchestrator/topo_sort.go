@@ -13,6 +13,19 @@ type NodeData struct {
     Data map[string]any `json:"data"`
 }
 
+// ResolveDeprecatedNodeType maps a node type that no longer exists to the one that replaced it.
+//
+// AI_TOOL_AGENT used to be a distinct "AI Agent Tool" node that delegated to an isolated child
+// workflow. Multi-agent is inline now — the specialist is a plain AI_AGENT wired into the
+// supervisor's tool socket — so workflows saved before that change keep running instead of dying on
+// an unknown node type.
+func ResolveDeprecatedNodeType(nodeType string) string {
+    if strings.EqualFold(nodeType, "AI_TOOL_AGENT") {
+        return "AI_AGENT"
+    }
+    return nodeType
+}
+
 type ConnectionData struct {
     FromNodeID string `json:"from_node_id"`
     FromPort   string `json:"from_port"`   // e.g. "main", "true", "false", "case_0"

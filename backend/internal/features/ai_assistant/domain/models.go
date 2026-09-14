@@ -61,39 +61,18 @@ type AssistantChatRequest struct {
 	CurrentNodes   []CanvasNodeInput `json:"currentNodes"`
 	CurrentEdges   []CanvasEdgeInput `json:"currentEdges"`
 	History        []ChatMessage     `json:"history"`
-	PreferredMode  string            `json:"preferredMode,omitempty"` // "auto", "deterministic", "agentic", "multi_agent_subworkflow"
+	PreferredMode  string            `json:"preferredMode,omitempty"` // "auto", "deterministic", "agentic", "multi_agent"
 	Model          string            `json:"model,omitempty"`         // e.g. "deepseek-flash", "deepseek-v4-pro"
 	AutoApply      bool              `json:"autoApply,omitempty"`
 }
 
-// SubWorkflowSpec defines a child workflow generated for multi-agent sub-workflow mode
-type SubWorkflowSpec struct {
-	Name           string            `json:"name"`
-	Description    string            `json:"description"`
-	SpecialistGoal string            `json:"specialistGoal"`
-	Nodes          []CanvasNodeInput `json:"nodes"`
-	Connections    []CanvasEdgeInput `json:"connections"`
-}
-
-// SubWorkflowResult returns details of an automatically created child workflow
-type SubWorkflowResult struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-}
-
 // GeneratedNode represents a node planned by the AI Assistant
 type GeneratedNode struct {
-	ID         string         `json:"id"`
-	Type       string         `json:"type"`
-	Name       string         `json:"name"`
-	Data       map[string]any `json:"data"`
-	Position   Position       `json:"position"`
-	IsSubAgent bool           `json:"isSubAgent,omitempty"`
-	WorkflowID string         `json:"workflowId,omitempty"` // For AI_TOOL_AGENT pointing to a child sub-workflow
-	// SubWorkflowIndex links this node to GeneratedWorkflowGraph.SubWorkflowSpecs. The child
-	// workflow is only persisted when the user applies the plan, so discarding it leaves no orphan.
-	SubWorkflowIndex *int `json:"subWorkflowIndex,omitempty"`
+	ID       string         `json:"id"`
+	Type     string         `json:"type"`
+	Name     string         `json:"name"`
+	Data     map[string]any `json:"data"`
+	Position Position       `json:"position"`
 }
 
 // GeneratedEdge represents a connecting edge planned by the AI Assistant
@@ -109,23 +88,21 @@ type GeneratedEdge struct {
 type ArchitectureType string
 
 const (
-	ArchDeterministic         ArchitectureType = "deterministic"
-	ArchAgentic               ArchitectureType = "agentic"
-	ArchMultiAgentSubWorkflow ArchitectureType = "multi_agent_subworkflow"
+	ArchDeterministic ArchitectureType = "deterministic"
+	ArchAgentic       ArchitectureType = "agentic"
+	// ArchMultiAgent marks a supervisor delegating to specialist agents. Multi-agent is inline: the
+	// specialists are AI_AGENT nodes on the same canvas, wired into the supervisor's tool socket.
+	ArchMultiAgent ArchitectureType = "multi_agent"
 )
 
 // GeneratedWorkflowGraph is the fully planned and validated graph
 type GeneratedWorkflowGraph struct {
-	Thinking         string              `json:"thinking,omitempty"`
-	Explanation      string              `json:"explanation"`
-	ArchitectureType ArchitectureType    `json:"architectureType"`
-	SubWorkflows     []SubWorkflowResult `json:"subWorkflows,omitempty"`
-	// SubWorkflowSpecs are the specialists proposed by the plan. They are materialized into real
-	// child workflows only when the plan is applied.
-	SubWorkflowSpecs []SubWorkflowSpec `json:"subWorkflowSpecs,omitempty"`
-	Nodes            []GeneratedNode   `json:"nodes"`
-	Edges            []GeneratedEdge   `json:"edges"`
-	Warnings         []string          `json:"warnings,omitempty"`
+	Thinking         string           `json:"thinking,omitempty"`
+	Explanation      string           `json:"explanation"`
+	ArchitectureType ArchitectureType `json:"architectureType"`
+	Nodes            []GeneratedNode  `json:"nodes"`
+	Edges            []GeneratedEdge  `json:"edges"`
+	Warnings         []string         `json:"warnings,omitempty"`
 }
 
 // StreamEventType defines the step in the progressive assembly
@@ -139,7 +116,6 @@ const (
 	EventConversation       StreamEventType = "conversation"
 	EventPlanReady          StreamEventType = "plan_ready"
 	EventApplyStart         StreamEventType = "apply_start"
-	EventSubWorkflowCreated StreamEventType = "subworkflow_created"
 	EventNodeAdded          StreamEventType = "node_added"
 	EventEdgeAdded          StreamEventType = "edge_added"
 	EventLayoutApplied      StreamEventType = "layout_applied"

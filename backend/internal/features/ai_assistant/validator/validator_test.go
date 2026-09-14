@@ -87,7 +87,7 @@ func TestValidatorHealsAIAgentHandles(t *testing.T) {
 		Nodes: []domain.GeneratedNode{
 			{ID: "agent", Type: "AI_AGENT", Name: "Supervisor"},
 			{ID: "model", Type: "GEMINI_CHAT_MODEL", Name: "Gemini"},
-			{ID: "tool", Type: "AI_TOOL_AGENT", Name: "SubAgent"},
+			{ID: "tool", Type: "AI_AGENT", Name: "SubAgent"},
 		},
 		Edges: []domain.GeneratedEdge{
 			{
@@ -121,14 +121,13 @@ func TestValidatorHealsAIAgentHandles(t *testing.T) {
 func TestValidatorInvertsSubNodeEdgeDirection(t *testing.T) {
 	v := NewGraphValidator()
 
-	// Inverted case: LLM generated Agent -> Model and Agent -> Tool
+	// Inverted case: the model emitted Agent -> Model instead of Model -> Agent
 	graph := &domain.GeneratedWorkflowGraph{
 		Explanation:      "Agent inverted test",
 		ArchitectureType: domain.ArchAgentic,
 		Nodes: []domain.GeneratedNode{
 			{ID: "agent", Type: "AI_AGENT", Name: "Supervisor"},
 			{ID: "model", Type: "OPENAI_CHAT_MODEL", Name: "OpenAI"},
-			{ID: "tool", Type: "AI_TOOL_AGENT", Name: "SubAgent"},
 		},
 		Edges: []domain.GeneratedEdge{
 			{
@@ -136,12 +135,6 @@ func TestValidatorInvertsSubNodeEdgeDirection(t *testing.T) {
 				Target:       "model",
 				SourceHandle: "model",
 				TargetHandle: "model",
-			},
-			{
-				Source:       "agent",
-				Target:       "tool",
-				SourceHandle: "tools",
-				TargetHandle: "tool",
 			},
 		},
 	}
@@ -155,6 +148,49 @@ func TestValidatorInvertsSubNodeEdgeDirection(t *testing.T) {
 		if e.Target != graph.Nodes[0].ID {
 			t.Errorf("expected target to be agent (%s), got %s", graph.Nodes[0].ID, e.Target)
 		}
+	}
+}
+
+// TestValidatorKeepsInlineSpecialistAsTool guards the inline multi-agent topology: a specialist is
+// an AI_AGENT feeding another AI_AGENT's tool socket, so the edge must keep its direction — the
+// polarity inversion only applies to genuine sub-nodes such as models and memories.
+func TestValidatorKeepsInlineSpecialistAsTool(t *testing.T) {
+	v := NewGraphValidator()
+
+	graph := &domain.GeneratedWorkflowGraph{
+		Explanation:      "Inline multi-agent",
+		ArchitectureType: domain.ArchMultiAgent,
+		Nodes: []domain.GeneratedNode{
+			{ID: "supervisor", Type: "AI_AGENT", Name: "Supervisor"},
+			{ID: "specialist", Type: "AI_AGENT", Name: "Especialista"},
+		},
+		Edges: []domain.GeneratedEdge{
+			{
+				Source:       "specialist",
+				Target:       "supervisor",
+				SourceHandle: "tool",
+				TargetHandle: "main", // must heal to "tools"
+			},
+		},
+	}
+
+	if err := v.ValidateAndHeal(graph, "ws-123"); err != nil {
+		t.Fatalf("validation error: %v", err)
+	}
+
+	// The validator rewrites placeholder ids into UUIDs, so the direction is asserted through the
+	// node names instead of the ids declared above.
+	idsByName := make(map[string]string, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		idsByName[node.Name] = node.ID
+	}
+
+	edge := graph.Edges[0]
+	if edge.Source != idsByName["Especialista"] || edge.Target != idsByName["Supervisor"] {
+		t.Fatalf("a ligação do especialista não pode ser invertida: %s -> %s", edge.Source, edge.Target)
+	}
+	if edge.SourceHandle != "tool" || edge.TargetHandle != "tools" {
+		t.Errorf("esperava tool -> tools, obtido %s -> %s", edge.SourceHandle, edge.TargetHandle)
 	}
 }
 

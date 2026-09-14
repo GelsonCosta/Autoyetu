@@ -14,10 +14,9 @@ import "github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/domain"
 // graph); it is still accepted so older prompts, cached conversations and third-party clients keep
 // working.
 type Draft struct {
-	Thinking         string                   `json:"thinking"`
-	Explanation      string                   `json:"explanation"`
-	ArchitectureType domain.ArchitectureType  `json:"architectureType"`
-	SubWorkflows     []domain.SubWorkflowSpec `json:"subWorkflows"`
+	Thinking         string                  `json:"thinking"`
+	Explanation      string                  `json:"explanation"`
+	ArchitectureType domain.ArchitectureType `json:"architectureType"`
 
 	// IR form
 	Steps       []Step       `json:"steps"`
@@ -46,8 +45,6 @@ type Step struct {
 	VariableName string `json:"variableName,omitempty"`
 	// Params holds the real execution parameters (the only free-form part of the IR).
 	Params map[string]any `json:"params,omitempty"`
-	// SubWorkflowIndex links the step to an entry of Draft.SubWorkflows.
-	SubWorkflowIndex *int `json:"subWorkflowIndex,omitempty"`
 }
 
 // EffectiveCapability returns the declared capability, falling back to the "type" alias.
@@ -68,9 +65,8 @@ type Connection struct {
 
 // Node is a fully materialized node as produced by the legacy contract.
 type Node struct {
-	ID               string         `json:"id"`
-	Type             string         `json:"type"`
-	Name             string         `json:"name"`
-	Data             map[string]any `json:"data"`
-	SubWorkflowIndex *int           `json:"subWorkflowIndex,omitempty"`
+	ID   string         `json:"id"`
+	Type string         `json:"type"`
+	Name string         `json:"name"`
+	Data map[string]any `json:"data"`
 }
