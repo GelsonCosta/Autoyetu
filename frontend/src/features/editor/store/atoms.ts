@@ -95,6 +95,14 @@ export const aiAssistantStreamingTextAtom = atom<string>("");
 export const aiAssistantPlanAtom = atom<any | null>(null);
 export const aiAssistantWarningsAtom = atom<string[]>([]);
 export const aiAssistantAutoApplyAtom = atom<boolean>(false);
+
+/**
+ * Opt-in, per conversation, for the copilot discovering documentation on its own.
+ *
+ * Reading a page the user linked does not need it; it is only about the copilot searching the web
+ * by itself. Reset when another workflow is opened, like the rest of the thread.
+ */
+export const aiAssistantWebSearchAtom = atom<boolean>(false);
 export const aiAssistantConversationIdAtom = atom<string | null>(null);
 export const aiAssistantToolActivityAtom = atom<{ tool: string; status: string; summary: string }[]>([]);
 

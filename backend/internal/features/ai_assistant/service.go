@@ -3,6 +3,7 @@ package ai_assistant
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/recipes"
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/tools"
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/validator"
+	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/web"
 	json "github.com/goccy/go-json"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -39,6 +41,7 @@ type Service struct {
 	contextEnricher    domain.IContextEnricher
 	credentialResolver domain.ICredentialResolver
 	conversationRepo   domain.IConversationRepository
+	web                *web.Client
 	validator          domain.IGraphValidator
 	layoutEngine       domain.ILayoutEngine
 	telemetry          *Recorder
@@ -56,6 +59,7 @@ func NewService(db *gorm.DB) *Service {
 		contextEnricher:    aiContext.NewContextEnricher(db, catProvider),
 		credentialResolver: aiContext.NewCredentialResolver(db),
 		conversationRepo:   data.NewConversationRepository(db),
+		web:                web.FromEnv(),
 		validator:          validator.NewGraphValidator(),
 		layoutEngine:       layout.NewLayoutEngine(),
 		telemetry:          NewRecorder(),
@@ -111,6 +115,9 @@ type planSession struct {
 	req  domain.AssistantChatRequest
 	run  *planRun
 	sink eventSink
+	// webSearchEnabled is the user's opt-in for this conversation, already combined with what the
+	// deployment has configured.
+	webSearchEnabled bool
 }
 
 // ProcessChatStream handles prompt processing and streaming of progressive graph construction
@@ -212,9 +219,16 @@ func (s *Service) ProcessChatStream(
 
 	toolClient, toolsEnabled := resolveToolCallingClient(llmClient)
 
+	// The web capabilities are decided once, here, and then drive both what the prompt describes and
+	// what the executor will accept — so the two can never disagree.
+	webFetch := toolsEnabled && s.web.CanFetch()
+	webSearch := webFetch && s.web.CanSearch() && req.AllowWebSearch
+
 	systemPrompt := llm.BuildSystemPrompt(enriched, llm.PromptOptions{
 		ToolsEnabled: toolsEnabled,
 		LeanCatalog:  toolsEnabled && envFlag("AI_COPILOT_LEAN_PROMPT"),
+		FetchEnabled: webFetch,
+		SearchEnabled: webSearch,
 	})
 	userPrompt := llm.BuildUserPromptPayload(req, recipeHint(recipe))
 
@@ -241,7 +255,7 @@ func (s *Service) ProcessChatStream(
 		return ctx.Err()
 	}
 
-	session := &planSession{req: req, run: run, sink: sink}
+	session := &planSession{req: req, run: run, sink: sink, webSearchEnabled: webSearch}
 
 	var (
 		graph  *domain.GeneratedWorkflowGraph
@@ -494,7 +508,7 @@ func (s *Service) generatePlanWithTools(
 	planSchema map[string]any,
 	session *planSession,
 ) (*domain.GeneratedWorkflowGraph, []domain.ValidationError, bool) {
-	executor := tools.NewExecutor(session.req.WorkspaceID, s.db)
+	executor := tools.NewExecutor(session.req.WorkspaceID, s.db).WithWeb(s.web, session.webSearchEnabled)
 	definitions := executor.Definitions()
 
 	conversation := messages
@@ -681,9 +695,24 @@ func toolActivitySummary(call domain.ToolCall) string {
 		return "A procurar capability: " + query
 	case tools.NameValidatePlan:
 		return "A validar o plano com o compilador"
+	case tools.NameFetchURL:
+		return "A ler " + hostOf(argValue(call.Arguments, "url"))
+	case tools.NameSearchWeb:
+		return "A procurar na web: " + argValue(call.Arguments, "query")
 	default:
 		return "A executar " + call.Name
 	}
+}
+
+// hostOf reduces a URL to its host, so a long link does not dominate the activity line.
+func hostOf(raw string) string {
+	if raw == "" {
+		return "uma página"
+	}
+	if parsed, err := url.Parse(raw); err == nil && parsed.Host != "" {
+		return parsed.Host
+	}
+	return raw
 }
 
 // toolResultSummary renders a short outcome for the UI.
@@ -705,6 +734,17 @@ func toolResultSummary(name string, payload string) string {
 	case tools.NameValidatePlan:
 		if issues, ok := decoded["issues"].([]any); ok {
 			return fmt.Sprintf("validação concluída com %d observação(ões)", len(issues))
+		}
+	case tools.NameFetchURL:
+		if chars, ok := decoded["chars"].(float64); ok {
+			if truncated, _ := decoded["truncated"].(bool); truncated {
+				return fmt.Sprintf("%d caracteres lidos (truncado)", int(chars))
+			}
+			return fmt.Sprintf("%d caracteres lidos", int(chars))
+		}
+	case tools.NameSearchWeb:
+		if results, ok := decoded["results"].([]any); ok {
+			return fmt.Sprintf("%d resultado(s) encontrados", len(results))
 		}
 	}
 

@@ -42,7 +42,7 @@ const NodeParamsEditor: React.FC<NodeParamsEditorProps> = ({ node, onChange }) =
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="w-full flex items-center justify-between px-2 py-1.5 text-[10.5px] text-muted-foreground hover:text-foreground transition-colors"
+        className="w-full flex items-center justify-between px-2 py-1.5 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
       >
         <span className="flex items-center gap-1.5">
           <SlidersHorizontal className="size-2.5" />
@@ -71,7 +71,7 @@ const NodeParamsEditor: React.FC<NodeParamsEditorProps> = ({ node, onChange }) =
                       }
                     }}
                     rows={2}
-                    className="text-[10.5px] font-mono min-h-[38px]"
+                    className="text-[11px] font-mono min-h-[38px]"
                   />
                 ) : (
                   <input
@@ -84,7 +84,7 @@ const NodeParamsEditor: React.FC<NodeParamsEditorProps> = ({ node, onChange }) =
                         typeof value === "number" ? Number(event.target.value) : event.target.value,
                       )
                     }
-                    className="w-full rounded border border-border/60 bg-background px-1.5 py-1 text-[10.5px] font-mono focus:outline-none focus:border-primary/50"
+                    className="w-full rounded border border-border/60 bg-background px-1.5 py-1 text-[11px] font-mono focus:outline-none focus:border-primary/50"
                   />
                 )}
               </div>
@@ -230,7 +230,7 @@ export const PlanReviewPanel: React.FC<PlanReviewPanelProps> = ({
       {/* Warnings Banner (Only rendered when there are warnings) */}
       {warnings.length > 0 && (
         <div className="rounded-lg bg-amber-500/10 border border-amber-500/20 p-2.5 space-y-1">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-amber-500">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">
             <AlertTriangle className="size-3.5 shrink-0" />
             <span>Avisos de Dependência:</span>
           </div>
@@ -244,18 +244,18 @@ export const PlanReviewPanel: React.FC<PlanReviewPanelProps> = ({
 
       {/* Visual Pipeline Flow Summary */}
       <div className="space-y-1.5">
-        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           Topologia Planejada
         </span>
         <div className="p-2 rounded-lg bg-muted/30 border border-border/40 flex flex-wrap items-center gap-1.5 max-h-28 overflow-y-auto">
           {nodes.map((n: any, idx: number) => (
             <React.Fragment key={n.id || idx}>
               <div className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-background border border-border/70 text-[11px] font-medium text-foreground shadow-2xs">
-                <span className="text-[9.5px] font-mono text-primary/80">{n.type}</span>
+                <span className="text-[10px] font-mono text-primary/80">{n.type}</span>
                 <span className="text-muted-foreground font-normal">({n.name || n.data?.label})</span>
                 {n.data?.credentialId && (
                   <span title="Credencial vinculada">
-                    <ShieldCheck className="size-3 text-emerald-500 shrink-0 ml-0.5" />
+                    <ShieldCheck className="size-3 text-emerald-600 dark:text-emerald-400 shrink-0 ml-0.5" />
                   </span>
                 )}
               </div>
@@ -270,7 +270,7 @@ export const PlanReviewPanel: React.FC<PlanReviewPanelProps> = ({
       {/* Credential Bindings section (if required) */}
       {nodesNeedingCredentials.length > 0 && availableCredentials.length > 0 && (
         <div className="space-y-1.5 pt-1 border-t border-border/40">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Vincular Credenciais
           </span>
           <div className="space-y-1 max-h-32 overflow-y-auto">
@@ -293,14 +293,14 @@ export const PlanReviewPanel: React.FC<PlanReviewPanelProps> = ({
       {pendingResourceFields.length > 0 && (
         <div className="space-y-1.5 pt-1 border-t border-border/40">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               A Escolher Antes de Aplicar
             </span>
-            <span className="text-[10px] font-mono text-amber-500">
+            <span className="text-[10px] font-mono text-amber-600 dark:text-amber-400">
               {pendingResourceFields.length} campo(s)
             </span>
           </div>
-          <p className="text-[10.5px] text-muted-foreground leading-relaxed">
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
             Estes campos pertencem à tua conta (planilhas, canais, etiquetas…). O copilot não os
             inventa: escolhe-os aqui ou aplica o plano e configura-os depois no painel do nó.
           </p>
@@ -319,7 +319,7 @@ export const PlanReviewPanel: React.FC<PlanReviewPanelProps> = ({
 
       {editableNodes.length > 0 && (
         <div className="space-y-1.5 pt-1 border-t border-border/40">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Parâmetros do Plano
           </span>
           <div className="space-y-1.5 max-h-56 overflow-y-auto">

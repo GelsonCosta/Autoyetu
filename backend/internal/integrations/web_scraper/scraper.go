@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gelsoncosta/autoyetu/pkg/netguard"
 	"golang.org/x/net/html/charset"
 )
 
@@ -41,6 +42,11 @@ type ScraperOptions struct {
 	MaxRedirects       int
 	InsecureSkipVerify bool
 	MaxPayloadMB       int
+	// BlockPrivateNetworks refuses loopback, private, link-local and cloud-metadata addresses at
+	// connect time and on every redirect hop. Workflow nodes leave it false (an operator may
+	// legitimately scrape their own network); anything fetching a URL chosen by a user or a model
+	// sets it true.
+	BlockPrivateNetworks bool
 }
 
 // FetchResult contains the scraped raw output and response metadata
@@ -97,11 +103,15 @@ func FetchPage(ctx context.Context, opts ScraperOptions) (*FetchResult, error) {
 	}
 
 	// 2. Build HTTP Transport (with Proxy & TLS)
+	dialer := &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	if opts.BlockPrivateNetworks {
+		dialer = netguard.SecureDialer(false)
+	}
 	transport := &http.Transport{
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		DialContext: dialer.DialContext,
 		MaxIdleConns:          50,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
@@ -137,6 +147,11 @@ func FetchPage(ctx context.Context, opts ScraperOptions) (*FetchResult, error) {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {
 				return fmt.Errorf("limite de %d redirecionamentos atingido", maxRedirects)
+			}
+			if opts.BlockPrivateNetworks {
+				if err := netguard.CheckRedirectTarget(req); err != nil {
+					return err
+				}
 			}
 			return nil
 		}

@@ -64,6 +64,9 @@ type AssistantChatRequest struct {
 	PreferredMode  string            `json:"preferredMode,omitempty"` // "auto", "deterministic", "agentic", "multi_agent"
 	Model          string            `json:"model,omitempty"`         // e.g. "deepseek-flash", "deepseek-v4-pro"
 	AutoApply      bool              `json:"autoApply,omitempty"`
+	// AllowWebSearch is the user's opt-in, per conversation, for the copilot discovering
+	// documentation on its own. Reading a page the user linked does not need it.
+	AllowWebSearch bool `json:"allowWebSearch,omitempty"`
 }
 
 // GeneratedNode represents a node planned by the AI Assistant
@@ -154,6 +157,9 @@ const (
 	CodeEdgeInvalid       = "EDGE_INVALID"
 	CodeTriggerMissing    = "TRIGGER_MISSING"
 	CodeCredentialMissing = "CREDENTIAL_MISSING"
+	// CodeUnverifiedPath marks a field read inside a node whose published output shape nobody
+	// documents. It is a warning: the path may well be right, but nothing can confirm it.
+	CodeUnverifiedPath = "UNVERIFIED_PATH"
 )
 
 // ValidationError is a machine-actionable finding produced by the deterministic validator.

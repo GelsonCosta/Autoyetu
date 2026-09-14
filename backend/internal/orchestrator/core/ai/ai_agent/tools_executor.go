@@ -549,6 +549,12 @@ func executeToolByName(
 				mergedData["mode"] = modeVal
 			}
 
+			// The URL above came from the model's own arguments, so the node executor has to be told
+			// to refuse internal addresses. A workflow node the user configured deliberately keeps
+			// the default (unguarded) behaviour; this path cannot, or the agent becomes an SSRF
+			// vector into the network it runs in.
+			mergedData["blockPrivateNetworks"] = true
+
 			toolParams := orchestrator.ExecutorParams{
 				NodeID:      params.NodeID,
 				NodeType:    targetNodeType,

@@ -67,9 +67,9 @@ export const ResourceBindingDropdown: React.FC<ResourceBindingDropdownProps> = (
     <div className="flex items-center justify-between gap-2 p-2 rounded-lg border border-border/60 bg-muted/30 text-xs">
       <div className="flex items-center gap-1.5 min-w-0">
         {hasValue ? (
-          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
         ) : (
-          <ListTree className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+          <ListTree className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
         )}
         <span className="truncate" title={`${field.nodeName} · ${field.fieldLabel}`}>
           <span className="text-muted-foreground">{field.nodeName}</span>
@@ -79,7 +79,7 @@ export const ResourceBindingDropdown: React.FC<ResourceBindingDropdownProps> = (
       </div>
 
       {missingDependency ? (
-        <span className="text-[10.5px] text-amber-500 whitespace-nowrap">
+        <span className="text-[11px] text-amber-600 dark:text-amber-400 whitespace-nowrap">
           {missingDependency === "credentialId"
             ? "Escolhe primeiro a credencial"
             : `Falta ${missingDependency}`}
@@ -87,7 +87,7 @@ export const ResourceBindingDropdown: React.FC<ResourceBindingDropdownProps> = (
       ) : isLoading ? (
         <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground" />
       ) : error ? (
-        <span className="flex items-center gap-1 text-[10.5px] text-destructive" title={String(error)}>
+        <span className="flex items-center gap-1 text-[11px] text-destructive" title={String(error)}>
           <AlertCircle className="w-3 h-3" />
           Sem acesso
         </span>

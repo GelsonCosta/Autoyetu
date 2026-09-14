@@ -1,0 +1,18 @@
+# Configuração do SearXNG para o copilot do Autoyetu.
+#
+# Este ficheiro é montado em /etc/searxng/settings.yml e substitui o que vem na imagem — daí o
+# use_default_settings, que mantém os motores de busca por omissão.
+use_default_settings: true
+
+server:
+  # Troca por um valor próprio: openssl rand -hex 32
+  secret_key: "change_me_in_production"
+  # O limiter bloqueia clientes que não são browsers, e é o cliente Go que fala com esta API.
+  # Só é seguro desligar porque a instância não deve estar exposta à internet.
+  limiter: false
+
+search:
+  # Sem 'json' nesta lista, /search?format=json responde 403 — é o erro mais comum ao montar isto.
+  formats:
+    - html
+    - json

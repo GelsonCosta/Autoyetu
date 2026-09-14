@@ -42,6 +42,46 @@ services:
       - autoyetu_redisdata:/data
     restart: unless-stopped
 
+  # Busca web self-hosted para a ferramenta search_web do copilot (API JSON, sem chave).
+  # O JSON vem DESLIGADO por omissão: sem o `search.formats` do settings.yml a API responde 403.
+  searxng:
+    image: searxng/searxng:latest
+    container_name: autoyetu-searxng
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./docker/searxng:/etc/searxng:rw
+    environment:
+      SEARXNG_BASE_URL: http://127.0.0.1:8081/
+      SEARXNG_SECRET: change_me_in_production
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # Leitor de páginas com JavaScript para a ferramenta fetch_url.
+  # É o único componente que executa código de terceiros: mantém-se isolado e o cliente Go
+  # recorre ao extrator interno sempre que este contentor estiver em baixo.
+  crawl4ai:
+    image: unclecode/crawl4ai:latest
+    container_name: autoyetu-crawl4ai
+    ports:
+      - "11235:11235"
+    environment:
+      CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-change_me_in_production}
+      MAX_CONCURRENT_TASKS: 2
+    shm_size: 1g # o Chromium precisa de mais do que os 64MB por omissão em /dev/shm
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:11235/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
   # Instâncias exclusivas para execução de testes E2E/Integração
   postgres-test:
     image: postgres:16-alpine

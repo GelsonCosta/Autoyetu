@@ -167,6 +167,7 @@ func validateExpressions(graph *domain.GeneratedWorkflowGraph, workspaceID strin
 
 	issues := make([]domain.ValidationError, 0)
 	symbolsByNode := buildAncestorSymbols(graph)
+	publishers := buildPublishers(graph)
 
 	for i := range graph.Nodes {
 		node := &graph.Nodes[i]
@@ -273,6 +274,10 @@ func validateExpressions(graph *domain.GeneratedWorkflowGraph, workspaceID strin
 				Allowed: limitedSymbols(available, locals, 20),
 			})
 		}
+
+		// The roots are known; whether the fields below them exist is another matter entirely.
+		issues = append(issues,
+			unverifiedPathIssues(node, "condition", collectMemberPaths(expression), publishers)...)
 	}
 
 	return issues

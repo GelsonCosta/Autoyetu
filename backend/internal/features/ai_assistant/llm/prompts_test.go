@@ -71,3 +71,41 @@ func TestRepairPromptCarriesActionableFindings(t *testing.T) {
 		}
 	}
 }
+
+// TestDocumentedShapesMatchThePrompt is the guard against the drift that created this gap in the
+// first place: the prompt is what teaches the model which node shapes it may trust, while the
+// validator uses the same list to decide what it can verify. If the two disagree, the model is
+// either told it can trust something nobody checks, or warned about something it was invited to do.
+func TestDocumentedShapesMatchThePrompt(t *testing.T) {
+	prompt := BuildSystemPrompt(&domain.EnrichedContext{WorkspaceID: "ws-1"}, PromptOptions{
+		ToolsEnabled: true,
+	})
+
+	for _, nodeType := range node_definition.DocumentedOutputShapeTypes() {
+		if !strings.Contains(prompt, nodeType) {
+			t.Errorf(
+				"o tipo %s está declarado como tendo forma documentada mas não aparece no prompt: "+
+					"ou o prompt deixou de o documentar, ou a lista do node_definition ficou para trás",
+				nodeType)
+		}
+	}
+}
+
+// TestUndocumentedShapesAreAnnounced keeps the other half of the same promise: the model must be
+// told, in so many words, that integration nodes have no documented shape — otherwise it has
+// nothing to reason with except the guess it made before.
+func TestUndocumentedShapesAreAnnounced(t *testing.T) {
+	prompt := BuildSystemPrompt(&domain.EnrichedContext{WorkspaceID: "ws-1"}, PromptOptions{
+		ToolsEnabled: true,
+	})
+
+	for _, expected := range []string{
+		"NO documented shape",
+		"never write",
+		"CODE step",
+	} {
+		if !strings.Contains(prompt, expected) {
+			t.Errorf("o prompt tem de avisar sobre formas não documentadas; falta %q", expected)
+		}
+	}
+}

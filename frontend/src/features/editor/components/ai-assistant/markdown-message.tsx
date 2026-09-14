@@ -58,7 +58,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content }) => 
         if (numMatch) {
           return (
             <div key={idx} className="flex items-start gap-2 pl-1 py-0.5">
-              <span className="text-[10px] font-mono text-primary/80 font-bold shrink-0 mt-0.5">
+              <span className="text-[11px] font-medium tabular-nums text-muted-foreground shrink-0 mt-0.5">
                 {numMatch[1]}.
               </span>
               <div className="flex-1 text-foreground/90">

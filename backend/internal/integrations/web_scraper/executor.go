@@ -81,6 +81,9 @@ func ExecuteWebScraper(ctx context.Context, params orchestrator.ExecutorParams) 
 		FollowRedirects:  true,
 		MaxRedirects:     10,
 		MaxPayloadMB:     20,
+		// Set by callers whose URL is not under the user's control — the AI Agent tool path, where
+		// the model picks the address. Nodes on a canvas leave it false.
+		BlockPrivateNetworks: getBool(params.Data, "blockPrivateNetworks", false),
 	}
 
 	fetchRes, err := FetchPage(ctx, fetchOpts)
@@ -260,4 +263,15 @@ func getString(data map[string]any, key, fallback string) string {
 		return strings.TrimSpace(val)
 	}
 	return fallback
+}
+
+func getBool(data map[string]any, key string, fallback bool) bool {
+	switch val := data[key].(type) {
+	case bool:
+		return val
+	case string:
+		return strings.EqualFold(strings.TrimSpace(val), "true") || val == "1"
+	default:
+		return fallback
+	}
 }

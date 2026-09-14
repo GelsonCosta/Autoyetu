@@ -90,6 +90,7 @@ func (gv *GraphValidator) Validate(graph *domain.GeneratedWorkflowGraph, workspa
 	issues = append(issues, validateCycles(graph)...)
 	issues = append(issues, validateBranches(graph, nodeTypes)...)
 	issues = append(issues, validateExpressions(graph, workspaceID)...)
+	issues = append(issues, validateTemplatePaths(graph)...)
 
 	return issues
 }

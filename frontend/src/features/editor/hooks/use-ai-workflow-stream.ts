@@ -14,6 +14,7 @@ import {
   aiAssistantAutoApplyAtom,
   aiAssistantConversationIdAtom,
   aiAssistantToolActivityAtom,
+  aiAssistantWebSearchAtom,
   AIAssistantMessage,
 } from "../store/atoms";
 import { fetchApi } from "@/lib/api";
@@ -33,25 +34,33 @@ export interface StreamCallbacks {
   onError?: (error: string) => void;
 }
 
-/** Resolves the bearer token used for the SSE request. */
+/**
+ * Resolves the bearer token used for the SSE request.
+ *
+ * A fresh token is preferred over the cached one. A cached JWT goes stale while a tab stays open —
+ * the WebSocket, which asks for a token on every connection, keeps working, while a request carrying
+ * the cached one is refused with an opaque 401 and the user sees the copilot break for no visible
+ * reason. The cache is only a fallback for when the endpoint cannot be reached.
+ */
 async function resolveToken(): Promise<string> {
-  let token = Cookies.get("token") || "";
-  if (!token && typeof window !== "undefined") {
-    token = localStorage.getItem("token") || sessionStorage.getItem("token") || "";
-  }
-  if (token) return token;
-
   try {
-    const wsRes = await fetchApi("/auth/ws-token");
-    token = wsRes?.token || ws_res_token(wsRes) || "";
-    if (token) {
-      Cookies.set("token", token, { path: "/", sameSite: "lax" });
-      localStorage.setItem("token", token);
+    const response = await fetchApi("/auth/ws-token");
+    const fresh = response?.token || ws_res_token(response) || "";
+    if (fresh) {
+      Cookies.set("token", fresh, { path: "/", sameSite: "lax" });
+      localStorage.setItem("token", fresh);
+      return fresh;
     }
   } catch {
-    // Ignored: the request will fail with a clear 401.
+    // Fall through to whatever is cached.
   }
-  return token;
+
+  return (
+    Cookies.get("token") ||
+    localStorage.getItem("token") ||
+    sessionStorage.getItem("token") ||
+    ""
+  );
 }
 
 function ws_res_token(response: any): string {
@@ -68,6 +77,7 @@ export function useAIWorkflowStream(workflowId: string) {
   const setWarnings = useSetAtom(aiAssistantWarningsAtom);
   const setToolActivity = useSetAtom(aiAssistantToolActivityAtom);
   const autoApply = useAtomValue(aiAssistantAutoApplyAtom);
+  const webSearch = useAtomValue(aiAssistantWebSearchAtom);
   const conversationId = useAtomValue(aiAssistantConversationIdAtom);
   const setConversationId = useSetAtom(aiAssistantConversationIdAtom);
 
@@ -75,6 +85,10 @@ export function useAIWorkflowStream(workflowId: string) {
   const abortRef = useRef<AbortController | null>(null);
   const conversationIdRef = useRef<string | null>(conversationId);
   conversationIdRef.current = conversationId;
+  // Read at send time: the toggle can flip while a stream is idle, and the ref keeps the callback
+  // identity stable without dropping the latest value.
+  const webSearchRef = useRef(webSearch);
+  webSearchRef.current = webSearch;
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -120,6 +134,16 @@ export function useAIWorkflowStream(workflowId: string) {
         toast.warning(message);
       };
 
+      // Resolved before anything is written to the thread: firing the request without a token comes
+      // back as a bare 401, and the turn would be left showing a prompt that will never be answered.
+      const token = await resolveToken();
+      if (!token) {
+        const message = "A sessão expirou. Volta a entrar para continuar.";
+        toast.error(message);
+        callbacks?.onError?.(message);
+        return;
+      }
+
       const controller = new AbortController();
       abortRef.current = controller;
 
@@ -138,7 +162,6 @@ export function useAIWorkflowStream(workflowId: string) {
       };
       setMessages((prev) => [...prev, userMsg]);
 
-      const token = await resolveToken();
       const workspaceId = Cookies.get("x-workspace-id");
 
       const payload = {
@@ -148,6 +171,7 @@ export function useAIWorkflowStream(workflowId: string) {
         workflowId,
         workspaceId,
         autoApply,
+        allowWebSearch: webSearchRef.current,
         currentNodes: currentNodes
           .filter((n) => n.type !== "INITIAL" && (n.type as any) !== "initial")
           .map((n) => ({

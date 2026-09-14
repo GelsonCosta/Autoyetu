@@ -14,6 +14,7 @@ import {
   aiAssistantConversationIdAtom,
   aiAssistantToolActivityAtom,
   aiAssistantWarningsAtom,
+  aiAssistantWebSearchAtom,
   nodesAtom,
   edgesAtom,
   AIAssistantMessage,
@@ -28,23 +29,47 @@ import {
 } from "../../config/node-types";
 import {
   X,
-  Send,
   Loader2,
   Undo2,
-  CheckCircle2,
   RotateCcw,
   SlidersHorizontal,
-  ChevronDown,
-  Terminal,
+  Globe,
   ArrowUp,
-  Workflow,
   Bot,
   Square,
   History,
   Wrench,
+  Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from "@/components/ui/message-scroller";
+import { Message, MessageContent } from "@/components/ui/message";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { fetchApi } from "@/lib/api";
@@ -73,6 +98,25 @@ const AVAILABLE_MODELS = [
   },
 ];
 
+/** The three starter prompts, used until the server sends its own for this workspace. */
+const FALLBACK_SUGGESTIONS = [
+  {
+    title: "Webhook para Google Sheets com validação",
+    prompt:
+      "Crie um workflow com Webhook POST que valide se o payload contém email, salve na planilha Google Sheets e retorne sucesso.",
+  },
+  {
+    title: "Monitorização HTTP com aviso no Slack",
+    prompt:
+      "Crie um workflow agendado a cada 15 minutos com nó HTTP Request que verifique uma API e, se o status não for 200, envie mensagem no Slack.",
+  },
+  {
+    title: "Agente de IA com ferramentas e memória",
+    prompt:
+      "Monte um Agente de IA com modelo DeepSeek, memória de conversação e ferramentas conectadas para responder a solicitações.",
+  },
+];
+
 export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
   const { isOpen, setOpen } = useAssistantOpen(workflowId);
   const [messages, setMessages] = useAtom(aiAssistantMessagesAtom);
@@ -87,6 +131,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
   const [conversationId, setConversationId] = useAtom(aiAssistantConversationIdAtom);
   const [toolActivity, setToolActivity] = useAtom(aiAssistantToolActivityAtom);
   const [, setWarnings] = useAtom(aiAssistantWarningsAtom);
+  const [webSearch, setWebSearch] = useAtom(aiAssistantWebSearchAtom);
 
   const [nodes, setNodes] = useAtom(nodesAtom);
   const [edges, setEdges] = useAtom(edgesAtom);
@@ -96,7 +141,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     WorkspaceCredentialItem[]
   >([]);
   const [suggestedPrompts, setSuggestedPrompts] = useState<any[]>([]);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [restoreTarget, setRestoreTarget] = useState<number | null>(null);
 
   const history = useCanvasHistory();
   const saveWorkflow = useUpdateWorkflow();
@@ -180,7 +225,8 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     // A stream from the previous workflow must not keep writing into the new one's thread.
     stop();
 
-    // Reset everything that belongs to the previous workflow's thread.
+    // Reset everything that belongs to the previous workflow's thread — including the web search
+    // opt-in, which is a per-conversation choice.
     setMessages([]);
     setPendingPlan(null);
     setConversationId(null);
@@ -191,6 +237,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     setInputPrompt("");
     setAvailableCredentials([]);
     setSuggestedPrompts([]);
+    setWebSearch(false);
 
     let mounted = true;
     const loadConversation = async () => {
@@ -220,10 +267,10 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
           })),
         );
       } catch {
-        // Sem histórico guardado: começa uma sessão nova.
+        // A thread that cannot be loaded is not worth interrupting the user for: the drawer simply
+        // starts empty and the next prompt creates a new conversation.
       }
     };
-
     loadConversation();
 
     return () => {
@@ -233,18 +280,15 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     isOpen,
     workflowId,
     stop,
-    setConversationId,
     setMessages,
     setPendingPlan,
+    setConversationId,
     setThinking,
     setStreamingText,
     setWarnings,
     setToolActivity,
+    setWebSearch,
   ]);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, currentStage, thinkingText, streamingText, pendingPlan]);
 
   if (!isOpen) return null;
 
@@ -313,10 +357,6 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     }
 
     const target = messages[index];
-    const confirmed = window.confirm(
-      "Restaurar o canvas até esta mensagem?\n\nAs mensagens seguintes serão removidas da conversa.",
-    );
-    if (!confirmed) return;
 
     try {
       const response = await fetchApi(
@@ -391,320 +431,317 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     }
   };
 
-  return (
-    <aside className="absolute top-0 right-0 bottom-0 w-[420px] max-w-[90vw] border-l border-border bg-card/95 backdrop-blur-md flex flex-col h-full z-50 shadow-2xl transition-all duration-200">
-      {/* Sleek Top Chrome Bar */}
-      <div className="h-12 border-b border-border/60 px-3.5 flex items-center justify-between shrink-0 bg-background/80">
-        <div className="flex items-center gap-2">
-          <div className="size-5 rounded-md  flex items-center justify-center text-primary">
-            <Bot className="size-3.5 text-muted-foreground" />
-          </div>
-          <span className="font-semibold text-xs text-foreground tracking-tight">
-            Copilot
-          </span>
+  const suggestions =
+    suggestedPrompts.length > 0 ? suggestedPrompts : FALLBACK_SUGGESTIONS;
 
-          {/* Model selector dropdown */}
-          <select
-            value={selectedModel}
-            onChange={(e) => setSelectedModel(e.target.value)}
-            className="text-[11px] font-mono bg-muted/60 hover:bg-muted border border-border/60 rounded px-1.5 py-0.5 text-muted-foreground hover:text-foreground transition-colors focus:outline-none cursor-pointer"
-          >
-            {AVAILABLE_MODELS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.shortLabel} ({m.tag})
-              </option>
-            ))}
-          </select>
+  return (
+    <aside className="absolute top-0 right-0 bottom-0 z-50 flex h-full w-[420px] max-w-[90vw] flex-col border-l border-border bg-card/95 shadow-2xl backdrop-blur-md transition-all duration-200">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Bot className="size-4 shrink-0 text-muted-foreground" />
+          <span className="text-xs font-semibold tracking-tight">Copilot</span>
+
+          <Select value={selectedModel} onValueChange={(value: any) => setSelectedModel(value)}>
+            <SelectTrigger size="sm" className="ml-1 h-6 border-0 bg-muted/50 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {AVAILABLE_MODELS.map((model) => (
+                <SelectItem key={model.id} value={model.id} className="text-xs">
+                  {model.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {isGenerating && (
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 stop();
                 toast.info("Geração interrompida.");
               }}
-              className="px-2 py-0.5 text-[10.5px] font-mono rounded border border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20 transition-colors flex items-center gap-1"
-              title="Parar a geração em curso"
+              className="h-7 gap-1.5 px-2 text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
-              <Square className="size-2.5 fill-current" />
-              <span>Parar</span>
-            </button>
+              <Square className="size-3 fill-current" />
+              Parar
+            </Button>
           )}
 
-          {/* Review mode toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              setAutoApply(!autoApply);
-              toast.info(
-                !autoApply
-                  ? "Modo Auto ativado (aplica direto no canvas)"
-                  : "Modo Revisar ativado (revisa nós antes de aplicar)",
-              );
-            }}
+          {/* Web search opt-in: per conversation, and off by default. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={webSearch}
+            onClick={() => setWebSearch(!webSearch)}
+            title={
+              webSearch
+                ? "O copilot pode procurar documentação na web"
+                : "O copilot só lê as páginas que lhe indicares"
+            }
             className={cn(
-              "px-2 py-0.5 text-[10.5px] font-mono rounded border transition-colors flex items-center gap-1",
-              autoApply
-                ? "bg-primary/10 text-primary border-primary/30 font-medium"
-                : "bg-muted/40 text-muted-foreground border-border/50 hover:text-foreground",
+              "h-7 gap-1.5 px-2 text-xs",
+              webSearch && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
             )}
-            title={autoApply ? "Modo direto ativo" : "Modo com revisão ativo"}
           >
-            <SlidersHorizontal className="size-2.5" />
-            <span>{autoApply ? "Auto" : "Revisar"}</span>
-          </button>
+            <Globe className="size-3.5" />
+            Web
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={autoApply}
+            onClick={() => setAutoApply(!autoApply)}
+            title={
+              autoApply
+                ? "Aplica o plano direto no canvas"
+                : "Mostra o plano para revisão antes de aplicar"
+            }
+            className={cn(
+              "h-7 gap-1.5 px-2 text-xs",
+              autoApply && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
+            )}
+          >
+            <SlidersHorizontal className="size-3.5" />
+            {autoApply ? "Auto" : "Rever"}
+          </Button>
 
           {messages.length > 0 && (
             <Button
               variant="ghost"
-              size="icon"
+              size="icon-sm"
               onClick={handleClearHistory}
-              className="size-7 text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground"
               title="Limpar histórico"
             >
-              <RotateCcw className="size-3" />
+              <RotateCcw className="size-3.5" />
             </Button>
           )}
 
           <Button
             variant="ghost"
-            size="icon"
+            size="icon-sm"
             onClick={() => setOpen(false)}
-            className="size-7 text-muted-foreground hover:text-foreground"
+            className="text-muted-foreground"
+            title="Fechar"
           >
-            <X className="size-3.5" />
+            <X className="size-4" />
           </Button>
         </div>
-      </div>
+      </header>
 
-      {/* Messages Scroll Area */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
-        {messages.length === 0 ? (
-          <div className="space-y-4 py-3">
-            {/* Minimalist Professional Welcome */}
-            <div className="space-y-1.5 px-1">
-              <div className="flex items-center gap-1.5 text-muted-foreground text-[11px] font-mono">
-                <Terminal className="size-3 text-primary" />
-                <span>workspace context ready</span>
-              </div>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Descreva a arquitetura de automação ou as alterações desejadas
-                para o seu canvas.
-              </p>
-            </div>
+      <MessageScrollerProvider autoScroll>
+        <MessageScroller className="min-h-0 flex-1">
+          <MessageScrollerViewport>
+            <MessageScrollerContent className="gap-4 p-3.5">
+              {messages.length === 0 && !isGenerating ? (
+                <MessageScrollerItem className="space-y-4 py-2">
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    Descreve a automação que queres montar, ou o que queres mudar
+                    neste workflow.
+                  </p>
 
-            {/* Clean Prompt Chips */}
-            <div className="space-y-1.5 pt-1">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground/70 px-1">
-                Sugestões Rápidas
-              </span>
-              <div className="space-y-1.5">
-                {(suggestedPrompts.length > 0
-                  ? suggestedPrompts
-                  : [
-                      {
-                        title: "Webhook para Google Sheets com Validação",
-                        prompt:
-                          "Crie um workflow com Webhook POST que valide se o payload contém email, salve na planilha Google Sheets e retorne sucesso.",
-                      },
-                      {
-                        title: "Monitoramento HTTP com Notificação no Slack",
-                        prompt:
-                          "Crie um workflow agendado a cada 15 minutos com nó HTTP Request que verifique uma API e, se o status não for 200, envie mensagem no Slack.",
-                      },
-                      {
-                        title: "AI Agent com Ferramentas MCP e Memória",
-                        prompt:
-                          "Monte um Agente de IA com modelo DeepSeek, memória de conversação e ferramentas conectadas para responder a solicitações.",
-                      },
-                    ]
-                ).map((sp, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => handleSubmit(sp.prompt)}
-                    disabled={isGenerating}
-                    className="w-full text-left p-2.5 rounded-lg border border-border/50 hover:border-primary/40 bg-muted/20 hover:bg-muted/50 transition-all text-xs group space-y-0.5"
-                  >
-                    <div className="font-medium text-foreground text-[11.5px] group-hover:text-primary transition-colors flex items-center justify-between">
-                      <span>{sp.title}</span>
-                      <span className="text-muted-foreground/40 text-[10px] font-mono group-hover:text-primary transition-colors">
-                        ↵
-                      </span>
-                    </div>
-                    <div className="text-[10.5px] text-muted-foreground truncate leading-relaxed">
-                      {sp.prompt}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        ) : (
-          messages.map((m, messageIndex) => (
-            <div key={m.id} className="space-y-1.5">
-              {m.role === "user" ? (
-                /* User Prompt Card: Sleek command block */
-                <div className="flex flex-col items-end gap-1 max-w-[95%] ml-auto">
-                  <div className="bg-muted/70 border border-border/70 rounded-xl px-3 py-2 text-xs text-foreground leading-relaxed font-medium shadow-2xs">
-                    {m.content}
-                  </div>
-                  {conversationId && (
-                    <button
-                      type="button"
-                      onClick={() => handleRestoreToMessage(messageIndex)}
-                      className="flex items-center gap-1 text-[10.5px] text-muted-foreground/60 hover:text-primary transition-colors pr-1"
-                      title="Restaurar o canvas ao estado anterior a este pedido"
-                    >
-                      <History className="size-2.5" />
-                      <span>Restaurar até aqui</span>
-                    </button>
-                  )}
-                </div>
-              ) : (
-                /* Assistant Turn: Clean document-like layout */
-                <div className="space-y-2 mr-auto max-w-[98%] pt-1">
-                  {/* Thinking Process if present */}
-                  {m.thinking && <ThinkingBlock thinking={m.thinking} />}
-
-                  {/* Clean Markdown Response */}
-                  <div className="p-3 rounded-xl bg-background/60 border border-border/40 shadow-2xs">
-                    <MarkdownMessage content={m.content} />
-                  </div>
-
-                  {/* Restore the workspace to this point of the conversation */}
-                  {conversationId && (
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => handleRestoreToMessage(messageIndex)}
-                        className="flex items-center gap-1 text-[10.5px] text-muted-foreground/70 hover:text-primary transition-colors"
-                        title="Restaurar o canvas ao estado desta mensagem"
-                      >
-                        <History className="size-2.5" />
-                        <span>Restaurar até aqui</span>
-                      </button>
-
-                      {/* Regenerate is offered on the last answer only: it re-runs the prompt that
-                          produced it, reusing the conversation memory. */}
-                      {messageIndex === messages.length - 1 && !isGenerating && (
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-medium text-muted-foreground">
+                      Sugestões
+                    </span>
+                    <div className="space-y-1.5">
+                      {suggestions.map((suggestion, index) => (
                         <button
+                          key={index}
                           type="button"
-                          onClick={() => {
-                            const previousUser = [...messages]
-                              .slice(0, messageIndex)
-                              .reverse()
-                              .find((item) => item.role === "user");
-                            if (previousUser) handleSubmit(previousUser.content);
-                          }}
-                          className="flex items-center gap-1 text-[10.5px] text-muted-foreground/70 hover:text-primary transition-colors"
-                          title="Gerar novamente a partir do último pedido"
+                          onClick={() => handleSubmit(suggestion.prompt)}
+                          disabled={isGenerating}
+                          className="w-full space-y-0.5 rounded-lg border border-border bg-muted/30 p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/60 disabled:opacity-50"
                         >
-                          <RotateCcw className="size-2.5" />
-                          <span>Regenerar</span>
+                          <span className="block text-xs font-medium text-foreground">
+                            {suggestion.title}
+                          </span>
+                          <span className="block truncate text-[11px] text-muted-foreground">
+                            {suggestion.prompt}
+                          </span>
                         </button>
-                      )}
+                      ))}
+                    </div>
+                  </div>
+                </MessageScrollerItem>
+              ) : null}
+
+              {messages.map((message, messageIndex) => (
+                <MessageScrollerItem
+                  key={message.id}
+                  messageId={message.id}
+                  className="space-y-1.5"
+                >
+                  {message.role === "user" ? (
+                    <Message align="end">
+                      <MessageContent className="items-end">
+                        <Bubble align="end" variant="secondary">
+                          <BubbleContent>{message.content}</BubbleContent>
+                        </Bubble>
+                        {conversationId && (
+                          <button
+                            type="button"
+                            onClick={() => setRestoreTarget(messageIndex)}
+                            className="flex items-center gap-1 pr-1 text-[11px] text-muted-foreground transition-colors hover:text-primary"
+                            title="Restaurar o canvas ao estado anterior a este pedido"
+                          >
+                            <History className="size-3" />
+                            Restaurar até aqui
+                          </button>
+                        )}
+                      </MessageContent>
+                    </Message>
+                  ) : (
+                    <Message align="start">
+                      <MessageContent className="space-y-2">
+                        {message.thinking && (
+                          <ThinkingBlock thinking={message.thinking} />
+                        )}
+
+                        <MarkdownMessage content={message.content} />
+
+                        {conversationId && (
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setRestoreTarget(messageIndex)}
+                              className="flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-primary"
+                              title="Restaurar o canvas ao estado desta mensagem"
+                            >
+                              <History className="size-3" />
+                              Restaurar até aqui
+                            </button>
+
+                            {/* Regenerate is offered on the last answer only: it re-runs the prompt
+                                that produced it, reusing the conversation memory. */}
+                            {messageIndex === messages.length - 1 && !isGenerating && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const previousUser = [...messages]
+                                    .slice(0, messageIndex)
+                                    .reverse()
+                                    .find((item) => item.role === "user");
+                                  if (previousUser) handleSubmit(previousUser.content);
+                                }}
+                                className="flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-primary"
+                                title="Gerar novamente a partir do último pedido"
+                              >
+                                <RotateCcw className="size-3" />
+                                Gerar de novo
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </MessageContent>
+                    </Message>
+                  )}
+                </MessageScrollerItem>
+              ))}
+
+              {isGenerating && (
+                <MessageScrollerItem className="space-y-2">
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin text-primary" />
+                    <span>{currentStage || "A trabalhar..."}</span>
+                  </div>
+
+                  {thinkingText && (
+                    <ThinkingBlock thinking={thinkingText} isStreaming={true} />
+                  )}
+
+                  {toolActivity.length > 0 && (
+                    <div className="space-y-1 border-t border-border pt-2">
+                      {toolActivity.slice(-4).map((activity, index) => (
+                        <div
+                          key={`${activity.tool}-${index}`}
+                          className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
+                        >
+                          <Wrench
+                            className={cn(
+                              "size-3 shrink-0",
+                              activity.status === "error"
+                                ? "text-destructive"
+                                : "text-primary",
+                            )}
+                          />
+                          <span className="truncate">
+                            {activity.summary || activity.tool}
+                          </span>
+                          {activity.status === "running" && (
+                            <Loader2 className="size-3 shrink-0 animate-spin" />
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
-                </div>
+
+                  {streamingText && (
+                    <div className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-muted/40 p-2 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                      {streamingText}
+                    </div>
+                  )}
+                </MessageScrollerItem>
               )}
-            </div>
-          ))
-        )}
 
-        {/* Live Streaming Progress Card */}
-        {isGenerating && (
-          <div className="p-3 rounded-xl bg-background/80 border border-primary/30 shadow-md space-y-2 mr-auto max-w-[98%]">
-            <div className="flex items-center gap-2 text-xs font-mono text-primary">
-              <Loader2 className="size-3 animate-spin" />
-              <span>{currentStage || "processando requisição..."}</span>
-            </div>
-
-            {thinkingText && (
-              <ThinkingBlock thinking={thinkingText} isStreaming={true} />
-            )}
-
-            {toolActivity.length > 0 && (
-              <div className="space-y-1 border-t border-border/30 pt-2">
-                {toolActivity.slice(-4).map((activity, index) => (
-                  <div
-                    key={`${activity.tool}-${index}`}
-                    className="flex items-center gap-1.5 text-[10.5px] font-mono text-muted-foreground"
-                  >
-                    <Wrench
-                      className={cn(
-                        "size-2.5 shrink-0",
-                        activity.status === "error" ? "text-amber-500" : "text-primary/70",
-                      )}
-                    />
-                    <span className="truncate">{activity.summary || activity.tool}</span>
-                    {activity.status === "running" && (
-                      <Loader2 className="size-2.5 animate-spin shrink-0" />
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {streamingText && (
-              <div className="text-xs text-muted-foreground font-mono leading-relaxed bg-muted/30 p-2 rounded border border-border/30 whitespace-pre-wrap max-h-36 overflow-y-auto">
-                {streamingText}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Pending Plan Review Panel */}
-        {pendingPlan && !autoApply && (
-          <PlanReviewPanel
-            // Remounting per plan keeps the panel's local editing state in sync with the plan it
-            // is showing (a new plan must never render stale edits from the previous one).
-            key={pendingPlan.revision ?? pendingPlan.explanation ?? "plan"}
-            plan={pendingPlan}
-            availableCredentials={availableCredentials}
-            onApply={handleApplyReviewedPlan}
-            onCancel={() => setPendingPlan(null)}
-          />
-        )}
-
-        <div ref={messagesEndRef} />
-      </div>
+              {/* Pending Plan Review Panel */}
+              {pendingPlan && !autoApply && (
+                <MessageScrollerItem>
+                  <PlanReviewPanel
+                    // Remounting per plan keeps the panel's local editing state in sync with the
+                    // plan it is showing (a new plan must never render stale edits from the
+                    // previous one).
+                    key={pendingPlan.revision ?? pendingPlan.explanation ?? "plan"}
+                    plan={pendingPlan}
+                    availableCredentials={availableCredentials}
+                    onApply={handleApplyReviewedPlan}
+                    onCancel={() => setPendingPlan(null)}
+                  />
+                </MessageScrollerItem>
+              )}
+            </MessageScrollerContent>
+          </MessageScrollerViewport>
+          <MessageScrollerButton />
+        </MessageScroller>
+      </MessageScrollerProvider>
 
       {/* Action bar for Canvas Sync */}
       {messages.length > 0 && (
-        <div className="px-3 py-1.5 border-t border-border/50 bg-background/60 flex items-center justify-between text-[11px]">
+        <div className="flex items-center justify-between border-t border-border px-3 py-1.5 text-[11px]">
           <button
             type="button"
             onClick={history.undo}
             disabled={!history.canUndo}
-            className="flex items-center gap-1 text-muted-foreground hover:text-foreground disabled:opacity-40 transition-colors"
+            className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
             title="Desfazer no canvas"
           >
             <Undo2 className="size-3" />
-            <span>Desfazer</span>
+            Desfazer
           </button>
 
           <button
             type="button"
             onClick={handleSaveCanvas}
-            className="flex items-center gap-1 text-primary hover:text-primary/80 font-medium transition-colors"
+            className="flex items-center gap-1 font-medium text-primary transition-colors hover:text-primary/80"
           >
-            <CheckCircle2 className="size-3 text-emerald-500" />
-            <span>Guardar alterações</span>
+            <Check className="size-3" />
+            Guardar alterações
           </button>
         </div>
       )}
 
-      {/* Input Form Area (Developer Command Line Style) */}
-      <div className="p-3 border-t border-border/60 bg-background/80">
+      <div className="border-t border-border p-3">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             handleSubmit();
           }}
-          className="relative rounded-xl border border-border bg-muted/20 focus-within:bg-background focus-within:border-primary/50 focus-within:ring-1 focus-within:ring-primary/20 transition-all p-2 flex flex-col gap-1.5 shadow-2xs"
+          className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 p-2 transition-colors focus-within:border-primary/50 focus-within:bg-background focus-within:ring-1 focus-within:ring-primary/20"
         >
           <Textarea
             value={inputPrompt}
@@ -715,32 +752,59 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
                 handleSubmit();
               }
             }}
-            placeholder="Descreva a automação ou alteração..."
+            placeholder="Descreve a automação ou a alteração..."
             rows={2}
-            className="w-full resize-none border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0 placeholder:text-muted-foreground/60 min-h-[38px] max-h-[120px]"
+            className="max-h-[120px] min-h-[38px] w-full resize-none border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0 placeholder:text-muted-foreground/60"
             disabled={isGenerating}
           />
 
-          <div className="flex items-center justify-between pt-1 border-t border-border/30">
-            <span className="text-[10px] font-mono text-muted-foreground/60">
-              Enter ↵ para gerar
+          <div className="flex items-center justify-between border-t border-border pt-1.5">
+            <span className="text-[11px] text-muted-foreground/70">
+              {webSearch ? "Pesquisa web ligada" : "Enter para enviar"}
             </span>
 
             <Button
               type="submit"
-              size="icon"
+              size="icon-sm"
               disabled={!inputPrompt.trim() || isGenerating}
-              className="size-6 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-opacity"
             >
               {isGenerating ? (
-                <Loader2 className="size-3 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin" />
               ) : (
-                <ArrowUp className="size-3" />
+                <ArrowUp className="size-3.5" />
               )}
             </Button>
           </div>
         </form>
       </div>
+
+      {/* Restoring rewinds the thread and the canvas, so it asks before doing either. */}
+      <AlertDialog
+        open={restoreTarget !== null}
+        onOpenChange={(open) => !open && setRestoreTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restaurar até esta mensagem?</AlertDialogTitle>
+            <AlertDialogDescription>
+              O canvas volta ao estado desse ponto e as mensagens seguintes são
+              removidas da conversa.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const index = restoreTarget;
+                setRestoreTarget(null);
+                if (index !== null) handleRestoreToMessage(index);
+              }}
+            >
+              Restaurar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </aside>
   );
 }
