@@ -107,6 +107,17 @@ func (b *Builder) Build(draft *Draft) (*domain.GeneratedWorkflowGraph, []domain.
 		if label == "" {
 			label = nodeType
 		}
+
+		// The label is what the node draws on the canvas, so it has to fit in a small box. A model
+		// that writes its reasoning into "purpose" — which it does, especially when asked to change
+		// an existing step — must not turn every node into a paragraph. The full text is kept in the
+		// node's data rather than dropped.
+		label, fullPurpose := canvasLabel(label)
+		if fullPurpose != "" {
+			if _, exists := data["purpose"]; !exists {
+				data["purpose"] = fullPurpose
+			}
+		}
 		if _, exists := data["label"]; !exists {
 			data["label"] = label
 		}
@@ -272,6 +283,34 @@ func (b *Builder) buildEdges(
 	}
 
 	return edges, issues
+}
+
+// maxCanvasLabelRunes is how much of a step's purpose a node box can show before the text stops
+// being a label and starts being a paragraph.
+const maxCanvasLabelRunes = 60
+
+// canvasLabel fits a label to the canvas, returning the shortened text and the original when
+// anything was cut.
+//
+// A purpose written as prose normally states the action first and justifies it after, so the cut
+// prefers the first sentence before falling back to a word boundary. Nothing is thrown away: the
+// caller keeps the full text in the node's data.
+func canvasLabel(label string) (short string, full string) {
+	trimmed := strings.TrimSpace(label)
+	if len([]rune(trimmed)) <= maxCanvasLabelRunes {
+		return trimmed, ""
+	}
+
+	if end := strings.IndexAny(trimmed, ".!?"); end > 0 && len([]rune(trimmed[:end])) <= maxCanvasLabelRunes {
+		return strings.TrimSpace(trimmed[:end]), trimmed
+	}
+
+	runes := []rune(trimmed)
+	cut := string(runes[:maxCanvasLabelRunes])
+	if space := strings.LastIndex(cut, " "); space > 0 {
+		cut = cut[:space]
+	}
+	return strings.TrimRight(cut, " ,;:") + "…", trimmed
 }
 
 // satelliteTargetHandle maps a connection branch onto the agent socket it plugs into.

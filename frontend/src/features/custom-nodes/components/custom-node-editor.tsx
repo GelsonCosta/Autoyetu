@@ -1150,7 +1150,7 @@ export const CustomNodeEditor = ({
                           {badge && (
                             <Badge
                               variant="secondary"
-                              className="text-[8px] px-1 py-0 uppercase font-bold"
+                              className="text-[10px] px-1 py-0 uppercase font-bold"
                             >
                               {badge}
                             </Badge>

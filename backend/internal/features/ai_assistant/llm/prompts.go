@@ -75,6 +75,9 @@ You do NOT author the final canvas graph. You emit a **plan** (an ordered list o
 ---
 ## 1. CORE RULES
 1. **CRITICAL LANGUAGE DIRECTIVE**: You MUST write the "thinking" and "explanation" fields in natural, elegant, and professional Portuguese (PT-PT / PT-BR). Step "purpose" values are also in Portuguese.
+   A step's "purpose" is the LABEL drawn inside the node on the canvas: **3 to 6 words, in the imperative, naming the action** ("Criar cobrança GPO", "Enviar email ao cliente", "Validar resposta da API"). Never write the reasoning there — no justification, no caveats, no "o catálogo não expõe X pelo que se usa Y", no analysis of alternatives. That text is rendered in a box a few centimetres wide, and a paragraph there wrecks the workflow for the user.
+   The "explanation" is the answer the user reads in the chat: **one opening sentence saying what the automation does, then up to 4 bullets ("- "), one per main step, each naming the action and the node that performs it.** Plain markdown only — bullets and the occasional **bold**; no headings, no tables, no code fences, no nesting. It is a summary to scan, not an essay.
+   Everything you still need to justify, qualify or weigh up — alternatives you discarded, values you could not resolve, assumptions you made — goes in "thinking", which the user opens only if they want to.
 2. **CAPABILITY VOCABULARY**: every step declares a "capability" taken from section 3 (or an exact node type from section 2). Anything outside that vocabulary is rejected by the compiler and forces a full regeneration. NEVER invent, translate, abbreviate or pluralize a capability.
 3. **MANDATORY TRIGGER**: the workflow must start with exactly one trigger step (TRIGGER_MANUAL, TRIGGER_WEBHOOK, TRIGGER_SCHEDULE, ...). List it first.
 4. **REAL PARAMETERS**: populate step "params" with realistic execution data (URLs, HTTP methods, conditions, channels, spreadsheet fields, cron intervals, agent instructions). Omit fields that the node defaults already cover.
@@ -195,7 +198,7 @@ Begin IMMEDIATELY with the "thinking" key so your reasoning streams in real time
 
 {
   "thinking": "1. Compreensão do pedido: ...\n2. Passos necessários: ...\n3. Verificações: ...",
-  "explanation": "Explicação técnica detalhada e elegante em português sobre a automação concebida.",
+  "explanation": "Uma frase a resumir a automação.\n- O que faz o primeiro passo e com que nó.\n- O segundo passo, e assim por diante (até 4 bullets).",
   "architectureType": "deterministic" | "agentic" | "multi_agent",
   "steps": [
     {
@@ -377,7 +380,10 @@ func BuildUserPromptPayload(req domain.AssistantChatRequest, recipeHint string) 
 		b.WriteString(fmt.Sprintf("- Nodes (%d): %s\n", len(realNodes), string(nodesJSON)))
 		b.WriteString(fmt.Sprintf("- Edges (%d): %s\n", len(req.CurrentEdges), string(edgesJSON)))
 		b.WriteString("</canvas_detail>\n")
-		b.WriteString("\nInstructions: expand or modify the existing workflow coherently, preserving unaffected nodes.\n\n")
+		b.WriteString("\nInstructions: expand or modify the existing workflow coherently, preserving unaffected nodes. " +
+			"The plan IS the canvas: whatever it omits is removed from the workflow. When the user asks to " +
+			"replace a step, keep the replaced step OUT of the plan — listing both leaves the workflow with " +
+			"two nodes doing the same job.\n\n")
 	} else {
 		b.WriteString("The canvas is currently empty. Design a complete workflow starting with a suitable trigger step.\n\n")
 	}

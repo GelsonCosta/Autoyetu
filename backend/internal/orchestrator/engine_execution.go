@@ -49,8 +49,13 @@ func (e *Engine) storeToolDefinition(state *executionCtx, fromNode NodeData, ste
 		}
 	}
 
+	// "label" is the node's name; "name" is only a legacy fallback. Reading "name" first exposed a
+	// provider field as the function name — a Slack "Create Channel" node offered the model a tool
+	// named after the channel it was going to create.
 	toolName := fromNode.Type
-	if n, ok := fromNode.Data["name"].(string); ok && n != "" {
+	if label, ok := fromNode.Data["label"].(string); ok && label != "" {
+		toolName = label
+	} else if n, ok := fromNode.Data["name"].(string); ok && n != "" {
 		toolName = n
 	}
 	desc := fmt.Sprintf("Executa a ação '%s' autonomamente.", toolName)
@@ -344,7 +349,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 			e.finalizeLog(logEntry, NodeStatusSuccess, "info", "Nó desativado pelo utilizador (passthrough). Dados repassados intactos.", duration, nil, "")
 		}
 		if state.sseHub != nil && state.options.IsTest {
-			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusSuccess})
+			state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusSuccess, DurationMs: duration})
 		}
 		passthroughContext := WorkflowContext{
 			"__disabled":    true,
@@ -552,7 +557,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 				e.finalizeLog(logEntry, NodeStatusError, "error", fmt.Sprintf("Falha: %s", execErr.Error()), duration, debugOutput, execErr.Error())
 			}
 			if state.sseHub != nil && state.options.IsTest {
-				state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusError})
+				state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusError, DurationMs: duration, ErrorMessage: execErr.Error()})
 			}
 
 			errOutput := WorkflowContext{
@@ -670,7 +675,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 				e.finalizeLog(logEntry, NodeStatusPaused, "info", logMsg, duration, nil, "")
 			}
 			if state.sseHub != nil && state.options.IsTest {
-				state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusPaused})
+				state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusPaused, DurationMs: duration})
 			}
 
 			if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != PersistenceInMemory {
@@ -839,7 +844,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 	}
 
 	if state.sseHub != nil && state.options.IsTest && !task.IsSubTask {
-		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusSuccess})
+		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-status", ExecutionID: state.execID, NodeID: node.ID, Status: NodeStatusSuccess, DurationMs: duration})
 		state.sseHub.BroadcastToUser(state.userID, realtime.Event{Type: "node-output", ExecutionID: state.execID, NodeID: node.ID, Data: newContext})
 	}
 

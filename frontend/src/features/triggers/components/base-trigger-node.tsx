@@ -51,6 +51,7 @@ export const BaseTriggerNode = memo(
 
     return (
       <WorkflowNode
+        nodeId={id}
         name={name}
         description={description}
         onDelete={handleDelete}

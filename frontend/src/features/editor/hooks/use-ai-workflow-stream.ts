@@ -8,7 +8,6 @@ import {
   aiAssistantCurrentStageAtom,
   aiAssistantMessagesAtom,
   aiAssistantThinkingAtom,
-  aiAssistantStreamingTextAtom,
   aiAssistantPlanAtom,
   aiAssistantWarningsAtom,
   aiAssistantAutoApplyAtom,
@@ -72,7 +71,6 @@ export function useAIWorkflowStream(workflowId: string) {
   const setCurrentStage = useSetAtom(aiAssistantCurrentStageAtom);
   const setMessages = useSetAtom(aiAssistantMessagesAtom);
   const setThinking = useSetAtom(aiAssistantThinkingAtom);
-  const setStreamingText = useSetAtom(aiAssistantStreamingTextAtom);
   const setPendingPlan = useSetAtom(aiAssistantPlanAtom);
   const setWarnings = useSetAtom(aiAssistantWarningsAtom);
   const setToolActivity = useSetAtom(aiAssistantToolActivityAtom);
@@ -150,7 +148,6 @@ export function useAIWorkflowStream(workflowId: string) {
       setIsGenerating(true);
       setCurrentStage("A conectar ao orquestrador de IA...");
       setThinking("");
-      setStreamingText("");
       setWarnings([]);
       setToolActivity([]);
 
@@ -283,7 +280,8 @@ export function useAIWorkflowStream(workflowId: string) {
                 break;
 
               case "token":
-                setStreamingText((prev) => prev + String(parsedPayload));
+                // The raw plan JSON as it arrives. Nothing renders it: it is unreadable
+                // mid-stream and the plan is shown complete, one event later.
                 break;
 
               case "tool_activity":
@@ -357,8 +355,7 @@ export function useAIWorkflowStream(workflowId: string) {
         abortRef.current = null;
         setIsGenerating(false);
         setCurrentStage("");
-        setStreamingText("");
-      }
+        }
     },
     [
       workflowId,
@@ -367,7 +364,6 @@ export function useAIWorkflowStream(workflowId: string) {
       setCurrentStage,
       setMessages,
       setThinking,
-      setStreamingText,
       setPendingPlan,
       setWarnings,
       setToolActivity,

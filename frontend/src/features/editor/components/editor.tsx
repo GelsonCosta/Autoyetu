@@ -6,7 +6,14 @@ import { Loader2Icon, AlertCircleIcon, Undo2Icon, Redo2Icon, LayoutGridIcon } fr
 import { Button } from "@/components/ui/button";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { editorAtom, nodesAtom, edgesAtom, editorModeAtom } from "../store/atoms";
+import {
+  editorAtom,
+  nodesAtom,
+  edgesAtom,
+  editorModeAtom,
+  nodeRunMetricsAtom,
+  workflowRunSummaryAtom,
+} from "../store/atoms";
 import { useCanvasHistory } from "../hooks/use-canvas-history";
 import { applyAutoLayout } from "../utils/auto-layout";
 import { CanvasSearchBar } from "./canvas-search-bar";
@@ -28,6 +35,7 @@ import {
 } from "@xyflow/react";
 import {
   buildNodeTypes,
+  canvasNodeTypeKey,
   defaultNodeTypes,
   mapWorkflowNodesToReactFlowNodes,
   mapWorkflowConnectionsToReactFlowEdges,
@@ -37,6 +45,7 @@ import { AddNodeButton } from "./add-new-node";
 import { NodeType } from "@/features/workflows/types/workflow.types";
 import { ExecuteWorkflowButton } from "./execute-workflow-button";
 import { useWorkflowWebSocket } from "../hooks/use-workflow-websocket";
+import { useExecutionRunReport } from "../hooks/use-execution-run-report";
 import { useKeyboardShortcuts } from "../hooks/use-keyboard-shortcuts";
 import { WorkflowImportExport } from "./workflow-import-export";
 import { EditorContextMenu } from "./editor-context-menu";
@@ -74,6 +83,8 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   const { data: descriptors, isLoading: isDescriptorsLoading } = useNodeDescriptors();
   const setEditor = useSetAtom(editorAtom);
   const editor = useAtomValue(editorAtom);
+  const setNodeRunMetrics = useSetAtom(nodeRunMetricsAtom);
+  const setWorkflowRunSummary = useSetAtom(workflowRunSummaryAtom);
   const [nodes, setNodes] = useAtom(nodesAtom);
   const [edges, setEdges] = useAtom(edgesAtom);
   const editorMode = useAtomValue(editorModeAtom);
@@ -84,12 +95,17 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
   const isBottomConsoleOpen = consoleState.open && !consoleState.minimized && consoleState.mode === "bottom";
 
   useWorkflowWebSocket();
+  useExecutionRunReport();
   useKeyboardShortcuts(workflowId, history);
 
-  // Build nodeTypes dynamically from descriptors, with fallback for deleted/custom canvas nodes
+  // Build nodeTypes dynamically from descriptors, with fallback for deleted/custom canvas nodes.
+  // Keyed on the set of node types rather than on the nodes themselves: the registry only depends on
+  // which types exist, and React Flow re-renders the whole canvas when this object's identity
+  // changes — which, keyed on `nodes`, meant every drag re-rendered every node.
+  const canvasTypes = useMemo(() => canvasNodeTypeKey(nodes), [nodes]);
   const nodeTypes = useMemo(() => {
-    return buildNodeTypes(descriptors || [], nodes, edges);
-  }, [descriptors, nodes, edges]);
+    return buildNodeTypes(descriptors || [], canvasTypes ? canvasTypes.split("|") : []);
+  }, [descriptors, canvasTypes]);
 
   const loadedWorkflowIdRef = useRef<string | null>(null);
 
@@ -101,8 +117,12 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
       loadedWorkflowIdRef.current = workflow.id;
       setNodes(mapWorkflowNodesToReactFlowNodes(workflow.nodes));
       setEdges(mapWorkflowConnectionsToReactFlowEdges(workflow.connections));
+      // The run facts are keyed by node id, which is unique per workflow, so none of them would
+      // match here — but the run bar counts them, and would report the previous workflow's run.
+      setNodeRunMetrics({});
+      setWorkflowRunSummary(null);
     }
-  }, [workflow, descriptors, setNodes, setEdges]);
+  }, [workflow, descriptors, setNodes, setEdges, setNodeRunMetrics, setWorkflowRunSummary]);
 
   const onInit = useCallback(
     (instance: any) => {
@@ -321,7 +341,9 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
         descriptor.rootCategoryId === "ai_tool";
 
       const nodeData: Record<string, any> = {
-        name: descriptor.displayName,
+        // "label" is the node's name. Writing it under "name" collided with the provider fields
+        // several integrations declare with that key, and the saved node ended up named after one.
+        label: descriptor.displayName,
         version: descriptor.version || 1,
         isTool,
       };

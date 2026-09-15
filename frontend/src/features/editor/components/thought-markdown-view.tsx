@@ -232,7 +232,7 @@ export function AgentMarkdownContent({
           return (
             <div
               key={idx}
-              className="border-l-2 border-border bg-muted/30 rounded-r px-2.5 py-1.5 text-muted-foreground italic text-[11px]"
+              className="border-l-2 border-border bg-muted/30 rounded-r px-2.5 py-1.5 text-muted-foreground italic text-xs"
             >
               {renderInlineMarkdown(block.content)}
             </div>
@@ -330,7 +330,7 @@ export function ThoughtMarkdownView({
       <div className="h-full flex flex-col items-center justify-center text-muted-foreground p-6 text-xs gap-2">
         <BrainCircuit className="w-7 h-7 opacity-30 text-muted-foreground" />
         <p className="font-medium text-foreground">Aguardando raciocínio do modelo...</p>
-        <p className="text-[11px] text-muted-foreground/80 max-w-xs text-center">
+        <p className="text-xs text-muted-foreground/80 max-w-xs text-center">
           Os passos de reflexão e tomada de decisão cognitiva (Chain of Thought) serão exibidos aqui em tempo real.
         </p>
         {isStreaming && (

@@ -1,13 +1,15 @@
 "use client";
 
 import { type NodeProps, useEdges } from "@xyflow/react";
-import { memo, useState, useMemo } from "react";
+import { memo, useState, useMemo, useEffect } from "react";
+import { useAtomValue, useSetAtom } from "jotai";
 import { BaseExecutionNode } from "@/features/executions/components/base-execution-node";
 import { BaseTriggerNode } from "@/features/triggers/components/base-trigger-node";
 import { AIAgentNode } from "./ai-agent-node";
 import { CircularToolNode } from "./circular-tool-node";
 import { NodeStatus } from "@/components/node-status-indicator";
 import { NodeSettingsPanel } from "../node-settings-panel";
+import { pendingNodeOpenAtom } from "../../store/atoms";
 import { useNodeDescriptors, findDescriptor } from "../../hooks/use-node-descriptors";
 import type { NodeDescriptor, PortDef } from "../../types/node-descriptor.types";
 import {
@@ -60,6 +62,26 @@ function resolveIcon(iconName?: string): LucideIcon | string {
   return ICON_MAP[iconName.toLowerCase()] || GlobeIcon;
 }
 
+/**
+ * Marks a node the copilot has just added, so it can be found without the viewport being moved to it.
+ *
+ * The outline is drawn on a plain wrapper: it takes no space and creates no positioning context, so
+ * the node's own sockets and layout are untouched.
+ */
+function AiArrivalRing({
+  active,
+  children,
+}: {
+  active: boolean;
+  children: React.ReactNode;
+}) {
+  if (!active) return <>{children}</>;
+
+  return (
+    <div className="rounded-xl outline-2 outline-offset-4 outline-primary/60">{children}</div>
+  );
+}
+
 const DEFAULT_FALLBACK_DESCRIPTOR: NodeDescriptor = {
   type: "CUSTOM_NODE",
   displayName: "Nó Personalizado",
@@ -85,6 +107,16 @@ export const GenericNode = memo((props: NodeProps) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const { data: descriptors } = useNodeDescriptors();
 
+  // The run bar's failure chips ask a node to open itself; it cannot reach into this component's own
+  // state, so the request comes through an atom and is consumed here.
+  const pendingOpen = useAtomValue(pendingNodeOpenAtom);
+  const setPendingOpen = useSetAtom(pendingNodeOpenAtom);
+  useEffect(() => {
+    if (pendingOpen !== props.id) return;
+    setSettingsOpen(true);
+    setPendingOpen(null);
+  }, [pendingOpen, props.id, setPendingOpen]);
+
   const descriptor = useMemo(() => {
     const nodeType = props.type;
     if (descriptors && nodeType) {
@@ -104,7 +136,10 @@ export const GenericNode = memo((props: NodeProps) => {
   }, [descriptors, props.type, props.data?.name, props.data?.label]);
 
   const nodeData = props.data as Record<string, any>;
-  const nodeName = nodeData?.name || descriptor.displayName;
+  // The node's name is "label". "name" is deliberately not a fallback: several integrations use it
+  // for a provider field, so a "Create Channel" node would end up called after the channel it
+  // creates.
+  const nodeName = nodeData?.label || descriptor.displayName;
   const nodeStatus = (nodeData?.status as NodeStatus) || "initial";
   const hasWarning = nodeData?.hasWarning === true;
   const icon = resolveIcon(descriptor.icon);
@@ -169,8 +204,14 @@ export const GenericNode = memo((props: NodeProps) => {
   }, [descriptor, nodeData?.cases]);
 
   // If this node is the AI Agent, render the specialized n8n-style AI Agent node
+  const arrived = nodeData?.isAiHighlight === true;
+
   if (descriptor.type === "AI_AGENT" || props.type === "AI_AGENT") {
-    return <AIAgentNode {...props} descriptor={descriptor} />;
+    return (
+      <AiArrivalRing active={arrived}>
+        <AIAgentNode {...props} descriptor={descriptor} />
+      </AiArrivalRing>
+    );
   }
 
   const edges = useEdges();
@@ -214,7 +255,11 @@ export const GenericNode = memo((props: NodeProps) => {
     descriptor?.integrationId === "ai_documents";
 
   if (isSubNode) {
-    return <CircularToolNode {...props} descriptor={descriptor} />;
+    return (
+      <AiArrivalRing active={arrived}>
+        <CircularToolNode {...props} descriptor={descriptor} />
+      </AiArrivalRing>
+    );
   }
 
   return (
@@ -225,6 +270,7 @@ export const GenericNode = memo((props: NodeProps) => {
         nodeId={props.id}
         descriptor={descriptor}
       />
+      <AiArrivalRing active={arrived}>
       <BaseComponent
         {...props}
         id={props.id}
@@ -238,6 +284,7 @@ export const GenericNode = memo((props: NodeProps) => {
         onDoubleClick={handleOpenSettings}
         hasWarning={hasWarning}
       />
+      </AiArrivalRing>
     </>
   );
 });

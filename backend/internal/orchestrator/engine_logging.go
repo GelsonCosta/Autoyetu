@@ -17,11 +17,13 @@ func (e *Engine) newLogEntry(execID string, node NodeData, stepOrder int, runInd
 	if execID == "" {
 		return nil
 	}
+	// "label" first: it is what the canvas shows and what the editor writes when a node is renamed.
+	// Reading only "name" left every node named since that convention changed logged anonymously.
 	nodeName := ""
-	if name, ok := node.Data["name"]; ok {
-		if nameStr, ok := name.(string); ok {
-			nodeName = nameStr
-		}
+	if label, ok := node.Data["label"].(string); ok && label != "" {
+		nodeName = label
+	} else if name, ok := node.Data["name"].(string); ok {
+		nodeName = name
 	}
 	return &model.ExecutionLog{
 		ID:          uuid.New().String(),

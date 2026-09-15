@@ -2,12 +2,15 @@ import { Button } from "@/components/ui/button";
 import { NodeToolbar, Position } from "@xyflow/react";
 import { SettingsIcon, TrashIcon } from "lucide-react";
 import { ReactNode } from "react";
+import { NodeRunDuration } from "./node-run-duration";
 
 interface WorkflowNodeProps {
   children: ReactNode;
   showToolBar?: boolean;
   onDelete?: () => void;
   onSettings?: () => void;
+  /** Used to look up this node's last run time; nothing is shown without it. */
+  nodeId?: string;
   name?: string;
   description?: string;
 }
@@ -15,6 +18,7 @@ interface WorkflowNodeProps {
 export function WorkflowNode({
   children,
   showToolBar = true,
+  nodeId,
   name,
   description,
   onDelete,
@@ -39,7 +43,10 @@ export function WorkflowNode({
           isVisible
           className="max-w-44 text-center pointer-events-none select-none"
         >
-          <p className="font-medium text-xs text-foreground tracking-tight leading-tight">{name}</p>
+          <div className="flex items-center justify-center gap-1.5 leading-tight">
+            <p className="font-medium text-xs text-foreground tracking-tight">{name}</p>
+            {nodeId && <NodeRunDuration nodeId={nodeId} className="text-[11px]" />}
+          </div>
           {description && (
             <p className="text-muted-foreground truncate text-[10px] font-mono mt-0.5">
               {description}

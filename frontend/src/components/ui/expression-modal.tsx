@@ -272,7 +272,7 @@ export function ExpressionModal({
                   QuickJS & Template Sandbox
                 </Badge>
               </DialogTitle>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Inspecione valores de nós ancestrais e teste expressões em tempo real com tipagem estrita
               </p>
             </div>

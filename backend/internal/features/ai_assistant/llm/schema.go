@@ -66,8 +66,9 @@ func BuildPlanJSONSchema(workspaceID string) map[string]any {
 				"description": "Raciocínio passo a passo em português (PT-PT/PT-BR).",
 			},
 			"explanation": map[string]any{
-				"type":        "string",
-				"description": "Explicação técnica da arquitetura concebida, em português.",
+				"type": "string",
+				"description": "Resposta mostrada ao utilizador no chat: uma frase de abertura e até 4 " +
+					"bullets markdown (\"- \"), um por passo principal, com a ação e o nó que a executa.",
 			},
 			"architectureType": map[string]any{
 				"type": "string",

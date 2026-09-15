@@ -197,7 +197,7 @@ function LiveIfConditionBanner({
         <InfoIcon className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
         <div className="space-y-0.5">
           <div className="font-semibold text-foreground">Prévia da Condição em Tempo Real</div>
-          <div className="text-[11.5px] leading-relaxed">{reason}</div>
+          <div className="text-xs leading-relaxed">{reason}</div>
         </div>
       </div>
     );
@@ -218,7 +218,7 @@ function LiveIfConditionBanner({
             Segue por: true
           </Badge>
         </div>
-        <p className="text-[11.5px] text-emerald-600/90 dark:text-emerald-300/90 leading-relaxed">
+        <p className="text-xs text-emerald-600/90 dark:text-emerald-300/90 leading-relaxed">
           {reason} O fluxo prosseguirá pela saída <strong>true</strong>.
         </p>
       </div>
@@ -239,7 +239,7 @@ function LiveIfConditionBanner({
           Segue por: false
         </Badge>
       </div>
-      <p className="text-[11.5px] text-rose-600/90 dark:text-rose-300/90 leading-relaxed">
+      <p className="text-xs text-rose-600/90 dark:text-rose-300/90 leading-relaxed">
         {reason} O fluxo prosseguirá pela saída <strong>false</strong>.
       </p>
     </div>
@@ -524,7 +524,7 @@ function StringField({
       )}
 
       {property.description && (
-        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {property.description}
         </p>
       )}
@@ -612,7 +612,7 @@ function NumberField({
       )}
 
       {property.description && (
-        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {property.description}
         </p>
       )}
@@ -647,7 +647,7 @@ function BooleanField({
           {property.displayName}
         </span>
         {property.description && (
-          <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+          <p className="text-xs text-muted-foreground leading-relaxed">
             {property.description}
           </p>
         )}
@@ -689,7 +689,7 @@ function OptionsField({
         </SelectContent>
       </Select>
       {property.description && (
-        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {property.description}
         </p>
       )}
@@ -766,7 +766,7 @@ function WorkflowSelectField({
         </div>
       )}
       {property.description && (
-        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {property.description}
         </p>
       )}
@@ -932,7 +932,7 @@ function ResourceLocatorField({
       )}
 
       {property.description && (
-        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {property.description}
         </p>
       )}
@@ -971,7 +971,7 @@ function AIContextField({
           <span className="text-[12px] font-semibold text-foreground flex items-center gap-1.5">
             {property.displayName}
           </span>
-          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-mono font-medium bg-muted border border-border text-muted-foreground">
+          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-muted border border-border text-muted-foreground">
             AI Agent Tool
           </span>
         </div>
@@ -987,8 +987,8 @@ function AIContextField({
       </div>
 
       {baseDescription && (
-        <div className="p-2.5 rounded-lg bg-background/70 border border-border/60 text-[11.5px] space-y-1">
-          <span className="font-medium text-foreground/80 flex items-center gap-1 text-[11px]">
+        <div className="p-2.5 rounded-lg bg-background/70 border border-border/60 text-xs space-y-1">
+          <span className="font-medium text-foreground/80 flex items-center gap-1 text-xs">
             <BotIcon className="w-3 h-3 text-primary" />
             Capacidade Padrão (Base Tool Description):
           </span>
@@ -999,7 +999,7 @@ function AIContextField({
       )}
 
       <div className="space-y-1">
-        <label className="text-[11.5px] font-medium text-foreground/90">
+        <label className="text-xs font-medium text-foreground/90">
           Instruções e Regras de Negócio para o Agente:
         </label>
         <Textarea
@@ -1014,7 +1014,7 @@ function AIContextField({
         />
       </div>
 
-      <p className="text-[11px] text-muted-foreground/90 leading-relaxed flex items-start gap-1.5">
+      <p className="text-xs text-muted-foreground/90 leading-relaxed flex items-start gap-1.5">
         <BotIcon className="w-3.5 h-3.5 text-primary shrink-0 mt-0.5" />
         <span>
           O Agente de IA recebe a <strong>Capacidade Padrão</strong> combinada com as suas <strong>Instruções do Workflow</strong> para decidir com precisão quando acionar este nó.
@@ -1073,7 +1073,7 @@ function JsonField({
         rows={6}
       />
       {property.description && (
-        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {property.description}
         </p>
       )}
@@ -1135,7 +1135,7 @@ function JavascriptField({
         isSuccess={isSuccess}
       />
       {property.description && !isFullscreen && (
-        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {property.description}
         </p>
       )}
@@ -1224,7 +1224,7 @@ function KeyValueField({
       </Button>
 
       {property.description && (
-        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {property.description}
         </p>
       )}
@@ -1535,7 +1535,7 @@ function CredentialField({
             size="xs"
             onClick={() => handleReconnect(selectedCred)}
             disabled={isReconnecting}
-            className="h-6 px-2 text-[10.5px] gap-1 text-primary hover:bg-primary/10 border-primary/30"
+            className="h-6 px-2 text-[11px] gap-1 text-primary hover:bg-primary/10 border-primary/30"
             title="Reconectar e renovar token OAuth2"
           >
             <RefreshCw
@@ -1547,7 +1547,7 @@ function CredentialField({
       )}
 
       {property.description && (
-        <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {property.description}
         </p>
       )}

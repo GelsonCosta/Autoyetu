@@ -1,5 +1,6 @@
 import { atom } from "jotai";
 import { Node, Edge } from "@xyflow/react";
+import type { NodeStatus } from "@/components/node-status-indicator";
 
 export interface EditorInstance {
   getNodes: () => Node[];
@@ -49,6 +50,55 @@ export interface NodeStreamingData {
 /** Per-node streaming data (tokens, thoughts, tools) from running executions */
 export const nodeStreamingStateAtom = atom<Record<string, NodeStreamingData>>({});
 
+/**
+ * What each node did in the current run: how long it took, whether it failed and why.
+ *
+ * This lives outside the node's own `data` on purpose. Node data is written through `setNodes`,
+ * which gives every consumer of the nodes array a new array to consider; the run facts change on
+ * every node transition and would drag the whole canvas along with them. The one exception is the
+ * error message, which the node's settings panel reads from `data.error` — that one is written
+ * there directly, and only when a node actually fails.
+ */
+export interface NodeRunMetric {
+  status: NodeStatus;
+  /** Client clock at the moment the node started, used to tick while it runs. */
+  startedAt?: number;
+  /** Authoritative once the node (or its log) reports it. */
+  durationMs?: number;
+  error?: string;
+  /** Attempt in progress, from the node-retry events. */
+  retry?: number;
+  /** How many times this node has run — loops run the same node repeatedly. */
+  runs: number;
+}
+
+export const nodeRunMetricsAtom = atom<Record<string, NodeRunMetric>>({});
+
+export interface WorkflowRunSummary {
+  executionId: string;
+  status: "running" | "success" | "failed" | "paused";
+  startedAt: number;
+  /** Total run time; filled by the terminal event once the run ends. */
+  durationMs?: number;
+}
+
+/**
+ * The run in progress or just finished, or null when there is nothing to report.
+ *
+ * Counts and the failure list are deliberately not stored here: they are derived from
+ * `nodeRunMetricsAtom` and the canvas nodes, so the two can never disagree.
+ */
+export const workflowRunSummaryAtom = atom<WorkflowRunSummary | null>(null);
+
+/**
+ * Asks a node to open its own settings panel.
+ *
+ * The panel's open state is local to each node component, so nothing outside the node can open it.
+ * The run bar sets this when the user clicks a failure chip, and the node clears it once it has
+ * opened — a one-shot handoff rather than shared state.
+ */
+export const pendingNodeOpenAtom = atom<string | null>(null);
+
 export interface AgentConsoleState {
   open: boolean;
   minimized: boolean;
@@ -91,7 +141,6 @@ export const aiAssistantModelAtom = atom<string>("deepseek-flash");
 
 // New streaming & review state atoms
 export const aiAssistantThinkingAtom = atom<string>("");
-export const aiAssistantStreamingTextAtom = atom<string>("");
 export const aiAssistantPlanAtom = atom<any | null>(null);
 export const aiAssistantWarningsAtom = atom<string[]>([]);
 export const aiAssistantAutoApplyAtom = atom<boolean>(false);

@@ -38,7 +38,7 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({ thinking, isStream
         </CollapsibleTrigger>
 
         <CollapsibleContent>
-          <div className="max-h-52 overflow-y-auto border-t border-border px-3 py-2 text-[11px] leading-relaxed text-muted-foreground whitespace-pre-wrap">
+          <div className="max-h-52 overflow-y-auto border-t border-border px-3 py-2 text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap">
             {thinking}
           </div>
         </CollapsibleContent>

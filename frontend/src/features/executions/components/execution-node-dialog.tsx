@@ -45,6 +45,9 @@ interface ExecutionNodeDialogProps {
   onDiscard?: () => void;
   children: ReactNode;
   settingsContent?: ReactNode; // Content for the Settings tab
+  // Rendered between the header and the tabs, so it stays visible whichever tab is open. Used by
+  // the editor to keep the node's name where the user looks for it.
+  headerContent?: ReactNode;
   hideInput?: boolean;
 }
 
@@ -70,6 +73,7 @@ export const ExecutionNodeDialog = ({
   onDiscard,
   children,
   settingsContent,
+  headerContent,
   hideInput = false,
 }: ExecutionNodeDialogProps) => {
   const hasInputBinary = extractBinaryObjects(inputData).length > 0;
@@ -132,7 +136,7 @@ export const ExecutionNodeDialog = ({
                   <h4 className="text-xs font-semibold text-foreground">
                     Sem dados de entrada ainda
                   </h4>
-                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  <p className="text-xs text-muted-foreground leading-relaxed">
                     Execute os passos anteriores para carregar dados reais e preencher as variáveis.
                   </p>
                 </div>
@@ -264,6 +268,10 @@ export const ExecutionNodeDialog = ({
               </div>
             </div>
           </header>
+
+          {headerContent && (
+            <div className="px-5 py-3 border-b border-border bg-background">{headerContent}</div>
+          )}
 
           <Tabs
             defaultValue="parameters"

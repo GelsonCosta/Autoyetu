@@ -8,6 +8,8 @@ import {
   edgesAtom,
   nodeIODataAtom,
   nodeStreamingStateAtom,
+  nodeRunMetricsAtom,
+  workflowRunSummaryAtom,
   agentConsoleStateAtom,
   activeExecutionIdAtom,
   editorModeAtom,
@@ -25,6 +27,10 @@ interface WsEvent {
   message?: string;
   output?: unknown;
   data?: unknown;
+  /** Node run time, and the total on the terminal event. */
+  durationMs?: number;
+  /** Why a node failed, sent with the error status. */
+  errorMessage?: string;
 }
 
 export function useWorkflowWebSocket() {
@@ -32,6 +38,8 @@ export function useWorkflowWebSocket() {
   const [, setEdges] = useAtom(edgesAtom);
   const [, setNodeIOData] = useAtom(nodeIODataAtom);
   const setNodeStreamingState = useSetAtom(nodeStreamingStateAtom);
+  const setNodeRunMetrics = useSetAtom(nodeRunMetricsAtom);
+  const setWorkflowRunSummary = useSetAtom(workflowRunSummaryAtom);
   const setAgentConsole = useSetAtom(agentConsoleStateAtom);
   const activeExecutionId = useAtomValue(activeExecutionIdAtom);
   const activeExecutionIdRef = useRef(activeExecutionId);
@@ -71,7 +79,7 @@ export function useWorkflowWebSocket() {
     setNodes((prev) =>
       prev.map((node) => ({
         ...node,
-        data: { ...node.data, status: "initial" as NodeStatus },
+        data: { ...node.data, status: "initial" as NodeStatus, error: undefined },
       })),
     );
     setEdges((prev) =>
@@ -83,7 +91,10 @@ export function useWorkflowWebSocket() {
     );
     setNodeIOData({});
     setNodeStreamingState({});
-  }, [setNodes, setEdges, setNodeIOData, setNodeStreamingState]);
+    // A new run starts from a clean slate: the previous run's times and failures would otherwise
+    // stay on nodes this run never reaches, reading as if it had run them.
+    setNodeRunMetrics({});
+  }, [setNodes, setEdges, setNodeIOData, setNodeStreamingState, setNodeRunMetrics]);
 
   const handleMessage = useCallback(
     (data: WsEvent) => {
@@ -97,6 +108,7 @@ export function useWorkflowWebSocket() {
         data.type === "node-status" ||
         data.type === "node-input" ||
         data.type === "node-output" ||
+        data.type === "node-retry" ||
         data.type === "stream_chunk"
       ) {
         let activeId = activeExecutionIdRef.current;
@@ -127,7 +139,43 @@ export function useWorkflowWebSocket() {
           if (!executionStartedRef.current && status === "loading") {
             executionStartedRef.current = true;
             resetNodesToInitial();
+            setWorkflowRunSummary({
+              executionId: data.executionId || activeExecutionIdRef.current || "",
+              status: "running",
+              startedAt: Date.now(),
+            });
           }
+
+          // The run facts: how long the node took and, when it failed, why. Recorded on the same
+          // events that drive the status ring, so the label and the ring can never disagree.
+          const finishedAt = Date.now();
+          setNodeRunMetrics((prev) => {
+            const current = prev[nodeId];
+            if (status === "loading") {
+              return {
+                ...prev,
+                [nodeId]: {
+                  status: "loading",
+                  startedAt: finishedAt,
+                  runs: (current?.runs ?? 0) + 1,
+                },
+              };
+            }
+            return {
+              ...prev,
+              [nodeId]: {
+                status,
+                startedAt: current?.startedAt,
+                runs: current?.runs ?? 1,
+                // The server's number is the authoritative one; the local clock is only a fallback
+                // for events that arrive without it (an older backend, or a resumed run).
+                durationMs:
+                  data.durationMs ??
+                  (current?.startedAt ? finishedAt - current.startedAt : undefined),
+                error: data.errorMessage ?? current?.error,
+              },
+            };
+          });
 
           if (status === "loading") {
             setNodes((prev) =>
@@ -181,7 +229,25 @@ export function useWorkflowWebSocket() {
             setTimeout(() => {
               setNodes((prev) =>
                 prev.map((node) =>
-                  node.id === nodeId ? { ...node, data: { ...node.data, status } } : node
+                  node.id === nodeId
+                    ? {
+                        ...node,
+                        data: {
+                          ...node.data,
+                          status,
+                          // The node's settings panel reads its error from here, and its ERROR tab
+                          // existed but was always empty because nothing ever wrote this field.
+                          error:
+                            status === "error"
+                              ? {
+                                  message:
+                                    data.errorMessage ||
+                                    (node.data?.error as { message?: string } | undefined)?.message,
+                                }
+                              : undefined,
+                        },
+                      }
+                    : node
                 )
               );
               setEdges((prev) =>
@@ -419,6 +485,18 @@ export function useWorkflowWebSocket() {
           break;
         }
 
+        case "node-retry": {
+          // Emitted while a node backs off between attempts. Without this the canvas showed a node
+          // sitting in "loading" for seconds with nothing to explain the wait.
+          if (!data.nodeId) return;
+          setNodeRunMetrics((prev) => {
+            const current = prev[data.nodeId!];
+            if (!current) return prev;
+            return { ...prev, [data.nodeId!]: { ...current, retry: data.retry ?? 1 } };
+          });
+          break;
+        }
+
         case "execution-completed": {
           console.log(`[WS Execution Completed] Status: ${data.status}`, data.message);
           setNodeStreamingState((prev) => {
@@ -430,6 +508,15 @@ export function useWorkflowWebSocket() {
           });
           const activeId = activeExecutionIdRef.current;
           if (activeId && (!data.executionId || data.executionId === activeId)) {
+            setWorkflowRunSummary((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    status: data.status === "failed" ? "failed" : "success",
+                    durationMs: data.durationMs ?? Date.now() - prev.startedAt,
+                  }
+                : prev,
+            );
             setTimeout(() => {
               executionStartedRef.current = false;
               setEdges((prev) =>
@@ -452,7 +539,16 @@ export function useWorkflowWebSocket() {
         }
       }
     },
-    [setNodes, setEdges, setNodeIOData, resetNodesToInitial, setActiveExecutionId, setEditorMode],
+    [
+      setNodes,
+      setEdges,
+      setNodeIOData,
+      setNodeRunMetrics,
+      setWorkflowRunSummary,
+      resetNodesToInitial,
+      setActiveExecutionId,
+      setEditorMode,
+    ],
   );
 
   const handleMessageRef = useRef(handleMessage);

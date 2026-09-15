@@ -9,10 +9,17 @@ import { GenericNode } from "../components/nodes/generic-node";
 import { StickyNoteNode } from "../components/nodes/sticky-note-node";
 import type { NodeDescriptor } from "../types/node-descriptor.types";
 
+/**
+ * Builds the node-type registry.
+ *
+ * It reads the canvas only to learn *which* types exist — never their positions or data — and the
+ * parameter is a plain list of type names for exactly that reason: React Flow re-renders every node
+ * on the canvas whenever this object's identity changes, so a caller that memoises it on the nodes
+ * array (which changes on every drag) turns one node moving into a full canvas re-render.
+ */
 export function buildNodeTypes(
   descriptors: NodeDescriptor[],
-  nodes: Node[] = [],
-  _edges: Edge[] = [],
+  canvasNodeTypes: string[] = [],
 ): NodeTypes {
   const types: Record<string, React.ComponentType<any>> = {
     INITIAL: InitialNode,
@@ -27,14 +34,22 @@ export function buildNodeTypes(
   }
 
   // 2. Register fallback components for nodes present on canvas but missing from descriptors
-  for (const node of nodes) {
-    const nodeType = node.type;
+  for (const nodeType of canvasNodeTypes) {
     if (nodeType && nodeType !== "INITIAL" && !types[nodeType]) {
       types[nodeType] = GenericNode;
     }
   }
 
   return types;
+}
+
+/** The distinct node types on the canvas, as a stable, comparable value. */
+export function canvasNodeTypeKey(nodes: Node[] = []): string {
+  const types = new Set<string>();
+  for (const node of nodes) {
+    if (node.type) types.add(node.type);
+  }
+  return Array.from(types).sort().join("|");
 }
 
 /**
@@ -49,6 +64,27 @@ export const defaultNodeTypes: NodeTypes = {
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Flags that describe how a node is being shown right now, not what the node is.
+ *
+ * `isAiHighlight` draws the arrival ring around a node the copilot has just added, and it is meant
+ * to live for a couple of seconds. Saved into a workflow version it came back on every load with no
+ * cleanup left to remove it, so every node of a copilot-built workflow wore the ring for ever.
+ */
+const VIEW_ONLY_NODE_DATA_KEYS = ["isAiHighlight"] as const;
+
+/** A copy of the node data with the view-only flags removed. */
+export function stripViewOnlyNodeData(data: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!data || VIEW_ONLY_NODE_DATA_KEYS.every((key) => !(key in data))) {
+    return data ?? {};
+  }
+  const clean = { ...data };
+  for (const key of VIEW_ONLY_NODE_DATA_KEYS) {
+    delete clean[key];
+  }
+  return clean;
+}
 
 function ensureUUID(id?: string): string {
   if (id && UUID_REGEX.test(id)) {
@@ -67,7 +103,9 @@ export function mapWorkflowNodeToReactFlowNode(n: WorkflowNode): Node {
   return {
     id: n.id,
     position: { x: posX, y: posY },
-    data: { label: n.name || n.type, ...n.data, status: "initial" },
+    // Stale view-only flags are dropped on the way in, which is also what repairs the versions that
+    // were saved while a node still carried one.
+    data: { label: n.name || n.type, ...stripViewOnlyNodeData(n.data), status: "initial" },
     type: nodeType,
   };
 }
@@ -185,7 +223,7 @@ export function mapReactFlowNodesToDBNodes(
         position_x: n.position.x,
         position_y: n.position.y,
         position: { x: n.position.x, y: n.position.y },
-        data: n.data || {},
+        data: stripViewOnlyNodeData(n.data),
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };

@@ -650,7 +650,7 @@ func runInlineSubAgent(
 	childCtx["caller"] = map[string]any{
 		"parentWorkflowId": params.WorkflowID,
 		"parentNodeId":     params.NodeID,
-		"parentAgentName":  maputil.GetString(params.Data, "name", "AI Agent"),
+		"parentAgentName":  maputil.GetString(params.Data, "label", maputil.GetString(params.Data, "name", "AI Agent")),
 	}
 
 	// The specialist's own model wins. When it has none wired, it inherits the supervisor's so an

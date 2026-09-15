@@ -53,7 +53,9 @@ func runOpenAILoop(
 	}
 
 	nodeID := params.NodeID
-	nodeName := maputil.GetString(params.Data, "name", "AI Agent")
+// "label" is the node's name. "name" is kept as a fallback for nodes saved before the label
+	// became canonical, and because some integrations declare it for a provider field.
+	nodeName := maputil.GetString(params.Data, "label", maputil.GetString(params.Data, "name", "AI Agent"))
 	streamingEnabled := maputil.GetBool(params.Data, "streaming", true) && params.StreamEmitter != nil
 
 	isReasoningModel := strings.HasPrefix(modelName, "o1") || strings.HasPrefix(modelName, "o3")

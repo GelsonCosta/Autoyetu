@@ -80,6 +80,7 @@ export const BaseExecutionNode = memo(
 
     return (
       <WorkflowNode
+        nodeId={id}
         name={name}
         description={description}
         onDelete={handleDelete}

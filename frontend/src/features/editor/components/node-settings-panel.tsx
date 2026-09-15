@@ -547,6 +547,23 @@ export function NodeSettingsPanel({
       onPinData={() => setIsPinDataModalOpen(true)}
       isPinned={isPinned}
       onDiscard={handleDiscard}
+      headerContent={
+        <div className="flex items-center gap-3">
+          <label
+            htmlFor={`node-label-${nodeId}`}
+            className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider shrink-0"
+          >
+            Nome do nó
+          </label>
+          <Input
+            id={`node-label-${nodeId}`}
+            value={String(draftValues.label ?? "")}
+            onChange={(e) => handleValuesChange({ label: e.target.value })}
+            placeholder={activeDescriptor.displayName}
+            className="h-8 max-w-md text-xs"
+          />
+        </div>
+      }
       hideInput={
         activeDescriptor.type === "WEBHOOK_TRIGGER" ||
         activeDescriptor.type === "SCHEDULE_TRIGGER" ||
@@ -582,13 +599,13 @@ export function NodeSettingsPanel({
                 <Bot className="w-4 h-4 text-amber-500" />
                 <span>Sub-Agente de IA (Multi-Agent)</span>
               </div>
-              <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 Este agente pode atuar como especialista de outro agente: ligue a sua porta{" "}
                 <strong>Tool</strong> (topo do nó) à porta <strong>Tool</strong> do agente
                 supervisor. A ligação fica no mesmo canvas e o supervisor chama-o quando a
                 descrição acima se aplicar.
               </p>
-              <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 <strong>Alt+clique</strong> no nó para o colapsar num badge compacto, mantendo o
                 canvas limpo. É apenas visual — nada é removido do workflow.
               </p>
@@ -623,7 +640,7 @@ export function NodeSettingsPanel({
                   <PauseCircleIcon className="w-4 h-4 text-amber-500" />
                   <span>Pausar antes deste nó</span>
                 </div>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                <p className="text-xs text-muted-foreground leading-relaxed">
                   Interrompe o fluxo para que possa conferir os dados antes de executar este passo.
                 </p>
               </div>
@@ -645,7 +662,7 @@ export function NodeSettingsPanel({
                   <EyeOffIcon className="w-4 h-4 text-muted-foreground" />
                   <span>Desativar este nó</span>
                 </div>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                <p className="text-xs text-muted-foreground leading-relaxed">
                   Quando desativado, o motor ignora a execução deste nó e repassa os dados de entrada diretamente para os nós seguintes.
                 </p>
               </div>
@@ -858,7 +875,7 @@ function WebhookNodeHeader({
                   <p className="text-xs font-semibold text-foreground">
                     {listening ? `À escuta de eventos... (${timeLeft}s)` : "A aguardar teste..."}
                   </p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Envia um request HTTP para a URL acima para simular a execução.
                   </p>
                 </div>
@@ -882,7 +899,7 @@ function WebhookNodeHeader({
               </div>
             ) : (
               <div className="bg-amber-500/10 p-3 rounded-lg border border-amber-500/20">
-                <p className="text-[11px] text-amber-700 dark:text-amber-400 leading-relaxed">
+                <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
                   Esta URL executará a <strong>versão publicada</strong> do workflow em background. Apenas funcionará se o workflow estiver <strong>Ativo</strong>.
                 </p>
               </div>
@@ -964,7 +981,7 @@ function WebhookNodeHeader({
             <div className="text-xs font-semibold text-muted-foreground">
               A aguardar requisições no Webhook
             </div>
-            <p className="text-[11px] text-muted-foreground/70 max-w-sm">
+            <p className="text-xs text-muted-foreground/70 max-w-sm">
               Faça uma chamada HTTP (ex: cURL, Postman ou frontend) para a URL de Teste para inspecionar o payload aqui em tempo real.
             </p>
           </div>

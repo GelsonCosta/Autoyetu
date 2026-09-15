@@ -271,7 +271,7 @@ export function WebhookInfoDialog({
               </div>
               
               <div className="p-4 border border-border bg-muted/20 rounded-lg space-y-3 shadow-xs">
-                <div className="space-y-3 text-[11px] text-muted-foreground leading-relaxed">
+                <div className="space-y-3 text-xs text-muted-foreground leading-relaxed">
                   <p>
                     <strong className="text-foreground">Test URL (<code className="text-[10px] font-mono">/api/webhook-test/</code>)</strong><br/>
                     Utilizado para testes. Executa a versão <strong>Draft (Rascunho)</strong> do seu workflow. Para acionar, abra o nó Webhook no canvas e clique em <em>Listen for Test Event</em>.

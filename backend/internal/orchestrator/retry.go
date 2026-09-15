@@ -47,11 +47,12 @@ func (r *RetryableExecutor) Execute(ctx context.Context, params ExecutorParams) 
 
 			if params.SSEHub != nil {
 				params.SSEHub.BroadcastToUser(params.UserID, realtime.Event{
-					Type:    "node-retry",
-					NodeID:  params.NodeID,
-					Step:    fmt.Sprintf("retry_%d", attempt),
-					Retry:   attempt,
-					Message: fmt.Sprintf("Tentativa %d de %d", attempt, r.Config.MaxRetries),
+					Type:        "node-retry",
+					ExecutionID: params.Meta.ExecutionID,
+					NodeID:      params.NodeID,
+					Step:        fmt.Sprintf("retry_%d", attempt),
+					Retry:       attempt,
+					Message:     fmt.Sprintf("Tentativa %d de %d", attempt, r.Config.MaxRetries),
 				})
 			}
 

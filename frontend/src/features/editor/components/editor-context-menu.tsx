@@ -542,8 +542,8 @@ export const EditorContextMenu = () => {
   const handleRename = useCallback(() => {
     if (!selectedNode) return;
     const currentName =
-      (selectedNode.data?.name as string) ||
       (selectedNode.data?.label as string) ||
+      (selectedNode.data?.name as string) ||
       selectedNode.type ||
       "";
     setNewName(currentName);
@@ -555,7 +555,9 @@ export const EditorContextMenu = () => {
       setNodes((nodes) =>
         nodes.map((n) => {
           if (n.id === selectedNode.id) {
-            return { ...n, data: { ...n.data, name: newName.trim() } };
+            // Renaming writes the label: writing "name" left the label stale, so the review panel
+            // and the validator kept showing the previous name.
+            return { ...n, data: { ...n.data, label: newName.trim() } };
           }
           return n;
         }),

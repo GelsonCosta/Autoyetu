@@ -300,7 +300,7 @@ export const PlanReviewPanel: React.FC<PlanReviewPanelProps> = ({
               {pendingResourceFields.length} campo(s)
             </span>
           </div>
-          <p className="text-[11px] text-muted-foreground leading-relaxed">
+          <p className="text-xs text-muted-foreground leading-relaxed">
             Estes campos pertencem à tua conta (planilhas, canais, etiquetas…). O copilot não os
             inventa: escolhe-os aqui ou aplica o plano e configura-os depois no painel do nó.
           </p>

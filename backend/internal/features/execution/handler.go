@@ -172,11 +172,14 @@ func (h *Handler) Execute(c *gin.Context) {
 
 	if execOptions.IsTest && h.engine != nil {
 		go func() {
+			// Measured here rather than read back from the execution row: the row is written
+			// asynchronously, and the editor's run summary should not wait on that write.
+			runStarted := time.Now()
 			defer func() {
 				if r := recover(); r != nil {
 					log.Printf("[ExecutionHandler] Panic recuperado na execução de teste: %v", r)
 					if h.sseHub != nil {
-						h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
+						h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed", DurationMs: time.Since(runStarted).Milliseconds()})
 					}
 				}
 			}()
@@ -215,9 +218,9 @@ func (h *Handler) Execute(c *gin.Context) {
 			)
 
 			if err != nil && h.sseHub != nil {
-				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed"})
+				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "failed", DurationMs: time.Since(runStarted).Milliseconds()})
 			} else if h.sseHub != nil {
-				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "success"})
+				h.sseHub.BroadcastToUser(userID, realtime.Event{Type: "execution-completed", ExecutionID: execution.ID, Status: "success", DurationMs: time.Since(runStarted).Milliseconds()})
 			}
 		}()
 

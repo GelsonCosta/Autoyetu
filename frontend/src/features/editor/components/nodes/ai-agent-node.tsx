@@ -1,9 +1,14 @@
 import { type NodeProps, Handle, Position, useEdges } from "@xyflow/react";
-import { memo, useState, useMemo, useCallback } from "react";
+import { memo, useState, useMemo, useCallback, useEffect } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { Bot, BrainCircuit, Settings, Plus, Loader2, Check, AlertCircle } from "lucide-react";
 import { NodeSettingsPanel } from "../node-settings-panel";
-import { nodeStreamingStateAtom, agentConsoleStateAtom, nodesAtom } from "../../store/atoms";
+import {
+  nodeStreamingStateAtom,
+  agentConsoleStateAtom,
+  nodesAtom,
+  pendingNodeOpenAtom,
+} from "../../store/atoms";
 import type { NodeDescriptor } from "../../types/node-descriptor.types";
 import { cn } from "@/lib/utils";
 import {
@@ -11,6 +16,7 @@ import {
   isCollapsedView,
   toggleCollapsedView,
 } from "../../utils/collapsed-view";
+import { NodeRunDuration } from "./node-run-duration";
 
 interface AIAgentNodeProps extends NodeProps {
   descriptor: NodeDescriptor;
@@ -24,8 +30,20 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
   const streamingMap = useAtomValue(nodeStreamingStateAtom);
   const streamingData = streamingMap[props.id];
 
+  // Opening the panel from outside (the run bar's failure chips) — see GenericNode for the why.
+  const pendingOpen = useAtomValue(pendingNodeOpenAtom);
+  const setPendingOpen = useSetAtom(pendingNodeOpenAtom);
+  useEffect(() => {
+    if (pendingOpen !== props.id) return;
+    setSettingsOpen(true);
+    setPendingOpen(null);
+  }, [pendingOpen, props.id, setPendingOpen]);
+
   const nodeData = (props.data as Record<string, any>) || {};
-  const nodeName = nodeData.name || props.descriptor?.displayName || "AI Agent";
+  // "label" first — it is what the editor writes when a node is renamed. "name" stays as a fallback
+  // so agents saved before that convention still show the name they were given.
+  const nodeName =
+    nodeData.label || nodeData.name || props.descriptor?.displayName || "AI Agent";
   const nodeStatus = (nodeData.status as string) || "initial";
 
   const subtitle =
@@ -283,17 +301,20 @@ export const AIAgentNode = memo((props: AIAgentNodeProps) => {
         {/* Content stack (Node Name + Subtitle/Agent Type) */}
         <div className="flex flex-col justify-center min-w-0 flex-1 leading-tight">
           <h4
-            className="text-[13px] font-semibold text-foreground tracking-tight truncate"
+            className="text-sm font-semibold text-foreground tracking-tight truncate"
             title={nodeName}
           >
             {nodeName}
           </h4>
-          <p
-            className="text-[11px] text-muted-foreground truncate mt-0.5"
-            title={subtitle}
-          >
-            {subtitle}
-          </p>
+          <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+            <NodeRunDuration nodeId={props.id} className="text-[11px]" />
+            <p
+              className="text-[11px] text-muted-foreground truncate"
+              title={subtitle}
+            >
+              {subtitle}
+            </p>
+          </div>
         </div>
 
         {/* Top-Right Quick Actions */}

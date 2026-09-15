@@ -27,6 +27,13 @@ type Event struct {
 	Message     string `json:"message,omitempty"`
 	Output      any    `json:"output,omitempty"`
 	Data        any    `json:"data,omitempty"`
+
+	// DurationMs and ErrorMessage carry a node's run facts to the canvas, and the run's total on the
+	// terminal execution-completed event. Without them the editor can only show a coloured ring: the
+	// timings and the failure reason live in execution_logs, which is only reachable by leaving the
+	// editor for the executions page.
+	DurationMs   int64  `json:"durationMs,omitempty"`
+	ErrorMessage string `json:"errorMessage,omitempty"`
 }
 
 // Estrutura usada para enviar mensagens via Redis entre processos

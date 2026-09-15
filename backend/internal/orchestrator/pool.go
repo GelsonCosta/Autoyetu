@@ -326,7 +326,7 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 					return
 				}
 			}
-			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{Type: "execution-completed", ExecutionID: job.ExecutionID, Status: "success"})
+			p.wsHub.BroadcastToUser(job.UserID, realtime.Event{Type: "execution-completed", ExecutionID: job.ExecutionID, Status: "success", DurationMs: currentExec.DurationMs})
 		}
 	}
 }

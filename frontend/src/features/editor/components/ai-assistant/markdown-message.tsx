@@ -13,7 +13,9 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content }) => 
   const lines = content.split("\n");
 
   return (
-    <div className="text-xs leading-relaxed space-y-2 text-foreground/90 select-text">
+    // This is the answer the user reads, so it is body text — the same size as their own message
+    // in the thread, not one step below it.
+    <div className="text-sm leading-relaxed space-y-2 text-foreground/90 select-text">
       {lines.map((line, idx) => {
         const trimmed = line.trim();
 
@@ -25,7 +27,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content }) => 
         // Heading 3 / Section
         if (trimmed.startsWith("### ")) {
           return (
-            <h4 key={idx} className="font-semibold text-xs text-foreground pt-1 tracking-tight">
+            <h4 key={idx} className="font-semibold text-sm text-foreground pt-1 tracking-tight">
               {trimmed.replace(/^###\s+/, "")}
             </h4>
           );
@@ -34,7 +36,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content }) => 
         // Heading 2
         if (trimmed.startsWith("## ")) {
           return (
-            <h3 key={idx} className="font-semibold text-xs text-primary pt-1.5 tracking-tight">
+            <h3 key={idx} className="font-semibold text-base text-primary pt-1.5 tracking-tight">
               {trimmed.replace(/^##\s+/, "")}
             </h3>
           );
@@ -45,7 +47,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content }) => 
           const bulletText = trimmed.replace(/^[-*]\s+/, "");
           return (
             <div key={idx} className="flex items-start gap-2 pl-1.5 py-0.5 text-muted-foreground">
-              <span className="w-1.5 h-1.5 rounded-full bg-primary/60 mt-1.5 shrink-0" />
+              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary/60" />
               <div className="flex-1 text-foreground/90">
                 {renderInlineMarkdown(bulletText)}
               </div>
@@ -58,7 +60,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content }) => 
         if (numMatch) {
           return (
             <div key={idx} className="flex items-start gap-2 pl-1 py-0.5">
-              <span className="text-[11px] font-medium tabular-nums text-muted-foreground shrink-0 mt-0.5">
+              <span className="mt-0.5 shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
                 {numMatch[1]}.
               </span>
               <div className="flex-1 text-foreground/90">
@@ -134,7 +136,7 @@ function renderInlineMarkdown(text: string): React.ReactNode {
       parts.push(
         <code
           key={key++}
-          className="px-1.5 py-0.5 rounded bg-muted font-mono text-[11px] text-primary border border-border/50"
+          className="px-1.5 py-0.5 rounded border border-border/50 bg-muted font-mono text-xs text-primary"
         >
           {nextMatch.content}
         </code>

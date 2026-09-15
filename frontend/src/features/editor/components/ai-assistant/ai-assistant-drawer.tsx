@@ -8,7 +8,6 @@ import {
   aiAssistantCurrentStageAtom,
   aiAssistantModelAtom,
   aiAssistantThinkingAtom,
-  aiAssistantStreamingTextAtom,
   aiAssistantPlanAtom,
   aiAssistantAutoApplyAtom,
   aiAssistantConversationIdAtom,
@@ -78,9 +77,45 @@ import { PlanReviewPanel } from "./plan-review-panel";
 import { MarkdownMessage } from "./markdown-message";
 import { WorkspaceCredentialItem } from "./credential-binding-dropdown";
 import { useCanvasHistory } from "../../hooks/use-canvas-history";
+import { useResizableWidth } from "../../hooks/use-resizable-width";
 
 interface AIAssistantDrawerProps {
   workflowId: string;
+}
+
+/**
+ * Keeps the object that is already on the canvas whenever its data already matches what the server
+ * returned.
+ *
+ * Adopting the saved canvas wholesale — which is what this used to do — hands React Flow a brand new
+ * object for every node, so every node re-renders (and remounts) right after the plan was merged in.
+ * The saved ids and positions are what we actually need from the response; the identity is worth
+ * keeping.
+ */
+function mergeById<T extends { id: string; data?: unknown }>(current: T[], incoming: T[]): T[] {
+  const byId = new Map(current.map((item) => [item.id, item]));
+
+  return incoming.map((item) => {
+    const existing = byId.get(item.id);
+    if (!existing) return item;
+
+    // The arrival ring is the canvas's own annotation — it never survives a save, and comparing it
+    // would make every node the copilot just added look changed, replacing the object and wiping the
+    // highlight the user is meant to see.
+    const currentData = { ...((existing.data ?? {}) as Record<string, unknown>) };
+    delete currentData.isAiHighlight;
+
+    return sameData(currentData, (item.data ?? {}) as Record<string, unknown>)
+      ? existing
+      : item;
+  });
+}
+
+/** Compares two data maps by value. Key order is not a difference. */
+function sameData(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keysA = Object.keys(a);
+  if (keysA.length !== Object.keys(b).length) return false;
+  return keysA.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 }
 
 const AVAILABLE_MODELS = [
@@ -125,7 +160,6 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
   const [selectedModel, setSelectedModel] = useAtom(aiAssistantModelAtom);
 
   const [thinkingText, setThinking] = useAtom(aiAssistantThinkingAtom);
-  const [streamingText, setStreamingText] = useAtom(aiAssistantStreamingTextAtom);
   const [pendingPlan, setPendingPlan] = useAtom(aiAssistantPlanAtom);
   const [autoApply, setAutoApply] = useAtom(aiAssistantAutoApplyAtom);
   const [conversationId, setConversationId] = useAtom(aiAssistantConversationIdAtom);
@@ -146,6 +180,16 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
   const history = useCanvasHistory();
   const saveWorkflow = useUpdateWorkflow();
 
+  // The header carries a lot of controls; the panel is the user's to size. 360px is the point below
+  // which they stop fitting, so it is the floor.
+  const { width: panelWidth, isResizing, handleProps: resizeHandleProps } = useResizableWidth({
+    storageKey: "autoyetu_copilot_width",
+    initialWidth: 420,
+    minWidth: 360,
+  });
+  // Below this the toggle labels are dropped: the icons stay, so nothing is lost but the width.
+  const showToggleLabels = panelWidth >= 470;
+
   const { playGraphAssemblyAnimation } = useWorkflowAnimationPlayer({
     workflowId,
     onComplete: async (finalNodes, finalEdges) => {
@@ -161,8 +205,10 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
           Array.isArray(savedWf.nodes) &&
           savedWf.nodes.length > 0
         ) {
-          setNodes(mapWorkflowNodesToReactFlowNodes(savedWf.nodes));
-          setEdges(mapWorkflowConnectionsToReactFlowEdges(savedWf.connections));
+          const savedNodes = mapWorkflowNodesToReactFlowNodes(savedWf.nodes);
+          const savedEdges = mapWorkflowConnectionsToReactFlowEdges(savedWf.connections);
+          setNodes((current) => mergeById(current, savedNodes));
+          setEdges((current) => mergeById(current, savedEdges));
         }
         toast.success("Workflow aplicado e guardado no canvas com sucesso!");
       } catch (err: any) {
@@ -231,7 +277,6 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     setPendingPlan(null);
     setConversationId(null);
     setThinking("");
-    setStreamingText("");
     setWarnings([]);
     setToolActivity([]);
     setInputPrompt("");
@@ -284,7 +329,6 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     setPendingPlan,
     setConversationId,
     setThinking,
-    setStreamingText,
     setWarnings,
     setToolActivity,
     setWebSearch,
@@ -307,10 +351,6 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
           await playGraphAssemblyAnimation(
             graph.nodes,
             graph.Edges || graph.edges,
-            {
-              preserveExisting: false,
-              delayMs: 120,
-            },
           );
         },
         onError: (err) => {
@@ -328,10 +368,6 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
         await playGraphAssemblyAnimation(
           graph.nodes,
           graph.Edges || graph.edges,
-          {
-            preserveExisting: false,
-            delayMs: 120,
-          },
         );
       },
     });
@@ -435,14 +471,39 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
     suggestedPrompts.length > 0 ? suggestedPrompts : FALLBACK_SUGGESTIONS;
 
   return (
-    <aside className="absolute top-0 right-0 bottom-0 z-50 flex h-full w-[420px] max-w-[90vw] flex-col border-l border-border bg-card/95 shadow-2xl backdrop-blur-md transition-all duration-200">
+    <aside
+      style={{ width: panelWidth }}
+      className={cn(
+        "absolute top-0 right-0 bottom-0 z-50 flex h-full max-w-[90vw] flex-col border-l border-border bg-card/95 shadow-2xl backdrop-blur-md",
+        // A transition would make the panel lag behind the pointer while it is being dragged.
+        isResizing ? "select-none" : "transition-all duration-200",
+      )}
+    >
+      {/* Drag to resize. The hit area is wider than the line it draws, and it rides the panel's own
+          edge so it never covers the canvas. */}
+      <div
+        {...resizeHandleProps}
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label="Ajustar a largura do copilot"
+        aria-valuenow={Math.round(panelWidth)}
+        aria-valuemin={360}
+        title="Arraste para ajustar a largura (ou usa as setas)"
+        className={cn(
+          "absolute top-0 left-0 z-10 h-full w-1.5 -translate-x-1/2 cursor-col-resize outline-none",
+          "after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-transparent hover:after:bg-primary/60",
+          "focus-visible:after:w-0.5 focus-visible:after:bg-primary",
+          isResizing && "after:bg-primary",
+        )}
+      />
       <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
         <div className="flex min-w-0 items-center gap-2">
           <Bot className="size-4 shrink-0 text-muted-foreground" />
-          <span className="text-xs font-semibold tracking-tight">Copilot</span>
+          <span className="truncate text-xs font-semibold tracking-tight">Copilot</span>
 
           <Select value={selectedModel} onValueChange={(value: any) => setSelectedModel(value)}>
-            <SelectTrigger size="sm" className="ml-1 h-6 border-0 bg-muted/50 text-xs">
+            <SelectTrigger size="sm" className="ml-1 h-6 max-w-[132px] shrink-0 border-0 bg-muted/50 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -471,46 +532,54 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
             </Button>
           )}
 
-          {/* Web search opt-in: per conversation, and off by default. */}
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={webSearch}
-            onClick={() => setWebSearch(!webSearch)}
-            title={
-              webSearch
-                ? "O copilot pode procurar documentação na web"
-                : "O copilot só lê as páginas que lhe indicares"
-            }
-            className={cn(
-              "h-7 gap-1.5 px-2 text-xs",
-              webSearch && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
-            )}
-          >
-            <Globe className="size-3.5" />
-            Web
-          </Button>
+          {/* Web search opt-in: per conversation, and off by default. Hidden while a request is
+              running: both toggles are read when the prompt is sent, so changing them mid-flight
+              does nothing — and the space belongs to the stop button. */}
+          {!isGenerating && (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={webSearch}
+                onClick={() => setWebSearch(!webSearch)}
+                title={
+                  webSearch
+                    ? "O copilot pode procurar documentação na web"
+                    : "O copilot só lê as páginas que lhe indicares"
+                }
+                className={cn(
+                  "h-7 gap-1.5 px-2 text-xs",
+                  !showToggleLabels && "px-1.5",
+                  webSearch && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
+                )}
+              >
+                <Globe className="size-3.5" />
+                {showToggleLabels && "Web"}
+              </Button>
 
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={autoApply}
-            onClick={() => setAutoApply(!autoApply)}
-            title={
-              autoApply
-                ? "Aplica o plano direto no canvas"
-                : "Mostra o plano para revisão antes de aplicar"
-            }
-            className={cn(
-              "h-7 gap-1.5 px-2 text-xs",
-              autoApply && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
-            )}
-          >
-            <SlidersHorizontal className="size-3.5" />
-            {autoApply ? "Auto" : "Rever"}
-          </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={autoApply}
+                onClick={() => setAutoApply(!autoApply)}
+                title={
+                  autoApply
+                    ? "Aplica o plano direto no canvas"
+                    : "Mostra o plano para revisão antes de aplicar"
+                }
+                className={cn(
+                  "h-7 gap-1.5 px-2 text-xs",
+                  !showToggleLabels && "px-1.5",
+                  autoApply && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
+                )}
+              >
+                <SlidersHorizontal className="size-3.5" />
+                {showToggleLabels && (autoApply ? "Auto" : "Rever")}
+              </Button>
+            </>
+          )}
 
-          {messages.length > 0 && (
+          {messages.length > 0 && !isGenerating && (
             <Button
               variant="ghost"
               size="icon-sm"
@@ -561,7 +630,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
                           <span className="block text-xs font-medium text-foreground">
                             {suggestion.title}
                           </span>
-                          <span className="block truncate text-[11px] text-muted-foreground">
+                          <span className="block truncate text-xs text-muted-foreground">
                             {suggestion.prompt}
                           </span>
                         </button>
@@ -681,11 +750,8 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
                     </div>
                   )}
 
-                  {streamingText && (
-                    <div className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-muted/40 p-2 font-mono text-[11px] leading-relaxed text-muted-foreground">
-                      {streamingText}
-                    </div>
-                  )}
+                  {/* The raw plan JSON that arrives token by token is deliberately not shown: it is
+                      unreadable mid-stream, and the plan itself appears complete one event later. */}
                 </MessageScrollerItem>
               )}
 
@@ -759,7 +825,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
           />
 
           <div className="flex items-center justify-between border-t border-border pt-1.5">
-            <span className="text-[11px] text-muted-foreground/70">
+            <span className="text-xs text-muted-foreground/70">
               {webSearch ? "Pesquisa web ligada" : "Enter para enviar"}
             </span>
 

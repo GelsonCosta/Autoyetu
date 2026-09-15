@@ -4,6 +4,7 @@ import {
   EditorLoading
 } from "@/features/editor/components/editor";
 import { EditorHeader } from "@/features/editor/components/editor-header";
+import { ExecutionRunBar } from "@/features/editor/components/execution-run-bar";
 import { EditorProvider } from "@/features/editor/components/editor-provider";
 import { fetchApi } from "@/lib/api";
 import { ErrorBoundary } from "react-error-boundary";
@@ -59,6 +60,7 @@ export function WorkflowDetailView({ workflowId }: { workflowId: string }) {
       <EditorProvider>
         <ErrorBoundary fallback={<EditorError />}>
           <EditorHeader workflowId={workflowId} initialData={initialWorkflow} />
+          <ExecutionRunBar />
           <main className="flex-1 w-full h-full relative overflow-hidden flex flex-col">
             <Editor workflowId={workflowId} />
           </main>
