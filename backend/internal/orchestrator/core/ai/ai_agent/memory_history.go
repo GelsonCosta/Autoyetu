@@ -178,4 +178,3 @@ func saveChatTurn(ctx context.Context, memoryDef map[string]any, userPrompt, fin
 		_ = params.DB.Create(&[]model.ChatMessage{userMsg, asstMsg}).Error
 	}
 }
-

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { BrainCircuit, ChevronRight, Loader2 } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import {
   Collapsible,
   CollapsibleContent,
@@ -32,9 +32,12 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({ thinking, isStream
           <ChevronRight
             className={cn("size-3 transition-transform duration-200", isOpen && "rotate-90")}
           />
-          <BrainCircuit className="size-3" />
+          {/* Sem glifo de cérebro: a seta já é a affordance e o rótulo diz o que é. O ponto marca
+              que ainda está a ser escrito, e desaparece quando acaba. */}
           <span>{isStreaming ? "A pensar" : "Raciocínio"}</span>
-          {isStreaming && <Loader2 className="size-3 animate-spin" />}
+          {isStreaming && (
+            <span className="size-1.5 animate-pulse rounded-full bg-primary/70" />
+          )}
         </CollapsibleTrigger>
 
         <CollapsibleContent>

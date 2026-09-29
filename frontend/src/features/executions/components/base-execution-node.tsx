@@ -9,6 +9,7 @@ import {
   NodeStatusIndicator,
 } from "@/components/node-status-indicator";
 import type { PortDef } from "@/features/editor/types/node-descriptor.types";
+import { NodeIcon } from "@/features/editor/components/node-icon-helper";
 import { cn } from "@/lib/utils";
 
 interface BaseExecutionNodeProps extends NodeProps {
@@ -116,7 +117,7 @@ export const BaseExecutionNode = memo(
             )}
             <BaseNodeContent className="size-full justify-center items-center p-0">
               {typeof Icon === "string" ? (
-                <img src={Icon} alt={name} className="size-6 object-contain" />
+                <NodeIcon icon={Icon} alt={name} className="size-6 object-contain" />
               ) : (
                 <Icon className="size-6 text-foreground/85" />
               )}

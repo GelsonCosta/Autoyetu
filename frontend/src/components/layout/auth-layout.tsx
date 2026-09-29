@@ -1,19 +1,48 @@
 import React from "react";
 import { Link } from "@tanstack/react-router";
 import { appPath } from "@/lib/app-path";
+import { AuthSlider } from "@/features/auth/components/auth-slider";
 
+/**
+ * Split auth screen: the product's story on one side, the form on the other.
+ *
+ * A altura do painel é fixada ao ecrã (`lg:h-svh`) em vez de ser deixada ao conteúdo. Sem isto o
+ * painel da fotografia esticava até à altura do formulário, e como o registo tem quatro campos em
+ * vez de dois, a imagem crescia até virar uma tira vertical enorme — o oposto do que uma
+ * fotografia quer. Agora é o formulário que rola dentro do seu lado, e a fotografia fica sempre
+ * do tamanho da janela.
+ *
+ * O `overflow-y-auto` fica só a partir de `lg`; abaixo disso o carrossel desaparece e a página
+ * rola normalmente, que é o comportamento certo num telemóvel.
+ */
 export function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="relative flex min-h-svh flex-col justify-center items-center p-6 md:p-10 bg-radial-[circle_at_top] from-primary/10 via-background to-background overflow-hidden">
-      {/* Decorative blurred background shapes */}
-      <div className="absolute top-[-20%] left-[-10%] -z-10 h-[600px] w-[600px] rounded-full bg-primary/10 blur-[120px] opacity-70 animate-pulse duration-[8000ms]" />
-      <div className="absolute bottom-[-20%] right-[-10%] -z-10 h-[600px] w-[600px] rounded-full bg-orange-600/5 blur-[120px] opacity-70" />
+    <div className="flex min-h-svh lg:h-svh lg:overflow-hidden">
+      <AuthSlider />
 
-      <div className="flex w-full max-w-md flex-col gap-8 z-10">
-        <Link to="/" className="flex items-center self-center transition-transform hover:scale-102 duration-200">
-          <img src={appPath("/logo.png")} alt="Autoyetu" className="h-auto max-h-16 w-auto object-contain drop-shadow-sm" />
-        </Link>
-        {children}
+      <div className="relative flex flex-1 flex-col bg-radial-[circle_at_top_right] from-primary/15 via-background to-background px-6 py-8 sm:px-10 lg:overflow-y-auto lg:py-10">
+        {/* `my-auto` em vez de `justify-center`: num contentor que rola, centrar por
+            justify-content corta o topo do conteúdo quando ele é mais alto que o painel — e o topo
+            fica inalcançável. Com margens automáticas, centra quando há espaço e alinha ao topo
+            quando não há. */}
+        <div className="mx-auto my-auto flex w-full max-w-sm flex-col gap-6">
+          <Link
+            to="/"
+            aria-label="Autoyetu"
+            className="flex items-center self-center rounded-md transition-transform duration-200 hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-4 focus-visible:ring-offset-background"
+          >
+            <img
+              src={appPath("/logo.png")}
+              alt=""
+              className="size-14"
+            />
+          </Link>
+          {children}
+        </div>
+
+        <p className="mt-8 text-center text-[11px] text-muted-foreground/70">
+          © {new Date().getFullYear()} Autoyetu. Todos os direitos reservados.
+        </p>
       </div>
     </div>
   );

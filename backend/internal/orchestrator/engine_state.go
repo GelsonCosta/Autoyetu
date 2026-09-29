@@ -43,8 +43,6 @@ type executionCtx struct {
 	hasPausedNode bool
 }
 
-
-
 func deepCopyContext(src map[string]any) map[string]any {
 	if src == nil {
 		return nil

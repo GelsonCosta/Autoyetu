@@ -1,26 +1,29 @@
-package ai_assistant
+// Package ratelimit is a per-key sliding window limiter shared by the copilots.
+//
+// A copilot request can cost several model calls (repair rounds plus tool turns), so the limit is
+// expressed in requests per minute and applied before any provider call happens.
+package ratelimit
 
 import (
 	"sync"
 	"time"
 )
 
-// rateLimiter is a per-key sliding window limiter protecting the copilot endpoint.
-//
-// One copilot request can cost several model calls (repair rounds plus tool turns), so the limit
-// is expressed in requests per minute and applied before any provider call happens.
-type rateLimiter struct {
+// Limiter is a per-key sliding window limiter protecting a copilot endpoint.
+type Limiter struct {
 	mu       sync.Mutex
 	window   time.Duration
 	limit    int
 	counters map[string][]time.Time
 }
 
-func newRateLimiter(limit int, window time.Duration) *rateLimiter {
+// NewLimiter returns a limiter, or nil for a non-positive limit — a nil limiter allows everything,
+// which is what makes the limit opt-out by configuration.
+func NewLimiter(limit int, window time.Duration) *Limiter {
 	if limit <= 0 {
 		return nil
 	}
-	return &rateLimiter{
+	return &Limiter{
 		window:   window,
 		limit:    limit,
 		counters: make(map[string][]time.Time),
@@ -28,7 +31,7 @@ func newRateLimiter(limit int, window time.Duration) *rateLimiter {
 }
 
 // Allow records an attempt for the key and reports whether it is within the limit.
-func (rl *rateLimiter) Allow(key string, now time.Time) bool {
+func (rl *Limiter) Allow(key string, now time.Time) bool {
 	if rl == nil {
 		return true
 	}
@@ -57,7 +60,7 @@ func (rl *rateLimiter) Allow(key string, now time.Time) bool {
 }
 
 // Remaining reports how many requests are still allowed in the current window.
-func (rl *rateLimiter) Remaining(key string, now time.Time) int {
+func (rl *Limiter) Remaining(key string, now time.Time) int {
 	if rl == nil {
 		return -1
 	}

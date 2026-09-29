@@ -10,6 +10,7 @@ import { ExecutionNodeDialog } from "@/features/executions/components/execution-
 import { useParams } from "@tanstack/react-router";
 import { useExecuteWorkflow, useUpdateWorkflow } from "@/features/workflows/hooks/use-workflows";
 import { PinDataModal } from "./pin-data-modal";
+import { resolveNodeIcon } from "./node-icon-helper";
 import {
   testSingleNodeAction,
   getWebhookInspectionsAction,
@@ -17,21 +18,9 @@ import {
   type CapturedWebhookEvent,
 } from "@/features/workflows/actions/workflow.actions";
 import {
-  GlobeIcon,
-  MousePointerIcon,
   WebhookIcon,
-  BrainCircuit,
-  MessageCircleIcon,
-  HashIcon,
   CopyIcon,
   ClipboardIcon,
-  GitBranchIcon,
-  GitCommitIcon,
-  RepeatIcon,
-  GitMergeIcon,
-  GitPullRequestIcon,
-  Workflow,
-  type LucideIcon,
   FileTextIcon,
   CheckIcon,
   PlayIcon,
@@ -126,48 +115,8 @@ function extractPayload(
   return Object.keys(clean).length > 0 ? clean : contextData;
 }
 
-// Map descriptor icon names to Lucide icon components
-const ICON_MAP: Record<string, LucideIcon> = {
-  globe: GlobeIcon,
-  "mouse-pointer": MousePointerIcon,
-  webhook: WebhookIcon,
-  sparkles: BrainCircuit,
-  "message-circle": MessageCircleIcon,
-  hash: HashIcon,
-  "file-text": FileTextIcon,
-  "git-branch": GitBranchIcon,
-  "git-commit": GitCommitIcon,
-  repeat: RepeatIcon,
-  "git-merge": GitMergeIcon,
-  "git-pull-request": GitPullRequestIcon,
-  workflow: Workflow,
-};
-
 function resolveIcon(iconName?: string): React.ReactNode {
-  if (!iconName) return <GlobeIcon className="w-6 h-6" />;
-  const isUrlOrPath =
-    iconName.startsWith("/") ||
-    iconName.startsWith("http://") ||
-    iconName.startsWith("https://") ||
-    iconName.startsWith("data:") ||
-    iconName.includes(".svg") ||
-    iconName.includes(".png") ||
-    iconName.includes(".jpg") ||
-    iconName.includes("<svg");
-
-  if (isUrlOrPath) {
-    if (iconName.includes("<svg")) {
-      return (
-        <div
-          className="w-6 h-6 shrink-0 flex items-center justify-center"
-          dangerouslySetInnerHTML={{ __html: iconName }}
-        />
-      );
-    }
-    return <img src={iconName} alt="icon" className="w-6 h-6 object-contain" />;
-  }
-  const Icon = ICON_MAP[iconName.toLowerCase()] || GlobeIcon;
-  return <Icon className="w-6 h-6" />;
+  return resolveNodeIcon(iconName, "w-6 h-6");
 }
 
 interface NodeSettingsPanelProps {

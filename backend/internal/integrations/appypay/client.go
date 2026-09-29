@@ -22,9 +22,9 @@ import (
 
 const (
 	// Production Endpoints (Official Azure AD OAuth2 & AppyPay Gateway)
-	prodGatewayURL  = "https://gwy-api.appypay.co.ao/v2.0"
-	prodAuthURL     = "https://login.microsoftonline.com/auth.apppay.co.ao/oauth2/token"
-	prodResource    = "bee57785-7a19-4f1c-9c8d-aa03f2f0e333"
+	prodGatewayURL = "https://gwy-api.appypay.co.ao/v2.0"
+	prodAuthURL    = "https://login.microsoftonline.com/auth.apppay.co.ao/oauth2/token"
+	prodResource   = "bee57785-7a19-4f1c-9c8d-aa03f2f0e333"
 
 	// Sandbox / Test Endpoints (Official Azure AD OAuth2 & AppyPay Test Gateway)
 	sandboxGatewayURL = "https://gwy-api-tst.appypay.co.ao/v2.0"

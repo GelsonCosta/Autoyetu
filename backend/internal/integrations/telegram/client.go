@@ -21,7 +21,6 @@ import (
 	json "github.com/goccy/go-json"
 )
 
-
 const (
 	telegramAPIBaseURL  = "https://api.telegram.org/bot"
 	telegramFileBaseURL = "https://api.telegram.org/file/bot"
@@ -402,4 +401,3 @@ func MarkdownToTelegramHTML(input string) string {
 
 	return strings.TrimSpace(text)
 }
-

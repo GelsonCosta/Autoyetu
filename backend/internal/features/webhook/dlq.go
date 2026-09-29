@@ -6,10 +6,10 @@ import (
 	"net/url"
 	"time"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gin-gonic/gin"
+	json "github.com/goccy/go-json"
 	"github.com/google/uuid"
 )
 

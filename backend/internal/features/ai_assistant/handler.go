@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/domain"
+	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/ratelimit"
+	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gin-gonic/gin"
 	json "github.com/goccy/go-json"
@@ -31,7 +33,7 @@ func intEnv(name string, fallback int) int {
 // Handler handles AI Assistant HTTP & SSE requests
 type Handler struct {
 	service     *Service
-	chatLimiter *rateLimiter
+	chatLimiter *ratelimit.Limiter
 }
 
 // NewHandler creates a new Handler
@@ -40,7 +42,7 @@ func NewHandler(service *Service) *Handler {
 		service: service,
 		// One copilot request can cost several model calls, so the endpoint is rate limited per
 		// user. AI_COPILOT_RATE_LIMIT overrides the default of 30 requests per minute.
-		chatLimiter: newRateLimiter(intEnv("AI_COPILOT_RATE_LIMIT", 30), time.Minute),
+		chatLimiter: ratelimit.NewLimiter(intEnv("AI_COPILOT_RATE_LIMIT", 30), time.Minute),
 	}
 }
 
@@ -185,7 +187,10 @@ func (h *Handler) ListConversations(c *gin.Context) {
 		workflowID = c.Query("workflowId")
 	}
 
-	convs, err := h.service.conversationRepo.ListConversations(c.Request.Context(), workflowID)
+	convs, err := h.service.conversationRepo.ListConversations(c.Request.Context(), domain.ConversationScope{
+		Kind:       model.ConversationScopeWorkflow,
+		WorkflowID: workflowID,
+	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

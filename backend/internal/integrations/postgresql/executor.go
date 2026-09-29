@@ -229,10 +229,10 @@ func executeSelect(ctx context.Context, db *sql.DB, params orchestrator.Executor
 	}
 
 	return orchestrator.WorkflowContext{
-		"data":   results,
-		"total":  len(results),
-		"table":  table,
-		"query":  query,
+		"data":  results,
+		"total": len(results),
+		"table": table,
+		"query": query,
 	}, nil
 }
 

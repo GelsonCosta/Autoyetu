@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
+	json "github.com/goccy/go-json"
 )
 
 // ── 10. CREATE DRAFT ───────────────────────────────────────────
@@ -330,7 +330,6 @@ var DeleteDraftDescriptor = node_definition.NodeDescriptor{
 		},
 	},
 }
-
 
 func DeleteDraftExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	token, err := getOAuthAccessToken(params)

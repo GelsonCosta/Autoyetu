@@ -11,8 +11,15 @@ import {
   setPublishedCustomNodeVersion,
   getPublishedVersionDescriptors,
   importCustomNodes,
+  testCustomNode,
 } from "../actions/custom-node.actions";
-import { CustomNode, CustomNodeVersion, PublishedVersionDescriptor, ImportCustomNodesInput } from "../types/custom-node.types";
+import {
+  CustomNode,
+  CustomNodeVersion,
+  PublishedVersionDescriptor,
+  ImportCustomNodesInput,
+  TestCustomNodeInput,
+} from "../types/custom-node.types";
 
 export const useCustomNodes = (folderId?: string) => {
   return useQuery({
@@ -158,5 +165,15 @@ export const useDeleteCustomNode = () => {
       queryClient.invalidateQueries({ queryKey: ["node-types-search"] });
       queryClient.invalidateQueries({ queryKey: ["node-types-grouped"] });
     },
+  });
+};
+
+/**
+ * Runs the definition in the editor. Not a query: it has no cached answer, and asking for it again
+ * means running the node again — with whatever real side effects that has.
+ */
+export const useTestCustomNode = () => {
+  return useMutation({
+    mutationFn: (input: TestCustomNodeInput) => testCustomNode(input),
   });
 };

@@ -92,3 +92,47 @@ export function getWsUrl(token: string): string {
   return `${wsUrl}?token=${encodeURIComponent(token)}`;
 }
 
+
+/**
+ * Base URL for the API, honouring the Vite proxy in development.
+ *
+ * Shared by the copilot streams, which cannot use the axios instance: they need a raw `fetch` to
+ * read the response body as a stream, and a raw fetch has to build its own URL.
+ */
+export const getBaseApiUrl = (): string => {
+  if (typeof window !== "undefined") {
+    const envUrl = (import.meta as any).env?.VITE_API_URL;
+    if (envUrl) return envUrl.replace(/\/+$/, "");
+    return "/api";
+  }
+  return "http://localhost:8080/api";
+};
+
+/**
+ * Resolves the bearer token used for a streaming request.
+ *
+ * A fresh token is preferred over the cached one. A cached JWT goes stale while a tab stays open —
+ * the WebSocket, which asks for a token on every connection, keeps working, while a request carrying
+ * the cached one is refused with an opaque 401 and the feature breaks for no visible reason. The
+ * cache is only a fallback for when the endpoint cannot be reached.
+ */
+export async function resolveToken(): Promise<string> {
+  try {
+    const response = await fetchApi("/auth/ws-token");
+    const fresh = response?.token || response?.ws_token || response?.wsToken || "";
+    if (fresh) {
+      Cookies.set("token", fresh, { path: "/", sameSite: "lax" });
+      localStorage.setItem("token", fresh);
+      return fresh;
+    }
+  } catch {
+    // Fall through to whatever is cached.
+  }
+
+  return (
+    Cookies.get("token") ||
+    localStorage.getItem("token") ||
+    sessionStorage.getItem("token") ||
+    ""
+  );
+}

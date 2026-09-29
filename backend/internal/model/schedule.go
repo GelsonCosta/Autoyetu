@@ -14,5 +14,3 @@ type ScheduledWorkflow struct {
 	// Associação para preload do workflow
 	Workflow *Workflow `json:"workflow,omitempty" gorm:"foreignKey:WorkflowID;constraint:OnDelete:CASCADE"`
 }
-
-

@@ -12,15 +12,19 @@ import {
 export interface LinkProps extends React.AnchorHTMLAttributes<HTMLAnchorElement> {
   href: string;
   children?: React.ReactNode;
+  /** Accepted and ignored: Next prefetches routes, TanStack Router does its own. */
+  prefetch?: boolean;
 }
 
-export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(({ href, children, ...props }, ref) => {
-  return (
-    <TanStackLink to={href} ref={ref} {...props}>
-      {children}
-    </TanStackLink>
-  );
-});
+export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
+  ({ href, children, prefetch: _prefetch, ...props }, ref) => {
+    return (
+      <TanStackLink to={href} ref={ref} {...props}>
+        {children}
+      </TanStackLink>
+    );
+  },
+);
 Link.displayName = "Link";
 
 // --- Next/Navigation Compatibility ---

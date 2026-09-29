@@ -89,6 +89,7 @@ func (gv *GraphValidator) Validate(graph *domain.GeneratedWorkflowGraph, workspa
 	issues = append(issues, gv.validateEdges(graph, nodeTypes, registryReady)...)
 	issues = append(issues, validateCycles(graph)...)
 	issues = append(issues, validateBranches(graph, nodeTypes)...)
+	issues = append(issues, validateMergeDeadlocks(graph, nodeTypes)...)
 	issues = append(issues, validateExpressions(graph, workspaceID)...)
 	issues = append(issues, validateTemplatePaths(graph)...)
 
@@ -219,29 +220,48 @@ func (gv *GraphValidator) validateEdges(
 			continue
 		}
 
-		desc, ok := node_definition.GetGlobalDescriptor(sourceType)
-		if !ok || len(desc.Outputs) == 0 {
-			continue
+		if desc, ok := node_definition.GetGlobalDescriptor(sourceType); ok && len(desc.Outputs) > 0 {
+			handle := edge.SourceHandle
+			if handle == "" {
+				handle = "main"
+			}
+
+			if !portExists(desc.Outputs, handle) && !isSatelliteSubNode(sourceType) {
+				issues = append(issues, domain.ValidationError{
+					Code:     domain.CodeEdgeInvalid,
+					Severity: domain.SeverityWarning,
+					NodeID:   edge.Source,
+					NodeType: sourceType,
+					Field:    "sourceHandle",
+					Message: fmt.Sprintf(
+						"a saída '%s' do nó %s não existe em %s.",
+						handle, sourceType, targetType),
+					Hint:    "Usa uma das saídas declaradas pelo nó.",
+					Allowed: portNames(desc.Outputs),
+				})
+			}
 		}
 
-		handle := edge.SourceHandle
-		if handle == "" {
-			handle = "main"
-		}
+		if targetDesc, ok := node_definition.GetGlobalDescriptor(targetType); ok && len(targetDesc.Inputs) > 0 {
+			tgtHandle := edge.TargetHandle
+			if tgtHandle == "" {
+				tgtHandle = "main"
+			}
 
-		if !portExists(desc.Outputs, handle) && !isSatelliteSubNode(sourceType) {
-			issues = append(issues, domain.ValidationError{
-				Code:     domain.CodeEdgeInvalid,
-				Severity: domain.SeverityWarning,
-				NodeID:   edge.Source,
-				NodeType: sourceType,
-				Field:    "sourceHandle",
-				Message: fmt.Sprintf(
-					"a saída '%s' do nó %s não existe em %s.",
-					handle, sourceType, targetType),
-				Hint:    "Usa uma das saídas declaradas pelo nó.",
-				Allowed: portNames(desc.Outputs),
-			})
+			if !portExists(targetDesc.Inputs, tgtHandle) && !isSatelliteEdge(edge) {
+				issues = append(issues, domain.ValidationError{
+					Code:     domain.CodeEdgeInvalid,
+					Severity: domain.SeverityWarning,
+					NodeID:   edge.Target,
+					NodeType: targetType,
+					Field:    "targetHandle",
+					Message: fmt.Sprintf(
+						"a entrada '%s' do nó %s não existe. Entradas disponíveis: %s.",
+						tgtHandle, targetType, strings.Join(portNames(targetDesc.Inputs), ", ")),
+					Hint:    "Usa uma das entradas declaradas pelo nó de destino.",
+					Allowed: portNames(targetDesc.Inputs),
+				})
+			}
 		}
 	}
 
@@ -264,6 +284,9 @@ func validateCycles(graph *domain.GeneratedWorkflowGraph) []domain.ValidationErr
 			continue
 		}
 		if isSatelliteEdge(edge) {
+			continue
+		}
+		if isLoopBackEdge(nodeTypes, edge) {
 			continue
 		}
 		adjacency[edge.Source] = append(adjacency[edge.Source], edge.Target)
@@ -376,6 +399,213 @@ func validateBranches(graph *domain.GeneratedWorkflowGraph, nodeTypes map[string
 		})
 	}
 
+	issues = append(issues, validateSwitchBranches(graph, nodeTypes, outgoing)...)
+	return issues
+}
+
+// validateSwitchBranches reports a SWITCH whose cases never got wired.
+//
+// The branches of a SWITCH are the cases it declares, and none of them are knowable in advance —
+// which is exactly why a model tends to send every edge down "default". That produces a switch that
+// routes everything the same way, runs without complaint, and looks on the canvas like a node
+// someone forgot to finish. Every case having its own edge is the only shape that means anything,
+// so the ones that do not are named here.
+func validateSwitchBranches(
+	graph *domain.GeneratedWorkflowGraph,
+	nodeTypes map[string]string,
+	outgoing map[string]map[string]bool,
+) []domain.ValidationError {
+	issues := make([]domain.ValidationError, 0)
+
+	for i := range graph.Nodes {
+		node := &graph.Nodes[i]
+		if !strings.EqualFold(strings.TrimSpace(node.Type), "SWITCH") {
+			continue
+		}
+
+		names := switchCaseNames(node)
+		if len(names) == 0 {
+			continue
+		}
+
+		handles := outgoing[node.ID]
+		unwired := make([]string, 0, len(names))
+		for _, name := range names {
+			if !handles[name] {
+				unwired = append(unwired, name)
+			}
+		}
+		if len(unwired) == 0 {
+			continue
+		}
+
+		// Two edges on one branch is the symptom worth naming outright: the extra edge is not going
+		// where its author thought.
+		duplicated := ""
+		for handle := range handles {
+			count := 0
+			for _, edge := range graph.Edges {
+				if edge.Source == node.ID && edge.SourceHandle == handle {
+					count++
+				}
+			}
+			if count > 1 {
+				duplicated = handle
+				break
+			}
+		}
+
+		message := fmt.Sprintf(
+			"o SWITCH \"%s\" tem caso(s) sem saída ligada: %s.",
+			nodeDisplayName(node), strings.Join(unwired, ", "))
+		if duplicated != "" {
+			message = fmt.Sprintf(
+				"o SWITCH \"%s\" tem mais do que uma ligação a sair pela porta %q, e caso(s) sem saída: %s.",
+				nodeDisplayName(node), duplicated, strings.Join(unwired, ", "))
+		}
+
+		issues = append(issues, domain.ValidationError{
+			Code:     domain.CodeBranchMissing,
+			Severity: domain.SeverityWarning,
+			NodeID:   node.ID,
+			NodeType: node.Type,
+			Message:  message,
+			Hint:     "Cada caso do switch precisa da sua própria ligação, pela porta com o nome do caso.",
+		})
+	}
+
+	return issues
+}
+
+// validateMergeDeadlocks catches workflows where mutually exclusive branches from the same
+// decision node (SWITCH or IF) converge directly or indirectly into a single MERGE node.
+// At runtime MERGE requires all incoming edges to arrive, so converging exclusive branches causes
+// a permanent deadlock.
+func validateMergeDeadlocks(graph *domain.GeneratedWorkflowGraph, nodeTypes map[string]string) []domain.ValidationError {
+	issues := make([]domain.ValidationError, 0)
+	if graph == nil || len(graph.Nodes) == 0 {
+		return issues
+	}
+
+	byID := make(map[string]*domain.GeneratedNode, len(graph.Nodes))
+	for i := range graph.Nodes {
+		byID[graph.Nodes[i].ID] = &graph.Nodes[i]
+	}
+
+	incoming := make(map[string][]domain.GeneratedEdge)
+	for _, edge := range graph.Edges {
+		if isSatelliteEdge(edge) {
+			continue
+		}
+		incoming[edge.Target] = append(incoming[edge.Target], edge)
+	}
+
+	for i := range graph.Nodes {
+		mergeNode := &graph.Nodes[i]
+		if !strings.EqualFold(strings.TrimSpace(mergeNode.Type), "MERGE") {
+			continue
+		}
+
+		inEdges := incoming[mergeNode.ID]
+		if len(inEdges) < 2 {
+			continue
+		}
+
+		edgeBranches := make([]map[string]map[string]bool, len(inEdges))
+
+		for idx, inEdge := range inEdges {
+			branches := make(map[string]map[string]bool)
+
+			srcType := strings.ToUpper(strings.TrimSpace(nodeTypes[inEdge.Source]))
+			if srcType == "SWITCH" || srcType == "IF" || srcType == "IF_CONDITION" {
+				handle := inEdge.SourceHandle
+				if handle == "" {
+					handle = "main"
+				}
+				if branches[inEdge.Source] == nil {
+					branches[inEdge.Source] = make(map[string]bool)
+				}
+				branches[inEdge.Source][handle] = true
+			}
+
+			visited := make(map[string]bool)
+			queue := []string{inEdge.Source}
+			visited[inEdge.Source] = true
+
+			for len(queue) > 0 {
+				curr := queue[0]
+				queue = queue[1:]
+
+				for _, parentEdge := range incoming[curr] {
+					pSrcType := strings.ToUpper(strings.TrimSpace(nodeTypes[parentEdge.Source]))
+					if pSrcType == "SWITCH" || pSrcType == "IF" || pSrcType == "IF_CONDITION" {
+						handle := parentEdge.SourceHandle
+						if handle == "" {
+							handle = "main"
+						}
+						if branches[parentEdge.Source] == nil {
+							branches[parentEdge.Source] = make(map[string]bool)
+						}
+						branches[parentEdge.Source][handle] = true
+					}
+
+					if !visited[parentEdge.Source] {
+						visited[parentEdge.Source] = true
+						queue = append(queue, parentEdge.Source)
+					}
+				}
+			}
+			edgeBranches[idx] = branches
+		}
+
+		flaggedDecisions := make(map[string]bool)
+		for i := 0; i < len(inEdges); i++ {
+			for j := i + 1; j < len(inEdges); j++ {
+				for decID, handlesI := range edgeBranches[i] {
+					handlesJ, ok := edgeBranches[j][decID]
+					if !ok || flaggedDecisions[decID] {
+						continue
+					}
+
+					isExclusive := false
+					for hI := range handlesI {
+						for hJ := range handlesJ {
+							if !strings.EqualFold(hI, hJ) {
+								isExclusive = true
+								break
+							}
+						}
+						if isExclusive {
+							break
+						}
+					}
+
+					if isExclusive {
+						flaggedDecisions[decID] = true
+						decNode := byID[decID]
+						decName := decID
+						decType := "SWITCH/IF"
+						if decNode != nil {
+							decName = nodeDisplayName(decNode)
+							decType = decNode.Type
+						}
+
+						issues = append(issues, domain.ValidationError{
+							Code:     "MERGE_EXCLUSIVE_BRANCH_DEADLOCK",
+							Severity: domain.SeverityError,
+							NodeID:   mergeNode.ID,
+							NodeType: mergeNode.Type,
+							Message: fmt.Sprintf(
+								"o nó MERGE \"%s\" recebe ligações de ramos mutuamente exclusivos do nó \"%s\" (%s). Em tempo de execução, apenas um ramo executa, causando deadlock permanente no MERGE.",
+								nodeDisplayName(mergeNode), decName, decType),
+							Hint: "O nó MERGE só deve juntar ramos paralelos que executam simultaneamente a partir de um fork, nunca ramos alternativos de um SWITCH ou IF.",
+						})
+					}
+				}
+			}
+		}
+	}
+
 	return issues
 }
 
@@ -465,4 +695,21 @@ func portNames(ports []node_definition.PortDef) []string {
 		names = append(names, port.Name)
 	}
 	return names
+}
+
+// isLoopBackEdge reports whether an edge is the return path that makes a loop a loop.
+//
+// A loop node runs its body and the body comes back to it — that is the mechanism, not a mistake.
+// Without this the walk saw a cycle, reported it as a blocking error, and the copilot repaired it
+// the only way it could: by removing the connection. The loop then arrived on the canvas unwired,
+// which is exactly what "cannot even make the connections" looked like.
+//
+// The edge that closes the loop is the one arriving at the loop node. A cycle anywhere else is still
+// a cycle.
+func isLoopBackEdge(nodeTypes map[string]string, edge domain.GeneratedEdge) bool {
+	switch strings.ToUpper(strings.TrimSpace(nodeTypes[edge.Target])) {
+	case "LOOP", "LOOP_OVER_ITEMS":
+		return true
+	}
+	return false
 }

@@ -135,10 +135,10 @@ func executeGet(ctx context.Context, rdb *goredis.Client, params orchestrator.Ex
 	if err != nil {
 		if err == goredis.Nil {
 			return orchestrator.WorkflowContext{
-				"data":   nil,
-				"found":  false,
-				"key":    key,
-				"value":  nil,
+				"data":  nil,
+				"found": false,
+				"key":   key,
+				"value": nil,
 			}, nil
 		}
 		return nil, fmt.Errorf("erro ao buscar chave %s no Redis: %w", key, err)

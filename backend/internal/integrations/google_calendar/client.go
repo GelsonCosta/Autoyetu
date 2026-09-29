@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	calendarAPIBaseURL = "https://www.googleapis.com/calendar/v3"
+	calendarAPIBaseURL  = "https://www.googleapis.com/calendar/v3"
 	calendarIconDefault = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-calendar/default.svg"
 )
 

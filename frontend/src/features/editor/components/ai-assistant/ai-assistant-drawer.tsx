@@ -37,8 +37,8 @@ import {
   Bot,
   Square,
   History,
-  Wrench,
   Check,
+  AlertCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -74,7 +74,7 @@ import { cn } from "@/lib/utils";
 import { fetchApi } from "@/lib/api";
 import { ThinkingBlock } from "./thinking-block";
 import { PlanReviewPanel } from "./plan-review-panel";
-import { MarkdownMessage } from "./markdown-message";
+import { MarkdownView } from "@/components/markdown/markdown-view";
 import { WorkspaceCredentialItem } from "./credential-binding-dropdown";
 import { useCanvasHistory } from "../../hooks/use-canvas-history";
 import { useResizableWidth } from "../../hooks/use-resizable-width";
@@ -118,7 +118,7 @@ function sameData(a: Record<string, unknown>, b: Record<string, unknown>): boole
   return keysA.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 }
 
-const AVAILABLE_MODELS = [
+export const AVAILABLE_MODELS = [
   {
     id: "deepseek-flash",
     label: "DeepSeek V4.1 Flash",
@@ -206,7 +206,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
           savedWf.nodes.length > 0
         ) {
           const savedNodes = mapWorkflowNodesToReactFlowNodes(savedWf.nodes);
-          const savedEdges = mapWorkflowConnectionsToReactFlowEdges(savedWf.connections);
+          const savedEdges = mapWorkflowConnectionsToReactFlowEdges(savedWf.connections, savedWf.nodes);
           setNodes((current) => mergeById(current, savedNodes));
           setEdges((current) => mergeById(current, savedEdges));
         }
@@ -672,7 +672,7 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
                           <ThinkingBlock thinking={message.thinking} />
                         )}
 
-                        <MarkdownMessage content={message.content} />
+                        <MarkdownView content={message.content} />
 
                         {conversationId && (
                           <div className="flex items-center gap-3">
@@ -731,20 +731,33 @@ export function AIAssistantDrawer({ workflowId }: AIAssistantDrawerProps) {
                           key={`${activity.tool}-${index}`}
                           className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
                         >
-                          <Wrench
-                            className={cn(
-                              "size-3 shrink-0",
-                              activity.status === "error"
-                                ? "text-destructive"
-                                : "text-primary",
+                          {/* O estado é a informação; a ferramenta já está escrita por extenso ao
+                              lado. Uma chave-inglesa genérica não dizia nada, e num contentor de
+                              largura fixa o rótulo não salta quando o estado muda. */}
+                          <span className="flex size-3 shrink-0 items-center justify-center">
+                            {activity.status === "error" ? (
+                              <AlertCircle className="size-3 text-destructive" />
+                            ) : activity.status === "running" ? (
+                              <span className="size-1.5 animate-pulse rounded-full bg-primary/70" />
+                            ) : (
+                              <Check className="size-3" />
                             )}
-                          />
-                          <span className="truncate">
-                            {activity.summary || activity.tool}
                           </span>
-                          {activity.status === "running" && (
-                            <Loader2 className="size-3 shrink-0 animate-spin" />
-                          )}
+                          <span className="min-w-0 flex-1 truncate">
+                            {activity.summary || activity.tool}
+                            {/* O desfecho vem depois da descrição, não no lugar dela. */}
+                            {activity.result && (
+                              <span
+                                className={cn(
+                                  "text-muted-foreground/70",
+                                  activity.status === "error" && "text-destructive",
+                                )}
+                              >
+                                {" · "}
+                                {activity.result}
+                              </span>
+                            )}
+                          </span>
                         </div>
                       ))}
                     </div>

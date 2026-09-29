@@ -1,6 +1,7 @@
 package ai_assistant
 
 import (
+	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/ratelimit"
 	"testing"
 	"time"
 
@@ -8,7 +9,7 @@ import (
 )
 
 func TestRateLimiterBlocksAfterTheLimit(t *testing.T) {
-	limiter := newRateLimiter(3, time.Minute)
+	limiter := ratelimit.NewLimiter(3, time.Minute)
 	now := time.Now()
 
 	for i := 0; i < 3; i++ {
@@ -30,7 +31,7 @@ func TestRateLimiterBlocksAfterTheLimit(t *testing.T) {
 }
 
 func TestRateLimiterDisabledWhenLimitIsZero(t *testing.T) {
-	limiter := newRateLimiter(0, time.Minute)
+	limiter := ratelimit.NewLimiter(0, time.Minute)
 	if limiter != nil {
 		t.Fatal("a zero limit must disable rate limiting")
 	}

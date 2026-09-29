@@ -1,6 +1,7 @@
 package node_definition
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -10,19 +11,19 @@ import (
 //
 // Keys MUST be normalized with NormalizeTypeKey.
 var NodeTypeAliases = map[string]string{
-	"GEMINI":               "GEMINI_CHAT_MODEL",
-	"GOOGLE_GEMINI":        "GEMINI_CHAT_MODEL",
-	"GEMINI_MODEL":         "GEMINI_CHAT_MODEL",
-	"GEMINI_CHAT":          "GEMINI_CHAT_MODEL",
-	"OPENAI":               "OPENAI_CHAT_MODEL",
-	"OPENAI_MODEL":         "OPENAI_CHAT_MODEL",
-	"GPT4":                 "OPENAI_CHAT_MODEL",
-	"GPT_4":                "OPENAI_CHAT_MODEL",
-	"DEEPSEEK":             "DEEPSEEK_CHAT_MODEL",
-	"DEEPSEEK_CHAT":        "DEEPSEEK_CHAT_MODEL",
-	"MEMORY":               "AI_MEMORY_WINDOW_BUFFER",
-	"BUFFER_MEMORY":        "AI_MEMORY_WINDOW_BUFFER",
-	"WINDOW_MEMORY":        "AI_MEMORY_WINDOW_BUFFER",
+	"GEMINI":        "GEMINI_CHAT_MODEL",
+	"GOOGLE_GEMINI": "GEMINI_CHAT_MODEL",
+	"GEMINI_MODEL":  "GEMINI_CHAT_MODEL",
+	"GEMINI_CHAT":   "GEMINI_CHAT_MODEL",
+	"OPENAI":        "OPENAI_CHAT_MODEL",
+	"OPENAI_MODEL":  "OPENAI_CHAT_MODEL",
+	"GPT4":          "OPENAI_CHAT_MODEL",
+	"GPT_4":         "OPENAI_CHAT_MODEL",
+	"DEEPSEEK":      "DEEPSEEK_CHAT_MODEL",
+	"DEEPSEEK_CHAT": "DEEPSEEK_CHAT_MODEL",
+	"MEMORY":        "AI_MEMORY_WINDOW_BUFFER",
+	"BUFFER_MEMORY": "AI_MEMORY_WINDOW_BUFFER",
+	"WINDOW_MEMORY": "AI_MEMORY_WINDOW_BUFFER",
 	// Multi-agent is inline: a specialist is a plain AI_AGENT wired into the supervisor's tool
 	// socket, so the old sub-agent vocabulary resolves to the agent node itself.
 	"SUBAGENT":             "AI_AGENT",
@@ -137,7 +138,7 @@ func ResolveNodeType(raw string, workspaceID string) (string, bool) {
 
 	// 4. Custom node prefix tolerance (LLM often drops the CUSTOM_ prefix).
 	if !strings.HasPrefix(key, "CUSTOM_") {
-		if desc, ok := GetGlobalDescriptor("CUSTOM_"+key); ok && isDescriptorUsable(desc, workspaceID) {
+		if desc, ok := GetGlobalDescriptor("CUSTOM_" + key); ok && isDescriptorUsable(desc, workspaceID) {
 			return desc.Type, true
 		}
 	}
@@ -210,8 +211,23 @@ func AllowedOutputHandles(workspaceID string) []string {
 			}
 		}
 	}
-	for _, fallback := range []string{"true", "false", "item", "done", "error"} {
+	// "kept"/"discarded" saíram daqui com o FILTER de duas portas: nenhum nó os declara agora, e
+	// mantê-los na lista deixava o modelo inventar um handle que já não existe no canvas.
+	for _, fallback := range []string{"true", "false", "done", "error"} {
 		unique[fallback] = true
+	}
+
+	// A SWITCH's branches are positional — case_0, case_1, ... — and exist only in the canvas, which
+	// generates one port per case the node itself declares. Nothing in the registry names them, so
+	// they were absent from this list, and the handle field is enum-constrained: the model was
+	// *unable* to write case_0 and fell back to "default" for every branch. A switch whose cases are
+	// never wired routes everything the same way, and no validation noticed.
+	//
+	// The vocabulary is per workspace rather than per node, so a bound is the honest shape here: it
+	// matches how true/false are already shared by every node. Ten cases is well past what a
+	// hand-built workflow uses.
+	for i := 0; i < 10; i++ {
+		unique[fmt.Sprintf("case_%d", i)] = true
 	}
 
 	handles := make([]string, 0, len(unique))
@@ -321,4 +337,75 @@ func tokenOverlapRatio(a []string, b []string) float64 {
 	}
 
 	return float64(matches) / float64(len(a))
+}
+
+// coreContractTypes are the nodes every workflow is built from: flow control and data
+// transformation. Their parameter names are not guessable — SORT reads sortField and order (with
+// "ascending"/"descending"), LIMIT reads maxItems, AGGREGATE reads fieldToAggregate, SWITCH reads
+// switchValue — so they are spelled out for the model rather than left to be discovered one
+// get_node_schema call at a time.
+var coreContractTypes = []string{
+	"IF", "SWITCH", "LOOP", "LOOP_OVER_ITEMS", "MERGE",
+	"FILTER", "SORT", "LIMIT", "REMOVE_DUPLICATES",
+	"EDIT_FIELDS", "AGGREGATE", "COLLECT", "DATE_TIME",
+}
+
+// OutputHandlesByType renders the output ports each node type actually declares.
+//
+// This exists because the prompt used to describe them by hand — "item/done para LOOP" — and that
+// was wrong on both counts: the LOOP's ports are `loop` and `done`, and `item` is not an output on
+// any node in the registry. A model told to wire a port that does not exist produces a plan whose
+// connections go nowhere, and nothing complained, because the phantom was in the allowed list.
+func OutputHandlesByType(workspaceID string) string {
+	byType := make(map[string][]string)
+	for _, desc := range sortedAllowedDescriptors(workspaceID) {
+		for _, port := range desc.Outputs {
+			if port.Name != "" && port.Name != "main" {
+				byType[desc.Type] = append(byType[desc.Type], port.Name)
+			}
+		}
+	}
+
+	return renderContracts(byType)
+}
+
+// PropertyNamesByType renders, for the core nodes, the keys their executors read.
+func PropertyNamesByType(workspaceID string) string {
+	core := make(map[string]bool, len(coreContractTypes))
+	for _, nodeType := range coreContractTypes {
+		core[nodeType] = true
+	}
+
+	byType := make(map[string][]string)
+	for _, desc := range sortedAllowedDescriptors(workspaceID) {
+		if !core[desc.Type] {
+			continue
+		}
+		for _, property := range desc.Properties {
+			if property.Name != "" && property.Name != "variableName" {
+				byType[desc.Type] = append(byType[desc.Type], property.Name)
+			}
+		}
+	}
+
+	return renderContracts(byType)
+}
+
+// renderContracts prints type → names, sorted, skipping the types that carry no information.
+func renderContracts(byType map[string][]string) string {
+	types := make([]string, 0, len(byType))
+	for nodeType, names := range byType {
+		if len(names) > 0 {
+			types = append(types, nodeType)
+		}
+	}
+	sort.Strings(types)
+
+	parts := make([]string, 0, len(types))
+	for _, nodeType := range types {
+		names := byType[nodeType]
+		sort.Strings(names)
+		parts = append(parts, nodeType+" → "+strings.Join(names, ", "))
+	}
+	return strings.Join(parts, "; ")
 }

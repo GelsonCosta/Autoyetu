@@ -1018,21 +1018,25 @@ var EditFieldsNodeDescriptor = NodeDescriptor{
 var FilterNodeDescriptor = NodeDescriptor{
 	Type:           "FILTER",
 	DisplayName:    "Filter",
-	Description:    "Filters data items based on condition criteria.",
+	Description:    "Splits the items at a path in two arrays: the ones that pass the condition stay at the path, the ones that don't go to a sibling '_discarded' array.",
 	Icon:           "filter",
 	Category:       "flow",
 	RootCategoryID: "data_transformation",
 	IntegrationID:  "data_transform_items",
 	GroupID:        "items_actions",
-	Version:        1,
+	Version:        2,
 	Inputs:         []PortDef{{Name: "main", Type: "main"}},
-	Outputs:        []PortDef{{Name: "kept", Type: "main"}, {Name: "discarded", Type: "main"}},
+	// Uma porta só: os dois conjuntos viajam no mesmo contexto (ver FilterExecutor). As portas
+	// "kept"/"discarded" anteriores não eram exprimíveis — o motor tem um contexto por execução,
+	// partilhado por todas as portas ativas, e não um payload por porta.
+	Outputs: []PortDef{{Name: "main", Type: "main"}},
 	Properties: []NodeProperty{
 		{
 			DisplayName: "Array to Filter",
 			Name:        "arrayPath",
 			Type:        "string",
-			Description: "Path to the array in the context to filter (e.g. 'items' or 'myApi.httpResponse.data.users'). Leave empty to filter the entire context as a single item.",
+			Default:     "items",
+			Description: "Path to the array in the context to filter (e.g. 'items' or 'myApi.httpResponse.data.users'). Defaults to 'items'.",
 			Placeholder: "items",
 		},
 		{
@@ -1049,7 +1053,65 @@ var FilterNodeDescriptor = NodeDescriptor{
 			DisplayName: "Condition",
 			Name:        "condition",
 			Type:        "string",
-			Description: "Expression evaluating to boolean. If filtering an array, use 'item' to refer to the current item (e.g. `item.active == true`)",
+			Description: "Expression evaluating to boolean. Use 'item' for the current element (e.g. `item.active == true`). An element the expression cannot evaluate counts as not passing.",
+			// "hide" e não "show": um nó gravado sem o campo "mode" não pode perder o campo
+			// da condição — só o modo "rules", escrito de propósito, é que o esconde.
+			DisplayOptions: &DisplayRule{
+				Hide: map[string][]any{"mode": {"rules"}},
+			},
+		},
+		{
+			DisplayName: "Rules",
+			Name:        "rules",
+			Type:        "collection",
+			Description: "Rules evaluated against each element. All rules must pass (AND logic).",
+			DisplayOptions: &DisplayRule{
+				Hide: map[string][]any{"mode": {"expression"}},
+			},
+			TypeOptions: map[string]any{
+				"multipleValues": true,
+			},
+			Properties: []NodeProperty{
+				{
+					DisplayName: "Field Path",
+					Name:        "field",
+					Type:        "string",
+					Description: "Path to the field inside each element (e.g. 'age' or 'address.city').",
+					Placeholder: "e.g. age",
+					Required:    true,
+				},
+				{
+					DisplayName: "Operator",
+					Name:        "operator",
+					Type:        "options",
+					Default:     "eq",
+					Options: []OptionValue{
+						{Name: "Equal", Value: "eq"},
+						{Name: "Not Equal", Value: "ne"},
+						{Name: "Greater Than", Value: "gt"},
+						{Name: "Less Than", Value: "lt"},
+						{Name: "Greater or Equal", Value: "gte"},
+						{Name: "Less or Equal", Value: "lte"},
+						{Name: "Contains", Value: "contains"},
+						{Name: "Starts With", Value: "startsWith"},
+						{Name: "Is Empty", Value: "isEmpty"},
+						{Name: "Is Not Empty", Value: "isNotEmpty"},
+					},
+				},
+				{
+					DisplayName: "Value",
+					Name:        "value",
+					Type:        "string",
+					Placeholder: "e.g. 100 or active",
+				},
+			},
+		},
+		{
+			DisplayName: "Rejected Items Path",
+			Name:        "discardedPath",
+			Type:        "string",
+			Description: "Where to put the elements that did not pass. Defaults to the filtered path with a '_discarded' suffix (e.g. 'items' becomes 'items_discarded').",
+			Placeholder: "items_discarded",
 		},
 	},
 }
@@ -1441,10 +1503,10 @@ var GoogleFormTriggerDescriptor = NodeDescriptor{
 	RootCategoryID: "triggers",
 	IntegrationID:  "google_forms",
 
-	GroupID:        "google_forms_triggers",
-	Version:        1,
-	Inputs:         []PortDef{},
-	Outputs:        []PortDef{{Name: "main", Type: "main"}},
-	Properties:     []NodeProperty{},
-	ComingSoon:     true,
+	GroupID:    "google_forms_triggers",
+	Version:    1,
+	Inputs:     []PortDef{},
+	Outputs:    []PortDef{{Name: "main", Type: "main"}},
+	Properties: []NodeProperty{},
+	ComingSoon: true,
 }

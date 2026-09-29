@@ -18,6 +18,10 @@ var outputShapeDocumented = map[string]bool{
 	"AI_AGENT":        true,
 	"WEBHOOK_TRIGGER": true,
 	"MANUAL_TRIGGER":  true,
+	// FILTER publica o contexto com o array filtrado no próprio arrayPath e os itens reprovados
+	// numa chave irmã "_discarded". Sem esta entrada, o validador marcava como não verificável
+	// justamente o caminho que o prompt documenta — e o modelo era avisado por acertar.
+	"FILTER": true,
 }
 
 // DocumentsOutputShape reports whether the shape a node type publishes is documented to the copilot.

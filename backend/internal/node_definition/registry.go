@@ -149,7 +149,6 @@ func (r *NodeRegistry) RegisterCustom(desc NodeDescriptor, exec orchestrator.Exe
 	registryRevision.Add(1)
 }
 
-
 // UnregisterCustom removes a custom node type.
 func (r *NodeRegistry) UnregisterCustom(nodeType string) {
 	r.mu.Lock()

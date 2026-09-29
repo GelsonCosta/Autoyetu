@@ -222,10 +222,10 @@ func executeMySQLSelect(ctx context.Context, db *sql.DB, params orchestrator.Exe
 	}
 
 	return orchestrator.WorkflowContext{
-		"data":   results,
-		"total":  len(results),
-		"table":  table,
-		"query":  query,
+		"data":  results,
+		"total": len(results),
+		"table": table,
+		"query": query,
 	}, nil
 }
 

@@ -8,11 +8,11 @@ import (
 	"mime"
 	"path/filepath"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/storage"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
+	json "github.com/goccy/go-json"
 	"github.com/google/uuid"
 )
 

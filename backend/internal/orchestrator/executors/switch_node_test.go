@@ -18,7 +18,7 @@ func TestSwitchExecutor(t *testing.T) {
 			Context: workflowCtx,
 			Data: map[string]any{
 				"switchValue": "{{.myVar}}",
-				"cases":        `[{"value": "10"}, {"value": "20"}]`,
+				"cases":       `[{"value": "10"}, {"value": "20"}]`,
 			},
 		}
 
@@ -65,7 +65,7 @@ func TestSwitchExecutor(t *testing.T) {
 			Context: workflowCtx,
 			Data: map[string]any{
 				"switchValue": "99",
-				"cases":        `[{"value": "10"}, {"value": "20"}]`,
+				"cases":       `[{"value": "10"}, {"value": "20"}]`,
 			},
 		}
 

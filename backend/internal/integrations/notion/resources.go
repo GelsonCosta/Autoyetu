@@ -128,8 +128,8 @@ func fetchPages(ctx context.Context, db *gorm.DB, cred *model.Credential, params
 
 	var searchResp struct {
 		Results []struct {
-			ID         string                 `json:"id"`
-			Properties map[string]any         `json:"properties"`
+			ID         string         `json:"id"`
+			Properties map[string]any `json:"properties"`
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(respBytes, &searchResp); err != nil {

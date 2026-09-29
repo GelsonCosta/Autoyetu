@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	json "github.com/goccy/go-json"
 	"github.com/gin-gonic/gin"
+	json "github.com/goccy/go-json"
 )
 
 type Handler struct {

@@ -43,7 +43,7 @@ export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }
       <SidebarHeader className="flex-col gap-4 border-b px-3 py-4">
         <div className="flex flex-row items-center justify-between group-data-[collapsible=icon]:justify-center">
           <Link to="/dashboard" className="flex items-center transition-opacity hover:opacity-90 group-data-[collapsible=icon]:hidden">
-          <img src={appPath("/logo.png")} alt="Autoyetu" className="h-auto max-h-9 w-auto object-contain" />
+          <img src={appPath("/logo.png")} alt="Autoyetu" className="size-9 shrink-0" />
           </Link>
           <SidebarTrigger className="hidden md:flex shrink-0" />
         </div>

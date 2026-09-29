@@ -24,7 +24,7 @@ var RootCategoriesCatalog = map[string]RootCategory{
 		ID: "human_review", DisplayName: "Human Review", Icon: "user-check", Order: 6,
 	},
 	"custom": {
-		ID: "custom", DisplayName: "Custom Nodes", Icon: "sparkles", Order: 7,
+		ID: "custom", DisplayName: "Custom Nodes", Icon: "puzzle", Order: 7,
 	},
 }
 
@@ -32,10 +32,10 @@ var RootCategoriesCatalog = map[string]RootCategory{
 var IntegrationsCatalog = map[string]Integration{
 	// AI (Categoria Zero)
 	"ai_agent":         {ID: "ai_agent", RootCategoryID: "ai", DisplayName: "Agents", Icon: "bot", Color: "#8B5CF6", Order: 0},
-	"ai_models":        {ID: "ai_models", RootCategoryID: "ai", DisplayName: "Language Models", Icon: "sparkles", Color: "#8B5CF6", Order: 1},
+	"ai_models":        {ID: "ai_models", RootCategoryID: "ai", DisplayName: "Language Models", Icon: "cpu", Color: "#8B5CF6", Order: 1},
 	"ai_tools":         {ID: "ai_tools", RootCategoryID: "ai", DisplayName: "Tools", Icon: "wrench", Color: "#F59E0B", Order: 2},
 	"ai_memory":        {ID: "ai_memory", RootCategoryID: "ai", DisplayName: "Memory", Icon: "database", Color: "#3B82F6", Order: 3},
-	"ai_embeddings":    {ID: "ai_embeddings", RootCategoryID: "ai", DisplayName: "Embeddings", Icon: "sparkles", Color: "#10B981", Order: 4},
+	"ai_embeddings":    {ID: "ai_embeddings", RootCategoryID: "ai", DisplayName: "Embeddings", Icon: "layers", Color: "#10B981", Order: 4},
 	"ai_vector_stores": {ID: "ai_vector_stores", RootCategoryID: "ai", DisplayName: "Vector Stores", Icon: "database", Color: "#06B6D4", Order: 5},
 	"ai_documents":     {ID: "ai_documents", RootCategoryID: "ai", DisplayName: "Document Loaders", Icon: "file-text", Color: "#EC4899", Order: 6},
 
@@ -149,7 +149,7 @@ var IntegrationsCatalog = map[string]Integration{
 		ID: "appypay", RootCategoryID: "action", DisplayName: "AppyPay", Icon: "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico", Color: "#0066CC", Order: 24,
 	},
 	"openai": {
-		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "/logos/openai.svg", Color: "#10A37F", Order: 25, IsComingSoon: true,
+		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg", Color: "#10A37F", Order: 25, IsComingSoon: true,
 	},
 	"web_scraper": {
 		ID: "web_scraper", RootCategoryID: "action", DisplayName: "Web Scraper", Icon: "globe", Color: "#06B6D4", Order: 26,
@@ -221,12 +221,12 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 	"tally_forms":    {ID: "tally_forms", IntegrationID: "tally", DisplayName: "Forms & Submissions", Icon: "file-text", Order: 0},
 
 	// Google Drive Groups
-	"drive_triggers":    {ID: "drive_triggers", IntegrationID: "google_drive_trigger", DisplayName: "Drive Triggers", Icon: "zap", Order: 0},
-	"drive_files":       {ID: "drive_files", IntegrationID: "google_drive", DisplayName: "Files & Documents", Icon: "file", Order: 0},
-	"drive_folders":     {ID: "drive_folders", IntegrationID: "google_drive", DisplayName: "Folders", Icon: "folder", Order: 1},
-	"drive_permissions": {ID: "drive_permissions", IntegrationID: "google_drive", DisplayName: "Permissions & Sharing", Icon: "lock", Order: 2},
+	"drive_triggers":      {ID: "drive_triggers", IntegrationID: "google_drive_trigger", DisplayName: "Drive Triggers", Icon: "zap", Order: 0},
+	"drive_files":         {ID: "drive_files", IntegrationID: "google_drive", DisplayName: "Files & Documents", Icon: "file", Order: 0},
+	"drive_folders":       {ID: "drive_folders", IntegrationID: "google_drive", DisplayName: "Folders", Icon: "folder", Order: 1},
+	"drive_permissions":   {ID: "drive_permissions", IntegrationID: "google_drive", DisplayName: "Permissions & Sharing", Icon: "lock", Order: 2},
 	"drive_shared_drives": {ID: "drive_shared_drives", IntegrationID: "google_drive", DisplayName: "Shared Drives", Icon: "hard-drive", Order: 3},
-	"drive_search":      {ID: "drive_search", IntegrationID: "google_drive", DisplayName: "Search", Icon: "search", Order: 4},
+	"drive_search":        {ID: "drive_search", IntegrationID: "google_drive", DisplayName: "Search", Icon: "search", Order: 4},
 
 	// Google Sheets Groups
 	"sheets_triggers": {ID: "sheets_triggers", IntegrationID: "google_sheets_trigger", DisplayName: "Sheets Triggers", Icon: "zap", Order: 0},
@@ -290,7 +290,7 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 	"scraping_tools": {ID: "scraping_tools", IntegrationID: "web_scraper", DisplayName: "Web Scraping & Parsers", Icon: "globe", Order: 0},
 
 	// DeepSeek Action Groups
-	"deepseek_actions": {ID: "deepseek_actions", IntegrationID: "deepseek", DisplayName: "Ações de IA & LLM", Icon: "sparkles", Order: 0},
+	"deepseek_actions": {ID: "deepseek_actions", IntegrationID: "deepseek", DisplayName: "Ações de IA & LLM", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/deepseek/default.svg", Order: 0},
 
 	// Core / Flow Groups
 	"http_requests":  {ID: "http_requests", IntegrationID: "http_request", DisplayName: "Requests", Icon: "globe", Order: 0},
@@ -308,7 +308,7 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 	"approval_actions": {ID: "approval_actions", IntegrationID: "approvals", DisplayName: "Actions", Icon: "user-check", Order: 0},
 
 	// AI MCP Tools Groups
-	"mcp_google_tools":   {ID: "mcp_google_tools", IntegrationID: "ai_tools", DisplayName: "Google MCP Tools", Icon: "sparkles", Order: 0},
+	"mcp_google_tools":   {ID: "mcp_google_tools", IntegrationID: "ai_tools", DisplayName: "Google MCP Tools", Icon: "wrench", Order: 0},
 	"mcp_notion_tools":   {ID: "mcp_notion_tools", IntegrationID: "ai_tools", DisplayName: "Notion MCP", Icon: "book-open", Order: 1},
 	"mcp_slack_tools":    {ID: "mcp_slack_tools", IntegrationID: "ai_tools", DisplayName: "Slack MCP", Icon: "message-square", Order: 2},
 	"mcp_discord_tools":  {ID: "mcp_discord_tools", IntegrationID: "ai_tools", DisplayName: "Discord MCP", Icon: "message-circle", Order: 3},

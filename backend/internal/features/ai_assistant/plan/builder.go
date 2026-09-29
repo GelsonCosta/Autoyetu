@@ -215,13 +215,14 @@ func (b *Builder) buildEdges(
 	nodes []domain.GeneratedNode,
 	stepCount int,
 ) ([]domain.GeneratedEdge, []domain.ValidationError) {
-	exists := make(map[string]bool, len(nodes))
-	for _, node := range nodes {
-		exists[node.ID] = true
+	nodeMap := make(map[string]*domain.GeneratedNode, len(nodes))
+	for i := range nodes {
+		nodeMap[nodes[i].ID] = &nodes[i]
 	}
 
 	issues := make([]domain.ValidationError, 0)
 	edges := make([]domain.GeneratedEdge, 0, len(connections))
+	targetInputUsage := make(map[string]int)
 
 	if len(connections) == 0 && stepCount > 1 {
 		previous := ""
@@ -230,12 +231,13 @@ func (b *Builder) buildEdges(
 				continue
 			}
 			if previous != "" {
+				tgtHandle := resolveTargetHandle(nodeMap[node.ID], "main", "", targetInputUsage)
 				edges = append(edges, domain.GeneratedEdge{
 					ID:           uuid.New().String(),
 					Source:       previous,
 					Target:       node.ID,
 					SourceHandle: "main",
-					TargetHandle: "main",
+					TargetHandle: tgtHandle,
 				})
 			}
 			previous = node.ID
@@ -256,7 +258,7 @@ func (b *Builder) buildEdges(
 		from := strings.TrimSpace(connection.From)
 		to := strings.TrimSpace(connection.To)
 
-		if !exists[from] || !exists[to] {
+		if nodeMap[from] == nil || nodeMap[to] == nil {
 			issues = append(issues, domain.ValidationError{
 				Code:     domain.CodeEdgeInvalid,
 				Severity: domain.SeverityError,
@@ -273,12 +275,14 @@ func (b *Builder) buildEdges(
 			handle = "main"
 		}
 
+		tgtHandle := resolveTargetHandle(nodeMap[to], handle, connection.EffectiveTargetPort(), targetInputUsage)
+
 		edges = append(edges, domain.GeneratedEdge{
 			ID:           uuid.New().String(),
 			Source:       from,
 			Target:       to,
 			SourceHandle: handle,
-			TargetHandle: SatelliteTargetHandle(handle),
+			TargetHandle: tgtHandle,
 		})
 	}
 
@@ -313,12 +317,73 @@ func canvasLabel(label string) (short string, full string) {
 	return strings.TrimRight(cut, " ,;:") + "…", trimmed
 }
 
-// satelliteTargetHandle maps a connection branch onto the agent socket it plugs into.
-//
-// A connection into an agent's satellite socket declares that socket through its branch
-// ("model" / "memory" / "tool"), so the port is carried over here instead of relying on the
-// validator to infer it from the source node type — which cannot tell a specialist AI_AGENT
-// apart from a supervisor.
+// resolveTargetHandle determines the exact target socket for an incoming edge.
+// If the target node has multiple main input ports (e.g. MERGE), incoming edges are distributed
+// sequentially across its available ports ("input_0", "input_1", ...).
+func resolveTargetHandle(
+	targetNode *domain.GeneratedNode,
+	connectionBranch string,
+	declaredTargetPort string,
+	targetInputUsage map[string]int,
+) string {
+	satHandle := SatelliteTargetHandle(connectionBranch)
+	if satHandle != "main" {
+		return satHandle
+	}
+
+	if targetNode == nil {
+		if declaredTargetPort != "" {
+			return declaredTargetPort
+		}
+		return "main"
+	}
+
+	desc, hasDesc := node_definition.GetGlobalDescriptor(targetNode.Type)
+	if !hasDesc || len(desc.Inputs) == 0 {
+		if declaredTargetPort != "" {
+			return declaredTargetPort
+		}
+		return "main"
+	}
+
+	// Filter main flow inputs (exclude satellite/AI sockets)
+	mainInputs := make([]string, 0, len(desc.Inputs))
+	for _, p := range desc.Inputs {
+		if !isSatelliteSocketName(p.Name) && !strings.HasPrefix(p.Type, "ai_") {
+			mainInputs = append(mainInputs, p.Name)
+		}
+	}
+
+	if declaredTargetPort != "" {
+		return declaredTargetPort
+	}
+
+	if len(mainInputs) == 0 {
+		return "main"
+	}
+
+	if len(mainInputs) == 1 {
+		return mainInputs[0]
+	}
+
+	// Multiple main inputs (e.g. MERGE with input_0, input_1): distribute sequentially
+	idx := targetInputUsage[targetNode.ID]
+	targetInputUsage[targetNode.ID]++
+	if idx < len(mainInputs) {
+		return mainInputs[idx]
+	}
+	return fmt.Sprintf("input_%d", idx)
+}
+
+func isSatelliteSocketName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "model", "memory", "tool", "tools", "vectorstore", "embedding", "document":
+		return true
+	default:
+		return false
+	}
+}
+
 // SatelliteTargetHandle maps a connection branch onto the agent socket it plugs into.
 func SatelliteTargetHandle(branch string) string {
 	switch strings.ToLower(strings.TrimSpace(branch)) {

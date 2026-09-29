@@ -51,13 +51,13 @@ type ScraperOptions struct {
 
 // FetchResult contains the scraped raw output and response metadata
 type FetchResult struct {
-	HTML         string
-	StatusCode   int
-	FinalURL     string
-	ContentType  string
-	DurationMs   int64
-	Headers      map[string]string
-	SizeInBytes  int
+	HTML        string
+	StatusCode  int
+	FinalURL    string
+	ContentType string
+	DurationMs  int64
+	Headers     map[string]string
+	SizeInBytes int
 }
 
 // FetchPage executes a resilient, anti-blocking HTTP request with retries and charset decoding
@@ -111,7 +111,7 @@ func FetchPage(ctx context.Context, opts ScraperOptions) (*FetchResult, error) {
 		dialer = netguard.SecureDialer(false)
 	}
 	transport := &http.Transport{
-		DialContext: dialer.DialContext,
+		DialContext:           dialer.DialContext,
 		MaxIdleConns:          50,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
@@ -165,7 +165,7 @@ func FetchPage(ctx context.Context, opts ScraperOptions) (*FetchResult, error) {
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
-			backoffMs := (1 << attempt) * 500 + rand.Intn(300)
+			backoffMs := (1<<attempt)*500 + rand.Intn(300)
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()

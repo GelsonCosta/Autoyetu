@@ -178,11 +178,11 @@ func TestCrawl4AIReaderReadsMarkdownAndSendsTheToken(t *testing.T) {
 // shape between versions: an unrecognised body degrades to the built-in reader instead of failing.
 func TestCrawl4AIAcceptsTheResponseShapesAcrossReleases(t *testing.T) {
 	cases := map[string]string{
-		"bare string":     `"# direto"`,
-		"nested result":   `{"result":{"markdown":"# aninhado"}}`,
-		"results array":   `{"results":[{"markdown":"# lista"}]}`,
-		"markdown key":    `{"markdown":"# simples"}`,
-		"unknown shape":   `{"whatever":true}`,
+		"bare string":   `"# direto"`,
+		"nested result": `{"result":{"markdown":"# aninhado"}}`,
+		"results array": `{"results":[{"markdown":"# lista"}]}`,
+		"markdown key":  `{"markdown":"# simples"}`,
+		"unknown shape": `{"whatever":true}`,
 	}
 
 	for name, body := range cases {

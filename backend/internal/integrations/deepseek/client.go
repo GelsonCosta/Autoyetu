@@ -17,12 +17,12 @@ import (
 )
 
 const (
-	defaultBaseURL      = "https://api.deepseek.com"
-	defaultChatModel    = "deepseek-v4-pro"
+	defaultBaseURL       = "https://api.deepseek.com"
+	defaultChatModel     = "deepseek-v4-pro"
 	defaultReasonerModel = "deepseek-reasoner"
-	defaultFlashModel   = "deepseek-v4-flash"
-	defaultVisionModel  = "deepseek-v4-flash-vision-exp"
-	defaultIcon         = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/deepseek/default.svg"
+	defaultFlashModel    = "deepseek-v4-flash"
+	defaultVisionModel   = "deepseek-v4-flash-vision-exp"
+	defaultIcon          = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/deepseek/default.svg"
 )
 
 var deepSeekHTTPClient = &http.Client{

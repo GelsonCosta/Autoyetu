@@ -262,9 +262,9 @@ func ExecuteMCPToolCall(
 		_ = json.Unmarshal(respBytes, &valResp)
 
 		return map[string]any{
-			"range":      valResp.Range,
-			"rowCount":   len(valResp.Values),
-			"values":     valResp.Values,
+			"range":    valResp.Range,
+			"rowCount": len(valResp.Values),
+			"values":   valResp.Values,
 		}, nil
 
 	case "sheets_append_row":

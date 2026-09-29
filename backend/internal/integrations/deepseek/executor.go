@@ -379,12 +379,12 @@ func executeCode(ctx context.Context, apiKey, baseURL, model string, temp float6
 	extractedCode := extractCodeBlock(fullText)
 
 	return map[string]any{
-		"code":          extractedCode,
-		"text":          fullText,
-		"task":          task,
-		"language":      lang,
-		"model":         resp.Model,
-		"success":       true,
+		"code":     extractedCode,
+		"text":     fullText,
+		"task":     task,
+		"language": lang,
+		"model":    resp.Model,
+		"success":  true,
 		"usage": map[string]any{
 			"totalTokens":      resp.Usage.TotalTokens,
 			"promptTokens":     resp.Usage.PromptTokens,

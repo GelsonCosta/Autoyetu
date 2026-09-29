@@ -171,19 +171,48 @@ export function getEdgeLabelConfig(sourceHandle?: string | null) {
 }
 
 /**
+ * O nó FILTER tinha duas portas, "kept" e "discarded", que o motor nunca conseguiu servir: cada
+ * execução produz um contexto só, partilhado por todas as portas ativas, e não há payload por
+ * porta. O nó passou a ter uma porta e a separar os itens em dois arrays do mesmo contexto
+ * (o `arrayPath` com os aprovados, um irmão `_discarded` com os restantes).
+ *
+ * Ligações gravadas antes disso apontam para portas que já não existem no canvas. Ficam
+ * reancoradas em "main" ao carregar, que é por onde o nó passa agora — e os dados que o ramo
+ * recebia nessa porta continuam no mesmo `arrayPath`.
+ */
+const LEGACY_FILTER_HANDLES = new Set(["kept", "discarded"]);
+
+function remapLegacyFilterHandle(
+  fromNodeId: string,
+  fromOutput: string,
+  nodes?: WorkflowNode[],
+): string {
+  if (!fromOutput || !LEGACY_FILTER_HANDLES.has(fromOutput)) return fromOutput;
+  const source = nodes?.find((n) => n.id === fromNodeId);
+  if (source?.type !== "FILTER") return fromOutput;
+  return "main";
+}
+
+/**
  * Converts an array of DB WorkflowConnections into React Flow Edges.
  */
 export function mapWorkflowConnectionsToReactFlowEdges(
   connections?: WorkflowConnection[],
+  nodes?: WorkflowNode[],
 ): Edge[] {
   if (!connections || connections.length === 0) return [];
   return connections.map((c) => {
-    const edgeStyleConfig = getEdgeLabelConfig(c.from_output);
+    const fromOutput = remapLegacyFilterHandle(
+      c.from_node_id,
+      c.from_output,
+      nodes,
+    );
+    const edgeStyleConfig = getEdgeLabelConfig(fromOutput);
     return {
       id: c.id,
       source: c.from_node_id,
       target: c.to_node_id,
-      sourceHandle: c.from_output,
+      sourceHandle: fromOutput,
       targetHandle: c.to_input,
       type: "smart",
       ...edgeStyleConfig,

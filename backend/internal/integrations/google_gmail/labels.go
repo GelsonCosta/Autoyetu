@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
+	json "github.com/goccy/go-json"
 )
 
 // ── 15. CREATE LABEL ───────────────────────────────────────────
@@ -345,7 +345,6 @@ var DeleteLabelDescriptor = node_definition.NodeDescriptor{
 		},
 	},
 }
-
 
 func DeleteLabelExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orchestrator.WorkflowContext, error) {
 	token, err := getOAuthAccessToken(params)

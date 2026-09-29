@@ -34,6 +34,24 @@ import {
   OAuthPreset,
   getOAuthPresetByApp,
 } from "../config/oauth-presets";
+import {
+  GoogleLogo,
+  OpenAILogo,
+  DeepSeekLogo,
+  GeminiLogo,
+  AnthropicLogo,
+  ElevenLabsLogo,
+  GitHubLogo,
+  MicrosoftLogo,
+  NotionLogo,
+  SlackLogo,
+  DiscordLogo,
+  AppyPayLogo,
+  PostgreSQLLogo,
+  MySQLLogo,
+  RedisLogo,
+  getCredentialLogo,
+} from "../config/credential-icons";
 import { OAuthApp } from "../types/credential.types";
 import {
   registerOAuthAppAction,
@@ -115,14 +133,7 @@ export function CredentialDrawer({
       category: "Produtividade",
       type: "oauth",
       presetId: "google",
-      logo: (cn = "w-4 h-4") => (
-        <svg className={cn} viewBox="0 0 24 24">
-          <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-          <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-          <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-          <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-        </svg>
-      ),
+      logo: (cn = "w-4 h-4") => <GoogleLogo className={cn} />,
       helpUrl: "https://console.cloud.google.com/apis/credentials",
       helpText: "Insira o Client ID e Client Secret obtidos no Google Cloud Console com acesso a Google Drive e Gmail APIs.",
     },
@@ -132,9 +143,7 @@ export function CredentialDrawer({
       subtitle: "Multicaixa & GPO Oficial",
       category: "Pagamentos",
       type: "appypay",
-      logo: (cn = "w-4 h-4") => (
-        <span className="font-bold text-[11px] text-teal-600 dark:text-teal-400">ap</span>
-      ),
+      logo: (cn = "w-4 h-4") => <AppyPayLogo className={cn} />,
       helpUrl: "https://appypay.ao/developer",
       helpText: "Credenciais de API e GPO obtidas no portal de desenvolvedores da AppyPay Angola.",
     },
@@ -145,26 +154,9 @@ export function CredentialDrawer({
       category: "Desenvolvimento",
       type: "oauth",
       presetId: "github",
-      logo: (cn = "w-4 h-4") => (
-        <svg className={cn} fill="currentColor" viewBox="0 0 24 24">
-          <path fillRule="evenodd" clipRule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
-        </svg>
-      ),
+      logo: (cn = "w-4 h-4") => <GitHubLogo className={cn} />,
       helpUrl: "https://github.com/settings/developers",
       helpText: "Crie um OAuth App no GitHub Developer Settings para autorizar operações de repositório e utilizador.",
-    },
-    {
-      id: "deepseek",
-      name: "DeepSeek",
-      subtitle: "Chave de API LLM Oficial",
-      category: "IA & Modelos",
-      type: "manual",
-      manualType: "DEEPSEEK",
-      logo: (cn = "w-4 h-4") => (
-        <span className="font-bold text-[11px] text-blue-600 dark:text-blue-400">DS</span>
-      ),
-      helpUrl: "https://platform.deepseek.com/api_keys",
-      helpText: "Chave de API obtida no painel de desenvolvedor da DeepSeek (sk-...).",
     },
     {
       id: "openai",
@@ -173,11 +165,42 @@ export function CredentialDrawer({
       category: "IA & Modelos",
       type: "manual",
       manualType: "OPENAI",
-      logo: (cn = "w-4 h-4") => (
-        <span className="font-bold text-[11px] text-emerald-600 dark:text-emerald-400">AI</span>
-      ),
+      logo: (cn = "w-4 h-4") => <OpenAILogo className={cn} />,
       helpUrl: "https://platform.openai.com/api-keys",
       helpText: "Chave secreta obtida na plataforma OpenAI (sk-...).",
+    },
+    {
+      id: "deepseek",
+      name: "DeepSeek",
+      subtitle: "Chave de API LLM Oficial",
+      category: "IA & Modelos",
+      type: "manual",
+      manualType: "DEEPSEEK",
+      logo: (cn = "w-4 h-4") => <DeepSeekLogo className={cn} />,
+      helpUrl: "https://platform.deepseek.com/api_keys",
+      helpText: "Chave de API obtida no painel de desenvolvedor da DeepSeek (sk-...).",
+    },
+    {
+      id: "gemini",
+      name: "Google Gemini",
+      subtitle: "Gemini 1.5 Flash / Pro API",
+      category: "IA & Modelos",
+      type: "manual",
+      manualType: "GOOGLE_GEMINI",
+      logo: (cn = "w-4 h-4") => <GeminiLogo className={cn} />,
+      helpUrl: "https://aistudio.google.com/app/apikey",
+      helpText: "Chave de API obtida no Google AI Studio (AIza...).",
+    },
+    {
+      id: "anthropic",
+      name: "Anthropic Claude",
+      subtitle: "Claude 3.5 Sonnet & Haiku",
+      category: "IA & Modelos",
+      type: "manual",
+      manualType: "ANTHROPIC",
+      logo: (cn = "w-4 h-4") => <AnthropicLogo className={cn} />,
+      helpUrl: "https://console.anthropic.com/settings/keys",
+      helpText: "Chave de API obtida no console da Anthropic (sk-ant-...).",
     },
     {
       id: "elevenlabs",
@@ -186,9 +209,7 @@ export function CredentialDrawer({
       category: "IA & Modelos",
       type: "manual",
       manualType: "ELEVENLABS",
-      logo: (cn = "w-4 h-4") => (
-        <span className="font-mono font-bold text-[11px] text-foreground">II</span>
-      ),
+      logo: (cn = "w-4 h-4") => <ElevenLabsLogo className={cn} />,
       helpUrl: "https://elevenlabs.io/app/speech-synthesis",
       helpText: "Chave de API obtida nas definições de perfil da ElevenLabs.",
     },
@@ -199,9 +220,7 @@ export function CredentialDrawer({
       category: "Produtividade",
       type: "oauth",
       presetId: "notion",
-      logo: (cn = "w-4 h-4") => (
-        <span className="font-serif font-bold text-[12px] text-foreground">N</span>
-      ),
+      logo: (cn = "w-4 h-4") => <NotionLogo className={cn} />,
       helpUrl: "https://www.notion.so/my-integrations",
       helpText: "OAuth Client ID e Client Secret obtidos no Notion Developer Portal.",
     },
@@ -212,9 +231,7 @@ export function CredentialDrawer({
       category: "Comunicação",
       type: "oauth",
       presetId: "slack",
-      logo: (cn = "w-4 h-4") => (
-        <span className="font-bold text-[12px] text-rose-600 dark:text-rose-400">#</span>
-      ),
+      logo: (cn = "w-4 h-4") => <SlackLogo className={cn} />,
       helpUrl: "https://api.slack.com/apps",
       helpText: "Crie um Slack App com permissões de chat:write e canais públicos.",
     },
@@ -225,11 +242,39 @@ export function CredentialDrawer({
       category: "Produtividade",
       type: "oauth",
       presetId: "microsoft",
-      logo: (cn = "w-4 h-4") => (
-        <span className="font-bold text-[11px] text-sky-600 dark:text-sky-400">田</span>
-      ),
+      logo: (cn = "w-4 h-4") => <MicrosoftLogo className={cn} />,
       helpUrl: "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps",
       helpText: "Aplicação registada no Microsoft Entra ID (Azure AD).",
+    },
+    {
+      id: "postgresql",
+      name: "PostgreSQL",
+      subtitle: "Base de Dados Relacional",
+      category: "Bancos de Dados",
+      type: "manual",
+      manualType: "POSTGRESQL",
+      logo: (cn = "w-4 h-4") => <PostgreSQLLogo className={cn} />,
+      helpText: "String de conexão ou credenciais de acesso ao PostgreSQL.",
+    },
+    {
+      id: "mysql",
+      name: "MySQL",
+      subtitle: "Base de Dados Relacional",
+      category: "Bancos de Dados",
+      type: "manual",
+      manualType: "MYSQL",
+      logo: (cn = "w-4 h-4") => <MySQLLogo className={cn} />,
+      helpText: "String de conexão ou credenciais de acesso ao MySQL.",
+    },
+    {
+      id: "redis",
+      name: "Redis",
+      subtitle: "Cache & In-Memory Store",
+      category: "Bancos de Dados",
+      type: "manual",
+      manualType: "REDIS",
+      logo: (cn = "w-4 h-4") => <RedisLogo className={cn} />,
+      helpText: "URL de conexão ou password do servidor Redis.",
     },
     {
       id: "custom-oauth",

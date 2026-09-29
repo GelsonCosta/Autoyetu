@@ -19,6 +19,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/tools"
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/validator"
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/web"
+	"github.com/gelsoncosta/autoyetu/internal/model"
 	json "github.com/goccy/go-json"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -156,7 +157,10 @@ func (s *Service) ProcessChatStream(
 
 	var history []domain.ChatMessage
 	if convID != "" {
-		_, _ = s.conversationRepo.GetOrCreateConversation(ctx, convID, req.WorkflowID, req.WorkspaceID, req.Prompt)
+		_, _ = s.conversationRepo.GetOrCreateConversation(ctx, convID, domain.ConversationScope{
+			Kind:       model.ConversationScopeWorkflow,
+			WorkflowID: req.WorkflowID,
+		}, req.WorkspaceID, req.Prompt)
 		history = s.loadConversationHistory(ctx, convID)
 	}
 
@@ -225,9 +229,9 @@ func (s *Service) ProcessChatStream(
 	webSearch := webFetch && s.web.CanSearch() && req.AllowWebSearch
 
 	systemPrompt := llm.BuildSystemPrompt(enriched, llm.PromptOptions{
-		ToolsEnabled: toolsEnabled,
-		LeanCatalog:  toolsEnabled && envFlag("AI_COPILOT_LEAN_PROMPT"),
-		FetchEnabled: webFetch,
+		ToolsEnabled:  toolsEnabled,
+		LeanCatalog:   toolsEnabled && envFlag("AI_COPILOT_LEAN_PROMPT"),
+		FetchEnabled:  webFetch,
 		SearchEnabled: webSearch,
 	})
 	userPrompt := llm.BuildUserPromptPayload(req, recipeHint(recipe))
@@ -716,10 +720,14 @@ func hostOf(raw string) string {
 }
 
 // toolResultSummary renders a short outcome for the UI.
+//
+// Devolve "" quando não há nada de concreto a dizer. O fallback era a palavra "concluído", que não
+// informa nada e ainda ocupava o lugar do texto útil na linha: a UI mostrava "concluído" em vez do
+// que a ferramenta tinha feito. Sem conteúdo, o frontend mostra só a descrição da ação.
 func toolResultSummary(name string, payload string) string {
 	var decoded map[string]any
 	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
-		return "concluído"
+		return ""
 	}
 
 	if message, ok := decoded["error"].(string); ok && message != "" {
@@ -748,7 +756,7 @@ func toolResultSummary(name string, payload string) string {
 		}
 	}
 
-	return "concluído"
+	return ""
 }
 
 func argValue(args map[string]any, key string) string {

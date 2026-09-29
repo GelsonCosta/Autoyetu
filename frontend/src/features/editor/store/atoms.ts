@@ -153,6 +153,11 @@ export const aiAssistantAutoApplyAtom = atom<boolean>(false);
  */
 export const aiAssistantWebSearchAtom = atom<boolean>(false);
 export const aiAssistantConversationIdAtom = atom<string | null>(null);
-export const aiAssistantToolActivityAtom = atom<{ tool: string; status: string; summary: string }[]>([]);
+// summary: o que a ferramenta está a fazer, escrito na abertura da chamada.
+// result:  o desfecho, escrito no fecho. São coisas diferentes e a linha mostra as duas — o
+//          desfecho sozinho dizia "concluído" sem dizer de quê.
+export const aiAssistantToolActivityAtom = atom<
+  { tool: string; status: string; summary: string; result?: string }[]
+>([]);
 
 

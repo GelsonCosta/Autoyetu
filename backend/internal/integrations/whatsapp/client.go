@@ -327,4 +327,3 @@ func MarkdownToWhatsAppFormat(input string) string {
 
 	return strings.TrimSpace(text)
 }
-

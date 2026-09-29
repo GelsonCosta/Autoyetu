@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/domain"
+	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 )
 
 func TestValidatorHealsHandlesAndNodes(t *testing.T) {
@@ -33,14 +34,14 @@ func TestValidatorHealsHandlesAndNodes(t *testing.T) {
 			{
 				Source:       "n1",
 				Target:       "n2",
-				SourceHandle: "yes", // should heal to "true"
+				SourceHandle: "yes",   // should heal to "true"
 				TargetHandle: "input", // should heal to "main"
 			},
 			{
 				Source:       "n1",
 				Target:       "n3",
 				SourceHandle: "false_case", // should heal to "false"
-				TargetHandle: "", // should heal to "main"
+				TargetHandle: "",           // should heal to "main"
 			},
 			{
 				Source: "n1",
@@ -239,3 +240,131 @@ func TestValidatorEnsureTrigger(t *testing.T) {
 		t.Errorf("expected zero-edge healing to connect OPENAI_CHAT_MODEL to AI_AGENT")
 	}
 }
+
+func TestValidatorHealsMergeTargetHandles(t *testing.T) {
+	reg := node_definition.NewNodeRegistry()
+	reg.Register(node_definition.MergeNodeDescriptor, nil)
+	node_definition.SetGlobalRegistry(reg)
+
+	graph := &domain.GeneratedWorkflowGraph{
+		Nodes: []domain.GeneratedNode{
+			{ID: "trigger", Type: "MANUAL_TRIGGER"},
+			{ID: "branch_a", Type: "CODE"},
+			{ID: "branch_b", Type: "CODE"},
+			{ID: "merge", Type: "MERGE"},
+		},
+		Edges: []domain.GeneratedEdge{
+			{ID: "e1", Source: "trigger", Target: "branch_a", SourceHandle: "main", TargetHandle: "main"},
+			{ID: "e2", Source: "trigger", Target: "branch_b", SourceHandle: "main", TargetHandle: "main"},
+			// Both edges arrive with "main" which does not exist on MERGE
+			{ID: "e3", Source: "branch_a", Target: "merge", SourceHandle: "main", TargetHandle: "main"},
+			{ID: "e4", Source: "branch_b", Target: "merge", SourceHandle: "main", TargetHandle: "main"},
+		},
+	}
+
+	validator := NewGraphValidator()
+	if err := validator.ValidateAndHeal(graph, "ws-1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var mergeID string
+	for _, n := range graph.Nodes {
+		if n.Type == "MERGE" {
+			mergeID = n.ID
+			break
+		}
+	}
+
+	var mergeEdges []domain.GeneratedEdge
+	for _, e := range graph.Edges {
+		if e.Target == mergeID {
+			mergeEdges = append(mergeEdges, e)
+		}
+	}
+
+	if len(mergeEdges) != 2 {
+		t.Fatalf("expected 2 edges targeting merge, got %d", len(mergeEdges))
+	}
+
+	if mergeEdges[0].TargetHandle != "input_0" {
+		t.Errorf("expected first edge to have targetHandle 'input_0', got %q", mergeEdges[0].TargetHandle)
+	}
+	if mergeEdges[1].TargetHandle != "input_1" {
+		t.Errorf("expected second edge to have targetHandle 'input_1', got %q", mergeEdges[1].TargetHandle)
+	}
+
+	// Validate should report 0 issues on targetHandle
+	issues := validator.Validate(graph, "ws-1")
+	for _, issue := range issues {
+		if issue.Field == "targetHandle" {
+			t.Errorf("did not expect targetHandle issue after healing, got: %v", issue)
+		}
+	}
+}
+
+func TestValidateEdgesRejectsInvalidTargetHandle(t *testing.T) {
+	reg := node_definition.NewNodeRegistry()
+	reg.Register(node_definition.MergeNodeDescriptor, nil)
+	node_definition.SetGlobalRegistry(reg)
+
+	graph := &domain.GeneratedWorkflowGraph{
+		Nodes: []domain.GeneratedNode{
+			{ID: "trigger", Type: "MANUAL_TRIGGER"},
+			{ID: "merge", Type: "MERGE"},
+		},
+		Edges: []domain.GeneratedEdge{
+			{ID: "e1", Source: "trigger", Target: "merge", SourceHandle: "main", TargetHandle: "invalid_socket"},
+		},
+	}
+
+	validator := NewGraphValidator()
+	issues := validator.Validate(graph, "ws-1")
+
+	var found bool
+	for _, issue := range issues {
+		if issue.Field == "targetHandle" && issue.NodeID == "merge" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("expected validation issue for invalid targetHandle on MERGE node, got %v", issues)
+	}
+}
+
+func TestValidateMergeDeadlocksCatchesExclusiveSwitchBranches(t *testing.T) {
+	graph := &domain.GeneratedWorkflowGraph{
+		Nodes: []domain.GeneratedNode{
+			{ID: "trigger", Type: "MANUAL_TRIGGER"},
+			{ID: "switch", Type: "SWITCH", Data: map[string]any{
+				"cases": []any{map[string]any{"name": "case_0", "value": "A"}, map[string]any{"name": "case_1", "value": "B"}},
+			}},
+			{ID: "branch_a", Type: "CODE"},
+			{ID: "branch_b", Type: "CODE"},
+			{ID: "merge", Type: "MERGE"},
+		},
+		Edges: []domain.GeneratedEdge{
+			{ID: "e1", Source: "trigger", Target: "switch", SourceHandle: "main", TargetHandle: "main"},
+			{ID: "e2", Source: "switch", Target: "branch_a", SourceHandle: "case_0", TargetHandle: "main"},
+			{ID: "e3", Source: "switch", Target: "branch_b", SourceHandle: "case_1", TargetHandle: "main"},
+			{ID: "e4", Source: "branch_a", Target: "merge", SourceHandle: "main", TargetHandle: "input_0"},
+			{ID: "e5", Source: "branch_b", Target: "merge", SourceHandle: "main", TargetHandle: "input_1"},
+		},
+	}
+
+	validator := NewGraphValidator()
+	issues := validator.Validate(graph, "ws-1")
+
+	var deadlockFound bool
+	for _, issue := range issues {
+		if issue.Code == "MERGE_EXCLUSIVE_BRANCH_DEADLOCK" && issue.NodeID == "merge" {
+			deadlockFound = true
+			break
+		}
+	}
+	if !deadlockFound {
+		t.Fatalf("expected MERGE_EXCLUSIVE_BRANCH_DEADLOCK error, got: %v", issues)
+	}
+}
+
+

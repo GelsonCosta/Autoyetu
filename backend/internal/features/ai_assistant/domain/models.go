@@ -112,19 +112,19 @@ type GeneratedWorkflowGraph struct {
 type StreamEventType string
 
 const (
-	EventThinking           StreamEventType = "thinking"
-	EventThinkingChunk      StreamEventType = "thinking_chunk"
-	EventToken              StreamEventType = "token"
-	EventToolActivity       StreamEventType = "tool_activity"
-	EventConversation       StreamEventType = "conversation"
-	EventPlanReady          StreamEventType = "plan_ready"
-	EventApplyStart         StreamEventType = "apply_start"
-	EventNodeAdded          StreamEventType = "node_added"
-	EventEdgeAdded          StreamEventType = "edge_added"
-	EventLayoutApplied      StreamEventType = "layout_applied"
-	EventWarning            StreamEventType = "warning"
-	EventCompleted          StreamEventType = "completed"
-	EventError              StreamEventType = "error"
+	EventThinking      StreamEventType = "thinking"
+	EventThinkingChunk StreamEventType = "thinking_chunk"
+	EventToken         StreamEventType = "token"
+	EventToolActivity  StreamEventType = "tool_activity"
+	EventConversation  StreamEventType = "conversation"
+	EventPlanReady     StreamEventType = "plan_ready"
+	EventApplyStart    StreamEventType = "apply_start"
+	EventNodeAdded     StreamEventType = "node_added"
+	EventEdgeAdded     StreamEventType = "edge_added"
+	EventLayoutApplied StreamEventType = "layout_applied"
+	EventWarning       StreamEventType = "warning"
+	EventCompleted     StreamEventType = "completed"
+	EventError         StreamEventType = "error"
 )
 
 // StreamEvent represents a single event pushed down the SSE stream to animate the UI
@@ -235,7 +235,9 @@ type WorkspaceContextResponse struct {
 // AIConversationDTO represents a conversation session for API responses
 type AIConversationDTO struct {
 	ID          string         `json:"id"`
-	WorkflowID  string         `json:"workflowId"`
+	Scope       string         `json:"scope,omitempty"`
+	WorkflowID  string         `json:"workflowId,omitempty"`
+	NodeID      string         `json:"nodeId,omitempty"`
 	WorkspaceID string         `json:"workspaceId"`
 	Title       string         `json:"title"`
 	CreatedAt   time.Time      `json:"createdAt"`

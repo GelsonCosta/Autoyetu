@@ -37,15 +37,15 @@ func TestResolveNodeTypeUsesRegistryFirst(t *testing.T) {
 	newResolveTestRegistry()
 
 	cases := map[string]string{
-		"HTTP_REQUEST":            "HTTP_REQUEST",
-		"http_request":            "HTTP_REQUEST",
-		"if":                      "IF",
-		"IF_CONDITION":            "IF",
-		"HTTP":                    "HTTP_REQUEST",
-		"REST_API":                "HTTP_REQUEST",
-		"GOOGLE_SHEETS_APPEND":    "GOOGLE_SHEETS_APPEND_ROW",
-		"google sheets append":    "GOOGLE_SHEETS_APPEND_ROW",
-		"CUSTOM_VALIDAR_NIF":      "CUSTOM_VALIDAR_NIF",
+		"HTTP_REQUEST":         "HTTP_REQUEST",
+		"http_request":         "HTTP_REQUEST",
+		"if":                   "IF",
+		"IF_CONDITION":         "IF",
+		"HTTP":                 "HTTP_REQUEST",
+		"REST_API":             "HTTP_REQUEST",
+		"GOOGLE_SHEETS_APPEND": "GOOGLE_SHEETS_APPEND_ROW",
+		"google sheets append": "GOOGLE_SHEETS_APPEND_ROW",
+		"CUSTOM_VALIDAR_NIF":   "CUSTOM_VALIDAR_NIF",
 	}
 
 	for input, expected := range cases {
@@ -127,9 +127,16 @@ func TestAllowedOutputHandlesIncludesRegistryPorts(t *testing.T) {
 		index[handle] = true
 	}
 
-	for _, expected := range []string{"main", "true", "false", "kept", "discarded"} {
+	for _, expected := range []string{"main", "true", "false", "done", "error"} {
 		if !index[expected] {
 			t.Errorf("expected handle %q in %v", expected, handles)
+		}
+	}
+
+	// O FILTER tem uma porta só desde que os dois conjuntos passaram a viajar no mesmo contexto.
+	for _, gone := range []string{"kept", "discarded"} {
+		if index[gone] {
+			t.Errorf("handle %q já não existe em nenhum nó, não devia ser oferecido: %v", gone, handles)
 		}
 	}
 }

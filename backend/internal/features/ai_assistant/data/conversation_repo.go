@@ -27,14 +27,15 @@ func NewConversationRepository(db *gorm.DB) *ConversationRepository {
 func (r *ConversationRepository) GetOrCreateConversation(
 	ctx context.Context,
 	id string,
-	workflowID string,
+	scope domain.ConversationScope,
 	workspaceID string,
 	title string,
 ) (*domain.AIConversationDTO, error) {
 	if r.db == nil {
 		return &domain.AIConversationDTO{
 			ID:          id,
-			WorkflowID:  workflowID,
+			Scope:       scope.Kind,
+			WorkflowID:  scope.WorkflowID,
 			WorkspaceID: workspaceID,
 			Title:       title,
 			CreatedAt:   time.Now(),
@@ -64,12 +65,14 @@ func (r *ConversationRepository) GetOrCreateConversation(
 	}
 
 	conv = model.AIConversation{
-		ID:          id,
-		WorkflowID:  workflowID,
-		WorkspaceID: workspaceID,
-		Title:       title,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
+		ID:           id,
+		Scope:        scope.Kind,
+		WorkflowID:   optionalID(scope.WorkflowID),
+		CustomNodeID: optionalID(scope.NodeID),
+		WorkspaceID:  workspaceID,
+		Title:        title,
+		CreatedAt:    time.Now(),
+		UpdatedAt:    time.Now(),
 	}
 
 	if err := r.db.WithContext(ctx).Create(&conv).Error; err != nil {
@@ -261,14 +264,15 @@ func decodeJSON(raw datatypes.JSON) any {
 	return decoded
 }
 
-func (r *ConversationRepository) ListConversations(ctx context.Context, workflowID string) ([]domain.AIConversationDTO, error) {
-	if r.db == nil || workflowID == "" {
+func (r *ConversationRepository) ListConversations(ctx context.Context, scope domain.ConversationScope) ([]domain.AIConversationDTO, error) {
+	column, value := scopeColumn(scope)
+	if r.db == nil || value == "" {
 		return []domain.AIConversationDTO{}, nil
 	}
 
 	var convs []model.AIConversation
 	if err := r.db.WithContext(ctx).
-		Where("workflow_id = ?", workflowID).
+		Where("scope = ? AND "+column+" = ?", scope.Kind, value).
 		Order("updated_at desc").
 		Limit(20).
 		Find(&convs).Error; err != nil {
@@ -285,7 +289,9 @@ func (r *ConversationRepository) ListConversations(ctx context.Context, workflow
 func mapConversationToDTO(c *model.AIConversation) *domain.AIConversationDTO {
 	dto := &domain.AIConversationDTO{
 		ID:          c.ID,
-		WorkflowID:  c.WorkflowID,
+		Scope:       c.Scope,
+		WorkflowID:  derefID(c.WorkflowID),
+		NodeID:      derefID(c.CustomNodeID),
 		WorkspaceID: c.WorkspaceID,
 		Title:       c.Title,
 		CreatedAt:   c.CreatedAt,
@@ -310,4 +316,29 @@ func mapConversationToDTO(c *model.AIConversation) *domain.AIConversationDTO {
 		})
 	}
 	return dto
+}
+
+// scopeColumn is the column a scope's id lives in. Asking with the wrong one returns nothing rather
+// than someone else's threads, which is the failure mode worth designing against.
+func scopeColumn(scope domain.ConversationScope) (string, string) {
+	if scope.Kind == model.ConversationScopeNode {
+		return "custom_node_id", scope.NodeID
+	}
+	return "workflow_id", scope.WorkflowID
+}
+
+// optionalID stores an empty id as NULL. The columns are uuid, and an empty string is not a uuid —
+// the insert would be rejected outright rather than storing something meaningless.
+func optionalID(id string) *string {
+	if id == "" {
+		return nil
+	}
+	return &id
+}
+
+func derefID(id *string) string {
+	if id == nil {
+		return ""
+	}
+	return *id
 }

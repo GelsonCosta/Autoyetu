@@ -45,6 +45,7 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
             // Compatibilidade retroativa: expõe os itens de entrada como 'items' no escopo global,
             // sem precisar injetar o array pesado no contexto do template engine.
             var items = __input;
+            try { globalThis.items = __input; } catch(__e) {}
 
             // ─── 2. Captura de console.log ───
             var console = {
@@ -74,13 +75,13 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
             };
 
             // ─── 4. Variáveis de Contexto globais do Autoyetu ───
-            var $context  = __context;
-            var $node     = __context;
+            var $context  = __context || {};
+            var $node     = __context || {};
             var $workflow = { id: "` + opts.WorkflowID + `" };
             var $execution = { id: "` + opts.ExecutionID + `" };
-            var $json     = __context;
-            var $params   = __context.$params || {};
-            var $credentials = __context.$credentials || {};
+            var $json     = __context || {};
+            var $params   = (__context && __context.$params) || {};
+            var $credentials = (__context && __context.$credentials) || {};
 
             // ─── 5. API $http (Chama o node HTTP nativo do Autoyetu) ───
             var $http = function(config) {
@@ -161,8 +162,8 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
                     }
                 }
 
-                var __paramNames = ["$input", "$context", "$node", "$workflow", "$execution", "console", "$http", "$now", "$uuid", "$json", "$params", "$credentials", "btoa", "atob", "base64UrlEncode", "TextEncoder"];
-                var __paramValues = [$input, $context, $node, $workflow, $execution, console, $http, $now, $uuid, $json, $params, $credentials, btoa, atob, base64UrlEncode, TextEncoder];
+                var __paramNames = ["$input", "items", "$context", "$node", "$workflow", "$execution", "console", "$http", "$now", "$uuid", "$json", "$params", "$credentials", "btoa", "atob", "base64UrlEncode", "TextEncoder"];
+                var __paramValues = [$input, items, $context, $node, $workflow, $execution, console, $http, $now, $uuid, $json, $params, $credentials, btoa, atob, base64UrlEncode, TextEncoder];
 
                 var AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
                 var userFn = AsyncFunction.apply(null, __paramNames.concat(["` + escapedUserCode + `"]));
@@ -184,6 +185,7 @@ func buildJSWrapper(userCode, inputJSON, contextJSON string, opts ExecOptions) s
                 }
                 __result = null;
             } finally {
+                try { delete globalThis.items; } catch(__e) {}
                 for (var __i = 0; __i < __injectedKeys.length; __i++) {
                     try {
                         delete globalThis[__injectedKeys[__i]];

@@ -11,6 +11,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/features/execution"
 	"github.com/gelsoncosta/autoyetu/internal/features/folder"
 	"github.com/gelsoncosta/autoyetu/internal/features/metrics"
+	"github.com/gelsoncosta/autoyetu/internal/features/node_assistant"
 	"github.com/gelsoncosta/autoyetu/internal/features/node_catalog"
 	"github.com/gelsoncosta/autoyetu/internal/features/oauth_app"
 	"github.com/gelsoncosta/autoyetu/internal/features/schedule"
@@ -72,6 +73,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	nodeCatalogService := node_catalog.NewService(app.NodeRegistry, app.DB)
 	metricsService := metrics.NewService(app.DB, app.WorkerPool)
 	aiAssistantService := ai_assistant.NewService(app.DB)
+	nodeAssistantService := node_assistant.NewService(app.DB)
 
 	// 4. Instantiate Feature Handlers
 	authHandler := auth.NewHandler(authService)
@@ -88,6 +90,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	nodeCatalogHandler := node_catalog.NewHandler(nodeCatalogService, app.NodeRegistry)
 	metricsHandler := metrics.NewHandler(metricsService)
 	aiAssistantHandler := ai_assistant.NewHandler(aiAssistantService)
+	nodeAssistantHandler := node_assistant.NewHandler(nodeAssistantService)
 
 	// 5. Public Routes
 	publicApi := r.Group("/api")
@@ -121,6 +124,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 		node_catalog.RegisterRoutes(protectedApi, nodeCatalogHandler)
 		metrics.RegisterRoutes(protectedApi, metricsHandler)
 		ai_assistant.RegisterRoutes(protectedApi, aiAssistantHandler)
+		node_assistant.RegisterRoutes(protectedApi, nodeAssistantHandler)
 	}
 
 	return r

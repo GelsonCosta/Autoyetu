@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/realtime"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
+	json "github.com/goccy/go-json"
 )
 
 type StreamChunkType string

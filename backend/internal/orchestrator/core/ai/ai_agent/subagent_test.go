@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	json "github.com/goccy/go-json"
 )
 
 func TestSubAgentRecursionLimit(t *testing.T) {

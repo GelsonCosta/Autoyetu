@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	defaultAPIVersion = "2024-04"
+	defaultAPIVersion  = "2024-04"
 	shopifyIconDefault = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg"
 )
 

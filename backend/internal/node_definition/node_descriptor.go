@@ -66,10 +66,9 @@ type NodeProperty struct {
 
 // LoadOptions diz ao frontend como e onde buscar as opções dinâmicas
 type LoadOptions struct {
-	ResourceType string            `json:"resourceType"`          // ex: "gmail_labels", "gmail_drafts"
+	ResourceType string            `json:"resourceType"`        // ex: "gmail_labels", "gmail_drafts"
 	DependsOn    map[string]string `json:"dependsOn,omitempty"` // ex: {"credentialId": "credentialId"}
 }
-
 
 // OptionValue represents a selectable option.
 type OptionValue struct {
@@ -135,5 +134,3 @@ func (d NodeDescriptor) GetAIToolMetadata(data map[string]any) AIToolMetadata {
 func (d NodeDescriptor) GetEffectiveToolDescription(data map[string]any) string {
 	return d.GetAIToolMetadata(data).FullPrompt
 }
-
-

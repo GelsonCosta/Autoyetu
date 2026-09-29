@@ -1,4 +1,8 @@
-import { CustomNode } from "../types/custom-node.types";
+import {
+  CustomNode,
+  CustomNodeTestResult,
+  TestCustomNodeInput,
+} from "../types/custom-node.types";
 import { clientFetchApi } from "@/lib/client-api";
 
 export const getCustomNodes = async (folderId?: string): Promise<CustomNode[]> => {
@@ -89,4 +93,22 @@ export const importCustomNodes = async (input: any) => {
   });
   if (response?.error) throw new Error(response.error);
   return response;
+};
+
+/**
+ * Runs a node definition as it currently stands in the editor — unsaved and unpublished.
+ *
+ * Nothing is persisted either side: a node only becomes a usable type once published, so without
+ * this the only way to find out whether the code worked was to publish a version and wire it into
+ * a workflow.
+ */
+export const testCustomNode = async (
+  input: TestCustomNodeInput,
+): Promise<CustomNodeTestResult> => {
+  const response = await clientFetchApi("/custom-nodes/test", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  if (response?.error && !response.logs) throw new Error(response.error);
+  return response as CustomNodeTestResult;
 };

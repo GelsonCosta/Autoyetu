@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	driveAPIBaseURL   = "https://www.googleapis.com/drive/v3"
-	driveUploadURL    = "https://www.googleapis.com/upload/drive/v3/files"
-	driveIconDefault  = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-drive/default.svg"
+	driveAPIBaseURL  = "https://www.googleapis.com/drive/v3"
+	driveUploadURL   = "https://www.googleapis.com/upload/drive/v3/files"
+	driveIconDefault = "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google-drive/default.svg"
 )
 
 var driveHTTPClient = &http.Client{

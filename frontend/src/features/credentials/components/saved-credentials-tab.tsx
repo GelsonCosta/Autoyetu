@@ -45,6 +45,7 @@ import {
   reconnectOAuthCredentialAction,
 } from "../actions/credential.actions";
 import { getOAuthPresetByApp } from "../config/oauth-presets";
+import { getCredentialLogo } from "../config/credential-icons";
 import { Credential, CredentialListResponse } from "../types/credential.types";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
@@ -241,11 +242,7 @@ export function SavedCredentialsTab({
                     <TableCell className="font-medium py-2.5 px-3 sm:px-4 min-w-0 max-w-0">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="p-1 rounded bg-muted/60 border shrink-0 flex items-center justify-center">
-                          {isOAuth ? (
-                            preset.logo("w-3.5 h-3.5")
-                          ) : (
-                            <KeyRound className="w-3.5 h-3.5 text-primary" />
-                          )}
+                          {getCredentialLogo(cred, "w-3.5 h-3.5")}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div 

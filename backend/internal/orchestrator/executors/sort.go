@@ -3,6 +3,7 @@ package executors
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 )
@@ -17,9 +18,10 @@ func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 
 	sortField := cleanPath(getStr(params.Data, "sortField", ""))
 	order, _ := params.Data["order"].(string)
-	if order == "" {
-		order = "ascending"
-	}
+	// Descending has to be asked for explicitly. Testing for "ascending" instead meant every other
+	// value — "asc", "ASC", a typo, a default from another tool's vocabulary — silently sorted the
+	// other way round, which is the kind of wrong that looks like a working node.
+	descending := strings.EqualFold(order, "descending") || strings.EqualFold(order, "desc")
 
 	sort.Slice(arr, func(i, j int) bool {
 		itemA := arr[i]
@@ -42,10 +44,10 @@ func SortExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 			}
 		}
 
-		if order == "ascending" {
-			return less
+		if descending {
+			return !less
 		}
-		return !less
+		return less
 	})
 
 	newCtx := setPathInContext(params.Context, arrayPath, arr)

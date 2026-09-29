@@ -55,12 +55,24 @@ func (s Step) EffectiveCapability() string {
 	return s.Type
 }
 
-// Connection links two steps through an optional branch handle.
+// Connection links two steps through an optional branch handle and optional target port.
 type Connection struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	// Branch is the source handle: main (default), true/false for IF, item/done for LOOP, etc.
 	Branch string `json:"branch,omitempty"`
+	// TargetPort is the target handle (e.g. "input_0", "input_1" for MERGE, or satellite sockets).
+	TargetPort string `json:"targetPort,omitempty"`
+	// TargetHandle is accepted as an alias of TargetPort for flexibility with LLM responses.
+	TargetHandle string `json:"targetHandle,omitempty"`
+}
+
+// EffectiveTargetPort returns the explicitly declared target port/handle, if any.
+func (c Connection) EffectiveTargetPort() string {
+	if c.TargetPort != "" {
+		return c.TargetPort
+	}
+	return c.TargetHandle
 }
 
 // Node is a fully materialized node as produced by the legacy contract.

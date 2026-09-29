@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	kambaAPIBaseURL = "https://api.kambasms.ao"
+	kambaAPIBaseURL  = "https://api.kambasms.ao"
 	kambaIconDefault = "https://kambasms.ao/apple-touch-icon.png"
 )
 

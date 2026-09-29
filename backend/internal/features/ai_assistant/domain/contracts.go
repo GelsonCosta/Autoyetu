@@ -124,12 +124,23 @@ type ICredentialResolver interface {
 	ResolveAndBindCredentials(ctx context.Context, workspaceID string, graph *GeneratedWorkflowGraph) ([]string, error)
 }
 
+// ConversationScope identifies what a copilot thread is about.
+//
+// Exactly one of the ids is set. It is a struct rather than a bare workflow id so the node copilot
+// can use the same repository: history, rewind and listing are identical problems, and a second
+// copy of them is the one that would rot.
+type ConversationScope struct {
+	Kind       string // model.ConversationScopeWorkflow or model.ConversationScopeNode
+	WorkflowID string
+	NodeID     string
+}
+
 // IConversationRepository manages persistence of copilot chats in PostgreSQL
 type IConversationRepository interface {
-	GetOrCreateConversation(ctx context.Context, id string, workflowID string, workspaceID string, title string) (*AIConversationDTO, error)
+	GetOrCreateConversation(ctx context.Context, id string, scope ConversationScope, workspaceID string, title string) (*AIConversationDTO, error)
 	SaveMessage(ctx context.Context, msg AIMessageDTO) error
 	GetConversationHistory(ctx context.Context, conversationID string) ([]AIMessageDTO, error)
-	ListConversations(ctx context.Context, workflowID string) ([]AIConversationDTO, error)
+	ListConversations(ctx context.Context, scope ConversationScope) ([]AIConversationDTO, error)
 	// RewindConversation removes every message after the target one and returns it, so the editor
 	// can be restored to that point in the conversation.
 	RewindConversation(ctx context.Context, conversationID string, messageID string) (*AIMessageDTO, error)

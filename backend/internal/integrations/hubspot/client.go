@@ -185,8 +185,8 @@ func hubspotRequest(ctx context.Context, token, method, endpoint string, query u
 
 	if resp.StatusCode >= 400 {
 		var hsErr struct {
-			Status  string `json:"status"`
-			Message string `json:"message"`
+			Status   string `json:"status"`
+			Message  string `json:"message"`
 			Category string `json:"category"`
 		}
 		if err := json.Unmarshal(respBody, &hsErr); err == nil && hsErr.Message != "" {

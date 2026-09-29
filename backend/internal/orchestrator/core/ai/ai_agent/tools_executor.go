@@ -863,4 +863,3 @@ func extractOutputText(res any) string {
 	}
 	return fmt.Sprint(res)
 }
-

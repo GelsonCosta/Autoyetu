@@ -152,7 +152,17 @@ export function VisualPropertyBuilder({ properties, onChange }: VisualPropertyBu
                           <Label className="text-xs">Tipo de Dados</Label>
                           <Select
                             value={prop.type}
-                            onValueChange={(val: any) => handleUpdateProperty(idx, { type: val })}
+                            onValueChange={(val: any) => {
+                              // The executors look the credential up under the literal key
+                              // "credentialId" (see http_request.go / custom_code.go), so a field
+                              // named anything else renders, saves, and is then silently ignored at
+                              // run time. Naming it here is the only place the user can get it wrong.
+                              const patch: Partial<NodeProperty> =
+                                val === "credential" && !prop.name.toLowerCase().includes("credential")
+                                  ? { type: val, name: "credentialId" }
+                                  : { type: val };
+                              handleUpdateProperty(idx, patch);
+                            }}
                           >
                             <SelectTrigger className="h-8 text-xs">
                               <SelectValue />
@@ -165,6 +175,11 @@ export function VisualPropertyBuilder({ properties, onChange }: VisualPropertyBu
                               <SelectItem value="json">Objeto JSON (json)</SelectItem>
                               <SelectItem value="keyValuePairs">Chave/Valor (keyValuePairs)</SelectItem>
                               <SelectItem value="collection">Coleção (collection)</SelectItem>
+                              {/* These two are rendered by DynamicNodeForm but were missing here, so
+                                  the only way to declare them was to hand-edit the descriptor JSON —
+                                  and the JSON schema went as far as rejecting them. */}
+                              <SelectItem value="credential">Credencial do Workspace</SelectItem>
+                              <SelectItem value="resourceLocator">Recurso Externo (resourceLocator)</SelectItem>
                             </SelectContent>
                           </Select>
                         </div>

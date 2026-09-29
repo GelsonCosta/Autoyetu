@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
+	json "github.com/goccy/go-json"
 	"gorm.io/gorm"
 )
 

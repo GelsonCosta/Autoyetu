@@ -66,3 +66,31 @@ export interface ImportCustomNodesResult {
   skipped_count: number;
   copies_created: number;
 }
+
+/**
+ * What running a node definition in isolation produced.
+ *
+ * `error` arrives with a 200: a node that fails is a result to read, not a broken request, and the
+ * editor shows it beside the output rather than as a network failure.
+ */
+export interface CustomNodeTestResult {
+  /** The value the next node would receive, under the node's own variable name. */
+  output: any;
+  /** The executor's whole context — the bookkeeping around `output`. */
+  rawOutput: any;
+  /** Whatever the code printed with console.log. */
+  logs: string[];
+  durationMs: number;
+  variableName: string;
+  error?: string;
+}
+
+export interface TestCustomNodeInput {
+  type: string;
+  executionConfig: any;
+  descriptor?: any;
+  params?: Record<string, any>;
+  credentialId?: string;
+  input?: any;
+  timeoutMs?: number;
+}

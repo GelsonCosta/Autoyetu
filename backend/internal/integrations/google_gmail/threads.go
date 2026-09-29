@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
+	json "github.com/goccy/go-json"
 )
 
 // ── 20. GET THREAD ─────────────────────────────────────────────
@@ -395,7 +395,6 @@ func RemoveLabelThreadExecutor(ctx context.Context, params orchestrator.Executor
 		varName: result,
 	}, nil
 }
-
 
 // ── 25. TRASH THREAD ───────────────────────────────────────────
 

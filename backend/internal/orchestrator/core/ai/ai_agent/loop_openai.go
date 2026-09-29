@@ -53,7 +53,7 @@ func runOpenAILoop(
 	}
 
 	nodeID := params.NodeID
-// "label" is the node's name. "name" is kept as a fallback for nodes saved before the label
+	// "label" is the node's name. "name" is kept as a fallback for nodes saved before the label
 	// became canonical, and because some integrations declare it for a provider field.
 	nodeName := maputil.GetString(params.Data, "label", maputil.GetString(params.Data, "name", "AI Agent"))
 	streamingEnabled := maputil.GetBool(params.Data, "streaming", true) && params.StreamEmitter != nil
@@ -631,9 +631,9 @@ type streamDeltaChoice struct {
 		Content          string `json:"content"`
 		ReasoningContent string `json:"reasoning_content"`
 		ToolCalls        []struct {
-			Index int    `json:"index"`
-			ID    string `json:"id"`
-			Type  string `json:"type"`
+			Index    int    `json:"index"`
+			ID       string `json:"id"`
+			Type     string `json:"type"`
 			Function struct {
 				Name      string `json:"name"`
 				Arguments string `json:"arguments"`
@@ -798,4 +798,3 @@ func readOpenAIStream(
 
 	return msg, promptTokens, completionTokens, totalTokens, nil
 }
-

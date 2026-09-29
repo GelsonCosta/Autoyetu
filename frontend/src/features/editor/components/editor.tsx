@@ -116,7 +116,12 @@ export const Editor = ({ workflowId }: { workflowId: string }) => {
     if (loadedWorkflowIdRef.current !== workflow.id) {
       loadedWorkflowIdRef.current = workflow.id;
       setNodes(mapWorkflowNodesToReactFlowNodes(workflow.nodes));
-      setEdges(mapWorkflowConnectionsToReactFlowEdges(workflow.connections));
+      setEdges(
+        mapWorkflowConnectionsToReactFlowEdges(
+          workflow.connections,
+          workflow.nodes,
+        ),
+      );
       // The run facts are keyed by node id, which is unique per workflow, so none of them would
       // match here — but the run bar counts them, and would report the previous workflow's run.
       setNodeRunMetrics({});

@@ -91,6 +91,26 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 	safeContext["$runIndex"] = params.Meta.RunIndex
 	safeContext["$executionID"] = params.Meta.ExecutionID
 
+	// $params, exactly as the custom CODE node exposes it.
+	//
+	// The two code nodes are the same idea — a script the user writes — and they disagreed about how
+	// a script reads its own configuration: `$params.x` worked in a custom node and was silently
+	// undefined here, so the same code behaved differently depending on which node it was pasted
+	// into. Undefined is the worst shape for that failure, because nothing errors.
+	//
+	// The executor's own settings are left out; they are not the script's business.
+	executorSettings := map[string]bool{
+		"code": true, "variableName": true, "mode": true,
+		"timeoutMs": true, "memoryLimitMB": true, "credentialId": true,
+	}
+	nodeParams := make(map[string]any, len(data))
+	for key, value := range data {
+		if !executorSettings[key] {
+			nodeParams[key] = value
+		}
+	}
+	safeContext["$params"] = nodeParams
+
 	// ─── Constrói a função callback HTTP nativa ───
 	nativeHTTPFunc := func(ctx context.Context, config map[string]any, context map[string]any) (map[string]any, error) {
 		execContext := make(map[string]any)
@@ -185,7 +205,13 @@ func CodeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 	}
 
 	// LÊ O VARIABLE NAME (usa "items" como padrão para não quebrar fluxos antigos)
-	varName := getStr(data, "variableName", "items")
+	// An empty name is not a name: the output would be stored under "" and no expression could ever
+	// reference it. The field can be cleared in the editor, and in a workflow that node silently
+	// becomes unaddressable.
+	varName := strings.TrimSpace(getStr(data, "variableName", "items"))
+	if varName == "" {
+		varName = "items"
+	}
 
 	return orchestrator.WorkflowContext{
 		"__activePorts": []string{"main"},

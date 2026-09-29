@@ -20,10 +20,10 @@ type Config struct {
 	DBConnMaxLifetimeHrs int
 
 	// Configurações de Concorrência
-	WorkerPoolSize       int // Workers externos consumindo a fila Redis
-	SandboxPoolSize      int // VMs QuickJS para o Node CODE
+	WorkerPoolSize  int // Workers externos consumindo a fila Redis
+	SandboxPoolSize int // VMs QuickJS para o Node CODE
 
-	MaxNodeRunsLogged int
+	MaxNodeRunsLogged      int
 	MaxNodeOutputsRetained int
 
 	RedisPoolSize int
@@ -33,8 +33,6 @@ type Config struct {
 func Load() *Config {
 	_ = godotenv.Load(".env")
 	_ = godotenv.Load("../.env")
-
-
 
 	return &Config{
 		Port:          getEnv("PORT", "8080"),
@@ -47,8 +45,8 @@ func Load() *Config {
 		DBMaxIdleConns:       getEnvInt("DB_MAX_IDLE_CONNS", 25),
 		DBConnMaxLifetimeHrs: getEnvInt("DB_CONN_MAX_LIFETIME_HRS", 1),
 
-		WorkerPoolSize:       getEnvInt("WORKER_POOL_SIZE", 10),
-		SandboxPoolSize:      getEnvInt("SANDBOX_POOL_SIZE", 8),
+		WorkerPoolSize:  getEnvInt("WORKER_POOL_SIZE", 10),
+		SandboxPoolSize: getEnvInt("SANDBOX_POOL_SIZE", 8),
 
 		MaxNodeRunsLogged:      getEnvInt("MAX_NODE_RUNS_LOGGED", 500),
 		MaxNodeOutputsRetained: getEnvInt("ENGINE_MAX_NODE_OUTPUTS_RETAINED", 50),

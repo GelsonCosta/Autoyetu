@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/pkg/storage"
 	"github.com/gin-gonic/gin"
+	json "github.com/goccy/go-json"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -297,7 +297,6 @@ func (h *Handler) TriggerTest(c *gin.Context) {
 			startNodeID = nodeID
 		}
 	}
-
 
 	var activeSettings WebhookNodeSettings
 	if startNodeID != "" {
@@ -1003,4 +1002,3 @@ func (h *Handler) ClearEvents(c *gin.Context) {
 		"status": "cleared",
 	})
 }
-

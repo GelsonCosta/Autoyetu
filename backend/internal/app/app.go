@@ -93,6 +93,14 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 		_ = db.Exec("CREATE EXTENSION IF NOT EXISTS pg_trgm;").Error
 		_ = db.Exec("ALTER TABLE vector_documents ADD COLUMN IF NOT EXISTS tsv tsvector GENERATED ALWAYS AS (to_tsvector('portuguese', COALESCE(content, ''))) STORED;").Error
 		_ = db.Exec("CREATE INDEX IF NOT EXISTS idx_vector_docs_tsv ON vector_documents USING GIN(tsv);").Error
+
+		// Conversations are no longer workflow-only: the node copilot keeps its threads in the same
+		// table under a different scope, and those rows have no workflow. AutoMigrate adds the new
+		// columns but leaves the old NOT NULL in place, so an insert with a null workflow is
+		// rejected — the constraint has to be dropped explicitly.
+		_ = db.Exec("ALTER TABLE ai_conversations ALTER COLUMN workflow_id DROP NOT NULL;").Error
+		// Existing rows predate the scope column and are all workflow threads.
+		_ = db.Exec("UPDATE ai_conversations SET scope = 'workflow' WHERE scope IS NULL OR scope = '';").Error
 	}
 
 	// 3. Encryption & Redis

@@ -27,7 +27,8 @@ import {
   Coins,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ThoughtMarkdownView, AgentMarkdownContent } from "./thought-markdown-view";
+import { ThoughtMarkdownView } from "./thought-markdown-view";
+import { MarkdownView } from "@/components/markdown/markdown-view";
 import { CollapsibleToolCard } from "./collapsible-tool-card";
 
 export function AgentExecutionConsole() {
@@ -394,11 +395,7 @@ export function AgentExecutionConsole() {
             <div className="flex-1 overflow-y-auto p-4 select-text">
               {streamingData?.text ? (
                 <div className="max-w-4xl mx-auto">
-                  <AgentMarkdownContent
-                    content={streamingData.text}
-                    isStreaming={isStreaming}
-                    accentColor="emerald"
-                  />
+                  <MarkdownView content={streamingData.text} isStreaming={isStreaming} />
                 </div>
               ) : (
                 <div className="h-full flex flex-col items-center justify-center text-muted-foreground text-xs gap-2 p-6">

@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import { KeyRound, Check, AlertCircle } from "lucide-react";
+import { Check, AlertCircle } from "lucide-react";
+import { getCredentialLogo } from "@/features/credentials/config/credential-icons";
 
 export interface WorkspaceCredentialItem {
   id: string;
@@ -31,8 +32,10 @@ export const CredentialBindingDropdown: React.FC<CredentialBindingDropdownProps>
 
   return (
     <div className="flex items-center justify-between gap-2 p-2 rounded-lg border border-border/60 bg-muted/30 text-xs">
-      <div className="flex items-center gap-1.5 min-w-0">
-        <KeyRound className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+      <div className="flex items-center gap-2 min-w-0">
+        <div className="shrink-0 flex items-center justify-center p-0.5 rounded bg-muted/60 border border-border/40">
+          {getCredentialLogo(selectedCred || { name: nodeName, type: nodeType }, "w-3.5 h-3.5")}
+        </div>
         <span className="font-medium truncate">{nodeName}</span>
       </div>
 

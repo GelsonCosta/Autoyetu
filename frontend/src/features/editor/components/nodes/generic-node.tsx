@@ -12,42 +12,11 @@ import { NodeSettingsPanel } from "../node-settings-panel";
 import { pendingNodeOpenAtom } from "../../store/atoms";
 import { useNodeDescriptors, findDescriptor } from "../../hooks/use-node-descriptors";
 import type { NodeDescriptor, PortDef } from "../../types/node-descriptor.types";
-import {
-  GlobeIcon,
-  MousePointerIcon,
-  WebhookIcon,
-  BrainCircuit,
-  MessageCircleIcon,
-  HashIcon,
-  FileTextIcon,
-  GitBranchIcon,
-  GitCommitIcon,
-  RepeatIcon,
-  GitMergeIcon,
-  GitPullRequestIcon,
-  Workflow,
-  type LucideIcon,
-} from "lucide-react";
-
-// Map descriptor icon names to Lucide icon components
-const ICON_MAP: Record<string, LucideIcon> = {
-  globe: GlobeIcon,
-  "mouse-pointer": MousePointerIcon,
-  webhook: WebhookIcon,
-  sparkles: BrainCircuit,
-  "message-circle": MessageCircleIcon,
-  hash: HashIcon,
-  "file-text": FileTextIcon,
-  "git-branch": GitBranchIcon,
-  "git-commit": GitCommitIcon,
-  repeat: RepeatIcon,
-  "git-merge": GitMergeIcon,
-  "git-pull-request": GitPullRequestIcon,
-  workflow: Workflow,
-};
+import { LUCIDE_ICON_MAP } from "../node-icon-helper";
+import { Box, type LucideIcon } from "lucide-react";
 
 function resolveIcon(iconName?: string): LucideIcon | string {
-  if (!iconName) return GlobeIcon;
+  if (!iconName) return Box;
   const isUrlOrPath =
     iconName.startsWith("/") ||
     iconName.startsWith("http://") ||
@@ -59,7 +28,13 @@ function resolveIcon(iconName?: string): LucideIcon | string {
     iconName.includes("<svg");
 
   if (isUrlOrPath) return iconName;
-  return ICON_MAP[iconName.toLowerCase()] || GlobeIcon;
+
+  const normalized = iconName.toLowerCase().trim();
+  const lucideComp = LUCIDE_ICON_MAP[normalized];
+  if (lucideComp) return lucideComp;
+
+  // Pass iconName through to allow NodeIcon in BaseExecutionNode to render brands or SVGs
+  return iconName;
 }
 
 /**
@@ -191,9 +166,12 @@ export const GenericNode = memo((props: NodeProps) => {
         }
       }
 
+      // The port carries the case's name, which is what the executor announces and what a person
+      // reads: "alta" tells you where the edge goes, "case_0" does not. A case with no name falls
+      // back to the positional handle, which is also what older saved edges still reference.
       const dynamicOutputs: PortDef[] = casesArray.map(
-        (_: any, index: number) => ({
-          name: `case_${index}`,
+        (entry: any, index: number) => ({
+          name: (entry?.name as string)?.trim() || `case_${index}`,
           type: "main",
         }),
       );

@@ -6,17 +6,18 @@ import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { registerSchema, RegisterFormValues } from "../schemas/auth.schema";
 import { registerAction } from "../actions/auth.actions";
+import { PasswordInput } from "./password-input";
+import {
+  authErrorClassName,
+  authFieldClassName,
+  authLabelClassName,
+  authLinkClassName,
+  authSubmitClassName,
+} from "./auth-field-styles";
 
 export function RegisterForm() {
   const router = useRouter();
@@ -42,91 +43,112 @@ export function RegisterForm() {
   };
 
   const isPending = form.formState.isSubmitting;
+  const errors = form.formState.errors;
 
   return (
     <div className="flex flex-col gap-6">
-      <Card className="rounded-2xl border bg-card/85 backdrop-blur-md shadow-xl border-border/80 p-3 sm:p-5 transition-all duration-300">
-        <CardHeader className="text-center pb-4 space-y-1.5">
-          <CardTitle className="text-2xl font-bold tracking-tight">Começar</CardTitle>
-          <CardDescription className="text-sm text-muted-foreground">Crie a sua conta para começar</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={form.handleSubmit(onSubmit)}>
-            <div className="space-y-5">
-              <div className="space-y-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="name">Nome</Label>
-                  <Input
-                    id="name"
-                    placeholder="João Silva"
-                    {...form.register("name")}
-                    className="focus-visible:ring-primary/20 focus-visible:border-primary"
-                  />
-                  {form.formState.errors.name && (
-                    <p className="text-sm text-destructive">
-                      {form.formState.errors.name.message}
-                    </p>
-                  )}
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="email">Email</Label>
-                  <Input
-                    id="email"
-                    type="email"
-                    placeholder="exemplo@email.com"
-                    {...form.register("email")}
-                    className="focus-visible:ring-primary/20 focus-visible:border-primary"
-                  />
-                  {form.formState.errors.email && (
-                    <p className="text-sm text-destructive">
-                      {form.formState.errors.email.message}
-                    </p>
-                  )}
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="password">Palavra-passe</Label>
-                  <Input
-                    id="password"
-                    type="password"
-                    placeholder="*********"
-                    {...form.register("password")}
-                    className="focus-visible:ring-primary/20 focus-visible:border-primary"
-                  />
-                  {form.formState.errors.password && (
-                    <p className="text-sm text-destructive">
-                      {form.formState.errors.password.message}
-                    </p>
-                  )}
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="confirmPassword">Confirmar Palavra-passe</Label>
-                  <Input
-                    id="confirmPassword"
-                    type="password"
-                    placeholder="*********"
-                    {...form.register("confirmPassword")}
-                    className="focus-visible:ring-primary/20 focus-visible:border-primary"
-                  />
-                  {form.formState.errors.confirmPassword && (
-                    <p className="text-sm text-destructive">
-                      {form.formState.errors.confirmPassword.message}
-                    </p>
-                  )}
-                </div>
-                <Button type="submit" className="w-full font-semibold transition-all duration-200 active:scale-[0.98]" disabled={isPending}>
-                  {isPending ? "A criar conta..." : "Registar"}
-                </Button>
-              </div>
-              <div className="text-center text-sm text-muted-foreground pt-2 border-t border-border/50">
-                Já tem uma conta?{" "}
-                <Link href="/login" className="text-primary hover:underline font-medium underline-offset-4">
-                  Iniciar sessão
-                </Link>
-              </div>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+      <header className="space-y-2 text-center">
+        <h1 className="font-heading text-[26px] leading-tight font-semibold tracking-[-0.015em] text-balance">
+          Começar
+        </h1>
+        <p className="text-sm leading-relaxed text-muted-foreground text-balance">
+          Crie a sua conta para começar
+        </p>
+      </header>
+
+      <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-4">
+        <div className="grid gap-2">
+          <Label htmlFor="name" className={authLabelClassName}>
+            Nome
+          </Label>
+          <Input
+            id="name"
+            placeholder="João Silva"
+            autoComplete="name"
+            {...form.register("name")}
+            className={authFieldClassName}
+            aria-invalid={Boolean(errors.name)}
+          />
+          {errors.name && (
+            <p role="alert" className={authErrorClassName}>
+              {errors.name.message}
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-2">
+          <Label htmlFor="email" className={authLabelClassName}>
+            Email
+          </Label>
+          <Input
+            id="email"
+            type="email"
+            placeholder="exemplo@email.com"
+            autoComplete="email"
+            {...form.register("email")}
+            className={authFieldClassName}
+            aria-invalid={Boolean(errors.email)}
+          />
+          {errors.email && (
+            <p role="alert" className={authErrorClassName}>
+              {errors.email.message}
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-2">
+          <Label htmlFor="password" className={authLabelClassName}>
+            Palavra-passe
+          </Label>
+          <PasswordInput
+            id="password"
+            placeholder="*********"
+            autoComplete="new-password"
+            {...form.register("password")}
+            className={authFieldClassName}
+            aria-invalid={Boolean(errors.password)}
+          />
+          {errors.password && (
+            <p role="alert" className={authErrorClassName}>
+              {errors.password.message}
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-2">
+          <Label htmlFor="confirmPassword" className={authLabelClassName}>
+            Confirmar palavra-passe
+          </Label>
+          <PasswordInput
+            id="confirmPassword"
+            placeholder="*********"
+            autoComplete="new-password"
+            {...form.register("confirmPassword")}
+            className={authFieldClassName}
+            aria-invalid={Boolean(errors.confirmPassword)}
+          />
+          {errors.confirmPassword && (
+            <p role="alert" className={authErrorClassName}>
+              {errors.confirmPassword.message}
+            </p>
+          )}
+        </div>
+
+        <Button
+          type="submit"
+          className={authSubmitClassName}
+          disabled={isPending}
+        >
+          {isPending ? "A criar conta..." : "Registar"}
+        </Button>
+      </form>
+
+      <p className="border-t border-border/60 pt-5 text-center text-[13px] text-muted-foreground">
+        Já tem uma conta?{" "}
+        <Link href="/login" className={authLinkClassName}>
+          Iniciar sessão
+        </Link>
+      </p>
     </div>
   );
 }

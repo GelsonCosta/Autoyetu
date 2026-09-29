@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/tooltip";
 import { deleteCredentialAction, getDecryptedCredentialAction, restoreCredentialAction } from "../actions/credential.actions";
 import { getOAuthPresetByApp } from "../config/oauth-presets";
+import { getCredentialLogo } from "../config/credential-icons";
 import { Credential, CredentialListResponse } from "../types/credential.types";
 import { CreateCredentialModal } from "./create-credential-modal";
 import { useQueryClient } from "@tanstack/react-query";
@@ -118,13 +119,9 @@ export function CredentialsTable({ data, isArchived }: CredentialsTableProps) {
                 <TableRow key={cred.id} className="hover:bg-muted/50 transition-colors">
                   <TableCell className="font-medium py-3.5 px-4 sm:px-6 min-w-0 max-w-0">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {cred.type === "oauth2" ? (
-                        <div className="shrink-0">
-                          {getOAuthPresetByApp(cred.provider || cred.name).logo("w-4 h-4")}
-                        </div>
-                      ) : (
-                        <KeyRound className="w-4 h-4 text-primary shrink-0" />
-                      )}
+                      <div className="shrink-0 flex items-center justify-center p-1 rounded bg-muted/60 border">
+                        {getCredentialLogo(cred, "w-4 h-4")}
+                      </div>
                       <span className="truncate flex-1 min-w-0 font-semibold" title={cred.name}>
                         {cred.name}
                       </span>

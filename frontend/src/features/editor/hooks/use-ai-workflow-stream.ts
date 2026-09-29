@@ -16,54 +16,12 @@ import {
   aiAssistantWebSearchAtom,
   AIAssistantMessage,
 } from "../store/atoms";
-import { fetchApi } from "@/lib/api";
+import { fetchApi, getBaseApiUrl, resolveToken } from "@/lib/api";
 import { toast } from "sonner";
-
-const getBaseApiUrl = (): string => {
-  if (typeof window !== "undefined") {
-    const envUrl = (import.meta as any).env?.VITE_API_URL;
-    if (envUrl) return envUrl.replace(/\/+$/, "");
-    return "/api";
-  }
-  return "http://localhost:8080/api";
-};
 
 export interface StreamCallbacks {
   onPlanCompleted?: (graph: any) => Promise<void> | void;
   onError?: (error: string) => void;
-}
-
-/**
- * Resolves the bearer token used for the SSE request.
- *
- * A fresh token is preferred over the cached one. A cached JWT goes stale while a tab stays open —
- * the WebSocket, which asks for a token on every connection, keeps working, while a request carrying
- * the cached one is refused with an opaque 401 and the user sees the copilot break for no visible
- * reason. The cache is only a fallback for when the endpoint cannot be reached.
- */
-async function resolveToken(): Promise<string> {
-  try {
-    const response = await fetchApi("/auth/ws-token");
-    const fresh = response?.token || ws_res_token(response) || "";
-    if (fresh) {
-      Cookies.set("token", fresh, { path: "/", sameSite: "lax" });
-      localStorage.setItem("token", fresh);
-      return fresh;
-    }
-  } catch {
-    // Fall through to whatever is cached.
-  }
-
-  return (
-    Cookies.get("token") ||
-    localStorage.getItem("token") ||
-    sessionStorage.getItem("token") ||
-    ""
-  );
-}
-
-function ws_res_token(response: any): string {
-  return response?.ws_token || response?.wsToken || "";
 }
 
 export function useAIWorkflowStream(workflowId: string) {
@@ -286,14 +244,32 @@ export function useAIWorkflowStream(workflowId: string) {
 
               case "tool_activity":
                 if (parsedPayload?.tool) {
-                  setToolActivity((prev) => [
-                    ...prev,
-                    {
-                      tool: String(parsedPayload.tool),
-                      status: String(parsedPayload.status || ""),
-                      summary: String(parsedPayload.summary || ""),
-                    },
-                  ]);
+                  const tool = String(parsedPayload.tool);
+                  const status = String(parsedPayload.status || "");
+                  const summary = String(parsedPayload.summary || "");
+                  // Cada ferramenta emite dois eventos: um "running" ao começar, que descreve o que
+                  // vai ser feito, e um "done"/"error" ao acabar, que traz o desfecho. O fecho
+                  // ATUALIZA a entrada aberta em vez de abrir uma segunda linha — antes, o
+                  // "running" ficava preso a girar para sempre ao lado de "Concluído!".
+                  //
+                  // O desfecho vai para "result" e a descrição da abertura fica onde está: escrever
+                  // um por cima do outro deixava a linha a dizer apenas "concluído", sem dizer de
+                  // quê — que era o único texto que sobrava.
+                  setToolActivity((prev) => {
+                    if (status === "running") {
+                      return [...prev, { tool, status, summary }];
+                    }
+                    const next = [...prev];
+                    const open = next.findIndex(
+                      (entry) => entry.tool === tool && entry.status === "running",
+                    );
+                    if (open >= 0) {
+                      next[open] = { ...next[open], status, result: summary };
+                      return next;
+                    }
+                    next.push({ tool, status, summary: "", result: summary });
+                    return next;
+                  });
                 }
                 break;
 

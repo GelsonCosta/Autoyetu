@@ -4,7 +4,6 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 )
 
-
 const (
 	agentIconDefault = "bot"
 )

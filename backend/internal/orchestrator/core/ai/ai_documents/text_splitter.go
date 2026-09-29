@@ -96,10 +96,10 @@ func ExecuteTextSplitter(ctx context.Context, params orchestrator.ExecutorParams
 
 	return orchestrator.WorkflowContext{
 		varName: map[string]any{
-			"items":      items,
-			"total":      len(chunks),
-			"chunkSize":  chunkSize,
-			"overlap":    chunkOverlap,
+			"items":     items,
+			"total":     len(chunks),
+			"chunkSize": chunkSize,
+			"overlap":   chunkOverlap,
 		},
 		"items": items,
 	}, nil

@@ -9,6 +9,8 @@ func RegisterRoutes(protected *gin.RouterGroup, handler *Handler) {
 	protected.GET("/custom-nodes/export", handler.Export)
 	protected.GET("/custom-nodes/by-type/:type/published-versions", handler.GetPublishedVersionDescriptors)
 	protected.GET("/custom-nodes/published-descriptors/:type", handler.GetPublishedVersionDescriptors)
+	// Runs a draft definition — possibly never saved — without publishing anything.
+	protected.POST("/custom-nodes/test", handler.TestNode)
 	protected.GET("/custom-nodes/:id", handler.Get)
 	protected.PUT("/custom-nodes/:id", handler.Update)
 	protected.DELETE("/custom-nodes/:id", handler.Delete)

@@ -83,9 +83,18 @@ func SwitchExecutor(ctx context.Context, params orchestrator.ExecutorParams) (or
 		}
 
 		if finalValue == caseVal {
-			portName := fmt.Sprintf("case_%d", i)
+			// Both the case's name and its positional handle are announced.
+			//
+			// The name is what a person reads on the canvas ("alta" rather than "case_0") and what
+			// the copilot writes naturally. The index is kept so a workflow saved before this
+			// change — whose edges still say case_0 — keeps running. Announcing both costs nothing
+			// and means neither convention has to be migrated under duress.
+			ports := []string{fmt.Sprintf("case_%d", i)}
+			if name, ok := caseMap["name"].(string); ok && strings.TrimSpace(name) != "" {
+				ports = append([]string{strings.TrimSpace(name)}, ports...)
+			}
 			return orchestrator.WorkflowContext{
-				"__activePorts": []string{portName},
+				"__activePorts": ports,
 				"switchValue":   finalValue,
 				"matchedCase":   caseVal,
 			}, nil

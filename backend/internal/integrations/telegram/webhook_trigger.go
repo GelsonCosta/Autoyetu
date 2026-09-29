@@ -150,7 +150,7 @@ func ExecuteSetWebhook(ctx context.Context, params orchestrator.ExecutorParams) 
 	varName := getString(params.Data, "variableName", "setWebhook")
 
 	reqPayload := map[string]any{
-		"url":                   url,
+		"url":                  url,
 		"drop_pending_updates": dropPending,
 	}
 	if secretToken != "" {
@@ -224,7 +224,6 @@ func ExecuteDeleteWebhook(ctx context.Context, params orchestrator.ExecutorParam
 		"success": true,
 	}, nil
 }
-
 
 // -----------------------------------------------------------------------------
 // Executor for Telegram Instant Webhook Trigger

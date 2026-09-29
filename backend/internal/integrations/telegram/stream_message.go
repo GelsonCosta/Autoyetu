@@ -409,7 +409,7 @@ func ExecuteStreamAIMessage(ctx context.Context, params orchestrator.ExecutorPar
 	}
 
 	return orchestrator.WorkflowContext{
-		varName:     result,
+		varName:      result,
 		"text":       finalContent,
 		"message_id": messageID,
 		"chat_id":    chatId,

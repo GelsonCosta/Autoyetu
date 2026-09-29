@@ -42,6 +42,7 @@ import {
 } from "@/features/credentials/actions/credential.actions";
 import { CreateCredentialModal } from "@/features/credentials/components/create-credential-modal";
 import { getOAuthPresetByApp } from "@/features/credentials/config/oauth-presets";
+import { getCredentialLogo } from "@/features/credentials/config/credential-icons";
 import { ExpressionEditorModal } from "./expression-editor-modal";
 import { CodeNodeEditor } from "./code-node-editor";
 import { useWorkflows } from "@/features/workflows/hooks/use-workflows";
@@ -1483,16 +1484,12 @@ function CredentialField({
         <SelectContent>
           <SelectItem value="none">None (No Auth)</SelectItem>
           {credentials.map((cred) => {
-            const preset =
-              cred.type === "oauth2"
-                ? getOAuthPresetByApp(cred.provider || cred.name)
-                : null;
             return (
               <SelectItem key={cred.id} value={cred.id}>
                 <div className="flex items-center gap-2">
-                  {preset && (
-                    <div className="shrink-0">{preset.logo("w-3.5 h-3.5")}</div>
-                  )}
+                  <div className="shrink-0 flex items-center justify-center">
+                    {getCredentialLogo(cred, "w-3.5 h-3.5")}
+                  </div>
                   <span>{cred.name}</span>
                   <span className="text-muted-foreground text-xs">
                     (

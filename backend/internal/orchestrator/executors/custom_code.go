@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/model"
-	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator"
 	"github.com/gelsoncosta/autoyetu/pkg/encryption"
+	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
+	"github.com/goccy/go-json"
 )
 
 // NewCustomCodeExecutor creates an executor for custom nodes of type CODE.
@@ -48,7 +48,7 @@ func NewCustomCodeExecutor(executionConfig []byte) orchestrator.Executor {
 			var cred model.Credential
 			if err := params.DB.Unscoped().Where("id = ? AND workspace_id = ?", credID, params.WorkspaceID).First(&cred).Error; err == nil {
 				credentialsMap := make(map[string]any)
-				
+
 				if cred.Type == "oauth2" {
 					token, err := oauthmanager.GetValidToken(params.DB, &cred)
 					if err == nil {

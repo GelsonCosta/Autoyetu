@@ -50,12 +50,33 @@ func BuildPlanJSONSchema(workspaceID string) map[string]any {
 		capabilityProperty["enum"] = vocabulary
 	}
 
+	handleDescription := "Porta de saída do passo de origem. Usa 'main' por omissão; nos nós com mais " +
+		"do que uma saída, o nome exato está na lista abaixo. " +
+		"SWITCH: a porta de cada caso é o NOME que lhe deste no campo name do case (ex: \"alta\"), " +
+		"e default para o que não casa — liga cada caso à sua porta, senão tudo cai no default. " +
+		"LOOP e LOOP_OVER_ITEMS: 'loop' liga ao corpo e 'done' ao que vem depois; além disso o corpo " +
+		"tem de voltar ao nó do loop, senão ele corre uma vez e para. " +
+		"MERGE: junta ramos paralelos em portas separadas ('input_0', 'input_1'). NUNCA ligues ramos mutuamente exclusivos de SWITCH ou LOGIC_IF ao mesmo MERGE, pois causa deadlock em tempo de execução."
+	if byType := node_definition.OutputHandlesByType(workspaceID); byType != "" {
+		handleDescription += " Portas: " + byType + "."
+	}
 	handleProperty := map[string]any{
 		"type":        "string",
-		"description": "Porta de saída do passo de origem: main (padrão), true/false para IF, item/done para LOOP.",
+		"description": handleDescription,
 	}
-	if handles := node_definition.AllowedOutputHandles(workspaceID); len(handles) > 0 {
-		handleProperty["enum"] = handles
+	// No enum here, deliberately.
+	//
+	// It was an enum, and it did more harm than good: a SWITCH's branches are named after the cases
+	// the node itself declares, so the correct handle is not knowable when this schema is built. The
+	// constraint therefore blocked the right answer — first "case_0", then the case names — leaving
+	// the model to fall back to "default" for every branch, which routes everything the same way and
+	// raises nothing. The real ports are listed in the description, and validateEdges rejects a
+	// handle that no node declares.
+
+	paramsDescription := "Parâmetros reais do nó, pelas chaves que o executor lê — não por nomes " +
+		"inventados. Consulta get_node_schema para o schema completo de um nó."
+	if byType := node_definition.PropertyNamesByType(workspaceID); byType != "" {
+		paramsDescription += " Nós core: " + byType + "."
 	}
 
 	return map[string]any{
@@ -90,7 +111,7 @@ func BuildPlanJSONSchema(workspaceID string) map[string]any {
 						"variableName": map[string]any{"type": "string"},
 						"params": map[string]any{
 							"type":        "object",
-							"description": "Parâmetros reais do nó (chaves definidas pelos schemas de propriedades).",
+							"description": paramsDescription,
 						},
 					},
 					"required": []string{"id", "capability"},

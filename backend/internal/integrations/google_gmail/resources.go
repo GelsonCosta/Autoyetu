@@ -6,10 +6,10 @@ import (
 	"net/url"
 	"strconv"
 
-	json "github.com/goccy/go-json"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 	"github.com/gelsoncosta/autoyetu/pkg/oauthmanager"
+	json "github.com/goccy/go-json"
 	"gorm.io/gorm"
 )
 

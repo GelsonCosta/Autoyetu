@@ -36,4 +36,3 @@ func RegisterWithIcon(r *node_definition.NodeRegistry, icon string) {
 	CalendarMCPDescriptor.Icon = icon
 	r.Register(CalendarMCPDescriptor, ExecuteCalendarMCPTool)
 }
-

@@ -3,6 +3,7 @@ package plan
 import (
 	"testing"
 
+	"github.com/gelsoncosta/autoyetu/internal/features/ai_assistant/domain"
 	"github.com/gelsoncosta/autoyetu/internal/integrations"
 	"github.com/gelsoncosta/autoyetu/internal/node_definition"
 )
@@ -237,3 +238,85 @@ func TestBuilderSupportsLegacyNodes(t *testing.T) {
 		t.Errorf("legacy type must be preserved, got %s", graph.Nodes[0].Type)
 	}
 }
+
+func TestBuilderDistributesMultiInputsForMerge(t *testing.T) {
+	setupPlanRegistry()
+
+	draft := &Draft{
+		Steps: []Step{
+			{ID: "s1", Capability: "TRIGGER_MANUAL"},
+			{ID: "s2", Capability: "CODE", Purpose: "Rota A"},
+			{ID: "s3", Capability: "CODE", Purpose: "Rota B"},
+			{ID: "s4", Capability: "MERGE", Purpose: "Juntar rotas"},
+		},
+		Connections: []Connection{
+			{From: "s1", To: "s2", Branch: "main"},
+			{From: "s1", To: "s3", Branch: "main"},
+			{From: "s2", To: "s4", Branch: "main"},
+			{From: "s3", To: "s4", Branch: "main"},
+		},
+	}
+
+	graph, issues := (&Builder{WorkspaceID: "ws-1"}).Build(draft)
+	if graph == nil {
+		t.Fatalf("expected graph to build, issues: %v", issues)
+	}
+
+	// Filter edges entering the MERGE node s4
+	mergeEdges := make([]domain.GeneratedEdge, 0)
+	for _, edge := range graph.Edges {
+		if edge.Target == "s4" {
+			mergeEdges = append(mergeEdges, edge)
+		}
+	}
+
+	if len(mergeEdges) != 2 {
+		t.Fatalf("expected 2 edges entering MERGE, got %d", len(mergeEdges))
+	}
+
+	if mergeEdges[0].TargetHandle != "input_0" {
+		t.Errorf("expected first edge into MERGE to have targetHandle 'input_0', got %q", mergeEdges[0].TargetHandle)
+	}
+	if mergeEdges[1].TargetHandle != "input_1" {
+		t.Errorf("expected second edge into MERGE to have targetHandle 'input_1', got %q", mergeEdges[1].TargetHandle)
+	}
+}
+
+func TestBuilderRespectsExplicitTargetPort(t *testing.T) {
+	setupPlanRegistry()
+
+	draft := &Draft{
+		Steps: []Step{
+			{ID: "s1", Capability: "TRIGGER_MANUAL"},
+			{ID: "s2", Capability: "CODE", Purpose: "Rota A"},
+			{ID: "s3", Capability: "CODE", Purpose: "Rota B"},
+			{ID: "s4", Capability: "MERGE", Purpose: "Juntar rotas"},
+		},
+		Connections: []Connection{
+			{From: "s1", To: "s2", Branch: "main"},
+			{From: "s1", To: "s3", Branch: "main"},
+			{From: "s2", To: "s4", Branch: "main", TargetPort: "input_1"},
+			{From: "s3", To: "s4", Branch: "main", TargetHandle: "input_0"},
+		},
+	}
+
+	graph, issues := (&Builder{WorkspaceID: "ws-1"}).Build(draft)
+	if graph == nil {
+		t.Fatalf("expected graph to build, issues: %v", issues)
+	}
+
+	for _, edge := range graph.Edges {
+		if edge.Source == "s2" && edge.Target == "s4" {
+			if edge.TargetHandle != "input_1" {
+				t.Errorf("expected s2 -> s4 to have targetHandle 'input_1', got %q", edge.TargetHandle)
+			}
+		}
+		if edge.Source == "s3" && edge.Target == "s4" {
+			if edge.TargetHandle != "input_0" {
+				t.Errorf("expected s3 -> s4 to have targetHandle 'input_0', got %q", edge.TargetHandle)
+			}
+		}
+	}
+}
+
+

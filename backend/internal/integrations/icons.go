@@ -61,12 +61,12 @@ var Icons = IntegrationIcons{
 	Telegram:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/telegram/default.svg",
 	WhatsApp:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/whatsapp/default.svg",
 	Discord:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/discord/default.svg",
-	Email:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mail/default.svg",
+	Email:          "mail",
 	AIAgent:        "bot",
 	OpenAI:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg",
 	GoogleGemini:   "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/gemini/default.svg",
 	Anthropic:      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/anthropic/default.svg",
-	Nvidia:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/nvidia/default.svg",
+	Nvidia:         "https://cdn.jsdelivr.net/gh/simple-icons/simple-icons/icons/nvidia.svg",
 	DeepSeek:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/deepseek/default.svg",
 	Mistral:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mistral/default.svg",
 	Ollama:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/ollama/default.svg",
@@ -75,20 +75,20 @@ var Icons = IntegrationIcons{
 	JavaScript:     "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/javascript/default.svg",
 	AITool:         "wrench",
 	AIMemory:       "database",
-	AIEmbeddings:   "sparkles",
+	AIEmbeddings:   "layers",
 	AIVectorStore:  "database",
 	AIDocuments:    "file-text",
 	Slack:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/slack/default.svg",
 	GitHub:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/github/default.svg",
-	PostgreSQL:     "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/postgresql/default.svg",
+	PostgreSQL:     "https://cdn.jsdelivr.net/gh/devicons/devicon@master/icons/postgresql/postgresql-original.svg",
 	Webhook:        "webhook",
 	HTTP:           "globe",
 	AngolaAPI:      "https://flagcdn.com/ao.svg",
 	KambaSMS:       "https://kambasms.ao/apple-touch-icon.png",
 	Shopify:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg",
 	AppyPay:        "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico",
-	MySQL:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/mysql/default.svg",
-	AmazonS3:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/aws-s3/default.svg",
+	MySQL:          "https://cdn.jsdelivr.net/gh/devicons/devicon@master/icons/mysql/mysql-original.svg",
+	AmazonS3:       "https://cdn.jsdelivr.net/gh/simple-icons/simple-icons/icons/amazons3.svg",
 	Airtable:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/airtable/default.svg",
 	Spreadsheet:    "table",
 	Notion:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/notion/default.svg",
@@ -97,17 +97,7 @@ var Icons = IntegrationIcons{
 	Trello:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/trello/default.svg",
 	Resend:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/resend/default.svg",
 	Typeform:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/typeform/default.svg",
-	Tally:          "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/tally/default.svg",
+	Tally:          "https://tally.so/favicon.ico",
 	WebScraper:     "globe",
 	ElevenLabs:     "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/elevenlabs/default.svg",
 }
-
-
-
-
-
-
-
-
-
-

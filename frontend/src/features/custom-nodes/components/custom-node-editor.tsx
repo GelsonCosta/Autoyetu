@@ -31,7 +31,12 @@ import {
   ClockIcon,
   WebhookIcon,
   BrainIcon,
+  InfoIcon,
+  AlertTriangleIcon,
+  ListTreeIcon,
+  PlayIcon,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { VersionHistoryDialog } from "./version-history-dialog";
 import {
@@ -64,9 +69,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { NODE_DESCRIPTOR_SCHEMA } from "../utils/descriptor-schema";
+import { useDescriptorSchema } from "../hooks/use-descriptor-schema";
+import {
+  buildParamReadSnippet,
+  checkDescriptorAgainstCode,
+} from "../utils/descriptor-code-check";
 import { VisualPropertyBuilder } from "./visual-property-builder";
 import { CustomNodePreview } from "./custom-node-preview";
+import { NodeTestPanel } from "./node-test-panel";
+import { NodeAssistantPanel } from "./node-assistant-panel";
+import type { NodeDraft } from "../hooks/use-node-assistant";
 import {
   registerTemplateIntellisense,
   EXECUTION_PRESETS,
@@ -341,6 +353,40 @@ export const CustomNodeEditor = ({
   const [showHistory, setShowHistory] = useState(false);
   const configEditorRef = useRef<any>(null);
 
+  /**
+   * Writes a copilot draft into the editor's own state.
+   *
+   * Deliberately not a JSON blob to accept: the descriptor lands in the visual builder and the code
+   * in the Monaco tab, so the review happens in the two places the user will edit anyway.
+   */
+  const applyAssistantDraft = (draft: NodeDraft) => {
+    setPreviousDraft({ descriptor: descriptorObj, config: configJson });
+
+    if (draft.descriptor) {
+      setDescriptorObj(draft.descriptor);
+      setDescriptorJson(JSON.stringify(draft.descriptor, null, 2));
+    }
+
+    if (draft.executionConfig) {
+      const config = draft.executionConfig;
+      if (type === "CODE" && typeof config.code === "string") {
+        setConfigJson(config.code);
+      } else {
+        setConfigJson(JSON.stringify(config, null, 2));
+      }
+    }
+
+    toast.success("Definição aplicada. Revê nos separadores e testa antes de publicar.");
+  };
+
+  const undoAssistantDraft = () => {
+    if (!previousDraft) return;
+    setDescriptorObj(previousDraft.descriptor);
+    setDescriptorJson(JSON.stringify(previousDraft.descriptor, null, 2));
+    setConfigJson(previousDraft.config);
+    setPreviousDraft(null);
+  };
+
   const insertSnippet = (snippet: string) => {
     if (!configEditorRef.current) return;
     const editor = configEditorRef.current;
@@ -487,7 +533,7 @@ export const CustomNodeEditor = ({
   };
 
   const [activeTab, setActiveTab] = useState<
-    "visual" | "json_descriptor" | "config"
+    "visual" | "json_descriptor" | "config" | "test"
   >("visual");
 
   const [descriptorObj, setDescriptorObj] = useState<NodeDescriptor>(
@@ -555,6 +601,33 @@ export const CustomNodeEditor = ({
   };
 
   const [configJson, setConfigJson] = useState(getInitialConfig());
+  const descriptorSchema = useDescriptorSchema();
+  const [rightTab, setRightTab] = useState<"preview" | "copilot">("preview");
+  // What was in the editor before the copilot last wrote to it. A draft that is wrong should cost
+  // one click to discard, not a manual revert of two tabs.
+  const [previousDraft, setPreviousDraft] = useState<{
+    descriptor: NodeDescriptor;
+    config: string;
+  } | null>(null);
+  const descriptorMonacoRef = useRef<any>(null);
+
+  // The schema arrives after the editor mounts, so it is re-applied when it does — the tab is
+  // usable either way, it just validates nothing until then.
+  useEffect(() => {
+    if (descriptorMonacoRef.current && descriptorSchema) {
+      applyDescriptorDiagnostics(descriptorMonacoRef.current, descriptorSchema);
+    }
+  }, [descriptorSchema]);
+
+  // Recomputed on every keystroke of the code: the point is to catch the mismatch while it is being
+  // written, not when it is published. Reading a string and comparing names is cheap enough for it.
+  const descriptorCodeIssues = React.useMemo(
+    () =>
+      type === "CODE"
+        ? checkDescriptorAgainstCode(descriptorObj.properties, configJson)
+        : [],
+    [type, descriptorObj.properties, configJson],
+  );
 
   // Sync Descriptor Object -> Descriptor JSON
   const handleUpdateDescriptorObj = (patch: Partial<NodeDescriptor>) => {
@@ -1190,7 +1263,7 @@ export const CustomNodeEditor = ({
             onValueChange={(val: any) => setActiveTab(val)}
             className="w-full"
           >
-            <TabsList className="grid w-full grid-cols-3 h-9">
+            <TabsList className="grid w-full grid-cols-4 h-9">
               <TabsTrigger value="visual" className="text-xs gap-1.5">
                 <SlidersIcon className="size-3.5" />
                 Visual Builder
@@ -1203,7 +1276,19 @@ export const CustomNodeEditor = ({
                 <Code2Icon className="size-3.5" />
                 Execution Config
               </TabsTrigger>
+              <TabsTrigger value="test" className="text-xs gap-1.5">
+                <PlayIcon className="size-3.5" />
+                Testar
+              </TabsTrigger>
             </TabsList>
+
+            <TabsContent value="test" className="mt-4">
+              <NodeTestPanel
+                descriptor={descriptorObj}
+                type={type}
+                executionConfig={configFromJson(configJson, type)}
+              />
+            </TabsContent>
 
             <TabsContent value="visual" className="mt-4">
               <VisualPropertyBuilder
@@ -1265,18 +1350,8 @@ export const CustomNodeEditor = ({
                       theme={monacoThemeName}
                       beforeMount={setupAutoyetuMonaco}
                       onMount={(editor, monaco) => {
-                        monaco.languages.json.jsonDefaults.setDiagnosticsOptions(
-                          {
-                            validate: true,
-                            schemas: [
-                              {
-                                uri: "http://autoyetu/node-descriptor-schema.json",
-                                fileMatch: ["*"],
-                                schema: NODE_DESCRIPTOR_SCHEMA,
-                              },
-                            ],
-                          },
-                        );
+                        descriptorMonacoRef.current = monaco;
+                        applyDescriptorDiagnostics(monaco, descriptorSchema);
                       }}
                       options={{
                         ...COMMON_MONACO_OPTIONS,
@@ -1414,6 +1489,22 @@ export const CustomNodeEditor = ({
                       >
                         return
                       </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          const snippet = buildParamReadSnippet(descriptorObj.properties);
+                          if (!snippet) return;
+                          insertSnippet(snippet + "\n");
+                        }}
+                        disabled={!buildParamReadSnippet(descriptorObj.properties)}
+                        className="h-6 text-[11px] px-2 bg-card hover:bg-accent text-primary font-mono gap-1 disabled:opacity-40"
+                        title="Inserir a leitura dos campos declarados no construtor visual"
+                      >
+                        <ListTreeIcon className="size-3" />
+                        Ler os campos
+                      </Button>
                     </>
                   ) : (
                     <>
@@ -1536,15 +1627,91 @@ export const CustomNodeEditor = ({
                       }}
                     />
                   </div>
+
+                  {/* The descriptor and the code are written in two different tabs and have to
+                      agree. This is where the disagreement shows, before publishing. */}
+                  {type === "CODE" && descriptorCodeIssues.length > 0 && (
+                    <div className="border-t border-border bg-muted/20 p-2.5 space-y-1.5">
+                      {descriptorCodeIssues.map((issue) => (
+                        <div
+                          key={`${issue.kind}:${issue.name}`}
+                          className={cn(
+                            "flex items-start gap-2 text-xs leading-relaxed",
+                            issue.kind === "unused-param"
+                              ? "text-muted-foreground"
+                              : "text-amber-700 dark:text-amber-400",
+                          )}
+                        >
+                          {issue.kind === "unused-param" ? (
+                            <InfoIcon className="size-3.5 shrink-0 mt-0.5" />
+                          ) : (
+                            <AlertTriangleIcon className="size-3.5 shrink-0 mt-0.5" />
+                          )}
+                          <span className="flex-1">{issue.message}</span>
+                          {issue.kind === "credential-unbound" && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                setDescriptorObj((prev) => ({
+                                  ...prev,
+                                  properties: [
+                                    ...(prev.properties || []),
+                                    {
+                                      displayName: "Credencial",
+                                      name: "credentialId",
+                                      type: "credential",
+                                      required: false,
+                                      description:
+                                        "Credencial do workspace usada por este nó",
+                                    },
+                                  ],
+                                }))
+                              }
+                              className="h-6 shrink-0 text-[11px] px-2"
+                            >
+                              Adicionar campo
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>
           </Tabs>
         </div>
 
-        {/* Right Column: Live Interactive Preview */}
-        <div className="lg:col-span-5 bg-muted/10 p-5 border-l overflow-y-auto">
-          <CustomNodePreview descriptor={descriptorObj} />
+        {/* Right Column: what the node looks like, and writing it */}
+        <div className="lg:col-span-5 bg-muted/10 border-l flex flex-col min-h-0">
+          <Tabs value={rightTab} onValueChange={(value) => setRightTab(value as "preview" | "copilot")} className="flex h-full min-h-0 flex-col">
+            <TabsList className="mx-4 mt-3 grid h-9 shrink-0 grid-cols-2">
+              <TabsTrigger value="preview" className="text-xs">
+                Pré-visualização
+              </TabsTrigger>
+              <TabsTrigger value="copilot" className="text-xs">
+                Copilot
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="preview" className="mt-3 flex-1 overflow-y-auto p-5">
+              <CustomNodePreview descriptor={descriptorObj} />
+            </TabsContent>
+
+            <TabsContent value="copilot" className="mt-3 min-h-0 flex-1 overflow-hidden p-4">
+              <NodeAssistantPanel
+                nodeType={type}
+                descriptor={descriptorObj}
+                executionConfig={configFromJson(configJson, type)}
+                customNodeId={initialData?.id}
+                onApply={applyAssistantDraft}
+                onUndo={undoAssistantDraft}
+                canUndo={previousDraft !== null}
+              />
+            </TabsContent>
+          </Tabs>
         </div>
       </div>
 
@@ -1591,3 +1758,42 @@ export const CustomNodeEditor = ({
     </div>
   );
 };
+
+/**
+ * The editor holds the code as text in a Monaco buffer; the executors want the config object.
+ *
+ * Kept as one function rather than inlined at each caller because `handleSave` already had this
+ * logic and the test button needs the same answer — two copies would eventually disagree about
+ * what "the current config" is, which is exactly the class of bug this whole screen is about.
+ */
+export function configFromJson(configJson: string, type: string): any {
+  if (type === "CODE") {
+    try {
+      const parsed = JSON.parse(configJson);
+      if (parsed && typeof parsed === "object" && typeof parsed.code === "string") return parsed;
+    } catch {
+      // Not JSON, so the buffer is the code itself.
+    }
+    return { code: configJson };
+  }
+  try {
+    return JSON.parse(configJson);
+  } catch {
+    return configJson;
+  }
+}
+
+/** Points Monaco's JSON validation at the schema the backend owns. */
+function applyDescriptorDiagnostics(monaco: any, schema: Record<string, unknown> | undefined) {
+  if (!schema) return;
+  monaco.languages.json.jsonDefaults.setDiagnosticsOptions({
+    validate: true,
+    schemas: [
+      {
+        uri: "http://autoyetu/node-descriptor-schema.json",
+        fileMatch: ["*"],
+        schema,
+      },
+    ],
+  });
+}
