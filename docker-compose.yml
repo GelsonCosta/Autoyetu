@@ -1,5 +1,19 @@
 version: "3.8"
 
+# Stack de desenvolvimento local. NÃO é para produção.
+#
+# Todas as portas estão ligadas a 127.0.0.1 de propósito. Antes eram publicadas em todas as
+# interfaces, e o que isso significava é fácil de não ver: numa rede partilhada — um escritório, um
+# café, uma VPN mal configurada — qualquer pessoa que alcançasse o porto abria a base de dados com a
+# password "password", ou o Redis, que não tem password nenhuma. Um Redis exposto é pior do que
+# parece: dá para escrever ficheiros através dele.
+#
+# Ligar a 127.0.0.1 não muda nada ao que a aplicação faz: ela liga-se de localhost, e os contentores
+# falam entre si pela rede interna do compose, não por estas portas.
+#
+# Se precisares de chegar a um destes serviços a partir de outra máquina (testar do telemóvel, por
+# exemplo), abre a porta que precisares conscientemente — em vez de as abrir todas por omissão.
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -9,7 +23,7 @@ services:
       POSTGRES_PASSWORD: password
       POSTGRES_DB: autoyetu
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - autoyetu_pgdata:/var/lib/postgresql/data
     restart: unless-stopped
@@ -28,7 +42,7 @@ services:
     volumes:
       - ./pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
     ports:
-      - "6432:6432"
+      - "127.0.0.1:6432:6432"
     depends_on:
       - postgres
     restart: unless-stopped
@@ -37,7 +51,7 @@ services:
     image: redis:7-alpine
     container_name: autoyetu-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - autoyetu_redisdata:/data
     restart: unless-stopped
@@ -48,7 +62,7 @@ services:
     image: searxng/searxng:latest
     container_name: autoyetu-searxng
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
     volumes:
       - ./docker/searxng:/etc/searxng:rw
     environment:
@@ -69,7 +83,7 @@ services:
     image: unclecode/crawl4ai:latest
     container_name: autoyetu-crawl4ai
     ports:
-      - "11235:11235"
+      - "127.0.0.1:11235:11235"
     environment:
       CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-change_me_in_production}
       MAX_CONCURRENT_TASKS: 2
@@ -91,7 +105,7 @@ services:
       POSTGRES_PASSWORD: password
       POSTGRES_DB: autoyetu_test
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - autoyetu_pgdata_test:/var/lib/postgresql/data
     restart: unless-stopped
@@ -100,7 +114,7 @@ services:
     image: redis:7-alpine
     container_name: autoyetu-redis-test
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
     volumes:
       - autoyetu_redisdata_test:/data
     restart: unless-stopped

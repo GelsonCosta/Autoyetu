@@ -1,9 +1,13 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/gelsoncosta/autoyetu/internal/config"
@@ -17,6 +21,11 @@ import (
 
 func main() {
 	cfg := config.Load()
+	// O seed cria um administrador: correr isto contra uma configuração insegura seria criar uma
+	// conta privilegiada num serviço cujo segredo de sessão é público.
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("%v", err)
+	}
 	log.Printf("Iniciando processo de seeding na base de dados: %s", cfg.DatabaseURL)
 
 	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{})
@@ -48,8 +57,21 @@ func main() {
 	}
 
 	// 2. Seeding do Utilizador Administrador
-	adminEmail := "admin@autoyetu.com"
-	adminPass := "admin123"
+	//
+	// A password era "admin123", fixa e escrita no código. O seed cria um administrador com acesso
+	// total: se alguma vez corresse contra uma base de dados a sério, ficava lá uma conta que
+	// qualquer pessoa que leia o repositório sabe abrir. Passa a vir do ambiente, e sem ela o seed
+	// gera uma e mostra-a — continua a ser cómodo em desenvolvimento e deixa de haver credencial
+	// fixa no código.
+	adminEmail := getSeedAdminEmail()
+	adminPass, generated, err := resolveSeedAdminPassword()
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	if generated {
+		log.Printf("SEED_ADMIN_PASSWORD não definida — password gerada para %s: %s", adminEmail, adminPass)
+		log.Printf("Guarde-a agora: não é mostrada outra vez.")
+	}
 	adminHash, err := password.Hash(adminPass)
 	if err != nil {
 		log.Fatalf("Erro ao gerar hash de senha do admin: %v", err)
@@ -499,18 +521,18 @@ return { total, discount: total > 50000 ? total * 0.10 : 0 };`,
 
 				// Log de execução
 				logEntry := model.ExecutionLog{
-					ID:           uuid.New().String(),
-					ExecutionID:  ex.ID,
-					NodeID:       "node-trigger-1",
-					NodeType:     "WEBHOOK_TRIGGER",
-					NodeName:     "Receber Pedido Webhook",
-					StepOrder:    1,
-					Status:       exInfo.Status,
-					Level:        "INFO",
-					Message:      fmt.Sprintf("Execução #%d terminada com estado %s", idx+1, exInfo.Status),
-					DurationMs:   exInfo.DurationMs,
-					StartedAt:    startTime,
-					CompletedAt:  endTime,
+					ID:          uuid.New().String(),
+					ExecutionID: ex.ID,
+					NodeID:      "node-trigger-1",
+					NodeType:    "WEBHOOK_TRIGGER",
+					NodeName:    "Receber Pedido Webhook",
+					StepOrder:   1,
+					Status:      exInfo.Status,
+					Level:       "INFO",
+					Message:     fmt.Sprintf("Execução #%d terminada com estado %s", idx+1, exInfo.Status),
+					DurationMs:  exInfo.DurationMs,
+					StartedAt:   startTime,
+					CompletedAt: endTime,
 				}
 				db.Create(&logEntry)
 			}
@@ -530,4 +552,39 @@ return { total, discount: total > 50000 ? total * 0.10 : 0 };`,
 
 func stringPtr(s string) *string {
 	return &s
+}
+
+// getSeedAdminEmail devolve o email do administrador a criar.
+func getSeedAdminEmail() string {
+	if email := strings.TrimSpace(os.Getenv("SEED_ADMIN_EMAIL")); email != "" {
+		return email
+	}
+	return "admin@autoyetu.com"
+}
+
+// resolveSeedAdminPassword devolve a password do administrador e diz se a gerou.
+//
+// Em produção é obrigatório defini-la, e o seed recusa correr sem isso: gerar uma password e
+// escrevê-la no log de um deploy é a mesma credencial à vista, só com mais passos.
+//
+// O segundo valor é a password em claro, e só existe para ser mostrada quando foi gerada — nunca é
+// guardada.
+func resolveSeedAdminPassword() (string, bool, error) {
+	if pass := os.Getenv("SEED_ADMIN_PASSWORD"); pass != "" {
+		return pass, false, nil
+	}
+
+	if env := strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV"))); env != "development" && env != "dev" && env != "test" && env != "local" {
+		return "", false, fmt.Errorf(
+			"SEED_ADMIN_PASSWORD não está definida e APP_ENV=%q não é de desenvolvimento — "+
+				"o seed cria um administrador com acesso total e não vai inventar-lhe a password",
+			os.Getenv("APP_ENV"),
+		)
+	}
+
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", false, fmt.Errorf("falha ao gerar password do administrador: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), true, nil
 }

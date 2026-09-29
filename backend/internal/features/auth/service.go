@@ -72,7 +72,3 @@ func (s *Service) GetUserByID(userID uint) (*model.User, error) {
 	}
 	return &user, nil
 }
-
-func (s *Service) GenerateWsToken(userID uint, role string) (string, error) {
-	return jwt.GenerateToken(userID, role, s.jwtSecret)
-}

@@ -27,24 +27,14 @@ import (
 func SetupRouter(app *app.Components) *gin.Engine {
 	r := gin.Default()
 
-	// 1. Global CORS Middleware
-	r.Use(func(c *gin.Context) {
-		origin := c.Request.Header.Get("Origin")
-		if origin != "" {
-			c.Header("Access-Control-Allow-Origin", origin)
-		} else {
-			c.Header("Access-Control-Allow-Origin", "*")
-		}
+	// 1. Global CORS Middleware — só as origens configuradas podem chamar a API a partir de um
+	// browser. Ver middleware.CORS para o que estava errado antes.
+	r.Use(middleware.CORS(app.Config.CORSAllowedOrigins))
 
-		c.Header("Access-Control-Allow-Credentials", "true")
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Workspace-ID")
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
-			return
-		}
-		c.Next()
-	})
+	// 1.1 Cabeçalhos de segurança. Antes do CORS não, depois sim: ambos escrevem no cabeçalho da
+	// resposta e não competem, mas a ordem fica legível — primeiro quem decide se a origem é
+	// aceite, depois o que se diz ao browser sobre o que pode fazer.
+	r.Use(middleware.SecurityHeaders(app.Config.IsProduction()))
 
 	// 2. HTML Templates / Home Redirects
 	r.LoadHTMLGlob("templates/*.html")
@@ -76,7 +66,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	nodeAssistantService := node_assistant.NewService(app.DB)
 
 	// 4. Instantiate Feature Handlers
-	authHandler := auth.NewHandler(authService)
+	authHandler := auth.NewHandler(authService, app.Config.IsProduction())
 	userHandler := user.NewHandler(userService)
 	workspaceHandler := workspace.NewHandler(workspaceService)
 	folderHandler := folder.NewHandler(folderService)

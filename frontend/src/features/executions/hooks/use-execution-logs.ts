@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ExecutionLog } from "../types/execution.types";
-import { fetchApi, getWsUrl } from "@/lib/api";
+import { getWsUrl } from "@/lib/api";
 
 interface WsLogEvent {
   type: string;
@@ -27,17 +27,9 @@ export function useExecutionLogs(executionId: string, initialLogs: ExecutionLog[
     setLogs(initialLogs);
   }, [initialLogs]);
 
-  const connect = useCallback(async () => {
-    let token = "";
-    try {
-      const res = await fetchApi("/auth/ws-token");
-      token = res?.token || res?.ws_token;
-    } catch {
-      return;
-    }
-    if (!token) return;
-
-    const url = getWsUrl(token);
+  const connect = useCallback(() => {
+    // O cookie de sessão autentica o handshake; não há token a pedir nem a passar na query string.
+    const url = getWsUrl();
     const ws = new WebSocket(url);
     wsRef.current = ws;
 

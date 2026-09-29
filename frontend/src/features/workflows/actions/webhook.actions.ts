@@ -1,6 +1,23 @@
 import { fetchApi } from "@/lib/api";
 
 /**
+ * Fetches the webhook HMAC secret for a workflow.
+ *
+ * O segredo já não vem no payload do workflow: é uma chave que valida chamadas vindas de fora, por
+ * isso só é pedida quando alguém abre o painel que a mostra.
+ */
+export async function getWebhookSecretAction(workflowId: string) {
+  try {
+    const data = await fetchApi(`/workflows/${workflowId}/webhook-secret`);
+    return { success: true, secret: (data?.webhook_secret as string) ?? "" };
+  } catch (error: unknown) {
+    console.error("Error fetching webhook secret:", error);
+    const message = error instanceof Error ? error.message : "Erro desconhecido";
+    return { success: false, error: message, secret: "" };
+  }
+}
+
+/**
  * Regenerates the webhook secret for a given workflow.
  */
 export async function regenerateWebhookSecretAction(workflowId: string) {

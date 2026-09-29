@@ -251,6 +251,19 @@ func (s *Service) Get(id string, workspaceID string, userRole string, versionPar
 	return &workflow, nil
 }
 
+// GetWebhookSecret devolve o segredo HMAC do webhook de um workflow.
+//
+// Vive num método próprio, e não no payload do workflow, porque é a chave que valida as chamadas
+// que chegam de fora: só deve sair quando alguém abre o painel que a mostra para a copiar. Devolvê-la
+// em cada leitura de workflow espalhava-a por listagens e respostas intermédias onde ninguém a usa.
+func (s *Service) GetWebhookSecret(id, workspaceID string) (string, error) {
+	var workflow model.Workflow
+	if err := s.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
+		return "", errors.New("workflow não encontrado")
+	}
+	return workflow.WebhookSecret, nil
+}
+
 func (s *Service) Update(id, workspaceID string, userID uint, name, webhookSecret, folderID *string, nodes []model.Node, connections []model.Connection) (*model.Workflow, []string, error) {
 	var workflow model.Workflow
 	if err := s.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {

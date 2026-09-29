@@ -8,6 +8,16 @@ import (
 	"gorm.io/gorm"
 )
 
+// workspaceExists diz se o identificador corresponde a um workspace real.
+func workspaceExists(db *gorm.DB, workspaceID string) bool {
+	if workspaceID == "system" {
+		// Valor reservado que a aplicação usa sem existir na tabela.
+		return true
+	}
+	var count int64
+	return db.Model(&model.Workspace{}).Where("id = ?", workspaceID).Count(&count).Error == nil && count > 0
+}
+
 // WorkspaceResolver garante que o utilizador tem acesso ao Workspace solicitado
 // e injeta o ID no contexto. Se não for enviado, usa o Personal Space.
 func WorkspaceResolver(db *gorm.DB) gin.HandlerFunc {
@@ -28,18 +38,30 @@ func WorkspaceResolver(db *gorm.DB) gin.HandlerFunc {
 		}
 
 		if userRole == "admin" {
+			// Um admin de plataforma pode escolher qualquer workspace — é esse o papel dele. O que
+			// não pode é o servidor escolher por ele: havia aqui um `db.First(&ws)` que, sem
+			// workspace indicado, pegava no primeiro que aparecesse na tabela. Isso não é um
+			// workspace, é um sorteio: respondia com dados de um espaço que ninguém pediu, e quem
+			// lesse a resposta não tinha como saber que era o espaço errado.
 			if workspaceID == "" {
 				var ws model.Workspace
 				if err := db.Where("owner_id = ? AND type = ?", userID, "personal").First(&ws).Error; err == nil {
 					workspaceID = ws.ID
 				} else if err := db.Where("owner_id = ?", userID).First(&ws).Error; err == nil {
 					workspaceID = ws.ID
-				} else if err := db.First(&ws).Error; err == nil {
-					workspaceID = ws.ID
 				} else {
-					workspaceID = "system"
+					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+						"error": "Indique o workspace: este administrador não tem nenhum próprio para assumir por omissão",
+					})
+					return
 				}
+			} else if !workspaceExists(db, workspaceID) {
+				// Um identificador escrito mal passava a direito e o pedido seguia para um espaço
+				// inexistente, com resultados vazios ou estranhos em vez de um erro claro.
+				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "Workspace não encontrado"})
+				return
 			}
+
 			c.Set("workspaceID", workspaceID)
 			c.Set("workspaceRole", "admin")
 			c.Next()

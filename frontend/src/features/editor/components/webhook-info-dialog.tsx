@@ -22,12 +22,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Webhook, Copy, Check, Eye, EyeOff, KeyRound, Loader2, RefreshCw, Play, AlertOctagon } from "lucide-react";
-import { useState, useTransition, useMemo } from "react";
+import { useState, useEffect, useTransition, useMemo } from "react";
 import { toast } from "sonner";
 import { useAtomValue, useSetAtom } from "jotai";
 import { nodesAtom, activeExecutionIdAtom, editorModeAtom } from "../store/atoms";
 import { Workflow } from "../../workflows/types/workflow.types";
-import { regenerateWebhookSecretAction } from "../../workflows/actions/webhook.actions";
+import {
+  getWebhookSecretAction,
+  regenerateWebhookSecretAction,
+} from "../../workflows/actions/webhook.actions";
 import { testWebhookAction } from "../../workflows/actions/workflow.actions";
 import { WebhookDLQModal } from "./webhook-dlq-modal";
 
@@ -59,7 +62,32 @@ export function WebhookInfoDialog({
   const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
   const defaultWebhookUrl = `${API_BASE}/api/webhooks/${workflow.id}`;
 
-  const webhookSecret = (workflow as any).webhook_secret || workflow.webhook_secret || "N/A";
+  // O segredo já não acompanha o workflow: é pedido só quando este painel abre, que é a única
+  // altura em que alguém precisa de o ver. Antes viajava em cada leitura de workflow.
+  const [webhookSecret, setWebhookSecret] = useState("");
+  const [isSecretLoading, setIsSecretLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open || !workflow.id) return;
+
+    let cancelled = false;
+    setIsSecretLoading(true);
+
+    getWebhookSecretAction(workflow.id)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.success) setWebhookSecret(res.secret);
+        else toast.error(res.error || "Erro ao obter o segredo do webhook");
+      })
+      .finally(() => {
+        if (!cancelled) setIsSecretLoading(false);
+      });
+
+    // Fechar o painel antes da resposta chegar não pode escrever estado de um diálogo já fechado.
+    return () => {
+      cancelled = true;
+    };
+  }, [open, workflow.id]);
 
   const webhookNodes = useMemo(() => {
     return nodes.filter((n) => n.type === "WEBHOOK_TRIGGER");
@@ -232,11 +260,12 @@ export function WebhookInfoDialog({
               
               <div className="flex gap-2 relative z-10">
                 <div className="relative flex-1 group">
-                  <Input 
-                    readOnly 
+                  <Input
+                    readOnly
                     type={showSecret ? "text" : "password"}
-                    value={webhookSecret} 
-                    className="font-mono text-xs pr-10 bg-background border-border h-9" 
+                    value={webhookSecret}
+                    placeholder={isSecretLoading ? "A carregar..." : "Sem segredo"}
+                    className="font-mono text-xs pr-10 bg-background border-border h-9"
                   />
                   <Button
                     variant="ghost"
@@ -251,6 +280,7 @@ export function WebhookInfoDialog({
                   variant="outline"
                   size="icon"
                   onClick={() => handleCopy(webhookSecret, "secret")}
+                  disabled={!webhookSecret}
                   className="shrink-0 h-9 w-9 bg-background border-border hover:bg-muted transition-colors"
                 >
                   {copiedSecret ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}

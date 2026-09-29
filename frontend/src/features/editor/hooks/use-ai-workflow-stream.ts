@@ -16,7 +16,7 @@ import {
   aiAssistantWebSearchAtom,
   AIAssistantMessage,
 } from "../store/atoms";
-import { fetchApi, getBaseApiUrl, resolveToken } from "@/lib/api";
+import { getBaseApiUrl } from "@/lib/api";
 import { toast } from "sonner";
 
 export interface StreamCallbacks {
@@ -90,16 +90,9 @@ export function useAIWorkflowStream(workflowId: string) {
         toast.warning(message);
       };
 
-      // Resolved before anything is written to the thread: firing the request without a token comes
-      // back as a bare 401, and the turn would be left showing a prompt that will never be answered.
-      const token = await resolveToken();
-      if (!token) {
-        const message = "A sessão expirou. Volta a entrar para continuar.";
-        toast.error(message);
-        callbacks?.onError?.(message);
-        return;
-      }
-
+      // Não há token a resolver: a sessão viaja no cookie HttpOnly, enviado pelo
+      // `credentials: "include"` do pedido abaixo. Se a sessão tiver expirado, o pedido volta com
+      // um 401 e é tratado como qualquer outra falha.
       const controller = new AbortController();
       abortRef.current = controller;
 
@@ -147,16 +140,11 @@ export function useAIWorkflowStream(workflowId: string) {
 
       try {
         const baseApiUrl = getBaseApiUrl();
-        // The token travels in the Authorization header only: query strings end up in access logs
-        // and browser history.
         const endpoint = `${baseApiUrl}/workflows/${workflowId}/assistant/chat`;
 
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
         };
-        if (token) {
-          headers["Authorization"] = `Bearer ${token}`;
-        }
         if (workspaceId) {
           headers["X-Workspace-ID"] = workspaceId;
         }

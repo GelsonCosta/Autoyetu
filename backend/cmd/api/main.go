@@ -12,6 +12,10 @@ import (
 
 func main() {
 	cfg := config.Load()
+	// Antes de tudo: uma configuração insegura tem de impedir o arranque, não passar despercebida.
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("%v", err)
+	}
 
 	tp := tracing.Init()
 	defer func() {

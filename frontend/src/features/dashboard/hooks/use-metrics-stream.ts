@@ -41,7 +41,6 @@ export function useMetricsStream(initialData?: DashboardMetrics | null, workspac
     function connect() {
       if (typeof window === "undefined") return;
 
-      const token = Cookies.get("token");
       const workspaceId = workspaceIdParam || Cookies.get("x-workspace-id");
 
       let apiBase = "/api";
@@ -49,11 +48,10 @@ export function useMetricsStream(initialData?: DashboardMetrics | null, workspac
         apiBase = (import.meta as any).env.VITE_API_URL;
       }
 
-      // Build SSE URL with auth token & workspace headers as query params
+      // O EventSource não deixa pôr cabeçalhos, por isso a sessão vai pelo cookie — que o
+      // `withCredentials` abaixo envia. O token já aqui andou como parâmetro da query, e um JWT de
+      // 24 horas acaba em logs de acesso, histórico e Referer.
       const sseUrl = new URL(apiBase.replace(/\/$/, "") + "/metrics/stream", window.location.origin);
-      if (token) {
-        sseUrl.searchParams.set("token", token);
-      }
       if (workspaceId) {
         sseUrl.searchParams.set("workspace_id", workspaceId);
       }

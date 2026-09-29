@@ -3,7 +3,11 @@ import Cookies from "js-cookie";
 import { appPath } from "./app-path";
 import { clearStoredSession } from "./session-storage";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8080/api";
+// Relativo por omissão: em produção o SPA e a API estão na mesma origem (o SPA em /app, a API em
+// /api), e em desenvolvimento o proxy do Vite trata do encaminhamento. O fallback anterior apontava
+// para localhost:8080 — num deploy sem VITE_API_URL definido, todos os pedidos iam para a máquina
+// de quem abrisse a página.
+const API_URL = import.meta.env.VITE_API_URL || "/api";
 
 export const api = axios.create({
   baseURL: API_URL,
@@ -14,11 +18,9 @@ export const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  const token = Cookies.get("token");
-  if (token && !config.headers["Authorization"]) {
-    config.headers["Authorization"] = `Bearer ${token}`;
-  }
-
+  // Sem cabeçalho Authorization: a sessão viaja no cookie HttpOnly, que o browser anexa sozinho
+  // (`withCredentials`). O SPA e a API estão na mesma origem, por isso o cookie chega a todos os
+  // pedidos — incluindo ao WebSocket, que deixou de precisar do token na query string.
   const workspaceId = Cookies.get("x-workspace-id");
   if (workspaceId && !config.headers["X-Workspace-ID"]) {
     config.headers["X-Workspace-ID"] = workspaceId;
@@ -72,7 +74,14 @@ export async function fetchApi(endpoint: string, options: AxiosRequestConfig & {
   }
 }
 
-export function getWsUrl(token: string): string {
+/**
+ * URL do WebSocket.
+ *
+ * Deixou de levar `?token=`: o cookie de sessão acompanha o handshake, porque o SPA e a API estão
+ * na mesma origem. Um JWT de 24 horas na query string ficava registado em claro nos logs de acesso
+ * do servidor, no histórico do browser e em qualquer `Referer` que saísse da página.
+ */
+export function getWsUrl(): string {
   let envApiUrl = "http://localhost:8080/api";
   if (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_API_URL) {
     envApiUrl = process.env.NEXT_PUBLIC_API_URL;
@@ -89,7 +98,7 @@ export function getWsUrl(token: string): string {
     }
   }
 
-  return `${wsUrl}?token=${encodeURIComponent(token)}`;
+  return wsUrl;
 }
 
 
@@ -107,32 +116,3 @@ export const getBaseApiUrl = (): string => {
   }
   return "http://localhost:8080/api";
 };
-
-/**
- * Resolves the bearer token used for a streaming request.
- *
- * A fresh token is preferred over the cached one. A cached JWT goes stale while a tab stays open —
- * the WebSocket, which asks for a token on every connection, keeps working, while a request carrying
- * the cached one is refused with an opaque 401 and the feature breaks for no visible reason. The
- * cache is only a fallback for when the endpoint cannot be reached.
- */
-export async function resolveToken(): Promise<string> {
-  try {
-    const response = await fetchApi("/auth/ws-token");
-    const fresh = response?.token || response?.ws_token || response?.wsToken || "";
-    if (fresh) {
-      Cookies.set("token", fresh, { path: "/", sameSite: "lax" });
-      localStorage.setItem("token", fresh);
-      return fresh;
-    }
-  } catch {
-    // Fall through to whatever is cached.
-  }
-
-  return (
-    Cookies.get("token") ||
-    localStorage.getItem("token") ||
-    sessionStorage.getItem("token") ||
-    ""
-  );
-}

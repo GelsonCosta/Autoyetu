@@ -115,8 +115,9 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 	// 4. QuickJS Sandbox pool
 	executors.InitCodeSandboxPool(sandbox.DefaultPoolConfig(cfg.SandboxPoolSize))
 
-	// 5. Realtime Hub
-	wsHub := realtime.NewHub()
+	// 5. Realtime Hub — a lista de origens é a mesma do CORS: o handshake de WebSocket não passa
+	// pelo CORS, por isso tem de ser verificado aqui com a mesma lista.
+	wsHub := realtime.NewHub(cfg.CORSAllowedOrigins)
 	go wsHub.Run()
 
 	// 6. Node Registry & Native Integrations

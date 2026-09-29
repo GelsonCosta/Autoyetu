@@ -527,6 +527,19 @@ func (h *Handler) TriggerChat(c *gin.Context) {
 	}
 	defer c.Request.Body.Close()
 
+	// O nó de chat carrega a mesma configuração de autenticação que os nós de webhook, mas nunca
+	// passava por verificação nenhuma: quem tivesse o UUID do workflow disparava conversas e
+	// queimava orçamento de modelo. Com a configuração por omissão nada muda — um widget de chat
+	// numa página pública não pode guardar um segredo —, mas quem configurar autenticação no nó
+	// passa a tê-la exigida, que era o que o nó prometia.
+	if settings := wfCfg.ChatSettings; settings != nil {
+		authUser, authPass, _ := c.Request.BasicAuth()
+		if err := h.service.VerifyAuthentication(c.Request.Header, c.Request.Method, authUser, authPass, *settings, body, wfCfg.WebhookSecret); err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+			return
+		}
+	}
+
 	var chatReq struct {
 		Message   string         `json:"message"`
 		Text      string         `json:"text"`
@@ -643,6 +656,15 @@ func (h *Handler) TriggerChatTest(c *gin.Context) {
 		return
 	}
 	defer c.Request.Body.Close()
+
+	// Mesma verificação do chat público: o nó de teste usa o rascunho, não a versão publicada.
+	if settings := h.service.ExtractChatSettings(snapshot.Nodes); settings != nil {
+		authUser, authPass, _ := c.Request.BasicAuth()
+		if err := h.service.VerifyAuthentication(c.Request.Header, c.Request.Method, authUser, authPass, *settings, body, workflow.WebhookSecret); err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+			return
+		}
+	}
 
 	var chatReq struct {
 		Message   string         `json:"message"`

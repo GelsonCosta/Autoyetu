@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import Cookies from "js-cookie";
 import {
   Dialog,
   DialogContent,
@@ -142,17 +141,14 @@ export function ChatTestModal({
     abortControllerRef.current = abortController;
 
     try {
-      const token = Cookies.get("token");
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
       };
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-      }
 
       const response = await fetch(`/api/chat-test/${workflowId}`, {
         method: "POST",
         headers,
+        credentials: "include",
         body: JSON.stringify({
           message: trimmed,
           sessionId: sessionId,

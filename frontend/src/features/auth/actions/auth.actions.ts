@@ -3,6 +3,12 @@ import Cookies from "js-cookie";
 import { LoginFormValues, RegisterFormValues } from "../schemas/auth.schema";
 import { clearSession } from "@/lib/session";
 
+/**
+ * A sessão vive num cookie HttpOnly escrito pelo servidor. Estas acções deixaram de guardar uma
+ * cópia do token: era isso que punha a credencial ao alcance de qualquer JavaScript na página e
+ * tornava o HttpOnly decorativo. O sucesso passou a medir-se pelo utilizador devolvido, porque é
+ * o que o servidor manda agora.
+ */
 export async function loginAction(data: LoginFormValues) {
   try {
     const res = await fetchApi("/auth/login", {
@@ -10,17 +16,14 @@ export async function loginAction(data: LoginFormValues) {
       body: JSON.stringify(data),
     });
 
-    if (res.token) {
-      Cookies.remove("x-workspace-id");
-      Cookies.set("token", res.token, {
-        expires: 1, // 1 day
-        path: "/",
-        sameSite: "lax",
-      });
-      return { success: true, user: res.user };
+    if (!res?.user) {
+      return { success: false, error: "Falha ao iniciar sessão" };
     }
-    
-    return { success: false, error: "Falha ao receber token" };
+
+    // O workspace anterior é de outra conta: manter o cookie fazia o pedido seguinte ir buscar
+    // dados de um workspace que já não é desta sessão.
+    Cookies.remove("x-workspace-id");
+    return { success: true, user: res.user };
   } catch (error: any) {
     return { success: false, error: error.message };
   }
@@ -37,17 +40,12 @@ export async function registerAction(data: RegisterFormValues) {
       }),
     });
 
-    if (res.token) {
-      Cookies.remove("x-workspace-id");
-      Cookies.set("token", res.token, {
-        expires: 1, // 1 day
-        path: "/",
-        sameSite: "lax",
-      });
-      return { success: true, user: res.user };
+    if (!res?.user) {
+      return { success: false, error: "Falha ao criar a conta" };
     }
 
-    return { success: false, error: "Falha ao receber token" };
+    Cookies.remove("x-workspace-id");
+    return { success: true, user: res.user };
   } catch (error: any) {
     return { success: false, error: error.message };
   }
@@ -59,6 +57,6 @@ export async function logoutAction() {
   } catch (error) {
     console.error("Erro ao efetuar logout:", error);
   }
-  // The server clears the httpOnly cookie; the copy written by js-cookie is only reachable here.
+  // O servidor apaga o cookie de sessão; aqui só sobra o workspace escolhido.
   clearSession();
 }

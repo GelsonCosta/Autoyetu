@@ -56,6 +56,7 @@ type Hub struct {
 	register    chan *Client
 	unregister  chan *Client
 	mu          sync.RWMutex
+	upgrader    websocket.Upgrader
 }
 
 const (
@@ -65,21 +66,38 @@ const (
 	maxMessageSize = 512
 )
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	CheckOrigin: func(r *http.Request) bool {
-		return true
-	},
-}
+// NewHub cria o hub com a lista de origens autorizadas a abrir a ligação.
+//
+// O CORS não cobre o handshake de WebSocket: o browser liga sem fazer preflight, por isso a
+// verificação tem de ser feita aqui. Sem ela o `websocket` aceita qualquer origem, e um site
+// aberto noutro separador podia abrir a ligação autenticada da pessoa — o mesmo ataque que o
+// middleware de CORS passa a bloquear, por um caminho que ele não vê.
+func NewHub(allowedOrigins []string) *Hub {
+	allowed := make(map[string]struct{}, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		allowed[origin] = struct{}{}
+	}
 
-func NewHub() *Hub {
 	return &Hub{
 		clients:     make(map[*Client]bool),
 		userClients: make(map[uint]map[*Client]bool), // NOVO
 		broadcast:   make(chan []byte, 256),
 		register:    make(chan *Client),
 		unregister:  make(chan *Client),
+		upgrader: websocket.Upgrader{
+			ReadBufferSize:  1024,
+			WriteBufferSize: 1024,
+			CheckOrigin: func(r *http.Request) bool {
+				origin := r.Header.Get("Origin")
+				if origin == "" {
+					// Sem Origin não é um browser — a autorização dele é o token, não a origem.
+					// Os browsers enviam sempre este cabeçalho no handshake.
+					return true
+				}
+				_, ok := allowed[origin]
+				return ok
+			},
+		},
 	}
 }
 
@@ -229,7 +247,7 @@ func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
 		return
 	}
 
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
 	}

@@ -44,6 +44,13 @@ frontend/dist
 .env.*
 !.env.example
 
+# Credenciais soltas que alguém largue na raiz ao copiar de um painel de fornecedor. O api.txt
+# esteve versionado com uma chave real lá dentro — ver a nota no README de segurança.
+api.txt
+*-api-key.txt
+credentials.txt
+secrets.txt
+
 # ═══════════════════════════════════════════════════════════════
 #  Logs / Debug
 # ═══════════════════════════════════════════════════════════════

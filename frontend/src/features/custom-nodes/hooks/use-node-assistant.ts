@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import Cookies from "js-cookie";
 import type { NodeDescriptor } from "@/features/editor/types/node-descriptor.types";
-import { getBaseApiUrl, resolveToken } from "@/lib/api";
+import { getBaseApiUrl } from "@/lib/api";
 import { clientFetchApi } from "@/lib/client-api";
 
 export interface NodeAssistantMessage {
@@ -136,26 +136,11 @@ export function useNodeAssistant() {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    // Read before the request, not after: a stale token reads as a 401 and sends the user looking
-    // for a problem in their node.
-    const token = await resolveToken();
-    if (!token) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: "A sessão expirou. Volta a entrar para continuar.",
-          timestamp: Date.now(),
-        },
-      ]);
-      setIsGenerating(false);
-      return;
-    }
-
+    // Sem cabeçalho Authorization: a sessão vai no cookie HttpOnly, que o `credentials: "include"`
+    // abaixo já envia. O token era pedido a /auth/ws-token só para o pôr aqui, e era isso que dava
+    // a qualquer script da página uma forma de obter a credencial.
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
     };
     const workspaceId = Cookies.get("x-workspace-id");
     if (workspaceId) headers["X-Workspace-ID"] = workspaceId;

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -80,6 +81,7 @@ func (s *Service) GetWebhookConfig(ctx context.Context, workflowID string) (*Web
 		WebhookPaths:     paths,
 		WebhookMethods:   methods,
 		NodesSettings:    settings,
+		ChatSettings:     s.ExtractChatSettings(snapshot.Nodes),
 	}
 
 	if redis.Client != nil {
@@ -92,7 +94,16 @@ func (s *Service) GetWebhookConfig(ctx context.Context, workflowID string) (*Web
 
 func (s *Service) VerifyAuthentication(headers http.Header, method string, authUser, authPass string, settings WebhookNodeSettings, body []byte, wfSecret string) error {
 	// 1. HMAC Signature check
-	if settings.RequireSignature && wfSecret != "" {
+	//
+	// A condição era `RequireSignature && wfSecret != ""`, e o segundo termo tornava-a fail-open:
+	// um nó com "exigir assinatura" ligado e sem segredo nenhum saltava a verificação em silêncio.
+	// O utilizador ficava convencido de que estava protegido, e nada lhe dizia o contrário — um
+	// controlo que mente é pior do que um controlo ausente, porque ninguém o vai verificar.
+	if settings.RequireSignature {
+		if wfSecret == "" {
+			return fmt.Errorf("o webhook exige assinatura mas o workflow não tem segredo configurado — regenere o segredo do webhook ou desligue a exigência de assinatura")
+		}
+
 		sig := headers.Get("X-Autoyetu-Signature")
 		if sig == "" {
 			return fmt.Errorf("header X-Autoyetu-Signature em falta")
@@ -106,9 +117,16 @@ func (s *Service) VerifyAuthentication(headers http.Header, method string, authU
 	}
 
 	// 2. Auth methods
+	//
+	// As comparações passam por ConstantTimeCompare. Com `!=` o tempo de resposta depende de
+	// quantos caracteres iniciais estão certos, e quem possa medir isso descobre a credencial
+	// caractere a caractere. Continua a haver uma fuga pelo comprimento — a comparação devolve 0
+	// de imediato se os tamanhos diferirem — mas deixa de ser possível extrair o valor.
 	switch settings.Authentication {
 	case "basicAuth":
-		if authUser != settings.BasicAuthUser || authPass != settings.BasicAuthPassword {
+		userOK := subtle.ConstantTimeCompare([]byte(authUser), []byte(settings.BasicAuthUser)) == 1
+		passOK := subtle.ConstantTimeCompare([]byte(authPass), []byte(settings.BasicAuthPassword)) == 1
+		if !userOK || !passOK {
 			return fmt.Errorf("credenciais Basic Auth inválidas")
 		}
 	case "headerAuth":
@@ -120,7 +138,7 @@ func (s *Service) VerifyAuthentication(headers http.Header, method string, authU
 		if val == "" {
 			return fmt.Errorf("header de autenticação '%s' em falta", hdrName)
 		}
-		if val != settings.HeaderAuthValue {
+		if subtle.ConstantTimeCompare([]byte(val), []byte(settings.HeaderAuthValue)) != 1 {
 			return fmt.Errorf("valor de autenticação para '%s' inválido", hdrName)
 		}
 	case "jwtAuth":
@@ -153,6 +171,105 @@ func (s *Service) VerifyAuthentication(headers http.Header, method string, authU
 	return nil
 }
 
+// buildNodeSettings lê a configuração de autenticação e de resposta que um nó de trigger carrega.
+//
+// É partilhado entre os triggers de webhook e o de chat. O nó de chat tem exactamente os mesmos
+// campos e não passava por aqui — era por isso que configurar autenticação num nó de chat não
+// verificava nada, e o nó ficava a mostrar uma protecção que não existia.
+func buildNodeSettings(n model.Node) WebhookNodeSettings {
+	st := WebhookNodeSettings{
+		NodeID:          n.ID,
+		HTTPMethod:      "POST",
+		Authentication:  "none",
+		RespondMode:     "immediately",
+		ResponseCode:    200,
+		ResponseMessage: "Workflow got started",
+	}
+
+	// Telegram e WhatsApp ganham caminho automático: cada bot tem o seu URL sem configuração.
+	// Antes da leitura de "webhookPath" para que um caminho escrito à mão continue a ganhar.
+	switch n.Type {
+	case "TELEGRAM_ON_MESSAGE_WEBHOOK":
+		st.WebhookPath = "tg-" + n.ID
+	case "WHATSAPP_ON_MESSAGES":
+		st.WebhookPath = "wa-" + n.ID
+	}
+
+	if vt, ok := n.Data["verifyToken"].(string); ok && vt != "" {
+		st.VerifyToken = vt
+	}
+	if method, ok := n.Data["httpMethod"].(string); ok && method != "" {
+		st.HTTPMethod = strings.ToUpper(method)
+	}
+	if path, ok := n.Data["webhookPath"].(string); ok && path != "" {
+		st.WebhookPath = path
+	}
+	if auth, ok := n.Data["authentication"].(string); ok && auth != "" {
+		st.Authentication = auth
+	}
+	if u, ok := n.Data["basicAuthUser"].(string); ok {
+		st.BasicAuthUser = u
+	}
+	if p, ok := n.Data["basicAuthPassword"].(string); ok {
+		st.BasicAuthPassword = p
+	}
+	if hn, ok := n.Data["headerAuthName"].(string); ok && hn != "" {
+		st.HeaderAuthName = hn
+	} else {
+		st.HeaderAuthName = "X-API-Key"
+	}
+	if hv, ok := n.Data["headerAuthValue"].(string); ok {
+		st.HeaderAuthValue = hv
+	}
+	if jwtSec, ok := n.Data["jwtSecret"].(string); ok {
+		st.JWTSecret = jwtSec
+	}
+	if rm, ok := n.Data["respondMode"].(string); ok && rm != "" {
+		st.RespondMode = rm
+	}
+	if code, ok := n.Data["responseCode"].(float64); ok && code > 0 {
+		st.ResponseCode = int(code)
+	}
+	if msg, ok := n.Data["responseData"].(string); ok && msg != "" {
+		st.ResponseMessage = msg
+	} else if msg, ok := n.Data["responseMessage"].(string); ok && msg != "" {
+		st.ResponseMessage = msg
+	}
+	if reqSig, ok := n.Data["requireSignature"].(bool); ok {
+		st.RequireSignature = reqSig
+	}
+
+	return st
+}
+
+// IsChatTriggerNode diz se o nó é um trigger de chat.
+func (s *Service) IsChatTriggerNode(n model.Node) bool {
+	if n.Type == "CHAT_TRIGGER" {
+		return true
+	}
+	if s.registry != nil {
+		if desc, ok := s.registry.GetDescriptor(n.Type); ok {
+			return desc.IsTrigger && desc.TriggerType == "chat"
+		}
+	}
+	return false
+}
+
+// ExtractChatSettings devolve a configuração do nó de chat do workflow, quando existe.
+//
+// Não entra em NodesSettings: o trigger de chat tem TriggerType "chat" e não "webhook", e o
+// handler de webhooks percorre aquele mapa às cegas quando não encontra o caminho pedido — um nó
+// de chat lá dentro podia ser escolhido como settings de um webhook.
+func (s *Service) ExtractChatSettings(nodes []model.Node) *WebhookNodeSettings {
+	for _, n := range nodes {
+		if s.IsChatTriggerNode(n) {
+			st := buildNodeSettings(n)
+			return &st
+		}
+	}
+	return nil
+}
+
 func (s *Service) ExtractWebhookConfig(nodes []model.Node) (map[string]string, map[string]string, map[string]WebhookNodeSettings, bool, bool) {
 	paths := make(map[string]string)
 	methods := make(map[string]string)
@@ -162,78 +279,15 @@ func (s *Service) ExtractWebhookConfig(nodes []model.Node) (map[string]string, m
 
 	for _, n := range nodes {
 		if s.IsWebhookTriggerNode(n) {
-			st := WebhookNodeSettings{
-				NodeID:          n.ID,
-				HTTPMethod:      "POST",
-				Authentication:  "none",
-				RespondMode:     "immediately",
-				ResponseCode:    200,
-				ResponseMessage: "Workflow got started",
+			st := buildNodeSettings(n)
+
+			if st.WebhookPath != "" {
+				paths[st.WebhookPath] = n.ID
+			}
+			if st.RequireSignature {
+				requireSig = true
 			}
 
-			// Telegram webhook nodes get an auto-generated path: tg-{nodeId}
-			// This gives each bot trigger its own unique URL without manual config.
-			if n.Type == "TELEGRAM_ON_MESSAGE_WEBHOOK" {
-				telegramPath := "tg-" + n.ID
-				st.WebhookPath = telegramPath
-				paths[telegramPath] = n.ID
-			}
-
-			// WhatsApp webhook nodes get an auto-generated path: wa-{nodeId}
-			if n.Type == "WHATSAPP_ON_MESSAGES" {
-				whatsappPath := "wa-" + n.ID
-				st.WebhookPath = whatsappPath
-				paths[whatsappPath] = n.ID
-			}
-
-			if vt, ok := n.Data["verifyToken"].(string); ok && vt != "" {
-				st.VerifyToken = vt
-			}
-
-			if method, ok := n.Data["httpMethod"].(string); ok && method != "" {
-				st.HTTPMethod = strings.ToUpper(method)
-			}
-			if path, ok := n.Data["webhookPath"].(string); ok && path != "" {
-				st.WebhookPath = path
-				paths[path] = n.ID
-			}
-			if auth, ok := n.Data["authentication"].(string); ok && auth != "" {
-				st.Authentication = auth
-			}
-			if u, ok := n.Data["basicAuthUser"].(string); ok {
-				st.BasicAuthUser = u
-			}
-			if p, ok := n.Data["basicAuthPassword"].(string); ok {
-				st.BasicAuthPassword = p
-			}
-			if hn, ok := n.Data["headerAuthName"].(string); ok && hn != "" {
-				st.HeaderAuthName = hn
-			} else {
-				st.HeaderAuthName = "X-API-Key"
-			}
-			if hv, ok := n.Data["headerAuthValue"].(string); ok {
-				st.HeaderAuthValue = hv
-			}
-			if jwtSec, ok := n.Data["jwtSecret"].(string); ok {
-				st.JWTSecret = jwtSec
-			}
-			if rm, ok := n.Data["respondMode"].(string); ok && rm != "" {
-				st.RespondMode = rm
-			}
-			if code, ok := n.Data["responseCode"].(float64); ok && code > 0 {
-				st.ResponseCode = int(code)
-			}
-			if msg, ok := n.Data["responseData"].(string); ok && msg != "" {
-				st.ResponseMessage = msg
-			} else if msg, ok := n.Data["responseMessage"].(string); ok && msg != "" {
-				st.ResponseMessage = msg
-			}
-			if reqSig, ok := n.Data["requireSignature"].(bool); ok {
-				st.RequireSignature = reqSig
-				if reqSig {
-					requireSig = true
-				}
-			}
 			methods[n.ID] = st.HTTPMethod
 			settings[n.ID] = st
 		}

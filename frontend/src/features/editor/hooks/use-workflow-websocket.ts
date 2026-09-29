@@ -15,7 +15,6 @@ import {
   editorModeAtom,
 } from "../store/atoms";
 import { NodeStatus } from "@/components/node-status-indicator";
-import { fetchApi } from "@/lib/api";
 
 interface WsEvent {
   type: string;
@@ -71,7 +70,6 @@ export function useWorkflowWebSocket() {
   const maxReconnectAttempts = 10;
   const executionStartedRef = useRef(false);
   const processedChunksRef = useRef<Set<string>>(new Set());
-  const isConnectingRef = useRef(false);
   const isMountedRef = useRef(true);
 
   const resetNodesToInitial = useCallback(() => {
@@ -556,8 +554,7 @@ export function useWorkflowWebSocket() {
     handleMessageRef.current = handleMessage;
   });
 
-  const connect = useCallback(async () => {
-    if (isConnectingRef.current) return;
+  const connect = useCallback(() => {
     if (
       wsRef.current &&
       (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)
@@ -565,19 +562,7 @@ export function useWorkflowWebSocket() {
       return;
     }
 
-    isConnectingRef.current = true;
-    let token = "";
-    try {
-      const res = await fetchApi("/auth/ws-token");
-      token = res?.token || res?.ws_token;
-    } catch {
-      isConnectingRef.current = false;
-      return;
-    } finally {
-      isConnectingRef.current = false;
-    }
-
-    if (!isMountedRef.current || !token) return;
+    if (!isMountedRef.current) return;
 
     // Se nesse meio tempo outra conexão foi estabelecida, não criar uma segunda
     if (
@@ -595,9 +580,11 @@ export function useWorkflowWebSocket() {
       wsRef.current = null;
     }
 
-    // Usar window.location para passar pelo proxy Vite (ws: true em vite.config.ts → localhost:8080)
+    // Sem `?token=`. O cookie de sessão acompanha o handshake, porque o SPA e a API estão na mesma
+    // origem — e o servidor já aceitava o cookie como alternativa. O parâmetro que aqui estava
+    // punha um JWT de 24 horas em claro nos logs de acesso e no histórico do browser.
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${protocol}//${window.location.host}/api/ws?token=${encodeURIComponent(token)}`;
+    const url = `${protocol}//${window.location.host}/api/ws`;
 
     console.log("[WS] Connecting to:", url);
     const ws = new WebSocket(url);

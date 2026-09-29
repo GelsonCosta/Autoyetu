@@ -13,10 +13,25 @@ import (
 	"github.com/gin-gonic/gin"
 	json "github.com/goccy/go-json"
 
+	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator/executors"
 	"github.com/gelsoncosta/autoyetu/internal/orchestrator/sandbox"
 	"github.com/gelsoncosta/autoyetu/pkg/template"
 )
+
+// withoutWebhookSecret devolve o workflow sem o segredo HMAC do webhook.
+//
+// O segredo é a chave que valida as chamadas que chegam de fora, e tem endpoint próprio
+// (GetWebhookSecret) para quando alguém precisa mesmo dele. Devolvê-lo em cada leitura, criação,
+// gravação ou publicação espalhava-o por respostas onde ninguém o vai usar — listagens, respostas
+// intermédias, painéis de erro — e cada uma dessas cópias é mais uma oportunidade de o perder.
+func withoutWebhookSecret(workflow *model.Workflow) *model.Workflow {
+	if workflow == nil {
+		return nil
+	}
+	workflow.WebhookSecret = ""
+	return workflow
+}
 
 type Handler struct {
 	service *Service
@@ -49,7 +64,7 @@ func (h *Handler) Create(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusCreated, workflow)
+	c.JSON(http.StatusCreated, withoutWebhookSecret(workflow))
 }
 
 func (h *Handler) List(c *gin.Context) {
@@ -68,6 +83,12 @@ func (h *Handler) List(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao listar workflows"})
 		return
+	}
+
+	// O segredo do webhook sai por GET /workflows/:id/webhook-secret, a pedido. Numa listagem não
+	// serve para nada e viaja por sítios onde ninguém o vai ler.
+	for i := range workflows {
+		withoutWebhookSecret(&workflows[i])
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -92,7 +113,19 @@ func (h *Handler) Get(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, workflow)
+	// Mesma razão da listagem: quem precisa do segredo pede-o ao endpoint próprio.
+	c.JSON(http.StatusOK, withoutWebhookSecret(workflow))
+}
+
+// GetWebhookSecret serve o segredo HMAC do webhook, a pedido.
+func (h *Handler) GetWebhookSecret(c *gin.Context) {
+	secret, err := h.service.GetWebhookSecret(c.Param("id"), c.GetString("workspaceID"))
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"webhook_secret": secret})
 }
 
 func (h *Handler) Update(c *gin.Context) {
@@ -121,7 +154,7 @@ func (h *Handler) Update(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"workflow": workflow,
+		"workflow": withoutWebhookSecret(workflow),
 		"warnings": warnings,
 	})
 }
@@ -145,7 +178,7 @@ func (h *Handler) Publish(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":  "workflow publicado com sucesso",
-		"workflow": workflow,
+		"workflow": withoutWebhookSecret(workflow),
 	})
 }
 
@@ -188,7 +221,7 @@ func (h *Handler) RestoreVersion(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":  "versão restaurada com sucesso",
-		"workflow": workflow,
+		"workflow": withoutWebhookSecret(workflow),
 	})
 }
 

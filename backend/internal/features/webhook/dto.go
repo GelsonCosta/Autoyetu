@@ -27,4 +27,8 @@ type WebhookConfig struct {
 	WebhookPaths     map[string]string              `json:"webhook_paths,omitempty"`
 	WebhookMethods   map[string]string              `json:"webhook_methods,omitempty"`
 	NodesSettings    map[string]WebhookNodeSettings `json:"nodes_settings,omitempty"`
+
+	// ChatSettings é a configuração do nó de chat, quando o workflow tem um. Vive fora de
+	// NodesSettings de propósito — ver Service.ExtractChatSettings.
+	ChatSettings *WebhookNodeSettings `json:"chat_settings,omitempty"`
 }
