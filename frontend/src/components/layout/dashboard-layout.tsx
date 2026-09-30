@@ -21,7 +21,12 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <SidebarProvider>
-      <AppSidebar userRole={role} workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} />
+      <AppSidebar
+        user={user}
+        userRole={role}
+        workspaces={workspaces}
+        activeWorkspaceId={activeWorkspaceId}
+      />
       <div className="flex flex-1 flex-col overflow-hidden h-svh">
         <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4 md:hidden">
           <SidebarTrigger />

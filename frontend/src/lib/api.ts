@@ -32,13 +32,25 @@ api.interceptors.request.use((config) => {
 // A rejected token must end the session on the client too, otherwise the app keeps rendering
 // authenticated pages whose every request fails. The guard on /auth/me is excluded so the router can
 // perform its own client-side redirect instead of fighting a full page reload.
+//
+// /auth/verify-email fica de fora pela mesma razão que /auth/login: um link de confirmação expirado
+// devolve 400 com a explicação, e sem a exclusão a página recarregava para /login e a pessoa nunca
+// chegava a ler porquê. /auth/resend-verification responde 503 quando o SMTP ainda não está
+// configurado — esse caminho tem de chegar à interface, não virar um reload.
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
     const status = error.response?.status;
     const url = error.config?.url || "";
 
-    if (status === 401 && !url.includes("/auth/me") && !url.includes("/auth/login")) {
+    const isAuthFlow =
+      url.includes("/auth/me") ||
+      url.includes("/auth/login") ||
+      url.includes("/auth/verify-email") ||
+      url.includes("/auth/resend-verification") ||
+      url.includes("/auth/google");
+
+    if (status === 401 && !isAuthFlow) {
       clearStoredSession();
 
       if (typeof window !== "undefined" && !window.location.pathname.startsWith(appPath("/login"))) {

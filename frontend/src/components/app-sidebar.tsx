@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Link, useLocation } from "@tanstack/react-router";
-import { LayoutDashboard, Users, Workflow as WorkflowIcon, LogOut, KeyRound, PlayCircle, Blocks, CalendarClock, Sun, Moon } from "lucide-react";
-import { useAppTheme } from "@/lib/theme-store";
+import { LayoutDashboard, Users, Workflow as WorkflowIcon, KeyRound, PlayCircle, Blocks, CalendarClock } from "lucide-react";
 
 import {
   Sidebar,
@@ -17,26 +16,22 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
-import { logoutAction } from "@/features/auth/actions/auth.actions";
+import { appPath } from "@/lib/app-path";
+import { ProfileMenu } from "@/features/auth/components/profile-menu";
+import type { AuthUser } from "@/lib/session";
 import { WorkspaceSwitcher } from "@/features/workspaces/components/workspace-switcher";
 import { Workspace } from "@/features/workspaces/types";
-import { appPath } from "@/lib/app-path";
 
 interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
+  user: AuthUser;
   userRole: string | null;
   workspaces: Workspace[];
   activeWorkspaceId: string;
 }
 
-export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }: AppSidebarProps) {
+export function AppSidebar({ user, userRole, workspaces, activeWorkspaceId, ...props }: AppSidebarProps) {
   const location = useLocation();
   const pathname = location.pathname;
-  const { isDark, toggleTheme } = useAppTheme();
-
-  const handleLogout = async () => {
-    await logoutAction();
-    window.location.href = appPath("/login");
-  };
 
   return (
     <Sidebar collapsible="icon" {...props}>
@@ -106,18 +101,11 @@ export function AppSidebar({ userRole, workspaces, activeWorkspaceId, ...props }
       </SidebarContent>
       <SidebarFooter className="border-t p-3">
         <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton onClick={toggleTheme} tooltip={isDark ? "Tema Claro (Night Owl)" : "Tema Escuro (Syntactic Dark)"}>
-              {isDark ? <Sun className="text-amber-400" /> : <Moon className="text-primary" />}
-              <span>{isDark ? "Tema Claro" : "Tema Escuro"}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton onClick={handleLogout} tooltip="Terminar Sessão" className="text-destructive hover:text-destructive hover:bg-destructive/10">
-              <LogOut />
-              <span>Terminar Sessão</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          {/* O botão de terminar sessão saiu daqui: passou a ser o menu de perfil, que mostra com
+              que conta se está a trabalhar e leva ao perfil. O do tema foi atrás dele — é uma
+              preferência da conta, e ficava a ocupar uma linha da barra o tempo todo para uma
+              coisa que se muda uma vez. */}
+          <ProfileMenu user={user} />
         </SidebarMenu>
       </SidebarFooter>
       <SidebarRail />

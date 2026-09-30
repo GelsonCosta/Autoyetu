@@ -58,6 +58,40 @@ type Config struct {
 	// isto, qualquer site pode fazer pedidos autenticados em nome de quem esteja ligado.
 	CORSAllowedOrigins []string
 
+	// AppPublicURL é a base dos links que saem por email (verificação de conta). Tem de ser o
+	// endereço que o destinatário consegue abrir — não o interno.
+	AppPublicURL string
+
+	// AllowPublicRegistration expõe POST /auth/register a quem não está autenticado.
+	//
+	// Verdadeiro serve o modo público, onde qualquer pessoa cria a sua conta. Numa instalação
+	// autohospedada por uma organização põe-se a falso: as contas passam a ser criadas por um
+	// administrador, e uma porta de registo aberta seria só uma forma de entrar sem convite.
+	AllowPublicRegistration bool
+
+	// RequireEmailVerification exige que a conta tenha o email confirmado para entrar no painel.
+	//
+	// Numa instalação pública é o que trava contas criadas com endereços que não são de ninguém.
+	// Autohospedada, com as contas a serem criadas por um administrador, não protege nada — e faz
+	// o acesso depender da entrega de email, o que tranca toda a gente fora se o SMTP não estiver
+	// configurado.
+	RequireEmailVerification bool
+
+	// SMTP — envio dos emails da plataforma. O serviço arranca sem isto configurado; é o registo
+	// que falha, com uma mensagem que diz o que falta, em vez de um 500 opaco.
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUser     string
+	SMTPPassword string
+	SMTPFrom     string
+	SMTPFromName string
+	SMTPTLS      bool
+
+	// Google OAuth — para o "Entrar com Google". Sem client id nem secret o botão não é oferecido.
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string
+
 	// Configurações do Banco de Dados
 	DBMaxOpenConns       int
 	DBMaxIdleConns       int
@@ -97,6 +131,28 @@ func Load() *Config {
 
 		CORSAllowedOrigins: getEnvList("CORS_ALLOWED_ORIGINS", devDefaultOrigins),
 
+		AppPublicURL: strings.TrimRight(getEnv("APP_PUBLIC_URL", "http://localhost:3000/app"), "/"),
+
+		// Interruptores do modo de instalação. Um "modo autohospedado" seria mais cómodo de
+		// escrever e pior de manter: acumularia comportamentos e acabaria a fazer coisas que
+		// ninguém pediu. Dois booleanos dizem exactamente o que fazem.
+		AllowPublicRegistration:  getEnvBool("ALLOW_PUBLIC_REGISTRATION", true),
+		RequireEmailVerification: getEnvBool("REQUIRE_EMAIL_VERIFICATION", true),
+
+		SMTPHost:     getEnv("SMTP_HOST", ""),
+		SMTPPort:     getEnvInt("SMTP_PORT", 587),
+		SMTPUser:     getEnv("SMTP_USER", ""),
+		SMTPPassword: getEnv("SMTP_PASSWORD", ""),
+		SMTPFrom:     getEnv("SMTP_FROM", ""),
+		SMTPFromName: getEnv("SMTP_FROM_NAME", "Autoyetu"),
+		// 465 é TLS desde o primeiro byte; 587 e 25 começam em claro e sobem com STARTTLS. São
+		// coisas diferentes e o cliente decide por este campo, não pela porta.
+		SMTPTLS: getEnvBool("SMTP_TLS", false),
+
+		GoogleClientID:     getEnv("GOOGLE_CLIENT_ID", ""),
+		GoogleClientSecret: getEnv("GOOGLE_CLIENT_SECRET", ""),
+		GoogleRedirectURL:  getEnv("GOOGLE_REDIRECT_URL", ""),
+
 		DBMaxOpenConns:       getEnvInt("DB_MAX_OPEN_CONNS", 50),
 		DBMaxIdleConns:       getEnvInt("DB_MAX_IDLE_CONNS", 25),
 		DBConnMaxLifetimeHrs: getEnvInt("DB_CONN_MAX_LIFETIME_HRS", 1),
@@ -135,7 +191,6 @@ func (c *Config) Validate() error {
 	if !c.IsProduction() {
 		return nil
 	}
-
 	var problems []string
 
 	switch {
@@ -168,6 +223,37 @@ func (c *Config) Validate() error {
 			"defina APP_ENV=development (é o que o .env.example traz).",
 		c.AppEnv, strings.Join(problems, "\n  - "),
 	)
+}
+
+// Warnings devolve combinações que são provavelmente um erro, mas que não justificam recusar o
+// arranque: o serviço funciona, só vai dar um resultado que ninguém quer. Recusar por estas
+// travaria quem as corre de propósito em desenvolvimento.
+func (c *Config) Warnings() []string {
+	var warnings []string
+	mailReady := c.MailConfigured()
+
+	if !mailReady && c.AllowPublicRegistration {
+		warnings = append(warnings,
+			"ALLOW_PUBLIC_REGISTRATION está ligado e não há SMTP configurado: quem se registar fica com uma conta que não consegue confirmar, e presa no ecrã de espera")
+	}
+	if !mailReady && c.RequireEmailVerification {
+		warnings = append(warnings,
+			"REQUIRE_EMAIL_VERIFICATION está ligado e não há SMTP configurado: ninguém consegue confirmar o email, e o painel fica fechado a toda a gente — incluindo administradores")
+	}
+	if !c.AllowPublicRegistration && c.RequireEmailVerification {
+		warnings = append(warnings,
+			"o registo público está desligado mas a confirmação de email continua exigida: as contas criadas por um administrador continuam a depender de um email que pode não sair. Se é uma instalação autohospedada, ponha REQUIRE_EMAIL_VERIFICATION=false")
+	}
+
+	return warnings
+}
+
+// MailConfigured diz se há servidor e remetente suficientes para tentar enviar.
+//
+// Exige os dois: um servidor sem remetente é meia configuração, e é melhor tratá-la como ausente
+// do que falhar só na altura do envio.
+func (c *Config) MailConfigured() bool {
+	return strings.TrimSpace(c.SMTPHost) != "" && strings.TrimSpace(c.SMTPFrom) != ""
 }
 
 func getEnv(key, fallback string) string {

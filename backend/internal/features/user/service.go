@@ -81,6 +81,14 @@ func (s *Service) Create(req CreateUserRequest) (*model.User, error) {
 		Email:        req.Email,
 		PasswordHash: hashedPassword,
 		Role:         role,
+		// Uma conta criada por um administrador nasce confirmada.
+		//
+		// A verificação existe para travar quem se regista sozinho. Aqui foi o administrador que a
+		// criou — ele é a confiança desta via — e este caminho não envia email nenhum: deixá-la por
+		// confirmar dava uma conta que ninguém consegue desbloquear, porque não há link para
+		// clicar. Numa instalação autohospedada, onde as contas nascem todas assim, era o sistema
+		// inteiro fechado por fora.
+		EmailVerified: true,
 	}
 
 	if err := s.db.Create(&user).Error; err != nil {

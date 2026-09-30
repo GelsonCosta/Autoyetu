@@ -6,15 +6,18 @@ import (
 	"encoding/hex"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	json "github.com/goccy/go-json"
 
+	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/internal/redis"
 	"github.com/gelsoncosta/autoyetu/pkg/jwt"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"gorm.io/gorm"
 )
 
 type Event struct {
@@ -50,13 +53,15 @@ type Client struct {
 }
 
 type Hub struct {
-	clients     map[*Client]bool
-	userClients map[uint]map[*Client]bool
-	broadcast   chan []byte
-	register    chan *Client
-	unregister  chan *Client
-	mu          sync.RWMutex
-	upgrader    websocket.Upgrader
+	clients         map[*Client]bool
+	userClients     map[uint]map[*Client]bool
+	broadcast       chan []byte
+	register        chan *Client
+	unregister      chan *Client
+	mu              sync.RWMutex
+	upgrader        websocket.Upgrader
+	db              *gorm.DB
+	requireVerified bool
 }
 
 const (
@@ -72,18 +77,20 @@ const (
 // verificação tem de ser feita aqui. Sem ela o `websocket` aceita qualquer origem, e um site
 // aberto noutro separador podia abrir a ligação autenticada da pessoa — o mesmo ataque que o
 // middleware de CORS passa a bloquear, por um caminho que ele não vê.
-func NewHub(allowedOrigins []string) *Hub {
+func NewHub(allowedOrigins []string, db *gorm.DB, requireVerified bool) *Hub {
 	allowed := make(map[string]struct{}, len(allowedOrigins))
 	for _, origin := range allowedOrigins {
 		allowed[origin] = struct{}{}
 	}
 
 	return &Hub{
-		clients:     make(map[*Client]bool),
-		userClients: make(map[uint]map[*Client]bool), // NOVO
-		broadcast:   make(chan []byte, 256),
-		register:    make(chan *Client),
-		unregister:  make(chan *Client),
+		clients:         make(map[*Client]bool),
+		userClients:     make(map[uint]map[*Client]bool), // NOVO
+		broadcast:       make(chan []byte, 256),
+		register:        make(chan *Client),
+		unregister:      make(chan *Client),
+		db:              db,
+		requireVerified: requireVerified,
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
@@ -229,7 +236,14 @@ func (h *Hub) BroadcastToUser(userID uint, event Event) {
 
 // HandleWebSocket faz upgrade HTTP→WebSocket, autentica o token e regista o cliente no Hub.
 func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
-	token := c.Query("token")
+	// O cookie é o caminho normal: o SPA e a API estão na mesma origem, por isso o browser
+	// acompanha o handshake com ele. O `Authorization` continua a ser aceite para clientes que não
+	// sejam browsers; o `?token=` saiu, porque um JWT de 24 horas na query string acaba em logs de
+	// acesso, histórico e Referer.
+	token := ""
+	if authHeader := c.GetHeader("Authorization"); strings.HasPrefix(authHeader, "Bearer ") {
+		token = strings.TrimPrefix(authHeader, "Bearer ")
+	}
 	if token == "" {
 		if cookie, err := c.Request.Cookie("token"); err == nil {
 			token = cookie.Value
@@ -245,6 +259,27 @@ func (h *Hub) HandleWebSocket(c *gin.Context, jwtSecret string) {
 	if err != nil {
 		c.AbortWithStatusJSON(401, gin.H{"error": "token inválido"})
 		return
+	}
+
+	// As mesmas duas verificações do middleware HTTP: a conta tem de estar confirmada, e um token
+	// emitido antes da última revogação não vale. Sem isto, um utilizador por verificar — ou um
+	// expulso por troca de senha — continuava a receber a execução em directo por aqui.
+	if h.db != nil {
+		var user model.User
+		if err := h.db.First(&user, claims.UserID).Error; err != nil {
+			c.AbortWithStatusJSON(401, gin.H{"error": "sessão inválida"})
+			return
+		}
+		if h.requireVerified && !user.EmailVerified {
+			c.AbortWithStatusJSON(403, gin.H{"error": "confirme o seu email para aceder ao painel"})
+			return
+		}
+		if user.TokenValidAfter != nil {
+			if claims.IssuedAt == nil || claims.IssuedAt.Time.Before(*user.TokenValidAfter) {
+				c.AbortWithStatusJSON(401, gin.H{"error": "a sessão foi terminada"})
+				return
+			}
+		}
 	}
 
 	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, nil)

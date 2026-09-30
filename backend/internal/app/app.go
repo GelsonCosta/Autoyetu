@@ -101,6 +101,17 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 		_ = db.Exec("ALTER TABLE ai_conversations ALTER COLUMN workflow_id DROP NOT NULL;").Error
 		// Existing rows predate the scope column and are all workflow threads.
 		_ = db.Exec("UPDATE ai_conversations SET scope = 'workflow' WHERE scope IS NULL OR scope = '';").Error
+
+		// Verificação de email: as contas que já existiam passam a contar como confirmadas, senão
+		// o portão novo trancava fora do painel toda a gente — incluindo o administrador — sem
+		// sequer haver como confirmar, porque o servidor de email ainda não está configurado.
+		//
+		// A ordem é o truque: a coluna nasce com DEFAULT true, o que marca as linhas existentes, e
+		// só depois o default passa a false para os registos que vierem a seguir. Corre a cada
+		// arranque, por isso tem de ser idempotente — o ADD COLUMN IF NOT EXISTS não faz nada a
+		// partir da segunda vez, e o SET DEFAULT é repetível.
+		_ = db.Exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAULT true;").Error
+		_ = db.Exec("ALTER TABLE users ALTER COLUMN email_verified SET DEFAULT false;").Error
 	}
 
 	// 3. Encryption & Redis
@@ -117,7 +128,7 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 
 	// 5. Realtime Hub — a lista de origens é a mesma do CORS: o handshake de WebSocket não passa
 	// pelo CORS, por isso tem de ser verificado aqui com a mesma lista.
-	wsHub := realtime.NewHub(cfg.CORSAllowedOrigins)
+	wsHub := realtime.NewHub(cfg.CORSAllowedOrigins, db, cfg.RequireEmailVerification)
 	go wsHub.Run()
 
 	// 6. Node Registry & Native Integrations

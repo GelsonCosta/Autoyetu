@@ -82,6 +82,9 @@ func main() {
 		Email:        adminEmail,
 		PasswordHash: adminHash,
 		Role:         "admin",
+		// Verificado de propósito: o seed cria a conta que abre o sistema, e uma conta de arranque
+		// que precisa de confirmar um email que ninguém recebeu não serve para nada.
+		EmailVerified: true,
 	}
 
 	if err := db.Where("email = ?", adminEmail).First(&adminUser).Error; err == gorm.ErrRecordNotFound {

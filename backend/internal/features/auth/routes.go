@@ -25,21 +25,64 @@ func RegisterPublicRoutes(public *gin.RouterGroup, handler *Handler) {
 		handler.Login,
 	)
 	public.POST("/auth/logout", handler.Logout)
+
+	// O que esta instalação oferece: se o registo está aberto, se há Google, se é preciso
+	// confirmar o email. Público porque quem ainda não entrou é exactamente quem precisa de saber.
+	public.GET("/auth/config", handler.Config)
+
+	// Recuperação de senha. O limite no pedido é o que trava o uso do formulário como bombardeamento
+	// de emails contra um endereço que não é de quem pede; o do reset é para o caso de alguém andar
+	// a tentar tokens, ainda que 256 bits aleatórios não se adivinhem.
+	public.POST("/auth/forgot-password",
+		middleware.AuthRateLimit(redis.Client, "forgot-password", 5, time.Hour),
+		handler.ForgotPassword,
+	)
+	public.POST("/auth/reset-password",
+		middleware.AuthRateLimit(redis.Client, "reset-password", 10, time.Hour),
+		handler.ResetPassword,
+	)
+
+	// O Google tem o seu próprio limite: o state impede o CSRF, mas nada impede alguém de começar
+	// milhares de fluxos só para gastar recursos.
+	public.GET("/auth/google/start",
+		middleware.AuthRateLimit(redis.Client, "google-start", 20, time.Minute),
+		handler.GoogleStart,
+	)
+	public.GET("/auth/google/callback", handler.GoogleCallback)
 }
 
+// RegisterProtectedRoutes serve dois públicos diferentes de propósito.
+//
+// Estas rotas ficam no grupo autenticado mas FORA do portão de conta confirmada: quem se registou e
+// ainda não clicou no link tem de conseguir ver o seu estado, pedir outro email e definir uma
+// senha. Se estivessem atrás do portão, um utilizador por verificar ficava trancado sem forma de
+// resolver a situação — precisamente o problema que o portão cria.
 func RegisterProtectedRoutes(protected *gin.RouterGroup, handler *Handler) {
 	if protected == nil {
 		return
 	}
+
 	protected.GET("/auth/me", handler.Me)
-	// Não há /auth/ws-token. Havia, e devolvia um JWT novo com o mesmo acesso e a mesma validade de
-	// 24h do login — ou seja, um endpoint que trocava o cookie de sessão por uma cópia portátil da
-	// credencial. Isso anulava o HttpOnly: o cookie não é legível por JavaScript, mas qualquer XSS
-	// podia pedir um token novo a este endpoint e levá-lo para fora. Com o SPA e a API na mesma
-	// origem, o cookie autentica também o WebSocket, e o endpoint deixou de ter razão para existir.
-	//
-	// Se um dia for preciso um cliente noutra origem, a resposta não é ressuscitar este endpoint:
-	// é um token de vida curta e âmbito restrito, que não sirva para chamar a API toda.
+
+	protected.POST("/auth/verify-email",
+		middleware.AuthRateLimit(redis.Client, "verify-email", 20, time.Minute),
+		handler.VerifyEmail,
+	)
+	protected.POST("/auth/resend-verification",
+		middleware.AuthRateLimit(redis.Client, "resend-verification", 3, time.Hour),
+		handler.ResendVerification,
+	)
+
+	protected.PUT("/auth/password", handler.ChangePassword)
+	protected.POST("/auth/logout-all", handler.LogoutAll)
+
+	protected.PUT("/auth/profile", handler.UpdateProfile)
+	protected.POST("/auth/avatar", handler.SetAvatar)
+	protected.DELETE("/auth/avatar", handler.ClearAvatar)
+
+	// A foto é servida por id porque o menu e a tabela de utilizadores mostram fotos de outras
+	// pessoas, não só a própria.
+	protected.GET("/users/:id/avatar", handler.Avatar)
 }
 
 func RegisterRoutes(public *gin.RouterGroup, protected *gin.RouterGroup, handler *Handler) {

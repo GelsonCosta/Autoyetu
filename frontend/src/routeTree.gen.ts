@@ -12,10 +12,15 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthRouteImport } from './routes/_auth'
 import { Route as DashboardRouteImport } from './routes/_dashboard'
+import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as VerifyEmailRouteImport } from './routes/verify-email'
+import { Route as VerifyPendingRouteImport } from './routes/verify-pending'
 import { Route as AuthLoginRouteImport } from './routes/_auth.login'
 import { Route as AuthRegisterRouteImport } from './routes/_auth.register'
 import { Route as DashboardCredentialsRouteImport } from './routes/_dashboard.credentials'
 import { Route as DashboardDashboardRouteImport } from './routes/_dashboard.dashboard'
+import { Route as DashboardProfileRouteImport } from './routes/_dashboard.profile'
 import { Route as DashboardSchedulesRouteImport } from './routes/_dashboard.schedules'
 import { Route as DashboardUsersRouteImport } from './routes/_dashboard.users'
 import { Route as DashboardCustomNodesIndexRouteImport } from './routes/_dashboard.custom-nodes.index'
@@ -40,6 +45,26 @@ const DashboardRoute = DashboardRouteImport.update({
   id: '/_dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
+  id: '/forgot-password',
+  path: '/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VerifyEmailRoute = VerifyEmailRouteImport.update({
+  id: '/verify-email',
+  path: '/verify-email',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VerifyPendingRoute = VerifyPendingRouteImport.update({
+  id: '/verify-pending',
+  path: '/verify-pending',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthLoginRoute = AuthLoginRouteImport.update({
   id: '/login',
   path: '/login',
@@ -58,6 +83,11 @@ const DashboardCredentialsRoute = DashboardCredentialsRouteImport.update({
 const DashboardDashboardRoute = DashboardDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardProfileRoute = DashboardProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
   getParentRoute: () => DashboardRoute,
 } as any)
 const DashboardSchedulesRoute = DashboardSchedulesRouteImport.update({
@@ -117,10 +147,15 @@ const DashboardWorkspacesSettingsRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/forgot-password': typeof ForgotPasswordRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/verify-email': typeof VerifyEmailRoute
+  '/verify-pending': typeof VerifyPendingRoute
   '/login': typeof AuthLoginRoute
   '/register': typeof AuthRegisterRoute
   '/credentials': typeof DashboardCredentialsRoute
   '/dashboard': typeof DashboardDashboardRoute
+  '/profile': typeof DashboardProfileRoute
   '/schedules': typeof DashboardSchedulesRoute
   '/users': typeof DashboardUsersRoute
   '/custom-nodes/$id': typeof DashboardCustomNodesIdRoute
@@ -134,10 +169,15 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/forgot-password': typeof ForgotPasswordRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/verify-email': typeof VerifyEmailRoute
+  '/verify-pending': typeof VerifyPendingRoute
   '/login': typeof AuthLoginRoute
   '/register': typeof AuthRegisterRoute
   '/credentials': typeof DashboardCredentialsRoute
   '/dashboard': typeof DashboardDashboardRoute
+  '/profile': typeof DashboardProfileRoute
   '/schedules': typeof DashboardSchedulesRoute
   '/users': typeof DashboardUsersRoute
   '/custom-nodes/$id': typeof DashboardCustomNodesIdRoute
@@ -154,10 +194,15 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_auth': typeof AuthRouteWithChildren
   '/_dashboard': typeof DashboardRouteWithChildren
+  '/forgot-password': typeof ForgotPasswordRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/verify-email': typeof VerifyEmailRoute
+  '/verify-pending': typeof VerifyPendingRoute
   '/_auth/login': typeof AuthLoginRoute
   '/_auth/register': typeof AuthRegisterRoute
   '/_dashboard/credentials': typeof DashboardCredentialsRoute
   '/_dashboard/dashboard': typeof DashboardDashboardRoute
+  '/_dashboard/profile': typeof DashboardProfileRoute
   '/_dashboard/schedules': typeof DashboardSchedulesRoute
   '/_dashboard/users': typeof DashboardUsersRoute
   '/_dashboard/custom-nodes/$id': typeof DashboardCustomNodesIdRoute
@@ -173,10 +218,15 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/forgot-password'
+    | '/reset-password'
+    | '/verify-email'
+    | '/verify-pending'
     | '/login'
     | '/register'
     | '/credentials'
     | '/dashboard'
+    | '/profile'
     | '/schedules'
     | '/users'
     | '/custom-nodes/$id'
@@ -190,10 +240,15 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/forgot-password'
+    | '/reset-password'
+    | '/verify-email'
+    | '/verify-pending'
     | '/login'
     | '/register'
     | '/credentials'
     | '/dashboard'
+    | '/profile'
     | '/schedules'
     | '/users'
     | '/custom-nodes/$id'
@@ -209,10 +264,15 @@ export interface FileRouteTypes {
     | '/'
     | '/_auth'
     | '/_dashboard'
+    | '/forgot-password'
+    | '/reset-password'
+    | '/verify-email'
+    | '/verify-pending'
     | '/_auth/login'
     | '/_auth/register'
     | '/_dashboard/credentials'
     | '/_dashboard/dashboard'
+    | '/_dashboard/profile'
     | '/_dashboard/schedules'
     | '/_dashboard/users'
     | '/_dashboard/custom-nodes/$id'
@@ -229,6 +289,10 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthRoute: typeof AuthRouteWithChildren
   DashboardRoute: typeof DashboardRouteWithChildren
+  ForgotPasswordRoute: typeof ForgotPasswordRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
+  VerifyEmailRoute: typeof VerifyEmailRoute
+  VerifyPendingRoute: typeof VerifyPendingRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -252,6 +316,34 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof DashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/forgot-password': {
+      id: '/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/forgot-password'
+      preLoaderRoute: typeof ForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/verify-email': {
+      id: '/verify-email'
+      path: '/verify-email'
+      fullPath: '/verify-email'
+      preLoaderRoute: typeof VerifyEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/verify-pending': {
+      id: '/verify-pending'
+      path: '/verify-pending'
+      fullPath: '/verify-pending'
+      preLoaderRoute: typeof VerifyPendingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_auth/login': {
@@ -280,6 +372,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardDashboardRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/_dashboard/profile': {
+      id: '/_dashboard/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof DashboardProfileRouteImport
       parentRoute: typeof DashboardRoute
     }
     '/_dashboard/schedules': {
@@ -370,6 +469,7 @@ const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 interface DashboardRouteChildren {
   DashboardCredentialsRoute: typeof DashboardCredentialsRoute
   DashboardDashboardRoute: typeof DashboardDashboardRoute
+  DashboardProfileRoute: typeof DashboardProfileRoute
   DashboardSchedulesRoute: typeof DashboardSchedulesRoute
   DashboardUsersRoute: typeof DashboardUsersRoute
   DashboardCustomNodesIdRoute: typeof DashboardCustomNodesIdRoute
@@ -385,6 +485,7 @@ interface DashboardRouteChildren {
 const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardCredentialsRoute: DashboardCredentialsRoute,
   DashboardDashboardRoute: DashboardDashboardRoute,
+  DashboardProfileRoute: DashboardProfileRoute,
   DashboardSchedulesRoute: DashboardSchedulesRoute,
   DashboardUsersRoute: DashboardUsersRoute,
   DashboardCustomNodesIdRoute: DashboardCustomNodesIdRoute,
@@ -405,6 +506,10 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthRoute: AuthRouteWithChildren,
   DashboardRoute: DashboardRouteWithChildren,
+  ForgotPasswordRoute: ForgotPasswordRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
+  VerifyEmailRoute: VerifyEmailRoute,
+  VerifyPendingRoute: VerifyPendingRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

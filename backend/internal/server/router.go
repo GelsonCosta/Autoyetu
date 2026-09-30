@@ -20,6 +20,7 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/features/workflow"
 	"github.com/gelsoncosta/autoyetu/internal/features/workspace"
 	"github.com/gelsoncosta/autoyetu/internal/middleware"
+	"github.com/gelsoncosta/autoyetu/pkg/mailer"
 	"github.com/gin-gonic/gin"
 )
 
@@ -49,7 +50,18 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	})
 
 	// 3. Instantiate Feature Services
-	authService := auth.NewService(app.DB, app.Config.JWTSecret)
+	authService := auth.NewService(app.DB, app.Config.JWTSecret, app.Config.AppPublicURL, mailer.Config{
+		Host:     app.Config.SMTPHost,
+		Port:     app.Config.SMTPPort,
+		User:     app.Config.SMTPUser,
+		Password: app.Config.SMTPPassword,
+		From:     app.Config.SMTPFrom,
+		FromName: app.Config.SMTPFromName,
+		TLS:      app.Config.SMTPTLS,
+	}, auth.Policy{
+		AllowPublicRegistration:  app.Config.AllowPublicRegistration,
+		RequireEmailVerification: app.Config.RequireEmailVerification,
+	})
 	userService := user.NewService(app.DB)
 	workspaceService := workspace.NewService(app.DB)
 	folderService := folder.NewService(app.DB)
@@ -66,7 +78,15 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	nodeAssistantService := node_assistant.NewService(app.DB)
 
 	// 4. Instantiate Feature Handlers
-	authHandler := auth.NewHandler(authService, app.Config.IsProduction())
+	//
+	// O login com Google monta-se a partir do ambiente e devolve nil quando não está configurado —
+	// nesse caso o botão não é oferecido, em vez de levar a um erro.
+	googleAuth := auth.NewGoogleAuth(
+		app.Config.GoogleClientID,
+		app.Config.GoogleClientSecret,
+		app.Config.GoogleRedirectURL,
+	)
+	authHandler := auth.NewHandler(authService, googleAuth, app.Config.IsProduction(), app.Config.AppPublicURL)
 	userHandler := user.NewHandler(userService)
 	workspaceHandler := workspace.NewHandler(workspaceService)
 	folderHandler := folder.NewHandler(folderService)
@@ -97,24 +117,37 @@ func SetupRouter(app *app.Components) *gin.Engine {
 
 	// 6. Authenticated Routes
 	protectedApi := r.Group("/api")
-	protectedApi.Use(middleware.AuthRequired(app.Config.JWTSecret))
+	protectedApi.Use(middleware.AuthRequired(app.Config.JWTSecret, app.DB))
 	protectedApi.Use(middleware.WorkspaceResolver(app.DB))
+
+	// verifiedApi é o portão do painel: além de sessão válida, exige conta confirmada. As rotas de
+	// /auth ficam de fora porque quem ainda não confirmou o email tem de conseguir ver o estado,
+	// pedir outro link e definir uma senha — se estivessem aqui, ficava trancado sem saída.
+	//
+	// O portão só existe quando a instalação o exige. Numa instalação autohospedada, onde as contas
+	// são criadas por um administrador, exigi-lo faria o acesso depender da entrega de email — e
+	// sem SMTP configurava-se um sistema onde ninguém entra.
+	verifiedApi := protectedApi
+	if app.Config.RequireEmailVerification {
+		verifiedApi = protectedApi.Group("", middleware.RequireVerified(app.DB))
+	}
+
 	{
 		auth.RegisterProtectedRoutes(protectedApi, authHandler)
-		user.RegisterRoutes(protectedApi, userHandler)
-		workspace.RegisterRoutes(protectedApi, workspaceHandler)
-		folder.RegisterRoutes(protectedApi, folderHandler)
-		workflow.RegisterRoutes(protectedApi, workflowHandler)
-		execution.RegisterRoutes(protectedApi, executionHandler)
-		webhook.RegisterProtectedRoutes(protectedApi, webhookHandler)
-		schedule.RegisterRoutes(protectedApi, scheduleHandler)
-		credential.RegisterRoutes(protectedApi, credentialHandler)
-		oauth_app.RegisterProtectedRoutes(protectedApi, oauthAppHandler)
-		custom_node.RegisterRoutes(protectedApi, customNodeHandler)
-		node_catalog.RegisterRoutes(protectedApi, nodeCatalogHandler)
-		metrics.RegisterRoutes(protectedApi, metricsHandler)
-		ai_assistant.RegisterRoutes(protectedApi, aiAssistantHandler)
-		node_assistant.RegisterRoutes(protectedApi, nodeAssistantHandler)
+		user.RegisterRoutes(verifiedApi, userHandler)
+		workspace.RegisterRoutes(verifiedApi, workspaceHandler)
+		folder.RegisterRoutes(verifiedApi, folderHandler)
+		workflow.RegisterRoutes(verifiedApi, workflowHandler)
+		execution.RegisterRoutes(verifiedApi, executionHandler)
+		webhook.RegisterProtectedRoutes(verifiedApi, webhookHandler)
+		schedule.RegisterRoutes(verifiedApi, scheduleHandler)
+		credential.RegisterRoutes(verifiedApi, credentialHandler)
+		oauth_app.RegisterProtectedRoutes(verifiedApi, oauthAppHandler)
+		custom_node.RegisterRoutes(verifiedApi, customNodeHandler)
+		node_catalog.RegisterRoutes(verifiedApi, nodeCatalogHandler)
+		metrics.RegisterRoutes(verifiedApi, metricsHandler)
+		ai_assistant.RegisterRoutes(verifiedApi, aiAssistantHandler)
+		node_assistant.RegisterRoutes(verifiedApi, nodeAssistantHandler)
 	}
 
 	return r

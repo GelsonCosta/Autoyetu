@@ -16,6 +16,11 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("%v", err)
 	}
+	// Combinações que não impedem o arranque mas dão um serviço que ninguém consegue usar. Ficam no
+	// log porque o sintoma — "registei-me e não recebi nada" — aparece longe da causa.
+	for _, warning := range cfg.Warnings() {
+		log.Printf("AVISO DE CONFIGURAÇÃO: %s", warning)
+	}
 
 	tp := tracing.Init()
 	defer func() {
