@@ -1,0 +1,44 @@
+{
+  "variante": "entre_nos",
+  "rotulo": "validacao",
+  "inicio": "2026-12-15T19:54:33",
+  "commit": "199319ef1955bb06e96c622037df3c13c4110275",
+  "config_worker": {
+    "ENGINE_DURABLE_STEPS": "false",
+    "GOMAXPROCS": "2",
+    "QUEUE_STALE_AFTER": "10m",
+    "RECOVERY_INTERVAL": "15s",
+    "RECOVERY_STALE_AFTER": "2m",
+    "SANDBOX_POOL_SIZE": "4",
+    "WORKER_POOL_SIZE": "10"
+  },
+  "repeticoes": [
+    {
+      "execucao": "c903aee2-9cad-4368-a915-c7afd4afaa9b",
+      "estado": "SUCCESS",
+      "retoma_s": 126.4,
+      "total_s": 128.5,
+      "pre_antes": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T19:52:58.102947925Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:54:36.36081395Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363830183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363882083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c903aee2-9cad-4368-a915-c7afd4afaa9b (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:56:36.379620983Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c903aee2-9cad-4368-a915-c7afd4afaa9b re-submetida (resume_approved=true, logs antigos limpos)\"}"
+      ],
+      "repeticao": 1
+    }
+  ],
+  "fim": "2026-12-15T19:56:46"
+}

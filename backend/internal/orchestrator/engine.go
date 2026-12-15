@@ -132,9 +132,21 @@ type Engine struct {
 	internalWorkerCount    int
 	maxNodeRunsLogged      int
 	maxNodeOutputsRetained int
-	topoCache              sync.Map
-	customExecutorFactory  func(cnType model.CustomNodeType, config []byte) Executor
-	mu                     sync.RWMutex
+
+	// durableSteps obriga a gravação em PostgreSQL do resultado de cada passo
+	// concluído, mesmo nas execuções normais. Ver config.DurableSteps.
+	durableSteps bool
+
+	topoCache             sync.Map
+	customExecutorFactory func(cnType model.CustomNodeType, config []byte) Executor
+	mu                    sync.RWMutex
+}
+
+// SetDurableSteps liga a gravação durável em PostgreSQL do resultado de cada
+// passo concluído. Desligado, a idempotência vive apenas na cache em Redis, que
+// é o comportamento de melhor desempenho e o predefinido.
+func (e *Engine) SetDurableSteps(on bool) {
+	e.durableSteps = on
 }
 
 func NewEngine(db *gorm.DB, maxNodeRunsLogged, maxNodeOutputsRetained int) *Engine {
@@ -198,6 +210,20 @@ func (e *Engine) ExecuteWithOptions(
 	options ExecutionOptions,
 ) (WorkflowContext, error) {
 	workflowStartTime := time.Now()
+
+	// O modo de persistência decide se cada passo concluído fica registado em
+	// PostgreSQL ou apenas na cache de idempotência em Redis. As execuções
+	// normais usam o modo leve, e é isso que as torna baratas.
+	//
+	// Quando a gravação durável está ligada, é imposta aqui, num único ponto,
+	// para que todas as decisões que dela dependem passem a concordar entre si:
+	// a gravação das entradas e saídas de cada node, o registo dos passos, a
+	// consulta desse registo na retoma e a limpeza no fim. Dispersar a decisão
+	// por cada um desses pontos é como se chega a um estado em que se grava mas
+	// não se lê, ou se lê mas não se grava.
+	if e.durableSteps {
+		options.PersistenceMode = PersistencePostgres
+	}
 
 	if options.PersistenceMode == "" {
 		options.PersistenceMode = PersistencePostgres

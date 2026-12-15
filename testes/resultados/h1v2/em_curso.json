@@ -1,0 +1,343 @@
+{
+  "variante": "em_curso",
+  "rotulo": "",
+  "inicio": "2026-12-15T20:11:03",
+  "commit": "199319ef1955bb06e96c622037df3c13c4110275",
+  "config_worker": {
+    "ENGINE_DURABLE_STEPS": "false",
+    "GOMAXPROCS": "2",
+    "QUEUE_STALE_AFTER": "10m",
+    "RECOVERY_INTERVAL": "15s",
+    "RECOVERY_STALE_AFTER": "2m",
+    "SANDBOX_POOL_SIZE": "4",
+    "WORKER_POOL_SIZE": "10"
+  },
+  "repeticoes": [
+    {
+      "execucao": "a88e9a09-7be1-4177-a716-0e197c080d68",
+      "estado": "SUCCESS",
+      "retoma_s": 131.6,
+      "total_s": 133.3,
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "em_curso_antes": {
+        "respondidos": 0,
+        "chegadas": 1
+      },
+      "em_curso_depois": {
+        "respondidos": 1,
+        "chegadas": 2
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T19:52:58.102947925Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:54:36.36081395Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363830183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363882083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c903aee2-9cad-4368-a915-c7afd4afaa9b (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:56:36.379620983Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c903aee2-9cad-4368-a915-c7afd4afaa9b re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363653583Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363716183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363967183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363990483Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364234183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364255083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364575783Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364619683Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364905883Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364944583Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.365221183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363310736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363373036Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363699536Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363726636Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363996136Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364015636Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364395036Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364464836Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364706736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364756436Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.365119736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.362654518Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:36.362703818Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363106318Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363130718Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363408018Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363458918Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363668118Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363754618Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364040418Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364094718Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364308518Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:55.06779127Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:01:55.070016406Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}"
+      ],
+      "repeticao": 1
+    },
+    {
+      "execucao": "7512a93a-974d-4004-a26e-46107d1a6cdc",
+      "estado": "SUCCESS",
+      "retoma_s": 131.7,
+      "total_s": 133.6,
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "em_curso_antes": {
+        "respondidos": 0,
+        "chegadas": 1
+      },
+      "em_curso_depois": {
+        "respondidos": 1,
+        "chegadas": 2
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T19:52:58.102947925Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:54:36.36081395Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363830183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363882083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c903aee2-9cad-4368-a915-c7afd4afaa9b (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:56:36.379620983Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c903aee2-9cad-4368-a915-c7afd4afaa9b re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363653583Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363716183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363967183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363990483Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364234183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364255083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364575783Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364619683Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364905883Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364944583Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.365221183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363310736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363373036Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363699536Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363726636Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363996136Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364015636Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364395036Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364464836Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364706736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364756436Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.365119736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.362654518Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:36.362703818Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363106318Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363130718Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363408018Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363458918Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363668118Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363754618Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364040418Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364094718Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364308518Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:55.06779127Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:01:55.070016406Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}"
+      ],
+      "repeticao": 2
+    },
+    {
+      "execucao": "4a2f0da9-7d59-44e1-9dd9-16d4879644aa",
+      "estado": "SUCCESS",
+      "retoma_s": 131.3,
+      "total_s": 132.9,
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "em_curso_antes": {
+        "respondidos": 0,
+        "chegadas": 1
+      },
+      "em_curso_depois": {
+        "respondidos": 1,
+        "chegadas": 2
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T19:52:58.102947925Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:54:36.36081395Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363830183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363882083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c903aee2-9cad-4368-a915-c7afd4afaa9b (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:56:36.379620983Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c903aee2-9cad-4368-a915-c7afd4afaa9b re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363653583Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363716183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363967183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363990483Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364234183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364255083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364575783Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364619683Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364905883Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364944583Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.365221183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363310736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363373036Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363699536Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363726636Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363996136Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364015636Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364395036Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364464836Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364706736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364756436Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.365119736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.362654518Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:36.362703818Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363106318Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363130718Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363408018Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363458918Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363668118Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363754618Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364040418Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364094718Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364308518Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:55.06779127Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:01:55.070016406Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}"
+      ],
+      "repeticao": 3
+    },
+    {
+      "execucao": "cee0b9e3-5aff-44f3-800e-e662c0bdfdf2",
+      "estado": "SUCCESS",
+      "retoma_s": 132.0,
+      "total_s": 133.6,
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "em_curso_antes": {
+        "respondidos": 0,
+        "chegadas": 1
+      },
+      "em_curso_depois": {
+        "respondidos": 1,
+        "chegadas": 2
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T19:52:58.102947925Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:54:36.36081395Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363830183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363882083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c903aee2-9cad-4368-a915-c7afd4afaa9b (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:56:36.379620983Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c903aee2-9cad-4368-a915-c7afd4afaa9b re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363653583Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363716183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363967183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363990483Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364234183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364255083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364575783Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364619683Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364905883Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364944583Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.365221183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363310736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363373036Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363699536Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363726636Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363996136Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364015636Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364395036Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364464836Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364706736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364756436Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.365119736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.362654518Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:36.362703818Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363106318Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363130718Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363408018Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363458918Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363668118Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363754618Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364040418Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364094718Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364308518Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:55.06779127Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:01:55.070016406Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}"
+      ],
+      "repeticao": 4
+    },
+    {
+      "execucao": "5b1d0e75-8a7f-48c1-b5fa-1652d668fc5c",
+      "estado": "SUCCESS",
+      "retoma_s": 131.3,
+      "total_s": 132.8,
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "em_curso_antes": {
+        "respondidos": 0,
+        "chegadas": 1
+      },
+      "em_curso_depois": {
+        "respondidos": 1,
+        "chegadas": 2
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T19:52:58.102947925Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:54:36.36081395Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363830183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:56:36.363882083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c903aee2-9cad-4368-a915-c7afd4afaa9b (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:56:36.379620983Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c903aee2-9cad-4368-a915-c7afd4afaa9b re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363653583Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363716183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363967183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.363990483Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364234183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364255083Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364575783Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364619683Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364905883Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:06.364944583Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:06.365221183Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363310736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363373036Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363699536Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363726636Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.363996136Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364015636Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364395036Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364464836Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364706736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:21.364756436Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:21.365119736Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.362654518Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 5 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T19:59:36.362703818Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa b7fd4215-66b4-40ae-aaf3-c88564720233 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363106318Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução b7fd4215-66b4-40ae-aaf3-c88564720233 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363130718Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa c18d8db0-eaeb-4342-ba71-63c703a7d0d9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363408018Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução c18d8db0-eaeb-4342-ba71-63c703a7d0d9 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363458918Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 427c8304-13b0-4747-a1d0-3c8dc02836c7 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363668118Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 427c8304-13b0-4747-a1d0-3c8dc02836c7 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.363754618Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 5c58d693-9542-4de6-a763-2f9b102946d0 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364040418Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 5c58d693-9542-4de6-a763-2f9b102946d0 tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364094718Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T19:59:36.364308518Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 26ae70a0-bdc7-40c2-a6f7-2f8a2f4b3ebb tem lock ativo no Redis. O Worker está a processar. A ignorar.\"}",
+        "{\"time\":\"2026-12-15T19:59:55.06779127Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:01:55.070016406Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}"
+      ],
+      "repeticao": 5
+    }
+  ],
+  "fim": "2026-12-15T20:22:37"
+}

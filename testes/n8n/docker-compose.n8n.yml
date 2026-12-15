@@ -1,0 +1,136 @@
+name: n8n-bench
+
+services:
+  n8n-db:
+    image: postgres:16-alpine
+    container_name: n8n-db
+    cpuset: "0,1"
+    mem_limit: 256m
+    environment:
+      POSTGRES_USER: n8n
+      POSTGRES_PASSWORD: n8npass
+      POSTGRES_DB: n8n
+    volumes:
+      - n8n_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U n8n -d n8n"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [n8nnet]
+
+  n8n-redis:
+    image: redis:7-alpine
+    container_name: n8n-redis
+    cpuset: "0,1"
+    mem_limit: 64m
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - n8n_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [n8nnet]
+
+  n8n-main:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: n8n-main
+    cpuset: "0,1"
+    mem_limit: 768m
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=512"
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: n8n-db
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: n8n
+      DB_POSTGRESDB_PASSWORD: n8npass
+      EXECUTIONS_MODE: queue
+      QUEUE_BULL_REDIS_HOST: n8n-redis
+      QUEUE_BULL_REDIS_PORT: "6379"
+      N8N_ENCRYPTION_KEY: autoyetu-bench-n8n-encryption-key-32
+      N8N_SECURE_COOKIE: "false"
+      N8N_HOST: "127.0.0.1"
+      N8N_PORT: "5678"
+      WEBHOOK_URL: "http://127.0.0.1:5678/"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      n8n-db:
+        condition: service_healthy
+      n8n-redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [n8nnet]
+
+  n8n-worker-1:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: n8n-worker-1
+    command: ["worker", "--concurrency=5"]
+    cpuset: "0,1"
+    mem_limit: 480m
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=320"
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: n8n-db
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: n8n
+      DB_POSTGRESDB_PASSWORD: n8npass
+      EXECUTIONS_MODE: queue
+      QUEUE_BULL_REDIS_HOST: n8n-redis
+      QUEUE_BULL_REDIS_PORT: "6379"
+      N8N_ENCRYPTION_KEY: autoyetu-bench-n8n-encryption-key-32
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      n8n-main:
+        condition: service_healthy
+    networks: [n8nnet]
+
+  n8n-worker-2:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: n8n-worker-2
+    command: ["worker", "--concurrency=5"]
+    cpuset: "0,1"
+    mem_limit: 480m
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=320"
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: n8n-db
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: n8n
+      DB_POSTGRESDB_PASSWORD: n8npass
+      EXECUTIONS_MODE: queue
+      QUEUE_BULL_REDIS_HOST: n8n-redis
+      QUEUE_BULL_REDIS_PORT: "6379"
+      N8N_ENCRYPTION_KEY: autoyetu-bench-n8n-encryption-key-32
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      n8n-main:
+        condition: service_healthy
+    networks: [n8nnet]
+
+volumes:
+  n8n_pgdata:
+  n8n_redisdata:
+
+networks:
+  n8nnet:
+    driver: bridge

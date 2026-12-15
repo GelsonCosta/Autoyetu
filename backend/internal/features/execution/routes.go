@@ -8,8 +8,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterRoutes(protected *gin.RouterGroup, handler *Handler) {
-	execRateLimit := middleware.RateLimit(redis.Client, 100, time.Minute)
+// RegisterRoutes monta as rotas de execução.
+//
+// rateLimitPerMinute é o teto de pedidos por minuto, por espaço de trabalho, ao
+// endpoint que desencadeia execuções. Zero aplica o valor predefinido.
+func RegisterRoutes(protected *gin.RouterGroup, handler *Handler, rateLimitPerMinute int) {
+	if rateLimitPerMinute <= 0 {
+		rateLimitPerMinute = 100
+	}
+	execRateLimit := middleware.RateLimit(redis.Client, rateLimitPerMinute, time.Minute)
 
 	// Disparo de Execução
 	protected.POST("/workflows/:id/execute", execRateLimit, handler.Execute)

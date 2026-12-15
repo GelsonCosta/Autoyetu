@@ -81,7 +81,10 @@ func main() {
 	integrity := orchestrator.NewIntegrityChecker(components.DB)
 	integrity.RepairOrphanedExecutions(context.Background())
 
-	recovery := orchestrator.NewRecoveryAgent(components.DB, components.Engine, components.WorkerPool, components.WsHub)
+	recovery := orchestrator.NewRecoveryAgent(
+		components.DB, components.Engine, components.WorkerPool, components.WsHub,
+		cfg.RecoveryStaleAfter, cfg.RecoveryInterval,
+	)
 	recovery.Start()
 	defer recovery.Stop()
 	recovery.RecoverStuckExecutions()

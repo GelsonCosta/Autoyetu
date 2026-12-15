@@ -1,0 +1,24 @@
+[
+  {
+    "variant": "Interrupção em suspensão",
+    "status": "SUCCESS",
+    "time_s": 1.0,
+    "pre_count": 1,
+    "post_count": 1
+  },
+  {
+    "variant": "Interrupção entre nós",
+    "status": "SUCCESS",
+    "time_s": 310.1,
+    "pre_count": 2,
+    "post_count": 1
+  },
+  {
+    "variant": "Interrupção em curso",
+    "status": "SUCCESS",
+    "time_s": 311.3,
+    "pre_count": 2,
+    "post_count": 1,
+    "inflight_starts": 2
+  }
+]

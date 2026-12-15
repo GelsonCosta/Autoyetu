@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gelsoncosta/autoyetu/internal/app"
 	"github.com/gelsoncosta/autoyetu/internal/config"
 	"github.com/gelsoncosta/autoyetu/internal/model"
 	"github.com/gelsoncosta/autoyetu/pkg/password"
@@ -33,27 +34,15 @@ func main() {
 		log.Fatalf("Erro ao conectar ao banco de dados: %v", err)
 	}
 
-	// 1. AutoMigrate de todos os modelos
-	log.Println("Executando AutoMigrate das tabelas do sistema...")
-	err = db.AutoMigrate(
-		&model.User{},
-		&model.Workspace{},
-		&model.WorkspaceMember{},
-		&model.Folder{},
-		&model.Credential{},
-		&model.CustomNode{},
-		&model.CustomNodeVersion{},
-		&model.Workflow{},
-		&model.WorkflowVersion{},
-		&model.Node{},
-		&model.Connection{},
-		&model.Execution{},
-		&model.ExecutionLog{},
-		&model.NodeIOData{},
-		&model.WebhookDeadLetter{},
-	)
-	if err != nil {
-		log.Fatalf("Erro ao executar AutoMigrate: %v", err)
+	// 1. Esquema — a mesma função que a API e o `cmd/migrate` usam.
+	//
+	// A lista de modelos estava duplicada aqui e já tinha divergido: faltavam-lhe as tabelas de
+	// OAuth, agendamentos, chat e vectores, e não aplicava o DDL do pgvector. Não dava sintomas
+	// porque a API completava o esquema no arranque seguinte, mas o seed dizia preparar a base e
+	// deixava-a a meio.
+	log.Println("A preparar o esquema...")
+	if err := app.ApplySchema(db); err != nil {
+		log.Fatalf("%v", err)
 	}
 
 	// 2. Seeding do Utilizador Administrador
@@ -64,7 +53,7 @@ func main() {
 	// gera uma e mostra-a — continua a ser cómodo em desenvolvimento e deixa de haver credencial
 	// fixa no código.
 	adminEmail := getSeedAdminEmail()
-	adminPass, generated, err := resolveSeedAdminPassword()
+	adminPass, generated, err := resolveSeedAdminPassword(cfg)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
@@ -100,29 +89,7 @@ func main() {
 		log.Printf("✔ Admin atualizado: %s (ID: %d)", adminEmail, adminUser.ID)
 	}
 
-	// 3. Seeding de 5 Utilizadores Normais
-	log.Println("Semeando utilizadores de teste...")
-	var testUsers []model.User
-	for i := 1; i <= 5; i++ {
-		email := fmt.Sprintf("user%d@autoyetu.com", i)
-		pass := "password123"
-		userHash, _ := password.Hash(pass)
-
-		u := model.User{
-			Name:         fmt.Sprintf("Utilizador Teste %d", i),
-			Email:        email,
-			PasswordHash: userHash,
-			Role:         "user",
-		}
-
-		if err := db.Where("email = ?", email).First(&u).Error; err == gorm.ErrRecordNotFound {
-			db.Create(&u)
-			log.Printf("  - Criado utilizador: %s", email)
-		}
-		testUsers = append(testUsers, u)
-	}
-
-	// 4. Workspace Principal do Admin
+	// 3. Workspace Principal do Admin
 	log.Println("Semeando Workspace Principal...")
 	var workspace model.Workspace
 	if err := db.Where("owner_id = ?", adminUser.ID).First(&workspace).Error; err == gorm.ErrRecordNotFound {
@@ -151,6 +118,64 @@ func main() {
 			JoinedAt:    time.Now(),
 		}
 		db.Create(&member)
+	}
+
+	// 4. Dados de demonstração — só fora de produção.
+	//
+	// A razão é concreta: este bloco cria cinco contas com a password "password123", escrita no
+	// repositório; credenciais de exemplo com tokens falsos; e um histórico de execuções
+	// inventado. Numa instalação onde as contas são criadas por um administrador, semear contas
+	// de teste com uma password conhecida é o oposto do que essa instalação promete.
+	//
+	// O que NÃO está no gate é o essencial: o administrador e o workspace pessoal dele. Sem o
+	// workspace o administrador não consegue trabalhar — o WorkspaceResolver responde 403 a tudo,
+	// incluindo ao POST /workspaces que lhe daria um.
+	demoWorkflows, demoNodes := 0, 0
+	if cfg.IsProduction() {
+		log.Println("Instalação de produção: apenas o administrador e o workspace dele.")
+	} else {
+		demoWorkflows, demoNodes = seedDemoData(db, workspace, adminUser)
+	}
+
+	log.Println("\n=========================================================")
+	log.Println("   SEEDING CONCLUÍDO COM SUCESSO!")
+	log.Println("=========================================================")
+	log.Printf(" Admin:     %s (Senha: %s)", adminEmail, adminPass)
+	log.Printf(" Workspace: %s", workspace.Name)
+	if demoWorkflows > 0 || demoNodes > 0 {
+		log.Printf(" Demonstração: %d workflows, %d custom nodes", demoWorkflows, demoNodes)
+	}
+	log.Println("=========================================================")
+}
+
+// seedDemoData cria o conteúdo de demonstração: contas de teste, pastas, credenciais, custom
+// nodes, workflows e um histórico de execuções. Devolve as contagens para o resumo final.
+//
+// Só corre fora de produção — a nota no main() explica porquê. O bloco dos utilizadores de teste
+// moveu-se para aqui de dentro do main(): eram cinco contas com password fixa, criadas
+// incondicionalmente, e a variável que as guardava nunca era lida depois.
+func seedDemoData(db *gorm.DB, workspace model.Workspace, adminUser model.User) (workflows, customNodes int) {
+
+	// 3. Seeding de 5 Utilizadores Normais
+	log.Println("Semeando utilizadores de teste...")
+	var testUsers []model.User
+	for i := 1; i <= 5; i++ {
+		email := fmt.Sprintf("user%d@autoyetu.com", i)
+		pass := "password123"
+		userHash, _ := password.Hash(pass)
+
+		u := model.User{
+			Name:         fmt.Sprintf("Utilizador Teste %d", i),
+			Email:        email,
+			PasswordHash: userHash,
+			Role:         "user",
+		}
+
+		if err := db.Where("email = ?", email).First(&u).Error; err == gorm.ErrRecordNotFound {
+			db.Create(&u)
+			log.Printf("  - Criado utilizador: %s", email)
+		}
+		testUsers = append(testUsers, u)
 	}
 
 	// 5. Pastas do Workspace
@@ -542,15 +567,7 @@ return { total, discount: total > 50000 ? total * 0.10 : 0 };`,
 		}
 		log.Println("  - Execuções de exemplo registradas com sucesso.")
 	}
-
-	log.Println("\n=========================================================")
-	log.Println("   SEEDING CONCLUÍDO COM SUCESSO!")
-	log.Println("=========================================================")
-	log.Printf(" Admin:     %s (Senha: %s)", adminEmail, adminPass)
-	log.Printf(" Workspace: %s", workspace.Name)
-	log.Printf(" Workflows: %d semeados", len(workflowsData))
-	log.Printf(" CustomNodes: %d semeados", len(customNodesData))
-	log.Println("=========================================================")
+	return len(workflowsData), len(customNodesData)
 }
 
 func stringPtr(s string) *string {
@@ -572,16 +589,21 @@ func getSeedAdminEmail() string {
 //
 // O segundo valor é a password em claro, e só existe para ser mostrada quando foi gerada — nunca é
 // guardada.
-func resolveSeedAdminPassword() (string, bool, error) {
+func resolveSeedAdminPassword(cfg *config.Config) (string, bool, error) {
 	if pass := os.Getenv("SEED_ADMIN_PASSWORD"); pass != "" {
 		return pass, false, nil
 	}
 
-	if env := strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV"))); env != "development" && env != "dev" && env != "test" && env != "local" {
+	// Usa o IsProduction em vez de repetir a lista de ambientes.
+	//
+	// A lista estava escrita à mão aqui, com os mesmos quatro valores do config — duas cópias da
+	// mesma regra, que ao divergirem davam o pior dos mundos: o seed a gerar uma password de
+	// administrador num ambiente que o resto do sistema já tratava como produção.
+	if cfg.IsProduction() {
 		return "", false, fmt.Errorf(
 			"SEED_ADMIN_PASSWORD não está definida e APP_ENV=%q não é de desenvolvimento — "+
 				"o seed cria um administrador com acesso total e não vai inventar-lhe a password",
-			os.Getenv("APP_ENV"),
+			cfg.AppEnv,
 		)
 	}
 

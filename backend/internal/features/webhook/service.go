@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 
@@ -41,7 +42,15 @@ func NewService(db *gorm.DB, engine *orchestrator.Engine, pool *orchestrator.Wor
 
 func (s *Service) GetWebhookConfig(ctx context.Context, workflowID string) (*WebhookConfig, error) {
 	var wfCfg WebhookConfig
-	redisKey := fmt.Sprintf("wf:webhookcfg:%s", workflowID)
+	// O `v2:` não é decorativo.
+	//
+	// Esta cache é escrita com TTL 0 (sem expiração) e só é apagada quando o workflow é
+	// republicado. A configuração passou a incluir um caminho derivado para cada nó de webhook, e
+	// uma entrada gravada antes disso não tem esses caminhos — continuaria a servir o
+	// comportamento antigo, em que o URL sem caminho escolhia um nó ao acaso, indefinidamente.
+	// Mudar a chave é o que faz as entradas velhas deixarem de ser lidas; sem isto, uma
+	// instalação só veria a correcção depois de republicar todos os workflows.
+	redisKey := fmt.Sprintf("wf:webhookcfg:v2:%s", workflowID)
 
 	if redis.Client != nil {
 		raw, err := redis.Client.Get(ctx, redisKey).Bytes()
@@ -281,9 +290,33 @@ func (s *Service) ExtractWebhookConfig(nodes []model.Node) (map[string]string, m
 		if s.IsWebhookTriggerNode(n) {
 			st := buildNodeSettings(n)
 
-			if st.WebhookPath != "" {
+			// Todo o nó de webhook passa a ter endereço próprio.
+			//
+			// Antes, um nó sem caminho declarado ficava de fora do mapa `paths` e só era
+			// alcançável pelo URL nu do workflow — que é partilhado. Com dois nós nesse estado, o
+			// pedido era resolvido pela primeira entrada de `settings`, um map Go cuja ordem de
+			// iteração é aleatorizada: o mesmo POST validava o método contra um nó, autenticava
+			// contra outro e arrancava um terceiro. Derivar do ID dá a cada nó um endereço
+			// estável, e é o mesmo princípio que os nós de Telegram e WhatsApp já seguiam com
+			// `tg-{id}` e `wa-{id}`.
+			//
+			// Fica aqui e não no buildNodeSettings de propósito: aquela função também serve o nó
+			// de chat, que tem TriggerType "chat" e não é alcançável por um URL de webhook.
+			if st.WebhookPath == "" {
+				st.WebhookPath = n.ID
+			}
+
+			if existing, taken := paths[st.WebhookPath]; taken && existing != n.ID {
+				// Só acontece se um caminho escrito à mão colidir com o ID de outro nó. O
+				// primeiro da lista fica com ele — a ordem dos nós no snapshot é estável, por
+				// isso o resultado é sempre o mesmo — mas quem configurar o segundo merece saber
+				// que o endereço dele não é atingível.
+				log.Printf("Webhook: o caminho %q está pedido por dois nós (%s e %s); fica com ele o %s",
+					st.WebhookPath, existing, n.ID, existing)
+			} else {
 				paths[st.WebhookPath] = n.ID
 			}
+
 			if st.RequireSignature {
 				requireSig = true
 			}

@@ -1,0 +1,307 @@
+{
+  "variante": "em_curso",
+  "rotulo": "durable_on",
+  "inicio": "2026-12-15T20:59:12",
+  "commit": "199319ef1955bb06e96c622037df3c13c4110275",
+  "config_worker": {
+    "ENGINE_DURABLE_STEPS": "true",
+    "GOMAXPROCS": "2",
+    "QUEUE_STALE_AFTER": "10m",
+    "RECOVERY_INTERVAL": "15s",
+    "RECOVERY_STALE_AFTER": "2m",
+    "SANDBOX_POOL_SIZE": "4",
+    "WORKER_POOL_SIZE": "10"
+  },
+  "repeticoes": [
+    {
+      "execucao": "189d0b4a-9e22-4f33-bbf1-618c9baf4da9",
+      "estado": "SUCCESS",
+      "retoma_s": 131.4,
+      "total_s": 132.8,
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "em_curso_antes": {
+        "respondidos": 0,
+        "chegadas": 1
+      },
+      "em_curso_depois": {
+        "respondidos": 1,
+        "chegadas": 2
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T20:46:50.368362891Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:47:34.380606549Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:49:19.38414089Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:49:19.38424679Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa a48cbcf1-da29-464f-972e-a70dc73ba373 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:49:19.39658079Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução a48cbcf1-da29-464f-972e-a70dc73ba373 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:49:52.027617295Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:51:37.029930297Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:51:37.029978197Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 645c2c38-ecb8-4843-81e3-6fda696237ee (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:51:37.044793098Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 645c2c38-ecb8-4843-81e3-6fda696237ee re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:52:08.066224505Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:53:53.069059449Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:53:53.069139449Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa f28740ba-21c9-4ede-85d9-d8a59d922091 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:53:53.080935048Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução f28740ba-21c9-4ede-85d9-d8a59d922091 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:54:23.582455244Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:56:23.585255931Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:56:23.585304331Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa d9b6240f-19ba-4bae-a62d-08764453a0da (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:56:23.646197543Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução d9b6240f-19ba-4bae-a62d-08764453a0da re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:56:54.149191756Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:58:54.151561052Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:58:54.151615352Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa cbb7576b-23e9-4487-8a1f-43f334e5982e (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:58:54.163978253Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução cbb7576b-23e9-4487-8a1f-43f334e5982e re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:59:14.811450431Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:01:14.815295866Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:01:14.815356866Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 189d0b4a-9e22-4f33-bbf1-618c9baf4da9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:01:14.825680466Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 189d0b4a-9e22-4f33-bbf1-618c9baf4da9 re-submetida (resume_approved=true, logs antigos limpos)\"}"
+      ],
+      "repeticao": 1
+    },
+    {
+      "execucao": "10c9b186-0815-439f-82b8-1cadedd9bdf8",
+      "estado": "SUCCESS",
+      "retoma_s": 131.6,
+      "total_s": 133.1,
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "em_curso_antes": {
+        "respondidos": 0,
+        "chegadas": 1
+      },
+      "em_curso_depois": {
+        "respondidos": 1,
+        "chegadas": 2
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T20:46:50.368362891Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:47:34.380606549Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:49:19.38414089Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:49:19.38424679Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa a48cbcf1-da29-464f-972e-a70dc73ba373 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:49:19.39658079Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução a48cbcf1-da29-464f-972e-a70dc73ba373 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:49:52.027617295Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:51:37.029930297Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:51:37.029978197Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 645c2c38-ecb8-4843-81e3-6fda696237ee (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:51:37.044793098Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 645c2c38-ecb8-4843-81e3-6fda696237ee re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:52:08.066224505Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:53:53.069059449Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:53:53.069139449Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa f28740ba-21c9-4ede-85d9-d8a59d922091 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:53:53.080935048Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução f28740ba-21c9-4ede-85d9-d8a59d922091 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:54:23.582455244Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:56:23.585255931Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:56:23.585304331Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa d9b6240f-19ba-4bae-a62d-08764453a0da (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:56:23.646197543Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução d9b6240f-19ba-4bae-a62d-08764453a0da re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:56:54.149191756Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:58:54.151561052Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:58:54.151615352Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa cbb7576b-23e9-4487-8a1f-43f334e5982e (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:58:54.163978253Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução cbb7576b-23e9-4487-8a1f-43f334e5982e re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:59:14.811450431Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:01:14.815295866Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:01:14.815356866Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 189d0b4a-9e22-4f33-bbf1-618c9baf4da9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:01:14.825680466Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 189d0b4a-9e22-4f33-bbf1-618c9baf4da9 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T21:01:33.173740027Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:03:33.17635334Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:03:33.17640244Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 10c9b186-0815-439f-82b8-1cadedd9bdf8 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:03:33.187696339Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 10c9b186-0815-439f-82b8-1cadedd9bdf8 re-submetida (resume_approved=true, logs antigos limpos)\"}"
+      ],
+      "repeticao": 2
+    },
+    {
+      "execucao": "660239f5-2833-4731-a845-349979348607",
+      "estado": "SUCCESS",
+      "retoma_s": 132.4,
+      "total_s": 133.8,
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "em_curso_antes": {
+        "respondidos": 0,
+        "chegadas": 1
+      },
+      "em_curso_depois": {
+        "respondidos": 1,
+        "chegadas": 2
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T20:46:50.368362891Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:47:34.380606549Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:49:19.38414089Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:49:19.38424679Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa a48cbcf1-da29-464f-972e-a70dc73ba373 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:49:19.39658079Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução a48cbcf1-da29-464f-972e-a70dc73ba373 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:49:52.027617295Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:51:37.029930297Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:51:37.029978197Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 645c2c38-ecb8-4843-81e3-6fda696237ee (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:51:37.044793098Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 645c2c38-ecb8-4843-81e3-6fda696237ee re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:52:08.066224505Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:53:53.069059449Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:53:53.069139449Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa f28740ba-21c9-4ede-85d9-d8a59d922091 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:53:53.080935048Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução f28740ba-21c9-4ede-85d9-d8a59d922091 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:54:23.582455244Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:56:23.585255931Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:56:23.585304331Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa d9b6240f-19ba-4bae-a62d-08764453a0da (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:56:23.646197543Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução d9b6240f-19ba-4bae-a62d-08764453a0da re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:56:54.149191756Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:58:54.151561052Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:58:54.151615352Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa cbb7576b-23e9-4487-8a1f-43f334e5982e (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:58:54.163978253Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução cbb7576b-23e9-4487-8a1f-43f334e5982e re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:59:14.811450431Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:01:14.815295866Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:01:14.815356866Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 189d0b4a-9e22-4f33-bbf1-618c9baf4da9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:01:14.825680466Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 189d0b4a-9e22-4f33-bbf1-618c9baf4da9 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T21:01:33.173740027Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:03:33.17635334Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:03:33.17640244Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 10c9b186-0815-439f-82b8-1cadedd9bdf8 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:03:33.187696339Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 10c9b186-0815-439f-82b8-1cadedd9bdf8 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T21:03:52.280456172Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:05:52.282929138Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:05:52.282979438Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 660239f5-2833-4731-a845-349979348607 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:05:52.293640638Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 660239f5-2833-4731-a845-349979348607 re-submetida (resume_approved=true, logs antigos limpos)\"}"
+      ],
+      "repeticao": 3
+    },
+    {
+      "execucao": "4828f910-221d-43a7-bbb1-08001b35c68f",
+      "estado": "SUCCESS",
+      "retoma_s": 132.2,
+      "total_s": 133.7,
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "em_curso_antes": {
+        "respondidos": 0,
+        "chegadas": 1
+      },
+      "em_curso_depois": {
+        "respondidos": 1,
+        "chegadas": 2
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T20:46:50.368362891Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:47:34.380606549Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:49:19.38414089Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:49:19.38424679Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa a48cbcf1-da29-464f-972e-a70dc73ba373 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:49:19.39658079Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução a48cbcf1-da29-464f-972e-a70dc73ba373 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:49:52.027617295Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:51:37.029930297Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:51:37.029978197Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 645c2c38-ecb8-4843-81e3-6fda696237ee (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:51:37.044793098Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 645c2c38-ecb8-4843-81e3-6fda696237ee re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:52:08.066224505Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:53:53.069059449Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:53:53.069139449Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa f28740ba-21c9-4ede-85d9-d8a59d922091 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:53:53.080935048Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução f28740ba-21c9-4ede-85d9-d8a59d922091 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:54:23.582455244Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:56:23.585255931Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:56:23.585304331Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa d9b6240f-19ba-4bae-a62d-08764453a0da (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:56:23.646197543Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução d9b6240f-19ba-4bae-a62d-08764453a0da re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:56:54.149191756Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:58:54.151561052Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:58:54.151615352Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa cbb7576b-23e9-4487-8a1f-43f334e5982e (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:58:54.163978253Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução cbb7576b-23e9-4487-8a1f-43f334e5982e re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:59:14.811450431Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:01:14.815295866Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:01:14.815356866Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 189d0b4a-9e22-4f33-bbf1-618c9baf4da9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:01:14.825680466Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 189d0b4a-9e22-4f33-bbf1-618c9baf4da9 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T21:01:33.173740027Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:03:33.17635334Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:03:33.17640244Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 10c9b186-0815-439f-82b8-1cadedd9bdf8 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:03:33.187696339Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 10c9b186-0815-439f-82b8-1cadedd9bdf8 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T21:03:52.280456172Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:05:52.282929138Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:05:52.282979438Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 660239f5-2833-4731-a845-349979348607 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:05:52.293640638Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 660239f5-2833-4731-a845-349979348607 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T21:06:11.26403985Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:08:11.265873114Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:08:11.265919814Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 4828f910-221d-43a7-bbb1-08001b35c68f (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:08:11.280026914Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 4828f910-221d-43a7-bbb1-08001b35c68f re-submetida (resume_approved=true, logs antigos limpos)\"}"
+      ],
+      "repeticao": 4
+    },
+    {
+      "execucao": "8b485dc3-eafb-4526-b529-1635450e5876",
+      "estado": "SUCCESS",
+      "retoma_s": 133.0,
+      "total_s": 135.3,
+      "pre_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "em_curso_antes": {
+        "respondidos": 0,
+        "chegadas": 1
+      },
+      "em_curso_depois": {
+        "respondidos": 1,
+        "chegadas": 2
+      },
+      "post_depois": {
+        "respondidos": 1,
+        "chegadas": 1
+      },
+      "logs": [
+        "{\"time\":\"2026-12-15T20:46:50.368362891Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:47:34.380606549Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:49:19.38414089Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:49:19.38424679Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa a48cbcf1-da29-464f-972e-a70dc73ba373 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:49:19.39658079Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução a48cbcf1-da29-464f-972e-a70dc73ba373 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:49:52.027617295Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:51:37.029930297Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:51:37.029978197Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 645c2c38-ecb8-4843-81e3-6fda696237ee (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:51:37.044793098Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 645c2c38-ecb8-4843-81e3-6fda696237ee re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:52:08.066224505Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:53:53.069059449Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:53:53.069139449Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa f28740ba-21c9-4ede-85d9-d8a59d922091 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:53:53.080935048Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução f28740ba-21c9-4ede-85d9-d8a59d922091 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:54:23.582455244Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:56:23.585255931Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:56:23.585304331Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa d9b6240f-19ba-4bae-a62d-08764453a0da (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:56:23.646197543Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução d9b6240f-19ba-4bae-a62d-08764453a0da re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:56:54.149191756Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T20:58:54.151561052Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T20:58:54.151615352Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa cbb7576b-23e9-4487-8a1f-43f334e5982e (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T20:58:54.163978253Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução cbb7576b-23e9-4487-8a1f-43f334e5982e re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T20:59:14.811450431Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:01:14.815295866Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:01:14.815356866Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 189d0b4a-9e22-4f33-bbf1-618c9baf4da9 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:01:14.825680466Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 189d0b4a-9e22-4f33-bbf1-618c9baf4da9 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T21:01:33.173740027Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:03:33.17635334Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:03:33.17640244Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 10c9b186-0815-439f-82b8-1cadedd9bdf8 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:03:33.187696339Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 10c9b186-0815-439f-82b8-1cadedd9bdf8 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T21:03:52.280456172Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:05:52.282929138Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:05:52.282979438Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 660239f5-2833-4731-a845-349979348607 (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:05:52.293640638Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 660239f5-2833-4731-a845-349979348607 re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T21:06:11.26403985Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:08:11.265873114Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:08:11.265919814Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 4828f910-221d-43a7-bbb1-08001b35c68f (status=RUNNING)\"}",
+        "{\"time\":\"2026-12-15T21:08:11.280026914Z\",\"level\":\"INFO\",\"msg\":\"Recovery: execução 4828f910-221d-43a7-bbb1-08001b35c68f re-submetida (resume_approved=true, logs antigos limpos)\"}",
+        "{\"time\":\"2026-12-15T21:08:32.047936146Z\",\"level\":\"INFO\",\"msg\":\"Recovery agent iniciado\"}",
+        "{\"time\":\"2026-12-15T21:10:32.043339225Z\",\"level\":\"INFO\",\"msg\":\"Recovery: encontradas 1 execuções interrompidas\"}",
+        "{\"time\":\"2026-12-15T21:10:32.043413625Z\",\"level\":\"INFO\",\"msg\":\"Recovery: a verificar execução presa 8b485dc3-eafb-4526-b529-1635450e5876 (status=RUNNING)\"}"
+      ],
+      "repeticao": 5
+    }
+  ],
+  "fim": "2026-12-15T21:10:48"
+}

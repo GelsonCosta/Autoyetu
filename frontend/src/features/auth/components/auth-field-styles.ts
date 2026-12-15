@@ -3,9 +3,14 @@ import { cn } from "@/lib/utils";
 /**
  * Estilo dos campos dos ecrãs de autenticação, num sítio só.
  *
- * Os campos passam a ser preenchidos em vez de transparentes: sobre o fundo do tema, um input só
- * com contorno lia-se como uma caixa vazia, e a área onde se pode clicar não se distinguia do
- * resto da página.
+ * Os campos são preenchidos em vez de transparentes: sobre o fundo do painel, um input só com
+ * contorno lia-se como uma caixa vazia, e a área onde se pode clicar não se distinguia do resto.
+ *
+ * O contorno usa `foreground` com opacidade em vez do `border-input` do design system. Aquele tom
+ * (quase branco no modo claro, quase preto no escuro) existe para separar superfícies encostadas
+ * umas às outras; sobre o fundo lavado deste painel, um campo branco com uma borda quase branca
+ * lia-se como um borrão sem limites. O `shadow-xs` acrescenta o relevo que faltava. Em ambos os
+ * modos a borda é o mesmo preto/branco a 15%, por isso o campo lê-se igual nos dois.
  *
  * O foco é um halo macio em vez de um contorno duro — o contorno duro compete com o texto que se
  * está a escrever, que é a única coisa que importa naquele momento.
@@ -14,13 +19,16 @@ import { cn } from "@/lib/utils";
  * basta marcar o campo para o erro ficar visível no campo e não só na mensagem por baixo.
  */
 export const authFieldClassName = cn(
-  "h-11 rounded-xl bg-card px-3.5",
+  "h-11 rounded-xl bg-card px-3.5 shadow-xs",
+  "border-foreground/15",
   "transition-[color,box-shadow,border-color,background-color] duration-200",
   "placeholder:text-muted-foreground/55",
-  "hover:border-muted-foreground/30",
+  "hover:border-foreground/25",
   "focus-visible:border-primary focus-visible:ring-4 focus-visible:ring-primary/15",
   "aria-invalid:border-destructive aria-invalid:ring-4 aria-invalid:ring-destructive/20",
-  "dark:bg-muted/40 dark:hover:border-muted-foreground/40 dark:focus-visible:ring-primary/25",
+  // No escuro o preenchimento sobe para o cinza das superfícies: sobre preto puro, um campo que
+  // ficasse preto fundia-se com a tela e voltava a parecer solto, que é o que se está a corrigir.
+  "dark:bg-muted dark:border-foreground/20 dark:hover:border-foreground/35 dark:focus-visible:ring-primary/25",
 );
 
 /**

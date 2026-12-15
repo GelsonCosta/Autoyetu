@@ -87,6 +87,25 @@ export async function fetchApi(endpoint: string, options: AxiosRequestConfig & {
 }
 
 /**
+ * Origem pública do backend (ex: "http://192.168.1.10:8080"), usada para
+ * construir URLs completos de webhooks, chat público e WebSocket sem fixar
+ * localhost.
+ */
+export function getApiOrigin(): string {
+  const envUrl =
+    (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_API_URL) ||
+    (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_API_URL) ||
+    "";
+  if (envUrl) {
+    return String(envUrl).replace(/\/api\/?$/, "").replace(/\/+$/, "");
+  }
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return window.location.origin;
+  }
+  return "http://localhost:8080";
+}
+
+/**
  * URL do WebSocket.
  *
  * Deixou de levar `?token=`: o cookie de sessão acompanha o handshake, porque o SPA e a API estão
@@ -94,14 +113,12 @@ export async function fetchApi(endpoint: string, options: AxiosRequestConfig & {
  * do servidor, no histórico do browser e em qualquer `Referer` que saísse da página.
  */
 export function getWsUrl(): string {
-  let envApiUrl = "http://localhost:8080/api";
-  if (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_API_URL) {
-    envApiUrl = process.env.NEXT_PUBLIC_API_URL;
-  } else if (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_API_URL) {
-    envApiUrl = (import.meta as any).env.VITE_API_URL;
-  }
+  const envApiUrl =
+    (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_API_URL) ||
+    (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_API_URL) ||
+    `${getApiOrigin()}/api`;
 
-  let wsUrl = envApiUrl.replace(/^http/, "ws");
+  let wsUrl = String(envApiUrl).replace(/^http/, "ws");
   if (!wsUrl.endsWith("/ws")) {
     if (wsUrl.endsWith("/api")) {
       wsUrl = `${wsUrl}/ws`;

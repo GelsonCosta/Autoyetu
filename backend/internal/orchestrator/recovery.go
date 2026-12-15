@@ -11,22 +11,50 @@ import (
 	"gorm.io/gorm"
 )
 
+// Valores predefinidos da recuperação. O limiar decide o que é considerado
+// parado, o intervalo decide quando é que alguém olha, e o bloqueio da execução
+// em Redis (TTL de 2 minutos, renovado a cada minuto pelo Worker vivo) impede a
+// retoma de uma execução que ainda tem dono. Depois da morte do Worker, a
+// detecção ocorre no pior caso ao fim de max(limiar, TTL do bloqueio) mais um
+// intervalo: com estes valores, 2 minutos e 15 segundos, dentro dos 5 minutos
+// do RNF-03.
+const (
+	DefaultRecoveryStaleAfter = 2 * time.Minute
+	DefaultRecoveryInterval   = 15 * time.Second
+
+	// orphanedWaitGrace é a folga, para além do instante de retoma, a partir da
+	// qual uma execução em espera é considerada órfã.
+	//
+	// A retoma normal das esperas é do agendador, que vive no processo da API.
+	// Esta folga existe para o caso de o agendador não estar a correr, e é
+	// deliberadamente larga para não competir com ele em operação normal.
+	orphanedWaitGrace = 10 * time.Minute
+)
+
 type RecoveryAgent struct {
-	db       *gorm.DB
-	engine   *Engine
-	pool     *WorkerPool
-	wsHub    *realtime.Hub
-	interval time.Duration
-	stopped  bool
+	db         *gorm.DB
+	engine     *Engine
+	pool       *WorkerPool
+	wsHub      *realtime.Hub
+	interval   time.Duration
+	staleAfter time.Duration
+	stopped    bool
 }
 
-func NewRecoveryAgent(db *gorm.DB, engine *Engine, pool *WorkerPool, wsHub *realtime.Hub) *RecoveryAgent {
+func NewRecoveryAgent(db *gorm.DB, engine *Engine, pool *WorkerPool, wsHub *realtime.Hub, staleAfter, interval time.Duration) *RecoveryAgent {
+	if staleAfter <= 0 {
+		staleAfter = DefaultRecoveryStaleAfter
+	}
+	if interval <= 0 {
+		interval = DefaultRecoveryInterval
+	}
 	return &RecoveryAgent{
-		db:       db,
-		engine:   engine,
-		pool:     pool,
-		wsHub:    wsHub,
-		interval: 30 * time.Second,
+		db:         db,
+		engine:     engine,
+		pool:       pool,
+		wsHub:      wsHub,
+		interval:   interval,
+		staleAfter: staleAfter,
 	}
 }
 
@@ -53,12 +81,27 @@ func (r *RecoveryAgent) RecoverStuckExecutions() {
 	if r.db == nil {
 		return
 	}
-	threshold := time.Now().Add(-5 * time.Minute)
+	now := time.Now()
+	threshold := now.Add(-r.staleAfter)
 
 	var stuckExecutions []model.Execution
-	// CORREÇÃO: Procurar também execuções presas em QUEUED (Bug 1)
+	// Execuções que ficaram em RUNNING ou QUEUED sem ninguém a avançá-las.
 	r.db.Where("(status = ? OR status = ?) AND started_at < ?", "RUNNING", "QUEUED", threshold).
 		Find(&stuckExecutions)
+
+	// Execuções em espera cujo instante de retoma já passou há muito.
+	//
+	// A retoma das esperas pertence ao agendador. Este segundo conjunto só
+	// apanha as que ficaram órfãs, por exemplo numa instalação em que o processo
+	// da API não esteja a correr: sem isto, uma execução suspensa ficaria em
+	// WAITING para sempre, porque o varrimento acima procura apenas RUNNING e
+	// QUEUED.
+	var orphanedWaits []model.Execution
+	r.db.Where("status = ? AND resume_at IS NOT NULL AND resume_at < ?",
+		"WAITING", now.Add(-orphanedWaitGrace)).
+		Find(&orphanedWaits)
+
+	stuckExecutions = append(stuckExecutions, orphanedWaits...)
 
 	if len(stuckExecutions) == 0 {
 		return

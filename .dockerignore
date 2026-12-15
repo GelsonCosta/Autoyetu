@@ -1,0 +1,37 @@
+# Sem isto, o contexto de construção inclui o node_modules do cliente e o
+# histórico do Git, o que torna cada construção lenta sem qualquer benefício:
+# nada do que é excluído aqui é usado pelas etapas do Dockerfile.
+#
+# O cliente é compilado dentro da imagem, pelo que o dist versionado no
+# repositório também não é preciso.
+
+.git
+.gitignore
+.github
+
+# Dependências e artefactos de compilação
+**/node_modules
+frontend/.next
+frontend/dist
+backend/bin
+backend/.gocache
+backend/coverage.out
+backend/coverage.html
+
+# Dados locais, que não pertencem a uma imagem
+backend/data
+backend/.env
+.env
+.env.*
+
+# Material que não entra na imagem
+*.docx
+~$*
+docs/
+testes/
+*.md
+Taskfile.yml
+pgbouncer.ini
+neon.css
+script*.js
+REF/

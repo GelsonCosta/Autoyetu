@@ -1,0 +1,33 @@
+services:
+  api:
+    cpuset: "0,1"
+    mem_limit: 384m
+    environment:
+      GOMAXPROCS: "2"
+      EXECUTE_RATE_LIMIT: "100000"
+      WORKER_POOL_SIZE: "10"
+      SANDBOX_POOL_SIZE: "4"
+      RECOVERY_STALE_AFTER: "2m"
+      RECOVERY_INTERVAL: "15s"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  worker:
+    cpuset: "0,1"
+    mem_limit: 640m
+    environment:
+      GOMAXPROCS: "2"
+      WORKER_POOL_SIZE: "10"
+      SANDBOX_POOL_SIZE: "4"
+      RECOVERY_STALE_AFTER: "2m"
+      RECOVERY_INTERVAL: "15s"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  postgres:
+    cpuset: "0,1"
+    mem_limit: 768m
+
+  redis:
+    cpuset: "0,1"
+    mem_limit: 256m

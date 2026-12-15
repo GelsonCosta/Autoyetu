@@ -1,0 +1,7 @@
+Perfil,Pool,Tempo Total Mediano (s),IQR (s),Débito (exec/s),Espera Média na Fila (ms),Ganho face a Pool 1 (x),Mann-Whitney (p)
+I/O-bound,Pool 1,25.44,1.25,1.97,13029.0,1.0,Não aplicável
+I/O-bound,Pool 4,8.47,0.22,5.91,3182.4,3.0,0.0079
+I/O-bound,Pool 10,5.17,0.21,9.68,1226.1,4.92,0.0079
+CPU-bound,Pool 1,14.43,0.84,3.46,7991.3,1.0,Não aplicável
+CPU-bound,Pool 4,10.02,0.95,4.99,4426.3,1.44,0.0079
+CPU-bound,Pool 10,10.95,0.89,4.57,3811.6,1.32,0.0079

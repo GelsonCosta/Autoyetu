@@ -1,8 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import Link from "next/link";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -198,7 +197,7 @@ export function RegisterForm() {
 
       <p className="border-t border-border/60 pt-5 text-center text-[13px] text-muted-foreground">
         Já tem uma conta?{" "}
-        <Link href="/login" className={authLinkClassName}>
+        <Link to="/login" className={authLinkClassName}>
           Iniciar sessão
         </Link>
       </p>

@@ -60,58 +60,10 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 	log.Printf("Pool do Postgres configurado: MaxOpen=%d, MaxIdle=%d, Lifetime=%dh",
 		cfg.DBMaxOpenConns, cfg.DBMaxIdleConns, cfg.DBConnMaxLifetimeHrs)
 
-	// 2. Migrations
-	err = db.AutoMigrate(
-		&model.User{},
-		&model.Workspace{},
-		&model.WorkspaceMember{},
-		&model.Folder{},
-		&model.Workflow{},
-		&model.WorkflowVersion{},
-		&model.Credential{},
-		&model.OAuthApp{},
-		&model.Execution{},
-		&model.ExecutionLog{},
-		&model.ScheduledWorkflow{},
-		&model.NodeIOData{},
-		&model.CustomNode{},
-		&model.CustomNodeVersion{},
-		&model.ChatMessage{},
-		&model.AIConversation{},
-		&model.AIMessage{},
-		&model.VectorDocument{},
-		&orchestrator.StepResult{},
-		&model.WebhookDeadLetter{},
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("falha ao executar AutoMigrate: %w", err)
-	}
-
-	// 2.1. Hybrid Search Extensions & DDL (PostgreSQL pgvector + tsvector)
-	if db.Dialector != nil && db.Dialector.Name() == "postgres" {
-		_ = db.Exec("CREATE EXTENSION IF NOT EXISTS vector;").Error
-		_ = db.Exec("CREATE EXTENSION IF NOT EXISTS pg_trgm;").Error
-		_ = db.Exec("ALTER TABLE vector_documents ADD COLUMN IF NOT EXISTS tsv tsvector GENERATED ALWAYS AS (to_tsvector('portuguese', COALESCE(content, ''))) STORED;").Error
-		_ = db.Exec("CREATE INDEX IF NOT EXISTS idx_vector_docs_tsv ON vector_documents USING GIN(tsv);").Error
-
-		// Conversations are no longer workflow-only: the node copilot keeps its threads in the same
-		// table under a different scope, and those rows have no workflow. AutoMigrate adds the new
-		// columns but leaves the old NOT NULL in place, so an insert with a null workflow is
-		// rejected — the constraint has to be dropped explicitly.
-		_ = db.Exec("ALTER TABLE ai_conversations ALTER COLUMN workflow_id DROP NOT NULL;").Error
-		// Existing rows predate the scope column and are all workflow threads.
-		_ = db.Exec("UPDATE ai_conversations SET scope = 'workflow' WHERE scope IS NULL OR scope = '';").Error
-
-		// Verificação de email: as contas que já existiam passam a contar como confirmadas, senão
-		// o portão novo trancava fora do painel toda a gente — incluindo o administrador — sem
-		// sequer haver como confirmar, porque o servidor de email ainda não está configurado.
-		//
-		// A ordem é o truque: a coluna nasce com DEFAULT true, o que marca as linhas existentes, e
-		// só depois o default passa a false para os registos que vierem a seguir. Corre a cada
-		// arranque, por isso tem de ser idempotente — o ADD COLUMN IF NOT EXISTS não faz nada a
-		// partir da segunda vez, e o SET DEFAULT é repetível.
-		_ = db.Exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAULT true;").Error
-		_ = db.Exec("ALTER TABLE users ALTER COLUMN email_verified SET DEFAULT false;").Error
+	// 2. Esquema. A lista de modelos e o DDL do Postgres vivem em schema.go, para o `cmd/migrate`
+	// e o `cmd/seed` os poderem aplicar sem levantar o servidor.
+	if err := ApplySchema(db); err != nil {
+		return nil, nil, err
 	}
 
 	// 3. Encryption & Redis
@@ -137,6 +89,7 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 
 	// 7. Orchestrator Engine
 	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
+	engine.SetDurableSteps(cfg.DurableSteps)
 	engine.SetCustomExecutorFactory(func(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
 		sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
 		switch sType {
@@ -165,6 +118,7 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 	var pool *orchestrator.WorkerPool
 	if isWorker {
 		pool = orchestrator.NewWorkerPool(cfg.WorkerPoolSize, db, engine, wsHub)
+		pool.SetQueueStaleAfter(cfg.QueueStaleAfter)
 	} else {
 		pool = orchestrator.NewWorkerPool(0, nil, nil, wsHub)
 	}

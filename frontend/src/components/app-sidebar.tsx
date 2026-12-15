@@ -16,7 +16,6 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
-import { appPath } from "@/lib/app-path";
 import { ProfileMenu } from "@/features/auth/components/profile-menu";
 import type { AuthUser } from "@/lib/session";
 import { WorkspaceSwitcher } from "@/features/workspaces/components/workspace-switcher";
@@ -38,7 +37,7 @@ export function AppSidebar({ user, userRole, workspaces, activeWorkspaceId, ...p
       <SidebarHeader className="flex-col gap-4 border-b px-3 py-4">
         <div className="flex flex-row items-center justify-between group-data-[collapsible=icon]:justify-center">
           <Link to="/dashboard" className="flex items-center transition-opacity hover:opacity-90 group-data-[collapsible=icon]:hidden">
-          <img src={appPath("/logo.png")} alt="Autoyetu" className="size-9 shrink-0" />
+            <span className="font-heading text-base font-semibold tracking-tight">Autoyetu</span>
           </Link>
           <SidebarTrigger className="hidden md:flex shrink-0" />
         </div>

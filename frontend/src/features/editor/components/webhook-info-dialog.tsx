@@ -20,19 +20,18 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Webhook, Copy, Check, Eye, EyeOff, KeyRound, Loader2, RefreshCw, Play, AlertOctagon } from "lucide-react";
+import { Webhook, Copy, Check, Eye, EyeOff, KeyRound, Loader2, RefreshCw, AlertOctagon } from "lucide-react";
 import { useState, useEffect, useTransition, useMemo } from "react";
 import { toast } from "sonner";
-import { useAtomValue, useSetAtom } from "jotai";
-import { nodesAtom, activeExecutionIdAtom, editorModeAtom } from "../store/atoms";
+import { useAtomValue } from "jotai";
+import { nodesAtom } from "../store/atoms";
 import { Workflow } from "../../workflows/types/workflow.types";
 import {
   getWebhookSecretAction,
   regenerateWebhookSecretAction,
 } from "../../workflows/actions/webhook.actions";
-import { testWebhookAction } from "../../workflows/actions/workflow.actions";
 import { WebhookDLQModal } from "./webhook-dlq-modal";
+import { getApiOrigin } from "@/lib/api";
 
 interface WebhookInfoDialogProps {
   workflow: Workflow;
@@ -46,21 +45,15 @@ export function WebhookInfoDialog({
   onOpenChange,
 }: WebhookInfoDialogProps) {
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
-  const [copiedCurl, setCopiedCurl] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
   const [showRegenerateAlert, setShowRegenerateAlert] = useState(false);
   const [isPending, startTransition] = useTransition();
-  const [testPayload, setTestPayload] = useState('{\n  "event": "test_webhook",\n  "data": { "sample": true }\n}');
-  const [isTesting, startTestTransition] = useTransition();
   const [isDLQOpen, setIsDLQOpen] = useState(false);
 
   const nodes = useAtomValue(nodesAtom);
-  const setActiveExecutionId = useSetAtom(activeExecutionIdAtom);
-  const setEditorMode = useSetAtom(editorModeAtom);
 
-  const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
-  const defaultWebhookUrl = `${API_BASE}/api/webhooks/${workflow.id}`;
+  const API_BASE = getApiOrigin();
 
   // O segredo já não acompanha o workflow: é pedido só quando este painel abre, que é a única
   // altura em que alguém precisa de o ver. Antes viajava em cada leitura de workflow.
@@ -93,34 +86,32 @@ export function WebhookInfoDialog({
     return nodes.filter((n) => n.type === "WEBHOOK_TRIGGER");
   }, [nodes]);
 
-  const customWebhookUrls = useMemo(() => {
+  // Cada nó de webhook tem um endereço próprio, e este painel existe para os listar.
+  //
+  // A regra do caminho por omissão está repetida aqui a partir do backend (ver
+  // webhook/service.go): um nó sem caminho escrito à mão é alcançável pelo seu próprio ID. São
+  // duas cópias da mesma regra e isso é um risco — se divergirem, o painel mostra um URL que não
+  // responde. Vale a pena mantê-las curtas e óbvias por isso mesmo.
+  const webhookEndpoints = useMemo(() => {
     return webhookNodes.map((n) => {
-      const path = n.data?.webhookPath ? String(n.data.webhookPath).replace(/^\//, "") : "";
+      const path = n.data?.webhookPath
+        ? String(n.data.webhookPath).replace(/^\//, "")
+        : n.id;
       return {
         id: n.id,
-        name: (n.data?.name as string) || "Webhook Trigger",
+        name: (n.data?.label as string) || (n.data?.name as string) || "Webhook Trigger",
         path,
-        url: path ? `${API_BASE}/api/webhooks/${workflow.id}/${path}` : defaultWebhookUrl,
-        requireSignature: n.data?.requireSignature !== false,
+        url: `${API_BASE}/api/webhooks/${workflow.id}/${path}`,
       };
     });
-  }, [webhookNodes, workflow.id, API_BASE, defaultWebhookUrl]);
+  }, [webhookNodes, workflow.id, API_BASE]);
 
-  const curlExample = `curl -X POST ${defaultWebhookUrl} \\
-  -H "Content-Type: application/json" \\
-  -H "X-Autoyetu-Signature: <hmac-sha256-signature>" \\
-  -d '${testPayload.replace(/\n/g, "")}'`;
-
-  const handleCopy = (text: string, type: "curl" | "secret" | string) => {
+  const handleCopy = (text: string, type: string) => {
     navigator.clipboard.writeText(text);
     if (type === "secret") {
       setCopiedSecret(true);
       setTimeout(() => setCopiedSecret(false), 2000);
       toast.success("Segredo copiado!");
-    } else if (type === "curl") {
-      setCopiedCurl(true);
-      setTimeout(() => setCopiedCurl(false), 2000);
-      toast.success("Comando cURL copiado!");
     } else {
       setCopiedUrl(type);
       setTimeout(() => setCopiedUrl(null), 2000);
@@ -145,9 +136,6 @@ export function WebhookInfoDialog({
     });
   };
 
-  const handleTestWebhook = () => {
-    toast.error("O teste via editor foi movido diretamente para as definições do nó Webhook (Test URL).");
-  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -184,41 +172,31 @@ export function WebhookInfoDialog({
           onOpenChange={setIsDLQOpen}
         />
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-0 divide-y md:divide-y-0 md:divide-x divide-border/50 bg-background/50">
+        <div className="grid grid-cols-1 bg-background/50">
           
           {/* Coluna Esquerda: Configurações e URLs */}
           <div className="p-6 space-y-6">
-            
-            <div className="space-y-2">
-              <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Default Webhook URL</Label>
-              <div className="flex gap-2 group relative">
-                <div className="absolute inset-0 bg-primary/5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
-                <Input readOnly value={defaultWebhookUrl} className="font-mono text-xs bg-muted/40 border-muted-foreground/20 focus-visible:ring-primary/30 h-9" />
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => handleCopy(defaultWebhookUrl, defaultWebhookUrl)}
-                  className="shrink-0 h-9 w-9 bg-card hover:bg-primary hover:text-primary-foreground border-muted-foreground/20 transition-all duration-300"
-                >
-                  {copiedUrl === defaultWebhookUrl ? <Check className="w-4 h-4 scale-110" /> : <Copy className="w-4 h-4" />}
-                </Button>
-              </div>
-            </div>
 
-            {customWebhookUrls.length > 0 && (
+            {/* Não há aqui um "URL do workflow", e é de propósito.
+             *
+             * Havia, e era o endereço sem caminho — que com dois nós de webhook não identifica
+             * nenhum deles. O backend resolvia o empate ficando com a primeira entrada de um map
+             * Go, cuja ordem é aleatorizada, por isso o mesmo POST podia bater em nós diferentes
+             * entre pedidos. O que está abaixo é o endereço real de cada nó. */}
+            {webhookEndpoints.length > 0 && (
               <div className="space-y-3">
                 <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground flex items-center justify-between">
-                  Endpoints Customizados
-                  <span className="bg-muted text-muted-foreground px-1.5 py-0.5 rounded text-[10px] font-mono font-medium border border-border">{customWebhookUrls.length}</span>
+                  Endpoints
+                  <span className="bg-muted text-muted-foreground px-1.5 py-0.5 rounded text-[10px] font-mono font-medium border border-border">{webhookEndpoints.length}</span>
                 </Label>
                 <div className="space-y-3">
-                  {customWebhookUrls.map((item) => (
+                  {webhookEndpoints.map((item) => (
                     <div key={item.id} className="space-y-2 p-3 rounded-lg border border-border bg-card shadow-xs relative overflow-hidden group">
                       <div className="absolute top-0 left-0 w-0.5 h-full bg-primary/40 group-hover:bg-primary transition-colors" />
                       <div className="flex items-center justify-between pl-2">
                         <span className="font-medium text-xs truncate">{item.name}</span>
                         <span className="font-mono text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded border border-border">
-                          {item.path ? `/${item.path}` : "Default"}
+                          /{item.path}
                         </span>
                       </div>
                       <div className="flex gap-2 pl-2 mt-2">
@@ -287,62 +265,19 @@ export function WebhookInfoDialog({
                 </Button>
               </div>
             </div>
-          </div>
-
-          {/* Coluna Direita: Teste e cURL */}
-          <div className="p-6 space-y-6 bg-muted/5">
-            
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-blue-500" />
-                  Test URL vs Production URL
-                </Label>
-              </div>
-              
-              <div className="p-4 border border-border bg-muted/20 rounded-lg space-y-3 shadow-xs">
-                <div className="space-y-3 text-xs text-muted-foreground leading-relaxed">
-                  <p>
-                    <strong className="text-foreground">Test URL (<code className="text-[10px] font-mono">/api/webhook-test/</code>)</strong><br/>
-                    Utilizado para testes. Executa a versão <strong>Draft (Rascunho)</strong> do seu workflow. Para acionar, abra o nó Webhook no canvas e clique em <em>Listen for Test Event</em>.
-                  </p>
-                  <div className="h-px w-full bg-border" />
-                  <p>
-                    <strong className="text-foreground">Production URL (<code className="text-[10px] font-mono">/api/webhooks/</code>)</strong><br/>
-                    Utilizado em produção. Executa a versão <strong>Ativa (Publicada)</strong> do seu workflow. O editor não precisa estar aberto.
-                  </p>
-                </div>
+            <div className="p-4 border border-border bg-muted/20 rounded-lg space-y-3 shadow-xs">
+              <div className="space-y-3 text-xs text-muted-foreground leading-relaxed">
+                <p>
+                  <strong className="text-foreground">Test URL (<code className="text-[10px] font-mono">/api/webhook-test/</code>)</strong><br/>
+                  Executa a versão <strong>Draft</strong>. Abra o nó Webhook no canvas: o painel do nó tem o URL de teste, o botão de escuta e o envio de um payload de exemplo.
+                </p>
+                <div className="h-px w-full bg-border" />
+                <p>
+                  <strong className="text-foreground">Production URL (<code className="text-[10px] font-mono">/api/webhooks/</code>)</strong><br/>
+                  Executa a versão <strong>Publicada</strong>. O editor não precisa de estar aberto.
+                </p>
               </div>
             </div>
-
-            <div className="space-y-3 pt-2">
-              <Label className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Exemplo de Integração (cURL)</Label>
-              <div className="relative group rounded-lg overflow-hidden border border-border shadow-xs">
-                <div className="absolute top-0 left-0 w-full h-8 bg-muted border-b border-border flex items-center px-3 justify-between z-10">
-                  <div className="flex gap-1.5">
-                    <div className="w-2 h-2 rounded-full bg-border" />
-                    <div className="w-2 h-2 rounded-full bg-border" />
-                    <div className="w-2 h-2 rounded-full bg-border" />
-                  </div>
-                  <span className="text-[10px] font-mono text-muted-foreground font-semibold tracking-wider">bash</span>
-                </div>
-                <pre className="bg-[#0D1117] text-[#C9D1D9] p-4 pt-10 rounded-lg font-mono text-[11px] overflow-x-auto border-none w-full shadow-inner leading-relaxed">
-                  <span className="text-[#79C0FF]">curl</span> <span className="text-[#FF7B72]">-X</span> POST <span className="text-[#A5D6FF]">{defaultWebhookUrl}</span> \
-{"\n"}  <span className="text-[#FF7B72]">-H</span> <span className="text-[#A5D6FF]">"Content-Type: application/json"</span> \
-{"\n"}  <span className="text-[#FF7B72]">-H</span> <span className="text-[#A5D6FF]">"X-Autoyetu-Signature: &lt;hmac-sha256-signature&gt;"</span> \
-{"\n"}  <span className="text-[#FF7B72]">-d</span> <span className="text-[#A5D6FF]">'{testPayload.replace(/\n/g, "")}'</span>
-                </pre>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => handleCopy(curlExample, "curl")}
-                  className="absolute top-9 right-2 h-7 w-7 bg-card/80 hover:bg-card border-border text-foreground shadow-xs opacity-0 group-hover:opacity-100 transition-opacity z-20"
-                >
-                  {copiedCurl ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                </Button>
-              </div>
-            </div>
-
           </div>
         </div>
       </DialogContent>

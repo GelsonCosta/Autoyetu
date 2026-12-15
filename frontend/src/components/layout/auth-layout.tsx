@@ -1,6 +1,5 @@
 import React from "react";
 import { Link } from "@tanstack/react-router";
-import { appPath } from "@/lib/app-path";
 import { AuthSlider } from "@/features/auth/components/auth-slider";
 
 /**
@@ -20,7 +19,10 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-svh lg:h-svh lg:overflow-hidden">
       <AuthSlider />
 
-      <div className="relative flex flex-1 flex-col bg-radial-[circle_at_top_right] from-primary/15 via-background to-background px-6 py-8 sm:px-10 lg:overflow-y-auto lg:py-10">
+      {/* A lavagem radial usa o acento, que agora é preto no claro e branco no escuro: a 15%
+          pintava meio painel e tirava contraste aos campos que assentam nele. A 8% lê-se como
+          luz de fundo sem competir com o formulário. */}
+      <div className="relative flex flex-1 flex-col bg-radial-[circle_at_top_right] from-primary/[0.08] via-background to-background px-6 py-8 sm:px-10 lg:overflow-y-auto lg:py-10">
         {/* `my-auto` em vez de `justify-center`: num contentor que rola, centrar por
             justify-content corta o topo do conteúdo quando ele é mais alto que o painel — e o topo
             fica inalcançável. Com margens automáticas, centra quando há espaço e alinha ao topo
@@ -31,11 +33,9 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
             aria-label="Autoyetu"
             className="flex items-center self-center rounded-md transition-transform duration-200 hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-4 focus-visible:ring-offset-background"
           >
-            <img
-              src={appPath("/logo.png")}
-              alt=""
-              className="size-14"
-            />
+            {/* Assinatura da marca, não um título: fica abaixo do h1 do formulário para não
+                haver dois cabeçalhos do mesmo peso à disputa pela atenção. */}
+            <span className="font-heading text-xl font-semibold tracking-tight">Autoyetu</span>
           </Link>
           {children}
         </div>

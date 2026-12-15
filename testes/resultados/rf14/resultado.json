@@ -1,0 +1,475 @@
+{
+  "data": "2026-12-15T23:37:22",
+  "recursos_b": {
+    "pasta": "8f94150b-0590-42e3-9f13-baf0a774fe57",
+    "workflow": "f719c00c-d6df-4702-89e9-ac3e1ff50eed",
+    "execucao": "bc5a5691-8b78-47cd-9079-487374cf7001",
+    "credencial": "4d056e18-0630-4b68-9ab0-21f9a7ac79ec",
+    "agendamento": "adc1869b-e2f7-40d6-b077-cb4a956459ba",
+    "conversa": "4b37994d-658e-4c0e-923a-e00c816ff328",
+    "espaco_b": "c25f6d1e-baaf-4a52-a3dc-2b69c5bd8d46"
+  },
+  "pedidos": 44,
+  "negados_ou_limpos": 44,
+  "falhas": [],
+  "integridade": {
+    "workflow_nome_intacto": true,
+    "credencial_existe": true,
+    "pasta_existe": true,
+    "execucoes_do_workflow_b_no_sink": 2,
+    "mensagens_da_conversa_b": "2",
+    "a_nao_e_membro_de_b": true,
+    "execucoes_listadas_por_b": 4,
+    "passou": true
+  },
+  "regressao": {
+    "membros_b": 200,
+    "conversa_b": 200,
+    "conversas_b": 200,
+    "retry_b": 200,
+    "apagar_agendamento_b": 200,
+    "passou": true
+  },
+  "detalhe": [
+    {
+      "tipo": "cabeçalho",
+      "metodo": "GET",
+      "caminho": "/api/workflows",
+      "estado": 403,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Sem acesso a este workspace\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "GET",
+      "caminho": "/api/executions",
+      "estado": 403,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Sem acesso a este workspace\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "GET",
+      "caminho": "/api/credentials",
+      "estado": 403,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Sem acesso a este workspace\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "GET",
+      "caminho": "/api/folders",
+      "estado": 403,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Sem acesso a este workspace\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "GET",
+      "caminho": "/api/schedules",
+      "estado": 403,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Sem acesso a este workspace\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "GET",
+      "caminho": "/api/custom-nodes",
+      "estado": 403,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Sem acesso a este workspace\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "GET",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed",
+      "estado": 403,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Sem acesso a este workspace\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "POST",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed/execute",
+      "estado": 403,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Sem acesso a este workspace\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "GET",
+      "caminho": "/api/workspaces/c25f6d1e-baaf-4a52-a3dc-2b69c5bd8d46/members",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Workspace não encontrado\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "POST",
+      "caminho": "/api/workspaces/c25f6d1e-baaf-4a52-a3dc-2b69c5bd8d46/invite",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Workspace não encontrado\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "POST",
+      "caminho": "/api/workspaces/c25f6d1e-baaf-4a52-a3dc-2b69c5bd8d46/invite",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Workspace não encontrado\"}"
+    },
+    {
+      "tipo": "cabeçalho",
+      "metodo": "PUT",
+      "caminho": "/api/workspaces/c25f6d1e-baaf-4a52-a3dc-2b69c5bd8d46/members/5",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Workspace não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "GET",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "GET",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed/versions",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "GET",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed/webhook-secret",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "GET",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed/assistant/conversations",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "PUT",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "POST",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed/execute",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "POST",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed/publish",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "POST",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed/schedule",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "POST",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed/test-node/b-http",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "GET",
+      "caminho": "/api/executions/bc5a5691-8b78-47cd-9079-487374cf7001",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"execução não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "GET",
+      "caminho": "/api/executions/bc5a5691-8b78-47cd-9079-487374cf7001/logs",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"execução não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "POST",
+      "caminho": "/api/executions/bc5a5691-8b78-47cd-9079-487374cf7001/resume",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"execução não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "POST",
+      "caminho": "/api/executions/bc5a5691-8b78-47cd-9079-487374cf7001/retry-from-node/b-http",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"execução original não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "GET",
+      "caminho": "/api/credentials/4d056e18-0630-4b68-9ab0-21f9a7ac79ec",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"credencial não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "GET",
+      "caminho": "/api/credentials/4d056e18-0630-4b68-9ab0-21f9a7ac79ec/reconnect",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"credencial não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "PUT",
+      "caminho": "/api/credentials/4d056e18-0630-4b68-9ab0-21f9a7ac79ec",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"credencial não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "POST",
+      "caminho": "/api/credentials/4d056e18-0630-4b68-9ab0-21f9a7ac79ec/test",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"credencial não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "PUT",
+      "caminho": "/api/folders/8f94150b-0590-42e3-9f13-baf0a774fe57",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"pasta não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "DELETE",
+      "caminho": "/api/folders/8f94150b-0590-42e3-9f13-baf0a774fe57",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"Pasta não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "DELETE",
+      "caminho": "/api/schedules/adc1869b-e2f7-40d6-b077-cb4a956459ba",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"agendamento não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "DELETE",
+      "caminho": "/api/schedules/f719c00c-d6df-4702-89e9-ac3e1ff50eed",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"agendamento não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "GET",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed/assistant/conversations/4b37994d-658e-4c0e-923a-e00c816ff328",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"conversa não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "POST",
+      "caminho": "/api/ai-assistant/conversations/4b37994d-658e-4c0e-923a-e00c816ff328/rewind",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"conversa não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "POST",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed/assistant/chat",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "DELETE",
+      "caminho": "/api/credentials/4d056e18-0630-4b68-9ab0-21f9a7ac79ec",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"credencial não encontrada\"}"
+    },
+    {
+      "tipo": "id directo",
+      "metodo": "DELETE",
+      "caminho": "/api/workflows/f719c00c-d6df-4702-89e9-ac3e1ff50eed",
+      "estado": 404,
+      "passou": true,
+      "fuga": [],
+      "nota": "",
+      "resposta": "{\"error\":\"workflow não encontrado\"}"
+    },
+    {
+      "tipo": "lista de A",
+      "metodo": "GET",
+      "caminho": "/api/workflows",
+      "estado": 200,
+      "passou": true,
+      "fuga": [],
+      "nota": "200 esperado, sem dados de B",
+      "resposta": "{\"folder_paths\":{},\"limit\":10,\"page\":1,\"total\":0,\"totalPages\":0,\"workflows\":[]}"
+    },
+    {
+      "tipo": "lista de A",
+      "metodo": "GET",
+      "caminho": "/api/executions",
+      "estado": 200,
+      "passou": true,
+      "fuga": [],
+      "nota": "200 esperado, sem dados de B",
+      "resposta": "{\"executions\":[],\"limit\":10,\"page\":1,\"total\":0,\"totalPages\":0}"
+    },
+    {
+      "tipo": "lista de A",
+      "metodo": "GET",
+      "caminho": "/api/credentials",
+      "estado": 200,
+      "passou": true,
+      "fuga": [],
+      "nota": "200 esperado, sem dados de B",
+      "resposta": "{\"credentials\":[]}"
+    },
+    {
+      "tipo": "lista de A",
+      "metodo": "GET",
+      "caminho": "/api/folders",
+      "estado": 200,
+      "passou": true,
+      "fuga": [],
+      "nota": "200 esperado, sem dados de B",
+      "resposta": "{\"ancestors\":[],\"folders\":[]}"
+    },
+    {
+      "tipo": "lista de A",
+      "metodo": "GET",
+      "caminho": "/api/schedules",
+      "estado": 200,
+      "passou": true,
+      "fuga": [],
+      "nota": "200 esperado, sem dados de B",
+      "resposta": "{\"limit\":10,\"page\":1,\"schedules\":[],\"total\":0,\"totalPages\":0}"
+    },
+    {
+      "tipo": "lista de A",
+      "metodo": "GET",
+      "caminho": "/api/webhooks/f719c00c-d6df-4702-89e9-ac3e1ff50eed/dead-letters",
+      "estado": 200,
+      "passou": true,
+      "fuga": [],
+      "nota": "200 esperado, sem dados de B",
+      "resposta": "{\"count\":0,\"deadLetters\":[],\"success\":true}"
+    }
+  ]
+}

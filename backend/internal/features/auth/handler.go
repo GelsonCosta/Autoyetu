@@ -43,16 +43,26 @@ func NewHandler(service *Service, google *GoogleAuth, secureCookies bool, appPub
 // O HttpOnly já lá estava; faltavam os outros dois. Sem SameSite, o browser decide por conta
 // própria e pode acabar por enviar o cookie em pedidos vindos de outros sites (CSRF). Com Lax, o
 // cookie acompanha a navegação normal mas não um pedido disparado por um site terceiro.
+func (h *Handler) shouldUseSecureCookie(c *gin.Context) bool {
+	if !h.secureCookies {
+		return false
+	}
+	if c.Request != nil && (c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")) {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(h.appPublicURL), "https://")
+}
+
 func (h *Handler) setSessionCookie(c *gin.Context, token string) {
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie("token", token, 3600*24, "/", "", h.secureCookies, true)
+	c.SetCookie("token", token, 3600*24, "/", "", h.shouldUseSecureCookie(c), true)
 }
 
 // clearSessionCookie apaga o cookie com os mesmos atributos com que foi escrito — um cookie
 // removido com atributos diferentes pode não corresponder ao que está guardado.
 func (h *Handler) clearSessionCookie(c *gin.Context) {
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie("token", "", -1, "/", "", h.secureCookies, true)
+	c.SetCookie("token", "", -1, "/", "", h.shouldUseSecureCookie(c), true)
 }
 
 // userPayload é o que sai para o cliente. O modelo tem campos que não interessam (o hash da senha
@@ -483,7 +493,7 @@ func (h *Handler) GoogleStart(c *gin.Context) {
 	// O state fica no cookie e é conferido na volta. Sem isto, um atacante pode forçar a vítima a
 	// completar um callback com um código que não é dela — é o CSRF clássico deste fluxo.
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(googleStateCookie, state, int(googleStateTTL.Seconds()), "/", "", h.secureCookies, true)
+	c.SetCookie(googleStateCookie, state, int(googleStateTTL.Seconds()), "/", "", h.shouldUseSecureCookie(c), true)
 
 	c.Redirect(http.StatusTemporaryRedirect, h.google.AuthCodeURL(state))
 }
@@ -501,7 +511,7 @@ func (h *Handler) GoogleCallback(c *gin.Context) {
 
 	expectedState, err := c.Cookie(googleStateCookie)
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(googleStateCookie, "", -1, "/", "", h.secureCookies, true)
+	c.SetCookie(googleStateCookie, "", -1, "/", "", h.shouldUseSecureCookie(c), true)
 
 	if err != nil || expectedState == "" {
 		h.redirectGoogleError(c, "a sessão de login expirou — tente novamente")

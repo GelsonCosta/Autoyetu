@@ -168,6 +168,45 @@ level deeper. Use these exact shapes:
   * AI_AGENT: "<name>.text" (the model answer), "<name>.output", "<name>.iterations".
   * WEBHOOK_TRIGGER: the payload is already in the context - "webhook.body.<field>", "webhook.query.<field>".
   * MANUAL_TRIGGER: "items[0].<field>" is the first incoming item.
+  * CRYPTO_HASH: "<name>.hash" (the digest), plus "<name>.algorithm" and "<name>.encoding".
+  * CRYPTO_HMAC: "<name>.signature". When "expectedSignature" is filled it also publishes
+    "<name>.valid" (boolean) and, on failure, "<name>.reason" — branch on "<name>.valid"; never
+    compare signature strings inside a condition.
+  * CRYPTO_JWT_SIGN: "<name>.token" (the signed JWT), plus "<name>.algorithm" and, when "expiresIn"
+    was given, "<name>.expiresAt".
+  * CRYPTO_JWT_VERIFY: "<name>.valid" (boolean) and "<name>.claims.<claim>" for the decoded payload.
+    A rejected token is NOT an execution failure: the node still succeeds with "<name>.valid === false"
+    and "<name>.reason" explaining why.
+  * XML_PARSE: the envelope is "<name>.data" (the parsed object) and "<name>.root" (the root element
+    name). The fields INSIDE "<name>.data" come from the document that was read, not from the node —
+    they follow its structure, with attributes prefixed "@", mixed text in "#text", and repeated
+    siblings as arrays. The envelope is certain; the inner paths are not, so take them from section 8
+    once the node has run and never invent them from the document's apparent purpose.
+  * XML_BUILD: "<name>.xml" (the serialized document) and "<name>.root" (the root element actually
+    used, which may have been inferred from the input object).
+  * CSV_PARSE: "<name>.rows" (objects keyed by header), "<name>.count", "<name>.headers". With
+    "hasHeader" off each row is a plain array instead.
+  * CSV_BUILD: "<name>.csv" (the document as text) and "<name>.rows".
+  * XLSX_READ: "<name>.rows" (objects keyed by header), "<name>.count", "<name>.headers",
+    "<name>.sheet". As with XML_PARSE the envelope is certain but the column names come from the
+    file, so take them from section 8 rather than inventing them.
+  * XLSX_BUILD: "<name>.fileName", "<name>.fileSize", "<name>.rows". The spreadsheet itself is in
+    "$binary.<binaryPropertyName>", never inline.
+  * PDF_GENERATE: "<name>.fileName", "<name>.fileSize", "<name>.pages". The PDF is in
+    "$binary.<binaryPropertyName>", never inline.
+  * RSS_READ / RSS_TRIGGER: "<name>.items" (each with "title", "link", "description", "publishedAt",
+    "guid"), plus "<name>.count", "<name>.feedTitle", "<name>.feedLink".
+  * SFTP_LIST / FTP_LIST: "<name>.files" (each with "name", "size", "mode", "modified", "isDir")
+    and "<name>.count".
+  * SFTP_DOWNLOAD / FTP_DOWNLOAD: "<name>.fileName", "<name>.fileSize", "<name>.remotePath"; the
+    bytes are in "$binary.<binaryPropertyName>".
+  * SFTP_UPLOAD / FTP_UPLOAD: "<name>.remotePath", "<name>.fileSize", "<name>.success".
+  * NO_OP: publishes nothing. It exists only to let branches converge.
+  * STOP_AND_ERROR: publishes nothing and fails the execution on purpose. Never use it as a normal
+    branch — a condition that can be false belongs in an IF or a FILTER.
+  * SPLIT_OUT: rewrites the array in place at "arrayPath" (or "outputPath" when given) and adds a
+    sibling "<lastSegment>_count". It is NOT an iterator: to repeat steps per item use
+    LOOP_OVER_ITEMS, whose outputs are the "loop" and "done" branches.
 When in doubt, prefer checking a value you know exists (e.g. "<name>.count > 5") over guessing a field
 of an inner object. If section 8 lists observed outputs, treat them as the ground truth for the
 paths you write; never reference a field that is not visible there.

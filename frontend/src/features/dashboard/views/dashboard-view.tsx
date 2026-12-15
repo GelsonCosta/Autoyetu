@@ -68,7 +68,7 @@ export function DashboardView() {
           <div className="flex items-center gap-3">
             {/* + Novo Workflow (Primary Cyan) */}
             <Link to="/workflows">
-              <button className="h-9 px-4 rounded-lg bg-[#0891b2] hover:bg-[#0e7490] text-white text-sm font-medium flex items-center gap-1.5 transition-colors shadow-sm active:scale-[0.99]">
+              <button className="h-9 px-4 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium flex items-center gap-1.5 transition-colors shadow-sm active:scale-[0.99]">
                 <Plus className="w-4 h-4" />
                 <span>Novo Workflow</span>
               </button>
@@ -199,13 +199,13 @@ export function DashboardView() {
             {/* Item 1: Editor de Workflows */}
             <Link
               to="/workflows"
-              className="p-5 rounded-xl border border-zinc-200/80 dark:border-border/80 bg-white dark:bg-card hover:border-[#0891b2]/50 hover:shadow-sm transition-all flex flex-col gap-3 group"
+              className="p-5 rounded-xl border border-zinc-200/80 dark:border-border/80 bg-white dark:bg-card hover:border-primary/50 hover:shadow-sm transition-all flex flex-col gap-3 group"
             >
-              <div className="w-10 h-10 rounded-lg bg-[#ecfeff] dark:bg-[#0891b2]/10 border border-[#cffafe] dark:border-[#0891b2]/20 flex items-center justify-center text-[#0891b2] group-hover:bg-[#cffafe] dark:group-hover:bg-[#0891b2]/20 transition-colors">
+              <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary group-hover:bg-primary/20 transition-colors">
                 <Workflow className="w-5 h-5" />
               </div>
               <div className="flex flex-col gap-1">
-                <span className="text-sm font-bold text-zinc-900 dark:text-foreground group-hover:text-[#0891b2] transition-colors">
+                <span className="text-sm font-bold text-zinc-900 dark:text-foreground group-hover:text-primary transition-colors">
                   Editor de Workflows
                 </span>
                 <span className="text-xs text-zinc-500 dark:text-muted-foreground leading-relaxed">
@@ -217,13 +217,13 @@ export function DashboardView() {
             {/* Item 2: Cofre de Credenciais */}
             <Link
               to="/credentials"
-              className="p-5 rounded-xl border border-zinc-200/80 dark:border-border/80 bg-white dark:bg-card hover:border-[#0891b2]/50 hover:shadow-sm transition-all flex flex-col gap-3 group"
+              className="p-5 rounded-xl border border-zinc-200/80 dark:border-border/80 bg-white dark:bg-card hover:border-primary/50 hover:shadow-sm transition-all flex flex-col gap-3 group"
             >
-              <div className="w-10 h-10 rounded-lg bg-[#ecfeff] dark:bg-[#0891b2]/10 border border-[#cffafe] dark:border-[#0891b2]/20 flex items-center justify-center text-[#0891b2] group-hover:bg-[#cffafe] dark:group-hover:bg-[#0891b2]/20 transition-colors">
+              <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary group-hover:bg-primary/20 transition-colors">
                 <KeyRound className="w-5 h-5" />
               </div>
               <div className="flex flex-col gap-1">
-                <span className="text-sm font-bold text-zinc-900 dark:text-foreground group-hover:text-[#0891b2] transition-colors">
+                <span className="text-sm font-bold text-zinc-900 dark:text-foreground group-hover:text-primary transition-colors">
                   Cofre de Credenciais
                 </span>
                 <span className="text-xs text-zinc-500 dark:text-muted-foreground leading-relaxed">
@@ -235,13 +235,13 @@ export function DashboardView() {
             {/* Item 3: Histórico de Execuções */}
             <Link
               to="/executions"
-              className="p-5 rounded-xl border border-zinc-200/80 dark:border-border/80 bg-white dark:bg-card hover:border-[#0891b2]/50 hover:shadow-sm transition-all flex flex-col gap-3 group"
+              className="p-5 rounded-xl border border-zinc-200/80 dark:border-border/80 bg-white dark:bg-card hover:border-primary/50 hover:shadow-sm transition-all flex flex-col gap-3 group"
             >
-              <div className="w-10 h-10 rounded-lg bg-[#ecfeff] dark:bg-[#0891b2]/10 border border-[#cffafe] dark:border-[#0891b2]/20 flex items-center justify-center text-[#0891b2] group-hover:bg-[#cffafe] dark:group-hover:bg-[#0891b2]/20 transition-colors">
+              <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary group-hover:bg-primary/20 transition-colors">
                 <PlayCircle className="w-5 h-5" />
               </div>
               <div className="flex flex-col gap-1">
-                <span className="text-sm font-bold text-zinc-900 dark:text-foreground group-hover:text-[#0891b2] transition-colors">
+                <span className="text-sm font-bold text-zinc-900 dark:text-foreground group-hover:text-primary transition-colors">
                   Histórico de Execuções
                 </span>
                 <span className="text-xs text-zinc-500 dark:text-muted-foreground leading-relaxed">
@@ -253,13 +253,13 @@ export function DashboardView() {
             {/* Item 4: Agendamentos */}
             <Link
               to="/schedules"
-              className="p-5 rounded-xl border border-zinc-200/80 dark:border-border/80 bg-white dark:bg-card hover:border-[#0891b2]/50 hover:shadow-sm transition-all flex flex-col gap-3 group"
+              className="p-5 rounded-xl border border-zinc-200/80 dark:border-border/80 bg-white dark:bg-card hover:border-primary/50 hover:shadow-sm transition-all flex flex-col gap-3 group"
             >
-              <div className="w-10 h-10 rounded-lg bg-[#ecfeff] dark:bg-[#0891b2]/10 border border-[#cffafe] dark:border-[#0891b2]/20 flex items-center justify-center text-[#0891b2] group-hover:bg-[#cffafe] dark:group-hover:bg-[#0891b2]/20 transition-colors">
+              <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary group-hover:bg-primary/20 transition-colors">
                 <CalendarClock className="w-5 h-5" />
               </div>
               <div className="flex flex-col gap-1">
-                <span className="text-sm font-bold text-zinc-900 dark:text-foreground group-hover:text-[#0891b2] transition-colors">
+                <span className="text-sm font-bold text-zinc-900 dark:text-foreground group-hover:text-primary transition-colors">
                   {isPersonalSpace ? "Meus Agendamentos" : "Agendamentos"}
                 </span>
                 <span className="text-xs text-zinc-500 dark:text-muted-foreground leading-relaxed">

@@ -2,10 +2,12 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -49,23 +51,17 @@ func (h *Handler) Trigger(c *gin.Context) {
 		return
 	}
 
-	startNodeID := ""
-	if webhookPath != "" {
-		// Fast path for Telegram & WhatsApp webhook nodes: path is "tg-{nodeId}" or "wa-{nodeId}"
-		// This is resilient to stale Redis caches — no map lookup needed.
-		if strings.HasPrefix(webhookPath, "tg-") {
-			startNodeID = strings.TrimPrefix(webhookPath, "tg-")
-		} else if strings.HasPrefix(webhookPath, "wa-") {
-			startNodeID = strings.TrimPrefix(webhookPath, "wa-")
-		} else {
-			nodeID, found := wfCfg.WebhookPaths[webhookPath]
-			if !found {
-				c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste workflow."})
-				return
-			}
-			startNodeID = nodeID
+	activeSettings, err := resolveWebhookNode(wfCfg.NodesSettings, wfCfg.WebhookPaths, webhookPath)
+	if err != nil {
+		var routing *webhookRoutingError
+		if errors.As(err, &routing) {
+			c.JSON(routing.status, gin.H{"error": routing.Error(), "available_paths": routing.paths})
+			return
 		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
+	startNodeID := activeSettings.NodeID
 
 	// Handshake de verificação da Meta (WhatsApp Cloud API / Facebook Webhooks)
 	// A Meta envia um GET com hub.mode=subscribe e hub.challenge que precisa ser ecoado com status 200
@@ -108,19 +104,6 @@ func (h *Handler) Trigger(c *gin.Context) {
 		return
 	}
 	defer c.Request.Body.Close()
-
-	var activeSettings WebhookNodeSettings
-	if startNodeID != "" {
-		if s, ok := wfCfg.NodesSettings[startNodeID]; ok {
-			activeSettings = s
-		}
-	} else {
-		for _, s := range wfCfg.NodesSettings {
-			activeSettings = s
-			startNodeID = s.NodeID
-			break
-		}
-	}
 
 	expectedMethod := activeSettings.HTTPMethod
 	if expectedMethod == "" {
@@ -283,33 +266,17 @@ func (h *Handler) TriggerTest(c *gin.Context) {
 
 	paths, _, settings, _, hasRespondNode := h.service.ExtractWebhookConfig(snapshot.Nodes)
 
-	startNodeID := ""
-	if webhookPath != "" {
-		// Fast path for Telegram webhook nodes: path is "tg-{nodeId}"
-		if strings.HasPrefix(webhookPath, "tg-") {
-			startNodeID = strings.TrimPrefix(webhookPath, "tg-")
-		} else {
-			nodeID, found := paths[webhookPath]
-			if !found {
-				c.JSON(http.StatusNotFound, gin.H{"error": "Nenhum node de Webhook Trigger com o path '" + webhookPath + "' encontrado neste draft."})
-				return
-			}
-			startNodeID = nodeID
+	activeSettings, err := resolveWebhookNode(settings, paths, webhookPath)
+	if err != nil {
+		var routing *webhookRoutingError
+		if errors.As(err, &routing) {
+			c.JSON(routing.status, gin.H{"error": routing.Error(), "available_paths": routing.paths})
+			return
 		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
-
-	var activeSettings WebhookNodeSettings
-	if startNodeID != "" {
-		if s, ok := settings[startNodeID]; ok {
-			activeSettings = s
-		}
-	} else {
-		for _, s := range settings {
-			activeSettings = s
-			startNodeID = s.NodeID
-			break
-		}
-	}
+	startNodeID := activeSettings.NodeID
 
 	expectedMethod := activeSettings.HTTPMethod
 	if expectedMethod == "" {
@@ -1023,4 +990,96 @@ func (h *Handler) ClearEvents(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"status": "cleared",
 	})
+}
+
+// webhookRoutingError diz que o pedido não identificou um nó de webhook, e lista os endereços que
+// existem. Traz o código HTTP consigo para os handlers não terem de repetir a mesma classificação.
+type webhookRoutingError struct {
+	status int
+	reason string
+	paths  []string
+}
+
+func (e *webhookRoutingError) Error() string {
+	if len(e.paths) == 0 {
+		return e.reason
+	}
+	return e.reason + " Endereços disponíveis: " + strings.Join(e.paths, ", ")
+}
+
+// resolveWebhookNode decide que nó de webhook atende um pedido.
+//
+// Com caminho, procura-o. Sem caminho, só aceita quando há exactamente um nó de webhook: aí o URL
+// nu do workflow é inequívoco e continua a funcionar, o que preserva os endereços já configurados
+// por aí. Com dois ou mais nós e sem caminho, devolve erro em vez de escolher.
+//
+// Essa recusa é o ponto. A versão anterior escolhia — ficava com a primeira entrada de
+// `settings`, um map Go — e a ordem de iteração de um map é aleatorizada de propósito. O mesmo
+// POST para o mesmo URL podia validar o método contra um nó, autenticar contra outro e arrancar
+// um terceiro. Não era um desempate: era um sorteio por pedido, e o sintoma aparecia longe daqui,
+// como um "método não suportado" intermitente.
+func resolveWebhookNode(settings map[string]WebhookNodeSettings, paths map[string]string, requestedPath string) (WebhookNodeSettings, error) {
+	if requestedPath != "" {
+		// Atalho do Telegram e do WhatsApp: o caminho é "tg-{nodeId}" ou "wa-{nodeId}", ou seja o
+		// ID do nó está lá dentro e não é preciso consultar o mapa. É o URL que fica registado no
+		// bot, por isso não pode depender de a cache de configuração estar fresca.
+		for _, prefix := range []string{"tg-", "wa-"} {
+			if id, ok := strings.CutPrefix(requestedPath, prefix); ok {
+				if st, found := settings[id]; found {
+					return st, nil
+				}
+			}
+		}
+
+		id, found := paths[requestedPath]
+		if !found {
+			return WebhookNodeSettings{}, &webhookRoutingError{
+				status: http.StatusNotFound,
+				reason: fmt.Sprintf("nenhum nó de Webhook Trigger com o caminho %q neste workflow.", requestedPath),
+				paths:  sortedWebhookPaths(paths),
+			}
+		}
+		st, found := settings[id]
+		if !found {
+			return WebhookNodeSettings{}, &webhookRoutingError{
+				status: http.StatusNotFound,
+				reason: fmt.Sprintf("o caminho %q aponta para um nó que já não existe.", requestedPath),
+				paths:  sortedWebhookPaths(paths),
+			}
+		}
+		return st, nil
+	}
+
+	switch len(settings) {
+	case 0:
+		return WebhookNodeSettings{}, &webhookRoutingError{
+			status: http.StatusNotFound,
+			reason: "este workflow não tem nenhum nó de Webhook Trigger.",
+		}
+	case 1:
+		for _, st := range settings {
+			return st, nil
+		}
+	}
+
+	return WebhookNodeSettings{}, &webhookRoutingError{
+		status: http.StatusBadRequest,
+		reason: fmt.Sprintf(
+			"este workflow tem %d nós de Webhook Trigger e o pedido não indicou qual.", len(settings)),
+		paths: sortedWebhookPaths(paths),
+	}
+}
+
+// sortedWebhookPaths devolve os caminhos por ordem alfabética.
+//
+// A ordem não é estética: `paths` é um map, e sem ordenar a mensagem de erro sairia diferente em
+// cada pedido — o que, num erro cuja finalidade é dizer ao utilizador o que escrever, é pior do
+// que inútil.
+func sortedWebhookPaths(paths map[string]string) []string {
+	out := make([]string, 0, len(paths))
+	for p := range paths {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
 }

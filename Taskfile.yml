@@ -178,17 +178,17 @@ tasks:
     cmds:
       - docker compose logs -f postgres pgbouncer redis
 
+  # Aplica o esquema sem levantar o servidor. Idempotente: correr duas vezes não faz mal.
+  #
+  # Não existe db:migrate:down. O esquema é aplicado pelo AutoMigrate do GORM, que cria e altera
+  # mas não reverte — não há "desfazer" a partir daqui. Reverter a sério exige migrações numeradas
+  # com versão (goose, golang-migrate), que ainda não existem neste projecto. A tarefa `down`
+  # anterior apontava para um `-down` que nunca foi escrito: falhava em vez de dizer porquê.
   db:migrate:
-    desc: Run database migrations (UP)
+    desc: Aplica o esquema à base de dados (idempotente)
     dir: backend
     cmds:
       - go run ./cmd/migrate
-
-  db:migrate:down:
-    desc: Rollback database migrations (DOWN)
-    dir: backend
-    cmds:
-      - go run ./cmd/migrate -down
 
   # ═══════════════════════════════════════════════════════════════
   #  Full-Stack
@@ -200,4 +200,38 @@ tasks:
       - be:api
       - be:worker
       - fe:dev
+
+  # ═══════════════════════════════════════════════════════════════
+  #  Ensaios do Capítulo IV
+  # ═══════════════════════════════════════════════════════════════
+  #
+  # O serviço instrumentado é o único instrumento que demonstra a hipótese H1:
+  # conta invocações por node, e é assim que se vê se uma execução retomada
+  # repetiu ou não o trabalho já concluído. Nada dentro do serviço prova isso,
+  # porque quem repete é o motor e o motor não sabe que repetiu.
+
+  test:build:
+    desc: Compila as ferramentas de ensaio
+    dir: backend
+    cmds:
+      - go build -o ./bin/testsink.exe ./cmd/testsink
+      - go build -o ./bin/loadtest.exe ./cmd/loadtest
+
+  test:sink:
+    desc: Arranca o serviço externo instrumentado na porta 9099
+    dir: backend
+    cmds:
+      - go run ./cmd/testsink -addr :9099
+
+  test:sink:fail:
+    desc: Arranca o serviço instrumentado sempre a falhar, para os ensaios de repetição
+    dir: backend
+    cmds:
+      - go run ./cmd/testsink -addr :9099 -fail-rate 1 -fail-status 503
+
+  test:load:
+    desc: "Corre o gerador de carga. Exemplo: task test:load -- -workflow ID -n 200 -conc 20 -label pool10"
+    dir: backend
+    cmds:
+      - go run ./cmd/loadtest {{.CLI_ARGS}}
 

@@ -4,11 +4,13 @@ import (
 	"github.com/gelsoncosta/autoyetu/internal/integrations/airtable"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/angola_api"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/appypay"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/banzami"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/core"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/deepseek"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/discord"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/elevenlabs"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/email"
+	"github.com/gelsoncosta/autoyetu/internal/integrations/esms"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_calendar"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_drive"
 	"github.com/gelsoncosta/autoyetu/internal/integrations/google_gmail"
@@ -66,6 +68,8 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	node_definition.SetIntegrationIcon("shopify_trigger", Icons.Shopify)
 	node_definition.SetIntegrationIcon("appypay", Icons.AppyPay)
 	node_definition.SetIntegrationIcon("appypay_trigger", Icons.AppyPay)
+	node_definition.SetIntegrationIcon("esms", Icons.ESMS)
+	node_definition.SetIntegrationIcon("banzami", Icons.Banzami)
 	node_definition.SetIntegrationIcon("notion", Icons.Notion)
 	node_definition.SetIntegrationIcon("notion_trigger", Icons.Notion)
 	node_definition.SetIntegrationIcon("slack", Icons.Slack)
@@ -117,6 +121,8 @@ func RegisterAll(r *node_definition.NodeRegistry) {
 	kamba_sms.RegisterWithIcon(r, Icons.KambaSMS)
 	shopify.RegisterWithIcon(r, Icons.Shopify)
 	appypay.RegisterWithIcon(r, Icons.AppyPay)
+	esms.RegisterWithIcon(r, Icons.ESMS)
+	banzami.RegisterWithIcon(r, Icons.Banzami)
 	notion.RegisterWithIcon(r, Icons.Notion)
 	slack.RegisterWithIcon(r, Icons.Slack)
 	hubspot.RegisterWithIcon(r, Icons.HubSpot)

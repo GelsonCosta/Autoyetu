@@ -50,6 +50,8 @@ type IntegrationIcons struct {
 	Tally          string
 	WebScraper     string
 	ElevenLabs     string
+	ESMS           string
+	Banzami        string
 }
 
 // Icons is the global centralized repository of integration icons.
@@ -87,17 +89,22 @@ var Icons = IntegrationIcons{
 	KambaSMS:       "https://kambasms.ao/apple-touch-icon.png",
 	Shopify:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/shopify/default.svg",
 	AppyPay:        "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico",
-	MySQL:          "https://cdn.jsdelivr.net/gh/devicons/devicon@master/icons/mysql/mysql-original.svg",
-	AmazonS3:       "https://cdn.jsdelivr.net/gh/simple-icons/simple-icons/icons/amazons3.svg",
-	Airtable:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/airtable/default.svg",
-	Spreadsheet:    "table",
-	Notion:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/notion/default.svg",
-	HubSpot:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/hubspot/default.svg",
-	Jira:           "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/jira/default.svg",
-	Trello:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/trello/default.svg",
-	Resend:         "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/resend/default.svg",
-	Typeform:       "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/typeform/default.svg",
-	Tally:          "https://tally.so/favicon.ico",
-	WebScraper:     "globe",
-	ElevenLabs:     "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/elevenlabs/default.svg",
+	// Estes dois não têm ícone publicado num CDN conhecido. O serviço de favicons do
+	// Google resolve o ícone real do domínio, em vez de eu inventar um caminho que
+	// pode não existir e deixar o nó sem imagem.
+	ESMS:        "https://www.google.com/s2/favicons?domain=esmsafrica.io&sz=128",
+	Banzami:     "https://www.google.com/s2/favicons?domain=banzami.com&sz=128",
+	MySQL:       "https://cdn.jsdelivr.net/gh/devicons/devicon@master/icons/mysql/mysql-original.svg",
+	AmazonS3:    "https://cdn.jsdelivr.net/gh/simple-icons/simple-icons/icons/amazons3.svg",
+	Airtable:    "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/airtable/default.svg",
+	Spreadsheet: "table",
+	Notion:      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/notion/default.svg",
+	HubSpot:     "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/hubspot/default.svg",
+	Jira:        "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/jira/default.svg",
+	Trello:      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/trello/default.svg",
+	Resend:      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/resend/default.svg",
+	Typeform:    "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/typeform/default.svg",
+	Tally:       "https://tally.so/favicon.ico",
+	WebScraper:  "globe",
+	ElevenLabs:  "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/elevenlabs/default.svg",
 }

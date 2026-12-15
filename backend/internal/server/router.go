@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"net/http"
 
 	"github.com/gelsoncosta/autoyetu/internal/app"
@@ -39,15 +40,39 @@ func SetupRouter(app *app.Components) *gin.Engine {
 
 	// 2. HTML Templates / Home Redirects
 	r.LoadHTMLGlob("templates/*.html")
+	spaStyleHref := encontrarEstiloSPA(app.Config.SPADir)
 	r.GET("/", func(c *gin.Context) {
-		c.HTML(http.StatusOK, "home.html", gin.H{})
+		c.HTML(http.StatusOK, "home.html", gin.H{
+			"StyleHref": spaStyleHref,
+		})
 	})
-	r.GET("/app", func(c *gin.Context) {
-		c.Redirect(http.StatusTemporaryRedirect, "http://localhost:3000/app/")
+
+	// Verificação de saúde. Existe para o empacotamento: é o que permite a um
+	// orquestrador de contentores saber se o serviço está pronto, e é o que a
+	// documentação de instalação manda consultar para confirmar que arrancou.
+	//
+	// Não consulta a base de dados nem a cache de propósito: serve para dizer
+	// que o processo está vivo e a atender, e não para repetir o que já se vê
+	// nos registos quando alguma dependência falta.
+	r.Match([]string{"GET", "HEAD"}, "/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"estado": "ok"})
 	})
-	r.GET("/app/*filepath", func(c *gin.Context) {
-		c.Redirect(http.StatusTemporaryRedirect, "http://localhost:3000"+c.Request.RequestURI)
-	})
+	// O cliente web é servido a partir de SPA_DIR quando essa pasta existe, o
+	// que é o caso de qualquer instalação. Sem ela, mantém-se o
+	// encaminhamento para o servidor de desenvolvimento do cliente, que é o que
+	// se quer durante o desenvolvimento: aí o cliente é servido pelo Vite, com
+	// recarregamento a quente, e não a partir de uma compilação estática.
+	if !registarClienteWeb(r, app.Config.SPADir) {
+		if app.Config.IsProduction() {
+			log.Printf("AVISO: SPA_DIR não está configurado e o ambiente é de produção. O cliente web não será servido.")
+		}
+		r.GET("/app", func(c *gin.Context) {
+			c.Redirect(http.StatusTemporaryRedirect, "http://localhost:3000/app/")
+		})
+		r.GET("/app/*filepath", func(c *gin.Context) {
+			c.Redirect(http.StatusTemporaryRedirect, "http://localhost:3000"+c.Request.RequestURI)
+		})
+	}
 
 	// 3. Instantiate Feature Services
 	authService := auth.NewService(app.DB, app.Config.JWTSecret, app.Config.AppPublicURL, mailer.Config{
@@ -81,11 +106,21 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	//
 	// O login com Google monta-se a partir do ambiente e devolve nil quando não está configurado —
 	// nesse caso o botão não é oferecido, em vez de levar a um erro.
-	googleAuth := auth.NewGoogleAuth(
-		app.Config.GoogleClientID,
-		app.Config.GoogleClientSecret,
-		app.Config.GoogleRedirectURL,
-	)
+	//
+	// `AllowGoogleLogin` é um portão separado das credenciais, e existe para uma instalação
+	// organizacional poder desligar o Google sem apagar GOOGLE_CLIENT_ID/SECRET/REDIRECT_URL.
+	//
+	// Não montar o cliente é o único sítio onde isto precisa de ser dito: daqui para a frente o
+	// Enabled() é falso, o /auth/config responde google_enabled=false, o SPA esconde o botão, e o
+	// /auth/google/start devolve 503 em vez de abrir um fluxo a meio.
+	var googleAuth *auth.GoogleAuth
+	if app.Config.AllowGoogleLogin {
+		googleAuth = auth.NewGoogleAuth(
+			app.Config.GoogleClientID,
+			app.Config.GoogleClientSecret,
+			app.Config.GoogleRedirectURL,
+		)
+	}
 	authHandler := auth.NewHandler(authService, googleAuth, app.Config.IsProduction(), app.Config.AppPublicURL)
 	userHandler := user.NewHandler(userService)
 	workspaceHandler := workspace.NewHandler(workspaceService)
@@ -138,8 +173,8 @@ func SetupRouter(app *app.Components) *gin.Engine {
 		workspace.RegisterRoutes(verifiedApi, workspaceHandler)
 		folder.RegisterRoutes(verifiedApi, folderHandler)
 		workflow.RegisterRoutes(verifiedApi, workflowHandler)
-		execution.RegisterRoutes(verifiedApi, executionHandler)
-		webhook.RegisterProtectedRoutes(verifiedApi, webhookHandler)
+		execution.RegisterRoutes(verifiedApi, executionHandler, app.Config.ExecuteRateLimit)
+		webhook.RegisterProtectedRoutes(verifiedApi, webhookHandler, app.Config.ExecuteRateLimit)
 		schedule.RegisterRoutes(verifiedApi, scheduleHandler)
 		credential.RegisterRoutes(verifiedApi, credentialHandler)
 		oauth_app.RegisterProtectedRoutes(verifiedApi, oauthAppHandler)

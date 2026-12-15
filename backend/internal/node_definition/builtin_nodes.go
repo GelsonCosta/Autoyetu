@@ -31,6 +31,36 @@ func RegisterBuiltinNodes(reg *NodeRegistry) {
 	reg.Register(LimitNodeDescriptor, executors.LimitExecutor)
 	reg.Register(RemoveDuplicatesNodeDescriptor, executors.RemoveDuplicatesExecutor)
 	reg.Register(DateTimeNodeDescriptor, executors.DateTimeExecutor)
+	// ── Crypto & Signatures ───────────────────────────────────
+	reg.Register(CryptoHashDescriptor, executors.CryptoHashExecutor)
+	reg.Register(CryptoHMACDescriptor, executors.CryptoHMACExecutor)
+	reg.Register(CryptoJWTSignDescriptor, executors.CryptoJWTSignExecutor)
+	reg.Register(CryptoJWTVerifyDescriptor, executors.CryptoJWTVerifyExecutor)
+	// ── XML ───────────────────────────────────────────────────
+	reg.Register(XMLParseDescriptor, executors.XMLParseExecutor)
+	reg.Register(XMLBuildDescriptor, executors.XMLBuildExecutor)
+	// ── CSV ───────────────────────────────────────────────────
+	reg.Register(CSVParseDescriptor, executors.CSVParseExecutor)
+	reg.Register(CSVBuildDescriptor, executors.CSVBuildExecutor)
+	// ── Excel ─────────────────────────────────────────────────
+	reg.Register(XLSXReadDescriptor, executors.XLSXReadExecutor)
+	reg.Register(XLSXBuildDescriptor, executors.XLSXBuildExecutor)
+	// ── PDF ───────────────────────────────────────────────────
+	reg.Register(PDFGenerateDescriptor, executors.PDFGenerateExecutor)
+	// ── RSS ───────────────────────────────────────────────────
+	reg.Register(RSSReadDescriptor, executors.RSSReadExecutor)
+	reg.Register(RSSTriggerDescriptor, executors.RSSTriggerExecutor)
+	// ── Transferência de ficheiros ────────────────────────────
+	reg.Register(SFTPListDescriptor, executors.SFTPListExecutor)
+	reg.Register(SFTPDownloadDescriptor, executors.SFTPDownloadExecutor)
+	reg.Register(SFTPUploadDescriptor, executors.SFTPUploadExecutor)
+	reg.Register(FTPListDescriptor, executors.FTPListExecutor)
+	reg.Register(FTPDownloadDescriptor, executors.FTPDownloadExecutor)
+	reg.Register(FTPUploadDescriptor, executors.FTPUploadExecutor)
+	// ── Utilitários de fluxo ──────────────────────────────────
+	reg.Register(NoOpDescriptor, executors.NoOpExecutor)
+	reg.Register(StopAndErrorDescriptor, executors.StopAndErrorExecutor)
+	reg.Register(SplitOutDescriptor, executors.SplitOutExecutor)
 	// ── Code Node (Sandbox) ────────────────────────────────────
 	RegisterCodeNode(reg)
 	// ── Data Aggregation ──────────────────────────────────────

@@ -264,13 +264,16 @@ func (s *Service) GetWebhookSecret(id, workspaceID string) (string, error) {
 	return workflow.WebhookSecret, nil
 }
 
-func (s *Service) Update(id, workspaceID string, userID uint, name, webhookSecret, folderID *string, nodes []model.Node, connections []model.Connection) (*model.Workflow, []string, error) {
+func (s *Service) Update(id, workspaceID string, userID uint, name, webhookSecret, folderID *string, nodes *[]model.Node, connections *[]model.Connection) (*model.Workflow, []string, error) {
 	var workflow model.Workflow
 	if err := s.db.Where("id = ? AND workspace_id = ?", id, workspaceID).First(&workflow).Error; err != nil {
 		return nil, nil, errors.New("workflow não encontrado")
 	}
 
-	for _, node := range nodes {
+	existingNodes, existingConnections := s.loadDraftContent(workflow.ID, workflow.DraftVersion)
+	resolvedNodes, resolvedConnections, snapshotTouched := resolveUpdateContent(existingNodes, existingConnections, nodes, connections)
+
+	for _, node := range resolvedNodes {
 		if varName, ok := node.Data["variableName"].(string); ok && varName != "" {
 			if strings.HasPrefix(varName, "__") {
 				return nil, nil, fmt.Errorf("o nome da variável '%s' no node '%s' não pode começar com '__' (prefixo reservado)", varName, node.Name)
@@ -297,42 +300,49 @@ func (s *Service) Update(id, workspaceID string, userID uint, name, webhookSecre
 		workflow.DraftVersion = workflow.DraftVersion + 1
 	}
 
-	snapshot := model.WorkflowSnapshot{
-		Nodes:       nodes,
-		Connections: connections,
-	}
-	snapshotBytes, _ := json.Marshal(snapshot)
-
-	var existingWv model.WorkflowVersion
-	if err := tx.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.DraftVersion).Order("created_at DESC").First(&existingWv).Error; err == nil {
-		existingWv.Snapshot = datatypes.JSON(snapshotBytes)
-		existingWv.Message = "Rascunho atualizado"
-		if err := tx.Save(&existingWv).Error; err != nil {
-			tx.Rollback()
-			return nil, nil, fmt.Errorf("falha ao atualizar rascunho: %w", err)
+	// Só se escreve um rascunho novo quando o pedido traz mesmo conteúdo de grafo.
+	// Um rename não gera versão, não invalida cache e não poda histórico.
+	var snapshotBytes []byte
+	if snapshotTouched {
+		snapshot := model.WorkflowSnapshot{
+			Nodes:       resolvedNodes,
+			Connections: resolvedConnections,
 		}
-	} else {
-		wv := model.WorkflowVersion{
-			WorkflowID: workflow.ID,
-			Version:    workflow.DraftVersion,
-			AuthorID:   userID,
-			Message:    "Rascunho atualizado",
-			Snapshot:   datatypes.JSON(snapshotBytes),
-		}
-		if err := tx.Create(&wv).Error; err != nil {
-			tx.Rollback()
-			return nil, nil, fmt.Errorf("falha ao salvar nova versão do rascunho: %w", err)
-		}
+		snapshotBytes, _ = json.Marshal(snapshot)
 	}
 
-	var versionsToDelete []string
-	tx.Model(&model.WorkflowVersion{}).
-		Where("workflow_id = ?", workflow.ID).
-		Order("version DESC").
-		Offset(50).
-		Pluck("id", &versionsToDelete)
-	if len(versionsToDelete) > 0 {
-		tx.Where("id IN ?", versionsToDelete).Delete(&model.WorkflowVersion{})
+	if snapshotTouched {
+		var existingWv model.WorkflowVersion
+		if err := tx.Where("workflow_id = ? AND version = ?", workflow.ID, workflow.DraftVersion).Order("created_at DESC").First(&existingWv).Error; err == nil {
+			existingWv.Snapshot = datatypes.JSON(snapshotBytes)
+			existingWv.Message = "Rascunho atualizado"
+			if err := tx.Save(&existingWv).Error; err != nil {
+				tx.Rollback()
+				return nil, nil, fmt.Errorf("falha ao atualizar rascunho: %w", err)
+			}
+		} else {
+			wv := model.WorkflowVersion{
+				WorkflowID: workflow.ID,
+				Version:    workflow.DraftVersion,
+				AuthorID:   userID,
+				Message:    "Rascunho atualizado",
+				Snapshot:   datatypes.JSON(snapshotBytes),
+			}
+			if err := tx.Create(&wv).Error; err != nil {
+				tx.Rollback()
+				return nil, nil, fmt.Errorf("falha ao salvar nova versão do rascunho: %w", err)
+			}
+		}
+
+		var versionsToDelete []string
+		tx.Model(&model.WorkflowVersion{}).
+			Where("workflow_id = ?", workflow.ID).
+			Order("version DESC").
+			Offset(50).
+			Pluck("id", &versionsToDelete)
+		if len(versionsToDelete) > 0 {
+			tx.Where("id IN ?", versionsToDelete).Delete(&model.WorkflowVersion{})
+		}
 	}
 
 	if err := tx.Save(&workflow).Error; err != nil {
@@ -342,19 +352,68 @@ func (s *Service) Update(id, workspaceID string, userID uint, name, webhookSecre
 
 	tx.Commit()
 
-	if redis.Client != nil {
-		ctx := context.Background()
-		redis.Client.Del(ctx, fmt.Sprintf("wf:snapshot:%s:%d", workflow.ID, workflow.DraftVersion))
-		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
+	if snapshotTouched {
+		if redis.Client != nil {
+			ctx := context.Background()
+			redis.Client.Del(ctx, fmt.Sprintf("wf:snapshot:%s:%d", workflow.ID, workflow.DraftVersion))
+			redis.Client.Del(ctx, "wf:webhookcfg:v2:"+workflow.ID)
+		}
+		s.CacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, snapshotBytes)
 	}
 
-	s.CacheWorkflowSnapshot(workflow.ID, workflow.DraftVersion, snapshotBytes)
-
-	warnings := detectNamingConflicts(nodes, connections)
-	workflow.Nodes = nodes
-	workflow.Connections = connections
+	// A resposta leva sempre o grafo que ficou guardado, mesmo quando o pedido não
+	// o trouxe. Devolver nós vazios num rename fazia o cliente gravar no cache um
+	// workflow sem nós — o editor abria vazio e o trabalho parecia perdido duas
+	// vezes: uma no servidor e outra no cliente.
+	warnings := detectNamingConflicts(resolvedNodes, resolvedConnections)
+	workflow.Nodes = resolvedNodes
+	workflow.Connections = resolvedConnections
 
 	return &workflow, warnings, nil
+}
+
+// resolveUpdateContent decide o conteúdo do grafo num update parcial, cruzando o
+// que já está guardado com o que o pedido trouxe.
+//
+// A regra existe por causa de um bug de perda de dados: um pedido que só muda o
+// nome não envia nós, e reconstruir o snapshot a partir desse vazio substituía o
+// rascunho por nada. Aqui, ausente significa "mantém" e uma lista vazia significa
+// "limpa" — porque é isso que o editor envia quando o utilizador apaga todos os nós.
+//
+// O terceiro valor diz se o pedido trouxe conteúdo de grafo. Quando é falso, quem
+// chama não deve escrever versão nem invalidar cache.
+func resolveUpdateContent(
+	existingNodes []model.Node,
+	existingConnections []model.Connection,
+	nodes *[]model.Node,
+	connections *[]model.Connection,
+) ([]model.Node, []model.Connection, bool) {
+	resolvedNodes := existingNodes
+	resolvedConnections := existingConnections
+	if nodes != nil {
+		resolvedNodes = *nodes
+	}
+	if connections != nil {
+		resolvedConnections = *connections
+	}
+	return resolvedNodes, resolvedConnections, nodes != nil || connections != nil
+}
+
+// loadDraftContent devolve os nós e as ligações guardados no rascunho atual.
+// Falhas devolvem nil: quem chama trata nil como "não há nada de onde preservar",
+// que é o caso de um workflow ainda sem versões.
+func (s *Service) loadDraftContent(workflowID string, draftVersion int) ([]model.Node, []model.Connection) {
+	var wv model.WorkflowVersion
+	if err := s.db.Where("workflow_id = ? AND version = ?", workflowID, draftVersion).
+		Order("created_at DESC").First(&wv).Error; err != nil {
+		return nil, nil
+	}
+
+	var snapshot model.WorkflowSnapshot
+	if err := json.Unmarshal(wv.Snapshot, &snapshot); err != nil {
+		return nil, nil
+	}
+	return snapshot.Nodes, snapshot.Connections
 }
 
 func (s *Service) Publish(id, workspaceID string, targetVersion int) (*model.Workflow, error) {
@@ -396,7 +455,7 @@ func (s *Service) Publish(id, workspaceID string, targetVersion int) (*model.Wor
 
 	if redis.Client != nil {
 		ctx := context.Background()
-		redis.Client.Del(ctx, "wf:webhookcfg:"+workflow.ID)
+		redis.Client.Del(ctx, "wf:webhookcfg:v2:"+workflow.ID)
 		keys, err := redis.Client.Keys(ctx, fmt.Sprintf("wf:snapshot:%s:*", workflow.ID)).Result()
 		if err == nil && len(keys) > 0 {
 			redis.Client.Del(ctx, keys...)
@@ -548,7 +607,7 @@ func (s *Service) CacheWebhookConfig(workflowID string, wf model.Workflow, snaps
 		"workspace_id":       wf.WorkspaceID,
 	}
 	b, _ := json.Marshal(cfg)
-	redis.Client.Set(context.Background(), "wf:webhookcfg:"+workflowID, b, 0)
+	redis.Client.Set(context.Background(), "wf:webhookcfg:v2:"+workflowID, b, 0)
 }
 
 func (s *Service) SyncWorkflowScheduler(workflow model.Workflow, snapshotBytes []byte) {
@@ -633,7 +692,7 @@ func (s *Service) InvalidateWorkflowCache(workflowID string) {
 		return
 	}
 	ctx := context.Background()
-	redis.Client.Del(ctx, "wf:webhookcfg:"+workflowID)
+	redis.Client.Del(ctx, "wf:webhookcfg:v2:"+workflowID)
 	keys, err := redis.Client.Keys(ctx, fmt.Sprintf("wf:snapshot:%s:*", workflowID)).Result()
 	if err == nil && len(keys) > 0 {
 		redis.Client.Del(ctx, keys...)

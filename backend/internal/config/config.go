@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -43,6 +44,66 @@ func isPubliclyKnownSecret(value string) bool {
 // para resistir a um ataque offline sobre um JWT capturado.
 const minSecretLength = 32
 
+// InstallationMode é o que a plataforma *é*, não onde corre. São dois públicos diferentes com
+// regras diferentes, e escolher o modo é escolher o conjunto de regras.
+//
+// Isto não substitui os booleanos abaixo — define-os. A distinção importa: um modo dá os defaults
+// do caso comum numa variável só, e cada booleano continua a poder ser contrariado à mão quando a
+// instalação foge ao padrão. Foi essa a objecção que tinha travado um modo único até aqui, e
+// continua resolvida: os booleanos continuam a existir, continuam a ganhar, e continuam a ser
+// poucos. O que o modo acrescenta é não obrigar a acertar em três de uma vez para montar a
+// instalação mais comum.
+type InstallationMode string
+
+const (
+	// ModeService é a instalação de serviço: qualquer pessoa cria a sua conta, confirma o email, e
+	// pode entrar com o Google. É o comportamento por omissão de sempre.
+	ModeService InstallationMode = "service"
+
+	// ModeOrganizational é a instalação privada de uma organização: as contas são criadas por um
+	// administrador e não há entrada pelo Google, nem para contas existentes.
+	//
+	// A confirmação de email também sai, e não por arrumação: as contas nascem de um administrador
+	// e não de um endereço que alguém escreveu no formulário. Exigi-la faria o acesso depender da
+	// entrega de um email que, sem SMTP configurado, nunca sai — trancando toda a gente fora,
+	// administrador incluído.
+	ModeOrganizational InstallationMode = "organizational"
+)
+
+// modeDefaults é o que cada modo impõe quando a variável respectiva não está definida.
+type modeDefaults struct {
+	allowPublicRegistration  bool
+	requireEmailVerification bool
+	allowGoogleLogin         bool
+}
+
+func (m InstallationMode) defaults() modeDefaults {
+	if m == ModeOrganizational {
+		return modeDefaults{
+			allowPublicRegistration:  false,
+			requireEmailVerification: false,
+			allowGoogleLogin:         false,
+		}
+	}
+	return modeDefaults{
+		allowPublicRegistration:  true,
+		requireEmailVerification: true,
+		allowGoogleLogin:         true,
+	}
+}
+
+// ParseInstallationMode traduz o valor do ambiente. Vazio é válido e significa "não escolhido",
+// que dá o comportamento de sempre (serviço). Um valor desconhecido também cai em serviço, mas
+// fica registado para a validação o denunciar — ver Config.unknownMode.
+func ParseInstallationMode(raw string) InstallationMode {
+	switch InstallationMode(strings.ToLower(strings.TrimSpace(raw))) {
+	case ModeOrganizational:
+		return ModeOrganizational
+	default:
+		return ModeService
+	}
+}
+
 type Config struct {
 	// AppEnv identifica o ambiente: "development" para desenvolvimento local, qualquer outra
 	// coisa é tratada como produção (ver IsProduction).
@@ -62,20 +123,45 @@ type Config struct {
 	// endereço que o destinatário consegue abrir — não o interno.
 	AppPublicURL string
 
+	// InstallationMode é o modo resolvido: INSTALLATION_MODE, ou ModeService quando não definido.
+	InstallationMode InstallationMode
+
+	// installationModeRaw é o valor tal como veio do ambiente. Existe só para a validação
+	// conseguir distinguir "não definido" (válido) de "definido com um erro de escrita" (não).
+	installationModeRaw string
+
 	// AllowPublicRegistration expõe POST /auth/register a quem não está autenticado.
 	//
-	// Verdadeiro serve o modo público, onde qualquer pessoa cria a sua conta. Numa instalação
-	// autohospedada por uma organização põe-se a falso: as contas passam a ser criadas por um
-	// administrador, e uma porta de registo aberta seria só uma forma de entrar sem convite.
+	// Verdadeiro serve o modo de serviço, onde qualquer pessoa cria a sua conta. Numa instalação
+	// organizacional é falso: as contas passam a ser criadas por um administrador, e uma porta de
+	// registo aberta seria só uma forma de entrar sem convite.
+	//
+	// Vem do modo, salvo se ALLOW_PUBLIC_REGISTRATION o disser em contrário.
 	AllowPublicRegistration bool
 
 	// RequireEmailVerification exige que a conta tenha o email confirmado para entrar no painel.
 	//
-	// Numa instalação pública é o que trava contas criadas com endereços que não são de ninguém.
-	// Autohospedada, com as contas a serem criadas por um administrador, não protege nada — e faz
-	// o acesso depender da entrega de email, o que tranca toda a gente fora se o SMTP não estiver
-	// configurado.
+	// Numa instalação de serviço é o que trava contas criadas com endereços que não são de
+	// ninguém. Organizacional, com as contas a serem criadas por um administrador, não protege
+	// nada — e faz o acesso depender da entrega de email, o que tranca toda a gente fora se o
+	// SMTP não estiver configurado.
+	//
+	// Vem do modo, salvo se REQUIRE_EMAIL_VERIFICATION o disser em contrário.
 	RequireEmailVerification bool
+
+	// AllowGoogleLogin diz se o botão "Continuar com Google" existe nesta instalação.
+	//
+	// É independente de haver credenciais do Google configuradas. Sem esta separação, desligar o
+	// Google numa instalação organizacional obrigava a apagar GOOGLE_CLIENT_ID, SECRET e
+	// REDIRECT_URL — e a perder a configuração, que dá trabalho a refazer no Google Cloud
+	// Console, para expressar uma decisão que é de produto e não de infraestrutura.
+	//
+	// Falso desliga o Google por inteiro: contas novas e sessões de contas existentes. Não é o
+	// mesmo que desligar o registo público, que fecha só a criação de contas e deixa quem já tem
+	// conta entrar pelo Google.
+	//
+	// Vem do modo, salvo se ALLOW_GOOGLE_LOGIN o disser em contrário.
+	AllowGoogleLogin bool
 
 	// SMTP — envio dos emails da plataforma. O serviço arranca sem isto configurado; é o registo
 	// que falha, com uma mensagem que diz o que falta, em vez de um 500 opaco.
@@ -104,6 +190,54 @@ type Config struct {
 	MaxNodeRunsLogged      int
 	MaxNodeOutputsRetained int
 
+	// Recuperação de execuções interrompidas.
+	//
+	// O agente procura execuções paradas há mais de RecoveryStaleAfter e corre a
+	// cada RecoveryInterval. Uma execução com bloqueio activo em Redis nunca é
+	// retomada, e esse bloqueio expira no máximo 2 minutos depois da morte do
+	// Worker. A detecção demora, no pior caso, max(RecoveryStaleAfter, 2 min)
+	// mais RecoveryInterval: 2 minutos e 15 segundos com os predefinidos, que é
+	// o que o requisito não funcional RNF-03 (≤ 5 minutos) promete.
+	RecoveryStaleAfter time.Duration
+	RecoveryInterval   time.Duration
+
+	// QueueStaleAfter é o tempo a partir do qual uma tarefa que ficou na lista de
+	// processamento, sem bloqueio de execução ativo, é considerada órfã e
+	// recolocada na fila de trabalho.
+	QueueStaleAfter time.Duration
+
+	// SPADir é a pasta que contém o cliente web compilado. Quando existe e tem
+	// um index.html, o próprio serviço serve a aplicação em /app, na mesma
+	// origem da interface de programação.
+	//
+	// Vazio significa que o cliente não é servido pelo serviço, e o pedido a
+	// /app é encaminhado para o servidor de desenvolvimento do cliente. É o
+	// comportamento pretendido durante o desenvolvimento, e o motivo pelo qual
+	// o valor por omissão é vazio.
+	SPADir string
+
+	// ExecuteRateLimit é o número máximo de pedidos por minuto, por espaço de
+	// trabalho, aos endpoints que desencadeiam execuções.
+	//
+	// Existe como parâmetro porque os ensaios de carga precisam de submeter mais
+	// execuções por minuto do que o limite pensado para utilizadores reais
+	// permite: com o valor predefinido, mil execuções levariam dez minutos só a
+	// submeter, e o ensaio mediria o limitador em vez do motor.
+	ExecuteRateLimit int
+
+	// DurableSteps obriga a gravar em PostgreSQL o resultado de cada passo
+	// concluído, em qualquer caminho de execução.
+	//
+	// Nas execuções que passam pela fila (API e webhooks), o modo "redis_only"
+	// definido pelo handler não segue com a tarefa: WorkerPool.Submit só
+	// serializa as opções quando há Mode ou IsTest (pool.go). O worker corre-as,
+	// por isso, no modo por omissão, PersistencePostgres, e os passos já são
+	// gravados em step_results (em lotes, pelo registo assíncrono, a cada ≤ 1 s)
+	// com esta opção desligada. Os ensaios de perda total do Redis
+	// (testes/resultados/h1v2/perda_redis_*.json) confirmam-no: o passo
+	// concluído não foi repetido em nenhum dos dois modos.
+	DurableSteps bool
+
 	RedisPoolSize int
 	DBPrepareStmt bool
 }
@@ -121,6 +255,10 @@ func Load() *Config {
 	_ = godotenv.Load(".env")
 	_ = godotenv.Load("../.env")
 
+	modeRaw := os.Getenv("INSTALLATION_MODE")
+	mode := ParseInstallationMode(modeRaw)
+	defaults := mode.defaults()
+
 	return &Config{
 		AppEnv:        getEnv("APP_ENV", "production"),
 		Port:          getEnv("PORT", "8080"),
@@ -133,11 +271,15 @@ func Load() *Config {
 
 		AppPublicURL: strings.TrimRight(getEnv("APP_PUBLIC_URL", "http://localhost:3000/app"), "/"),
 
-		// Interruptores do modo de instalação. Um "modo autohospedado" seria mais cómodo de
-		// escrever e pior de manter: acumularia comportamentos e acabaria a fazer coisas que
-		// ninguém pediu. Dois booleanos dizem exactamente o que fazem.
-		AllowPublicRegistration:  getEnvBool("ALLOW_PUBLIC_REGISTRATION", true),
-		RequireEmailVerification: getEnvBool("REQUIRE_EMAIL_VERIFICATION", true),
+		InstallationMode:    mode,
+		installationModeRaw: modeRaw,
+
+		// Precedência: variável explícita > default do modo. Distinguir "não definida" de
+		// "definida a false" é o que faz o modo dar defaults sem impedir que sejam contrariados
+		// à mão — que era a objecção contra um modo único, e continua resolvida.
+		AllowPublicRegistration:  resolveBool("ALLOW_PUBLIC_REGISTRATION", defaults.allowPublicRegistration),
+		RequireEmailVerification: resolveBool("REQUIRE_EMAIL_VERIFICATION", defaults.requireEmailVerification),
+		AllowGoogleLogin:         resolveBool("ALLOW_GOOGLE_LOGIN", defaults.allowGoogleLogin),
 
 		SMTPHost:     getEnv("SMTP_HOST", ""),
 		SMTPPort:     getEnvInt("SMTP_PORT", 587),
@@ -163,6 +305,14 @@ func Load() *Config {
 		MaxNodeRunsLogged:      getEnvInt("MAX_NODE_RUNS_LOGGED", 500),
 		MaxNodeOutputsRetained: getEnvInt("ENGINE_MAX_NODE_OUTPUTS_RETAINED", 50),
 
+		SPADir:           getEnv("SPA_DIR", ""),
+		ExecuteRateLimit: getEnvInt("EXECUTE_RATE_LIMIT", 100),
+
+		RecoveryStaleAfter: getEnvDuration("RECOVERY_STALE_AFTER", 2*time.Minute),
+		RecoveryInterval:   getEnvDuration("RECOVERY_INTERVAL", 15*time.Second),
+		QueueStaleAfter:    getEnvDuration("QUEUE_STALE_AFTER", 10*time.Minute),
+		DurableSteps:       getEnvBool("ENGINE_DURABLE_STEPS", false),
+
 		RedisPoolSize: getEnvInt("REDIS_POOL_SIZE", 25),
 		DBPrepareStmt: getEnvBool("DB_PREPARE_STMT", false),
 	}
@@ -182,6 +332,20 @@ func (c *Config) IsProduction() bool {
 	}
 }
 
+// unknownMode diz se INSTALLATION_MODE foi definido com um valor que não corresponde a nenhum
+// modo. Não definido é válido: significa "não escolhido", e dá o comportamento de sempre.
+//
+// Vale a pena ser explícito sobre isto porque a falha é perigosa e silenciosa: um erro de escrita
+// — "organisational" com s, ou "org" — cai em serviço, que é o modo que ABRE o registo público.
+// Numa instalação privada, o resultado é o oposto do pretendido e nada o denuncia.
+func (c *Config) unknownMode() bool {
+	if strings.TrimSpace(c.installationModeRaw) == "" {
+		return false
+	}
+	m := InstallationMode(strings.ToLower(strings.TrimSpace(c.installationModeRaw)))
+	return m != ModeService && m != ModeOrganizational
+}
+
 // Validate recusa configurações que deixariam o serviço inseguro.
 //
 // Corre no arranque, de propósito: o problema tem de aparecer na hora do deploy, e não meses
@@ -192,6 +356,14 @@ func (c *Config) Validate() error {
 		return nil
 	}
 	var problems []string
+
+	if c.unknownMode() {
+		problems = append(problems, fmt.Sprintf(
+			"INSTALLATION_MODE=%q não é um modo conhecido — use %q ou %q (assumido %q). "+
+				"O modo por omissão é o que ABRE o registo público, por isso o erro de escrita "+
+				"faz de uma instalação privada uma instalação aberta a quem chegue",
+			c.installationModeRaw, ModeService, ModeOrganizational, ModeService))
+	}
 
 	switch {
 	case c.JWTSecret == "":
@@ -231,6 +403,13 @@ func (c *Config) Validate() error {
 func (c *Config) Warnings() []string {
 	var warnings []string
 	mailReady := c.MailConfigured()
+
+	// Só chega aqui em desenvolvimento: em produção o Validate já recusou o arranque.
+	if c.unknownMode() {
+		warnings = append(warnings, fmt.Sprintf(
+			"INSTALLATION_MODE=%q não é um modo conhecido — a assumir %q (registo público aberto)",
+			c.installationModeRaw, ModeService))
+	}
 
 	if !mailReady && c.AllowPublicRegistration {
 		warnings = append(warnings,
@@ -288,11 +467,48 @@ func getEnvBool(key string, fallback bool) bool {
 	return fallback
 }
 
+// resolveBool devolve o valor explícito da variável, ou o default do modo de instalação quando ela
+// não está definida.
+//
+// É o getEnvBool com o default trocado por um valor que vem do modo. A diferença que importa é a
+// mesma que o getEnvBool já fazia: uma variável ausente e uma variável a "false" são coisas
+// distintas, e é isso que permite ao modo dar defaults sem tornar impossível contrariá-los.
+func resolveBool(key string, modeDefault bool) bool {
+	val := os.Getenv(key)
+	if val == "" {
+		return modeDefault
+	}
+	return val == "true" || val == "1"
+}
+
 func getEnvInt(key string, fallback int) int {
 	if val := os.Getenv(key); val != "" {
 		if i, err := strconv.Atoi(val); err == nil {
 			return i
 		}
+	}
+	return fallback
+}
+
+// getEnvDuration aceita a notação do Go ("90s", "5m", "1h30m") e também um
+// número simples, que é interpretado como segundos.
+//
+// A tolerância ao número simples existe porque é o que se escreve por hábito em
+// ficheiros de configuração, e um valor inválido aqui não deve derrubar o
+// serviço: cai no valor predefinido, como os restantes getEnv.
+func getEnvDuration(key string, fallback time.Duration) time.Duration {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return fallback
+	}
+	if d, err := time.ParseDuration(val); err == nil {
+		if d <= 0 {
+			return fallback
+		}
+		return d
+	}
+	if secs, err := strconv.Atoi(val); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
 	}
 	return fallback
 }

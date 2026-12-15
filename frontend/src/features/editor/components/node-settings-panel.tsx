@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
+import { getApiOrigin } from "@/lib/api";
 import { useReactFlow } from "@xyflow/react";
 import { useAtomValue, useAtom, useSetAtom } from "jotai";
 import { DynamicNodeForm } from "./dynamic-node-form";
@@ -13,6 +14,7 @@ import { PinDataModal } from "./pin-data-modal";
 import { resolveNodeIcon } from "./node-icon-helper";
 import {
   testSingleNodeAction,
+  testWebhookAction,
   getWebhookInspectionsAction,
   clearWebhookInspectionsAction,
   type CapturedWebhookEvent,
@@ -24,6 +26,7 @@ import {
   FileTextIcon,
   CheckIcon,
   PlayIcon,
+  SendIcon,
   Loader2Icon,
   RadioIcon,
   Trash2Icon,
@@ -687,6 +690,7 @@ function WebhookNodeHeader({
   const [events, setEvents] = useState<CapturedWebhookEvent[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
+  const [sendingSample, setSendingSample] = useState(false);
 
   const fetchEvents = useCallback(async () => {
     if (!workflowId || !nodeId) return;
@@ -703,6 +707,35 @@ function WebhookNodeHeader({
     await clearWebhookInspectionsAction(workflowId, nodeId);
     setEvents([]);
     toast.success("Histórico de eventos limpo!");
+  };
+
+  // Envia um payload de exemplo para o URL de teste.
+  //
+  // Esta função não existia em lado nenhum. Vivia no diálogo do nó — que é código morto, nada o
+  // renderiza — e no painel de informação do webhook, de onde foi removida com um toast a dizer
+  // que "o teste foi movido para as definições do nó Webhook". Nunca chegou cá.
+  //
+  // Sem ela, experimentar um webhook obrigava a montar um pedido à mão, e o botão "Escutar Teste"
+  // ficava à espera de um evento que nada ali sabia enviar.
+  const handleSendSample = async () => {
+    if (!workflowId) return;
+    setSendingSample(true);
+    try {
+      const res = await testWebhookAction(workflowId, {
+        event: "test_webhook",
+        data: { sample: true },
+      });
+      if (res.success) {
+        toast.success("Payload de exemplo enviado — o evento deve aparecer abaixo.");
+      } else {
+        toast.error(res.error || "Falha ao enviar o payload de exemplo.");
+      }
+    } finally {
+      setSendingSample(false);
+      // A lista é alimentada por polling de 3 em 3 segundos; forçar uma leitura agora faz o evento
+      // aparecer no momento em vez de no próximo ciclo.
+      fetchEvents();
+    }
   };
 
   useEffect(() => {
@@ -725,7 +758,7 @@ function WebhookNodeHeader({
 
   if (!workflowId) return null;
 
-  const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+  const API_BASE = getApiOrigin();
   const cleanPath = path ? String(path).replace(/^\//, "") : "";
 
   const testUrl = cleanPath
@@ -828,23 +861,41 @@ function WebhookNodeHeader({
                     Envia um request HTTP para a URL acima para simular a execução.
                   </p>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={handleListen}
-                  disabled={listening}
-                  className="shrink-0 h-8 px-3 text-xs font-medium"
-                >
-                  {listening ? (
-                    <>
-                      <Loader2Icon className="w-3.5 h-3.5 animate-spin" /> Escutando
-                    </>
-                  ) : (
-                    <>
-                      <PlayIcon className="w-3.5 h-3.5" /> Escutar Teste
-                    </>
-                  )}
-                </Button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleListen}
+                    disabled={listening}
+                    className="h-8 px-3 text-xs font-medium"
+                  >
+                    {listening ? (
+                      <>
+                        <Loader2Icon className="w-3.5 h-3.5 animate-spin" /> Escutando
+                      </>
+                    ) : (
+                      <>
+                        <PlayIcon className="w-3.5 h-3.5" /> Escutar Teste
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleSendSample}
+                    disabled={sendingSample}
+                    title="Envia um payload de exemplo para o URL de teste e executa o rascunho"
+                    className="h-8 px-3 text-xs font-medium"
+                  >
+                    {sendingSample ? (
+                      <Loader2Icon className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <SendIcon className="w-3.5 h-3.5" />
+                    )}
+                    Enviar Exemplo
+                  </Button>
+                </div>
               </div>
             ) : (
               <div className="bg-amber-500/10 p-3 rounded-lg border border-amber-500/20">

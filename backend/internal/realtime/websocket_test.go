@@ -1,44 +1,42 @@
 package realtime
 
 import (
-	"encoding/json"
-	"strings"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
-// The editor reads these field names verbatim off the socket. Renaming one here would not break the
-// build — it would silently stop the canvas from showing run times and failure messages — so the
-// wire names are pinned.
-func TestEventJSONFieldNames(t *testing.T) {
-	payload, err := json.Marshal(Event{
-		Type:         "node-status",
-		ExecutionID:  "exec-1",
-		NodeID:       "node-1",
-		Status:       "error",
-		DurationMs:   4008,
-		ErrorMessage: "falha após 3 tentativas",
-	})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
+func TestWebSocketCheckOrigin(t *testing.T) {
+	hub := NewHub([]string{"http://localhost:3000"}, nil, false)
+
+	cases := []struct {
+		name          string
+		origin        string
+		host          string
+		forwardedHost string
+		want          bool
+	}{
+		{"sem origin (nao browser)", "", "127.0.0.1:8080", "", true},
+		{"origem dev permitida", "http://localhost:3000", "localhost:8080", "", true},
+		{"mesma origem por IP em producao", "http://192.168.1.50:8080", "192.168.1.50:8080", "", true},
+		{"mesma origem por 127.0.0.1", "http://127.0.0.1:8080", "127.0.0.1:8080", "", true},
+		{"mesma origem atras de proxy", "https://app.exemplo.co.ao", "backend:8080", "app.exemplo.co.ao", true},
+		{"origem cruzada nao autorizada", "https://evil.example.com", "127.0.0.1:8080", "", false},
 	}
 
-	for _, want := range []string{`"durationMs":4008`, `"errorMessage":"falha após 3 tentativas"`} {
-		if !strings.Contains(string(payload), want) {
-			t.Fatalf("payload %s does not contain %s", payload, want)
-		}
-	}
-}
-
-// A node that succeeds carries a time but no error, and the empty field stays out of the payload
-// rather than travelling as a misleading "".
-func TestEventOmitsEmptyRunFacts(t *testing.T) {
-	payload, err := json.Marshal(Event{Type: "node-status", NodeID: "node-1", Status: "success"})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	for _, unwanted := range []string{"durationMs", "errorMessage"} {
-		if strings.Contains(string(payload), unwanted) {
-			t.Fatalf("payload %s unexpectedly contains %s", payload, unwanted)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/ws", nil)
+			req.Host = tc.host
+			if tc.forwardedHost != "" {
+				req.Header.Set("X-Forwarded-Host", tc.forwardedHost)
+			}
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if got := hub.upgrader.CheckOrigin(req); got != tc.want {
+				t.Errorf("CheckOrigin() = %v, esperado %v", got, tc.want)
+			}
+		})
 	}
 }

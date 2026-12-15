@@ -34,22 +34,33 @@ type Job struct {
 }
 
 type WorkerPool struct {
-	db       *gorm.DB
-	engine   *Engine
-	wsHub    *realtime.Hub
-	workers  int
-	quit     chan bool
-	wg       sync.WaitGroup
-	stopOnce sync.Once
+	db              *gorm.DB
+	engine          *Engine
+	wsHub           *realtime.Hub
+	workers         int
+	queueStaleAfter time.Duration
+	quit            chan bool
+	wg              sync.WaitGroup
+	stopOnce        sync.Once
 }
 
 func NewWorkerPool(workers int, db *gorm.DB, engine *Engine, wsHub *realtime.Hub) *WorkerPool {
 	return &WorkerPool{
-		db:      db,
-		engine:  engine,
-		wsHub:   wsHub,
-		workers: workers,
-		quit:    make(chan bool),
+		db:              db,
+		engine:          engine,
+		wsHub:           wsHub,
+		workers:         workers,
+		queueStaleAfter: redis.DefaultQueueStaleAfter,
+		quit:            make(chan bool),
+	}
+}
+
+// SetQueueStaleAfter define o tempo a partir do qual uma tarefa presa na lista
+// de processamento, e sem bloqueio ativo, é recolocada na fila de trabalho.
+// Um valor não positivo deixa o valor predefinido.
+func (p *WorkerPool) SetQueueStaleAfter(d time.Duration) {
+	if d > 0 {
+		p.queueStaleAfter = d
 	}
 }
 
@@ -64,7 +75,7 @@ func (p *WorkerPool) Start() {
 			case <-p.quit:
 				return
 			case <-ticker.C:
-				redis.RequeueStaleProcessingJobs(ctx, 5*time.Minute)
+				redis.RequeueStaleProcessingJobs(ctx, p.queueStaleAfter)
 			}
 		}
 	}()
@@ -190,6 +201,17 @@ func (p *WorkerPool) processJob(job *redis.Job) {
 		if exec.Status == "SUCCESS" || exec.Status == "FAILED" || exec.Status == "CANCELLED" {
 			log.Printf("Worker: Job %s já está no estado terminal %s. Ignorando processamento.", job.ExecutionID, exec.Status)
 			return
+		}
+		if exec.Status == "RUNNING" || exec.ResumeApproved {
+			// Execução já iniciada anteriormente (ex.: re-enfileirada após crash do worker).
+			// Desactiva IsFreshJob e assegura resume_approved=true para que o motor
+			// consulte a cache idempotente SHA-256 e não repita nós já concluídos.
+			job.IsFreshJob = false
+			if !exec.ResumeApproved {
+				p.db.WithContext(ctx).Model(&model.Execution{}).Where("id = ?", exec.ID).Update("resume_approved", true)
+				p.db.WithContext(ctx).Where("execution_id = ?", exec.ID).Delete(&model.ExecutionLog{})
+				log.Printf("Worker: Execução %s re-enfileirada em estado RUNNING; retoma idempotente activada.", job.ExecutionID)
+			}
 		}
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		// O job veio do webhook de forma assíncrona. Criamos a execução agora.

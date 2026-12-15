@@ -57,3 +57,10 @@ secrets.txt
 *.log
 npm-debug.log*
 debug.log
+
+# Friend's TFC workspace (ignored)
+amg/
+
+# Gerados pelos testes e pelo gerador do docx
+backend/internal/integrations/*/data/blobs/
+__pycache__/

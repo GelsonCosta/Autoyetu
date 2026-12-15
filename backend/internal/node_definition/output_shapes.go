@@ -22,6 +22,40 @@ var outputShapeDocumented = map[string]bool{
 	// numa chave irmã "_discarded". Sem esta entrada, o validador marcava como não verificável
 	// justamente o caminho que o prompt documenta — e o modelo era avisado por acertar.
 	"FILTER": true,
+
+	// As primitivas de crypto publicam um objeto de forma fixa, definida pelo próprio nó. São o
+	// oposto de um nó de integração: não há resposta de fornecedor para embrulhar de maneiras
+	// diferentes. Documentá-las é o que permite ao copilot escrever "{{ hmac.valid }}" numa
+	// condição — que é o uso normal destes nós — em vez de mandar extrair o campo com um nó Code.
+	"CRYPTO_HASH":       true,
+	"CRYPTO_HMAC":       true,
+	"CRYPTO_JWT_SIGN":   true,
+	"CRYPTO_JWT_VERIFY": true,
+
+	// XML_BUILD publica um envelope fixo. XML_PARSE também, mas o conteúdo de "data" vem do
+	// documento lido e não do nó: quem o documenta tem de dizer isso ao modelo, ou passa a
+	// existir uma forma declarada que ninguém pode verificar — exatamente a troca que esta
+	// lista existe para impedir.
+	"XML_PARSE": true,
+	"XML_BUILD": true,
+
+	// Família de ficheiros e dados. Todas publicam um envelope fixo definido pelo próprio nó.
+	"CSV_PARSE":      true,
+	"CSV_BUILD":      true,
+	"XLSX_READ":      true,
+	"XLSX_BUILD":     true,
+	"PDF_GENERATE":   true,
+	"RSS_READ":       true,
+	"RSS_TRIGGER":    true,
+	"SFTP_LIST":      true,
+	"SFTP_DOWNLOAD":  true,
+	"SFTP_UPLOAD":    true,
+	"FTP_LIST":       true,
+	"FTP_DOWNLOAD":   true,
+	"FTP_UPLOAD":     true,
+	"NO_OP":          true,
+	"STOP_AND_ERROR": true,
+	"SPLIT_OUT":      true,
 }
 
 // DocumentsOutputShape reports whether the shape a node type publishes is documented to the copilot.

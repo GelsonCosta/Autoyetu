@@ -176,7 +176,7 @@ export const EditorActions = ({ workflowId, initialData }: { workflowId: string,
         size="sm"
         onClick={handlePublish}
         disabled={publishWorkflow.isPending}
-        className="cursor-pointer bg-[#0891b2] hover:bg-[#0e7490] text-white shadow-xs font-medium gap-1.5"
+        className="cursor-pointer bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs font-medium gap-1.5"
       >
         {publishWorkflow.isPending ? (
           <Loader2Icon className="size-3.5 animate-spin" />

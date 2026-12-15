@@ -14,11 +14,14 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
 )
 
-// Init inicializa o provedor de tracing global (TracerProvider)
+// Init inicializa o provedor de tracing global (TracerProvider) quando
+// OTEL_EXPORTER_OTLP_ENDPOINT está definido. Sem colector configurado (ex.:
+// produção simples sem Jaeger), não inicia exportador para evitar erros
+// periódicos de ligação recusada nos logs.
 func Init() *sdktrace.TracerProvider {
 	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
 	if endpoint == "" {
-		endpoint = "localhost:4318"
+		return nil
 	}
 
 	ctx := context.Background()

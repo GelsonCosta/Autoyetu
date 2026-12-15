@@ -16,7 +16,12 @@ version: "3.8"
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # pgvector/pgvector em vez de postgres:16-alpine. A imagem oficial do Postgres NÃO traz a
+    # extensão `vector`, e o arranque da aplicação faz `CREATE EXTENSION IF NOT EXISTS vector`
+    # com o erro descartado (app.go:92) — o resultado era a busca semântica ficar desligada sem
+    # uma única linha de aviso. É o mesmo Postgres 16, por isso um volume já criado continua
+    # válido e a extensão instala-se no arranque seguinte.
+    image: pgvector/pgvector:pg16
     container_name: autoyetu-db
     environment:
       POSTGRES_USER: user
@@ -98,7 +103,8 @@ services:
 
   # Instâncias exclusivas para execução de testes E2E/Integração
   postgres-test:
-    image: postgres:16-alpine
+    # Mesma razão do `postgres` acima: os testes correm contra o mesmo esquema, com pgvector.
+    image: pgvector/pgvector:pg16
     container_name: autoyetu-db-test
     environment:
       POSTGRES_USER: user

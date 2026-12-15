@@ -68,13 +68,19 @@ func WaitExecutor(ctx context.Context, params orchestrator.ExecutorParams) (orch
 
 	execID := getStr(params.Context, "$executionID", "")
 
-	// Se for > 5 minutos, suspensão no banco (código mantido igual)
+	// Acima de cinco minutos, a espera não bloqueia o Worker: a execução é
+	// suspensa e o lugar no pool é libertado.
+	//
+	// O instante de retoma é devolvido ao motor, que o grava no estado durável.
+	// Sem isso, a execução ficava em RUNNING sem nada a assinalar quando devia
+	// ser retomada, e a única coisa que a voltava a pôr em marcha era o
+	// varrimento de execuções paradas, de cinco em cinco minutos, que reexecuta
+	// o grafo inteiro de cada vez.
 	if waitDuration > 5*time.Minute && params.DB != nil && execID != "" {
-		// ... lógica de suspensão ...
 		return orchestrator.WorkflowContext{
 			"__activePorts":   []string{},
 			"__waitSuspended": true,
-			// Removido waited_seconds e completed_at daqui
+			"__waitResumeAt":  time.Now().Add(waitDuration).UTC().Format(time.RFC3339),
 		}, nil
 	}
 

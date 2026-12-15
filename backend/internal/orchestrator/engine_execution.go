@@ -377,7 +377,9 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 			e.finalizeLog(logEntry, NodeStatusSuccess, "info", "Node executado com Pinned Data (mock)", duration, newContext, "")
 		}
 	} else if state.execID != "" && state.options.Mode != "single" && state.options.PersistenceMode != PersistenceInMemory {
-		isResume := state.currentExec.ResumeApproved
+		// Check idempotency cache both on explicit resume and when a crashed execution is
+		// re-dispatched by Redis stale-queue recovery before RecoveryAgent flips ResumeApproved.
+		isResume := state.currentExec.ResumeApproved || !state.currentExec.StartedAt.IsZero()
 		if isResume {
 			checkPostgres := state.options.PersistenceMode == PersistencePostgres
 			cached, cacheErr := state.idempotencyMgr.GetStepResult(state.ctx, state.execID, node.ID, runIndex, inputItems, checkPostgres)
@@ -502,6 +504,7 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 				InitialWait: time.Duration(retryIntervalMs) * time.Millisecond,
 				MaxWait:     30 * time.Second,
 				Backoff:     2.0,
+				Jitter:      DefaultRetryJitter,
 			}
 			retryable := &RetryableExecutor{Executor: executorFn, Config: retryCfg}
 			newContext, execErr = retryable.Execute(nodeCtx, params)
@@ -519,8 +522,33 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 
 		if newContext != nil && newContext["__waitSuspended"] == true {
 			delete(newContext, "__waitSuspended")
+
+			// A espera passa a ficar registada no estado durável, com o instante em
+			// que deve ser retomada. Sem isto, a execução ficava em RUNNING, sem
+			// nada que a distinguisse de uma execução presa: o agente de
+			// recuperação encontrava-a passados cinco minutos, voltava a submetê-la,
+			// o grafo era repercorrido e a espera suspendia outra vez, num ciclo
+			// que só terminava quando o tempo de espera se esgotasse.
+			//
+			// Com o estado gravado, a retoma passa a ser do agendador, no instante
+			// exacto, e o agente de recuperação deixa de ter razões para lhe tocar.
+			var resumeAt *time.Time
+			if raw, ok := newContext["__waitResumeAt"].(string); ok {
+				if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
+					resumeAt = &parsed
+				}
+			}
+			delete(newContext, "__waitResumeAt")
+
+			if e.db != nil && state.execID != "" && resumeAt != nil {
+				e.db.Model(&model.Execution{}).Where("id = ?", state.execID).Updates(map[string]any{
+					"status":    string(StatusWaiting),
+					"resume_at": resumeAt,
+				})
+			}
+
 			if logEntry != nil {
-				e.finalizeLog(logEntry, NodeStatusPaused, "info", "Workflow pausado com sucesso no Wait Node (Worker libertado).", duration, nil, "")
+				e.finalizeLog(logEntry, NodeStatusPaused, "info", "Execução suspensa no node de espera: retoma agendada e lugar no pool libertado.", duration, nil, "")
 			}
 			state.hasPausedNode = true
 			return nil

@@ -103,24 +103,73 @@ func MarkJobProcessing(ctx context.Context, executionID string) error {
 	}).Err()
 }
 
+// DefaultQueueStaleAfter é o tempo predefinido a partir do qual uma tarefa
+// presa na lista de processamento é considerada órfã.
+const DefaultQueueStaleAfter = 10 * time.Minute
+
+// RequeueStaleProcessingJobs devolve à fila de trabalho as tarefas que ficaram
+// presas na lista de processamento.
+//
+// A implementação anterior limitava-se a remover a marca temporal do conjunto
+// auxiliar e deixava a entrada crua na lista para sempre. Como essa entrada só
+// é removida pela confirmação da tarefa, a interrupção de um Worker deixava-a
+// lá indefinidamente e a lista crescia a cada incidente: o nome prometia uma
+// recolocação que nunca acontecia.
+//
+// A decisão assenta em duas condições, e não numa só:
+//
+//   - o bloqueio de execução tem de estar ausente, porque enquanto existir há um
+//     Worker vivo a processá-la, mesmo que demore mais do que o limiar;
+//   - a marca temporal tem de ser mais antiga do que maxAge, para não apanhar a
+//     janela entre a retirada da tarefa e a aquisição do bloqueio.
+//
+// Recolocar uma tarefa cuja execução entretanto já esteja a ser processada é
+// inofensivo: o Worker que a apanhar falha a aquisição do bloqueio e ignora-a,
+// sem marcar a execução como falhada (ver o tratamento de erro em pool.go).
 func RequeueStaleProcessingJobs(ctx context.Context, maxAge time.Duration) {
 	if Client == nil {
+		return
+	}
+	if maxAge <= 0 {
+		maxAge = DefaultQueueStaleAfter
+	}
+
+	entries, err := Client.LRange(ctx, "workflow:processing", 0, -1).Result()
+	if err != nil || len(entries) == 0 {
 		return
 	}
 
 	cutoff := time.Now().Add(-maxAge).Unix()
 
-	staleJobs, err := Client.ZRangeByScore(ctx, "workflow:processing:times", &goredis.ZRangeBy{
-		Min: "-inf",
-		Max: fmt.Sprintf("%d", cutoff),
-	}).Result()
-	if err != nil || len(staleJobs) == 0 {
-		return
-	}
+	for _, entry := range entries {
+		var job Job
+		if err := json.Unmarshal([]byte(entry), &job); err != nil || job.ExecutionID == "" {
+			// Entrada ilegível: não há execução a que a associar, logo não há como
+			// a recuperar. Removê-la é a única saída que não a arrasta para sempre.
+			Client.LRem(ctx, "workflow:processing", 1, entry)
+			continue
+		}
 
-	for _, execID := range staleJobs {
-		Client.ZRem(ctx, "workflow:processing:times", execID)
-		log.Printf("Redis: Job %s estava preso no processamento há mais de %v. Marcado para limpeza.", execID, maxAge)
+		// Um Worker vivo renova o bloqueio enquanto trabalha, pelo que a sua
+		// presença é sinal de que não há nada a repor.
+		if Client.Exists(ctx, "lock:"+job.ExecutionID).Val() > 0 {
+			continue
+		}
+
+		score, err := Client.ZScore(ctx, "workflow:processing:times", job.ExecutionID).Result()
+		if err == nil && int64(score) > cutoff {
+			continue
+		}
+
+		pipe := Client.TxPipeline()
+		pipe.LRem(ctx, "workflow:processing", 1, entry)
+		pipe.ZRem(ctx, "workflow:processing:times", job.ExecutionID)
+		pipe.RPush(ctx, "workflow:jobs", entry)
+		if _, err := pipe.Exec(ctx); err != nil {
+			log.Printf("Redis: falha ao recolocar a tarefa %s na fila: %v", job.ExecutionID, err)
+			continue
+		}
+		log.Printf("Redis: tarefa %s estava presa há mais de %v e foi recolocada na fila", job.ExecutionID, maxAge)
 	}
 }
 

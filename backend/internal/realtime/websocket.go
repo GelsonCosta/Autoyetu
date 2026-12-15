@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -101,8 +102,25 @@ func NewHub(allowedOrigins []string, db *gorm.DB, requireVerified bool) *Hub {
 					// Os browsers enviam sempre este cabeçalho no handshake.
 					return true
 				}
-				_, ok := allowed[origin]
-				return ok
+				if _, ok := allowed[origin]; ok {
+					return true
+				}
+				// Em produção o SPA e a API partilham a mesma origem (mesmo host/porta).
+				// Aceitar pedidos WebSocket da própria origem evita 403 quando se acede por
+				// IP, localhost:8080 ou domínio sem listar cada endereço em CORS_ALLOWED_ORIGINS.
+				if u, err := url.Parse(origin); err == nil && u.Host != "" {
+					reqHost := r.Header.Get("X-Forwarded-Host")
+					if reqHost == "" {
+						reqHost = r.Host
+					}
+					if i := strings.IndexByte(reqHost, ','); i >= 0 {
+						reqHost = strings.TrimSpace(reqHost[:i])
+					}
+					if strings.EqualFold(u.Host, strings.TrimSpace(reqHost)) {
+						return true
+					}
+				}
+				return false
 			},
 		},
 	}

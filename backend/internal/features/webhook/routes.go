@@ -22,11 +22,18 @@ func RegisterPublicRoutes(public *gin.RouterGroup, handler *Handler) {
 	public.POST("/chat-test/:workflowId", handler.TriggerChatTest)
 }
 
-func RegisterProtectedRoutes(protected *gin.RouterGroup, handler *Handler) {
+// RegisterProtectedRoutes monta as rotas de webhook que exigem sessão.
+//
+// rateLimitPerMinute é o teto de pedidos por minuto, por espaço de trabalho, ao
+// endpoint de teste de gatilho. Zero aplica o valor predefinido.
+func RegisterProtectedRoutes(protected *gin.RouterGroup, handler *Handler, rateLimitPerMinute int) {
 	if protected == nil {
 		return
 	}
-	execRateLimit := middleware.RateLimit(redis.Client, 100, time.Minute)
+	if rateLimitPerMinute <= 0 {
+		rateLimitPerMinute = 100
+	}
+	execRateLimit := middleware.RateLimit(redis.Client, rateLimitPerMinute, time.Minute)
 	protected.POST("/webhooks/:workflowId/test", execRateLimit, handler.TestTrigger)
 	protected.GET("/webhooks/:workflowId/inspections/:nodeId", handler.GetRecentEvents)
 	protected.DELETE("/webhooks/:workflowId/inspections/:nodeId", handler.ClearEvents)
@@ -37,7 +44,7 @@ func RegisterProtectedRoutes(protected *gin.RouterGroup, handler *Handler) {
 	protected.DELETE("/webhooks/dead-letters/:id", handler.DiscardDeadLetter)
 }
 
-func RegisterRoutes(public *gin.RouterGroup, protected *gin.RouterGroup, handler *Handler) {
+func RegisterRoutes(public *gin.RouterGroup, protected *gin.RouterGroup, handler *Handler, rateLimitPerMinute int) {
 	RegisterPublicRoutes(public, handler)
-	RegisterProtectedRoutes(protected, handler)
+	RegisterProtectedRoutes(protected, handler, rateLimitPerMinute)
 }

@@ -57,66 +57,86 @@
   --card-foreground: #09090b;
   --popover: #ffffff;
   --popover-foreground: #09090b;
-  --primary: #0891b2;
+  /* Acento preto: o espelho do branco que serve de acento no escuro. Um botão
+     primário é preto com texto branco. */
+  --primary: #000000;
   --primary-foreground: #ffffff;
   --secondary: #f4f4f5;
   --secondary-foreground: #18181b;
   --muted: #f4f4f5;
-  --muted-foreground: #71717a;
+  --muted-foreground: #6b6b6b;
   --accent: #f4f4f5;
   --accent-foreground: #09090b;
+  /* A mesma exceção do escuro: apagar é irreversível e não pode ler-se como
+     uma ação normal. */
   --destructive: #e11d48;
   --border: #e4e4e7;
   --input: #e4e4e7;
-  --ring: #0891b2;
-  --chart-1: #0891b2;
-  --chart-2: #059669;
-  --chart-3: #2563eb;
-  --chart-4: #d97706;
-  --chart-5: #71717a;
+  --ring: #000000;
+  /* Escala categórica em tons de cinza, o espelho da do escuro. */
+  --chart-1: #000000;
+  --chart-2: #404040;
+  --chart-3: #6b6b6b;
+  --chart-4: #949494;
+  --chart-5: #c4c4c4;
   --radius: 0.5rem;
   --sidebar: #ffffff;
   --sidebar-foreground: #09090b;
-  --sidebar-primary: #0891b2;
+  --sidebar-primary: #000000;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #f4f4f5;
   --sidebar-accent-foreground: #18181b;
   --sidebar-border: #e4e4e7;
-  --sidebar-ring: #0891b2;
+  --sidebar-ring: #000000;
 }
 
+/* Tema escuro: preto puro monocromático.
+   Preto #000000 verdadeiro (não um cinza-azulado escuro), texto branco puro, e
+   nenhuma cor de acento — o próprio branco é o acento. Referência: o preto do
+   neon.com, cujo token de tema é literalmente `black-pure: #000`.
+
+   A hierarquia faz-se só por três cinzas: #000 é a tela, #0f0f0f são as
+   superfícies que assentam nela (cartões, popovers, campos) e #262626 desenha os
+   limites. Qualquer quarto tom parte a leitura monocromática. */
 .dark {
-  --background: #2e3440;
-  --foreground: #d8dee9;
-  --card: #3b4252;
-  --card-foreground: #d8dee9;
-  --popover: #2e3440;
-  --popover-foreground: #eceff4;
-  --primary: #88c0d0;
-  --primary-foreground: #2e3440;
-  --secondary: #434c5e;
-  --secondary-foreground: #eceff4;
-  --muted: #3b4252;
-  --muted-foreground: #98a2b3;
-  --accent: #434c5e;
-  --accent-foreground: #eceff4;
-  --destructive: #bf616a;
-  --border: #4c566a;
-  --input: #4c566a;
-  --ring: #88c0d0;
-  --chart-1: #88c0d0;
-  --chart-2: #81a1c1;
-  --chart-3: #a3be8c;
-  --chart-4: #ebcb8b;
-  --chart-5: #b48ead;
-  --sidebar: #242933;
-  --sidebar-foreground: #d8dee9;
-  --sidebar-primary: #88c0d0;
-  --sidebar-primary-foreground: #2e3440;
-  --sidebar-accent: #3b4252;
-  --sidebar-accent-foreground: #eceff4;
-  --sidebar-border: #3b4252;
-  --sidebar-ring: #88c0d0;
+  --background: #000000;
+  --foreground: #ffffff;
+  --card: #0f0f0f;
+  --card-foreground: #ffffff;
+  --popover: #0f0f0f;
+  --popover-foreground: #ffffff;
+  /* O acento é o branco: um botão primário é branco com texto preto. */
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #0f0f0f;
+  --secondary-foreground: #ffffff;
+  --muted: #0f0f0f;
+  --muted-foreground: #a1a1a1;
+  /* Estados de hover/seleção precisam de subir acima de #0f0f0f para se notarem. */
+  --accent: #1f1f1f;
+  --accent-foreground: #ffffff;
+  /* Única cor semântica que sobrevive ao monocromático. Apagar um workflow é
+     irreversível, e um botão de apagar indistinguível de um normal não avisa
+     ninguém. Se preferires tudo em cinza, é esta linha. */
+  --destructive: #e5484d;
+  --border: #262626;
+  --input: #262626;
+  --ring: #ffffff;
+  /* Escala categórica em tons de cinza: os gráficos mantêm-se legíveis sem
+     introduzir cor nenhuma. */
+  --chart-1: #ffffff;
+  --chart-2: #c4c4c4;
+  --chart-3: #949494;
+  --chart-4: #6b6b6b;
+  --chart-5: #454545;
+  --sidebar: #000000;
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #ffffff;
+  --sidebar-primary-foreground: #000000;
+  --sidebar-accent: #1f1f1f;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #262626;
+  --sidebar-ring: #ffffff;
 }
 
 @layer base {
@@ -212,11 +232,11 @@
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: #4c566a;
+  background: #262626;
 }
 
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: #88c0d0;
+  background: #404040;
 }
 
 /* Firefox */
@@ -226,5 +246,27 @@
 }
 
 .dark * {
-  scrollbar-color: #4c566a transparent;
+  scrollbar-color: #262626 transparent;
+}
+
+/* O Chrome pinta os campos que preenche sozinho com o seu próprio azul (#e8f0fe) e
+   ignora o `background` que lhe demos. Num formulário monocromático, o campo
+   autofill salta à vista como se fosse de outra aplicação — era o que fazia os
+   campos do início de sessão parecerem soltos e alheios ao resto da página.
+
+   `box-shadow` inset é o único mecanismo que vence essa regra: definir
+   `background` não chega, porque o Chrome aplica a cor dele por cima do nosso
+   valor. O `transition` longo é o truque habitual para o Chrome não repor o
+   amarelo enquanto o campo tem foco. */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 1000px var(--card) inset;
+  box-shadow: 0 0 0 1000px var(--card) inset;
+  -webkit-text-fill-color: var(--foreground);
+  caret-color: var(--foreground);
+  transition: background-color 9999s ease-out;
 }

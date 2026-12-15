@@ -24,11 +24,11 @@ const cspBase = "default-src 'self'; " +
 	"object-src 'none'; " +
 	"frame-ancestors 'none'; " +
 	"form-action 'self'; " +
-	"script-src 'self' blob: 'wasm-unsafe-eval'; " +
-	"worker-src 'self' blob:; " +
-	"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-	"font-src 'self' https://fonts.gstatic.com data:; " +
-	"img-src 'self' data: blob:"
+	"script-src 'self' blob: 'wasm-unsafe-eval' https://cdn.jsdelivr.net; " +
+	"worker-src 'self' blob: https://cdn.jsdelivr.net; " +
+	"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; " +
+	"font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; " +
+	"img-src 'self' data: blob: https:"
 
 // webSocketSources devolve as origens WebSocket equivalentes à do pedido.
 //

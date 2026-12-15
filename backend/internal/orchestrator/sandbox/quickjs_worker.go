@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -58,6 +59,9 @@ func newQuickJSWorker(id, maxUses, queueSize int) (*quickjsWorker, error) {
 
 func (w *quickjsWorker) run(wg *sync.WaitGroup) {
 	defer wg.Done()
+	// QuickJS records stack_top on the OS thread that creates the runtime; pin this goroutine to it.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 
 	rt := quickjs.NewRuntime()
 	if rt == nil {

@@ -65,6 +65,7 @@ var IntegrationsCatalog = map[string]Integration{
 	"trello_trigger":          {ID: "trello_trigger", RootCategoryID: "app_trigger", DisplayName: "Trello", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/trello/default.svg", Color: "#0079BF", Order: 15},
 	"typeform_trigger":        {ID: "typeform_trigger", RootCategoryID: "app_trigger", DisplayName: "Typeform", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/typeform/default.svg", Color: "#262627", Order: 16},
 	"tally_trigger":           {ID: "tally_trigger", RootCategoryID: "app_trigger", DisplayName: "Tally", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/tally/default.svg", Color: "#000000", Order: 17},
+	"rss_trigger":             {ID: "rss_trigger", RootCategoryID: "app_trigger", DisplayName: "RSS Feed", Icon: "rss", Color: "#F97316", Order: 18},
 
 	// Core
 	"http_request":     {ID: "http_request", RootCategoryID: "core", DisplayName: "HTTP Request", Icon: "globe", Color: "#3B82F6", Order: 0},
@@ -148,6 +149,12 @@ var IntegrationsCatalog = map[string]Integration{
 	"appypay": {
 		ID: "appypay", RootCategoryID: "action", DisplayName: "AppyPay", Icon: "https://images.squarespace-cdn.com/content/v1/655c8b45c20c8d668149b530/7038b369-81e2-4df7-ad45-0859e4feb9d8/favicon.ico", Color: "#0066CC", Order: 24,
 	},
+	"esms": {
+		ID: "esms", RootCategoryID: "action", DisplayName: "eSMS Africa", Icon: "https://www.google.com/s2/favicons?domain=esmsafrica.io&sz=128", Color: "#0EA5E9", Order: 27,
+	},
+	"banzami": {
+		ID: "banzami", RootCategoryID: "action", DisplayName: "Banzami", Icon: "https://www.google.com/s2/favicons?domain=banzami.com&sz=128", Color: "#7C3AED", Order: 28,
+	},
 	"openai": {
 		ID: "openai", RootCategoryID: "action", DisplayName: "OpenAI", Icon: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg", Color: "#10A37F", Order: 25, IsComingSoon: true,
 	},
@@ -165,6 +172,14 @@ var IntegrationsCatalog = map[string]Integration{
 	"data_transform_items":   {ID: "data_transform_items", RootCategoryID: "data_transformation", DisplayName: "Add or Remove Items", Icon: "filter", Color: "#8B5CF6", Order: 0},
 	"data_transform_combine": {ID: "data_transform_combine", RootCategoryID: "data_transformation", DisplayName: "Combine Data", Icon: "git-merge", Color: "#8B5CF6", Order: 1},
 	"data_transform_ops":     {ID: "data_transform_ops", RootCategoryID: "data_transformation", DisplayName: "Data Operations & Math", Icon: "calculator", Color: "#8B5CF6", Order: 2},
+	"crypto_ops":             {ID: "crypto_ops", RootCategoryID: "data_transformation", DisplayName: "Crypto & Signatures", Icon: "shield-check", Color: "#6366F1", Order: 3},
+	"xml_ops":                {ID: "xml_ops", RootCategoryID: "data_transformation", DisplayName: "XML", Icon: "code-xml", Color: "#0EA5E9", Order: 4},
+	"csv_ops":                {ID: "csv_ops", RootCategoryID: "data_transformation", DisplayName: "CSV", Icon: "table", Color: "#16A34A", Order: 5},
+	"xlsx_ops":               {ID: "xlsx_ops", RootCategoryID: "data_transformation", DisplayName: "Excel", Icon: "file-spreadsheet", Color: "#15803D", Order: 6},
+	"pdf_ops":                {ID: "pdf_ops", RootCategoryID: "data_transformation", DisplayName: "PDF", Icon: "file-text", Color: "#DC2626", Order: 7},
+	"rss_ops":                {ID: "rss_ops", RootCategoryID: "data_transformation", DisplayName: "RSS", Icon: "rss", Color: "#F97316", Order: 8},
+	"transfer_ops":           {ID: "transfer_ops", RootCategoryID: "data_transformation", DisplayName: "SFTP & FTP", Icon: "server", Color: "#64748B", Order: 9},
+	"flow_ops":               {ID: "flow_ops", RootCategoryID: "data_transformation", DisplayName: "Flow Utilities", Icon: "split", Color: "#8B5CF6", Order: 10},
 
 	// Human Review
 	"approvals": {ID: "approvals", RootCategoryID: "human_review", DisplayName: "Approvals", Icon: "user-check", Color: "#EC4899", Order: 0},
@@ -300,9 +315,24 @@ var ActionGroupsCatalog = map[string]ActionGroup{
 	"subroutines":    {ID: "subroutines", IntegrationID: "core_subroutines", DisplayName: "Subroutines", Icon: "workflow", Order: 0},
 
 	// Data Transformation Groups
-	"items_actions":   {ID: "items_actions", IntegrationID: "data_transform_items", DisplayName: "Items", Icon: "filter", Order: 0},
-	"combine_actions": {ID: "combine_actions", IntegrationID: "data_transform_combine", DisplayName: "Combine", Icon: "git-merge", Order: 0},
-	"ops_actions":     {ID: "ops_actions", IntegrationID: "data_transform_ops", DisplayName: "Operations", Icon: "calculator", Order: 0},
+	"items_actions":    {ID: "items_actions", IntegrationID: "data_transform_items", DisplayName: "Items", Icon: "filter", Order: 0},
+	"combine_actions":  {ID: "combine_actions", IntegrationID: "data_transform_combine", DisplayName: "Combine", Icon: "git-merge", Order: 0},
+	"ops_actions":      {ID: "ops_actions", IntegrationID: "data_transform_ops", DisplayName: "Operations", Icon: "calculator", Order: 0},
+	"crypto_actions":   {ID: "crypto_actions", IntegrationID: "crypto_ops", DisplayName: "Hashing & Signatures", Icon: "shield-check", Order: 0},
+	"xml_actions":      {ID: "xml_actions", IntegrationID: "xml_ops", DisplayName: "Conversion", Icon: "code-xml", Order: 0},
+	"csv_actions":      {ID: "csv_actions", IntegrationID: "csv_ops", DisplayName: "Conversão", Icon: "table", Order: 0},
+	"xlsx_actions":     {ID: "xlsx_actions", IntegrationID: "xlsx_ops", DisplayName: "Folhas de Cálculo", Icon: "file-spreadsheet", Order: 0},
+	"pdf_actions":      {ID: "pdf_actions", IntegrationID: "pdf_ops", DisplayName: "Documentos", Icon: "file-text", Order: 0},
+	"rss_actions":      {ID: "rss_actions", IntegrationID: "rss_ops", DisplayName: "Feeds", Icon: "rss", Order: 0},
+	"transfer_actions": {ID: "transfer_actions", IntegrationID: "transfer_ops", DisplayName: "Servidores de Ficheiros", Icon: "server", Order: 0},
+	"flow_actions":     {ID: "flow_actions", IntegrationID: "flow_ops", DisplayName: "Utilitários", Icon: "split", Order: 0},
+	"rss_triggers":     {ID: "rss_triggers", IntegrationID: "rss_trigger", DisplayName: "Feeds", Icon: "rss", Order: 0},
+
+	// Grupos de serviços
+	"esms_messages":         {ID: "esms_messages", IntegrationID: "esms", DisplayName: "Mensagens", Icon: "message-square", Order: 0},
+	"esms_account":          {ID: "esms_account", IntegrationID: "esms", DisplayName: "Conta", Icon: "user", Order: 1},
+	"banzami_transactions":  {ID: "banzami_transactions", IntegrationID: "banzami", DisplayName: "Transações", Icon: "dollar-sign", Order: 0},
+	"banzami_payment_links": {ID: "banzami_payment_links", IntegrationID: "banzami", DisplayName: "Links de Pagamento", Icon: "globe", Order: 1},
 
 	// Human Review Groups
 	"approval_actions": {ID: "approval_actions", IntegrationID: "approvals", DisplayName: "Actions", Icon: "user-check", Order: 0},

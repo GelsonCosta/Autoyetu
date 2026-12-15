@@ -38,6 +38,44 @@ func Register(r *node_definition.NodeRegistry) {
 	r.Register(node_definition.RemoveDuplicatesNodeDescriptor, executors.RemoveDuplicatesExecutor)
 	r.Register(node_definition.DateTimeNodeDescriptor, executors.DateTimeExecutor)
 
+	// Crypto & Signatures
+	r.Register(node_definition.CryptoHashDescriptor, executors.CryptoHashExecutor)
+	r.Register(node_definition.CryptoHMACDescriptor, executors.CryptoHMACExecutor)
+	r.Register(node_definition.CryptoJWTSignDescriptor, executors.CryptoJWTSignExecutor)
+	r.Register(node_definition.CryptoJWTVerifyDescriptor, executors.CryptoJWTVerifyExecutor)
+
+	// XML
+	r.Register(node_definition.XMLParseDescriptor, executors.XMLParseExecutor)
+	r.Register(node_definition.XMLBuildDescriptor, executors.XMLBuildExecutor)
+
+	// CSV
+	r.Register(node_definition.CSVParseDescriptor, executors.CSVParseExecutor)
+	r.Register(node_definition.CSVBuildDescriptor, executors.CSVBuildExecutor)
+
+	// Excel
+	r.Register(node_definition.XLSXReadDescriptor, executors.XLSXReadExecutor)
+	r.Register(node_definition.XLSXBuildDescriptor, executors.XLSXBuildExecutor)
+
+	// PDF
+	r.Register(node_definition.PDFGenerateDescriptor, executors.PDFGenerateExecutor)
+
+	// RSS
+	r.Register(node_definition.RSSReadDescriptor, executors.RSSReadExecutor)
+	r.Register(node_definition.RSSTriggerDescriptor, executors.RSSTriggerExecutor)
+
+	// Transferência de ficheiros
+	r.Register(node_definition.SFTPListDescriptor, executors.SFTPListExecutor)
+	r.Register(node_definition.SFTPDownloadDescriptor, executors.SFTPDownloadExecutor)
+	r.Register(node_definition.SFTPUploadDescriptor, executors.SFTPUploadExecutor)
+	r.Register(node_definition.FTPListDescriptor, executors.FTPListExecutor)
+	r.Register(node_definition.FTPDownloadDescriptor, executors.FTPDownloadExecutor)
+	r.Register(node_definition.FTPUploadDescriptor, executors.FTPUploadExecutor)
+
+	// Utilitários de fluxo
+	r.Register(node_definition.NoOpDescriptor, executors.NoOpExecutor)
+	r.Register(node_definition.StopAndErrorDescriptor, executors.StopAndErrorExecutor)
+	r.Register(node_definition.SplitOutDescriptor, executors.SplitOutExecutor)
+
 	// Code Sandbox & Aggregation
 	node_definition.RegisterCodeNode(r)
 	node_definition.RegisterCollectNode(r)

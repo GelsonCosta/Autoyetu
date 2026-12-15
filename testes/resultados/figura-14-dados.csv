@@ -1,0 +1,7 @@
+Métrica,Autoyetu,n8n 2.31.6 (2 workers + Redis)
+Tempo de arranque a frio (s),14.85,30.8
+RAM total em repouso (MB),74.08,818.43
+Pico de RAM sob carga I/O-bound (MB),222.17,931.12
+Tempo total I/O-bound (s),2.82,5.57
+Débito I/O-bound (exec/s),17.74,8.97
+Tempo total CPU-bound (s),5.95,10.46

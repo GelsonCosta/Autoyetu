@@ -223,7 +223,7 @@ export const ExecutionNodeDialog = ({
                 <Button
                   onClick={() => !isExecuting && onExecuteStep?.("single")}
                   className={cn(
-                    "flex items-center gap-2 font-medium rounded-r-none transition-colors h-8 text-xs bg-[#0891b2] hover:bg-[#0e7490] text-white shadow-xs",
+                    "flex items-center gap-2 font-medium rounded-r-none transition-colors h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs",
                     isSuccess && !isExecuting && "bg-emerald-600 hover:bg-emerald-700 text-white",
                     hasError && !isExecuting && "bg-destructive hover:bg-destructive/90 text-destructive-foreground"
                   )}
@@ -246,7 +246,7 @@ export const ExecutionNodeDialog = ({
                   <DropdownMenuTrigger
                     className={cn(
                       buttonVariants({ size: "sm" }),
-                      "px-2 rounded-l-none border-l border-white/20 h-8 bg-[#0891b2] hover:bg-[#0e7490] text-white shadow-xs",
+                      "px-2 rounded-l-none border-l border-primary-foreground/20 h-8 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs",
                       isSuccess && !isExecuting && "bg-emerald-600 hover:bg-emerald-700 border-white/20",
                       hasError && !isExecuting && "bg-destructive hover:bg-destructive/90 border-white/20"
                     )}

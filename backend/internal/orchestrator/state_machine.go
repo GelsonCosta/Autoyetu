@@ -8,8 +8,16 @@ import (
 type ExecutionStatus string
 
 const (
-	StatusQueued    ExecutionStatus = "QUEUED"
-	StatusRunning   ExecutionStatus = "RUNNING"
+	StatusQueued  ExecutionStatus = "QUEUED"
+	StatusRunning ExecutionStatus = "RUNNING"
+
+	// StatusWaiting é a espera com instante de retoma conhecido, usada pelos
+	// nodes de espera longa. Distingue-se de StatusPaused, que é a suspensão à
+	// espera de uma decisão humana ou da conclusão de um sub-workflow: a espera
+	// retoma sozinha no instante registado, a pausa só retoma quando alguém
+	// aprova.
+	StatusWaiting ExecutionStatus = "WAITING"
+
 	StatusPaused    ExecutionStatus = "PAUSED"
 	StatusRetrying  ExecutionStatus = "RETRYING"
 	StatusSuccess   ExecutionStatus = "SUCCESS"
@@ -19,7 +27,8 @@ const (
 
 var validTransitions = map[ExecutionStatus][]ExecutionStatus{
 	StatusQueued:   {StatusRunning, StatusCancelled},
-	StatusRunning:  {StatusSuccess, StatusFailed, StatusRetrying, StatusCancelled, StatusPaused},
+	StatusRunning:  {StatusSuccess, StatusFailed, StatusRetrying, StatusCancelled, StatusPaused, StatusWaiting},
+	StatusWaiting:  {StatusRunning, StatusFailed, StatusCancelled},
 	StatusPaused:   {StatusRunning, StatusCancelled},
 	StatusRetrying: {StatusRunning, StatusFailed, StatusCancelled},
 }

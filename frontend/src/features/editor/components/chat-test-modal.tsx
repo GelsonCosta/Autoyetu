@@ -28,6 +28,7 @@ import {
 import { toast } from "sonner";
 
 import { CollapsibleToolCard } from "./collapsible-tool-card";
+import { getApiOrigin } from "@/lib/api";
 import type { ToolCallTrace } from "../store/atoms";
 
 interface ChatMessage {
@@ -60,9 +61,7 @@ export function ChatTestModal({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const apiBase =
-    (typeof window !== "undefined" ? window.location.origin : "") ||
-    "http://localhost:8080";
+  const apiBase = getApiOrigin();
   const publicChatUrl = `${apiBase}/api/chat/${workflowId}`;
 
   const scrollToBottom = useCallback(() => {
@@ -387,7 +386,7 @@ export function ChatTestModal({
               if (msg.role === "user") {
                 return (
                   <div key={msg.id} className="flex justify-end gap-2.5">
-                    <div className="max-w-[80%] rounded-lg bg-[#0891b2] text-white px-3.5 py-2 shadow-xs text-xs leading-relaxed whitespace-pre-wrap">
+                    <div className="max-w-[80%] rounded-lg bg-primary text-primary-foreground px-3.5 py-2 shadow-xs text-xs leading-relaxed whitespace-pre-wrap">
                       {msg.content}
                     </div>
                     <div className="w-6 h-6 rounded-md bg-muted border border-border flex items-center justify-center text-muted-foreground shrink-0 text-xs mt-0.5">
@@ -506,7 +505,7 @@ export function ChatTestModal({
                   size="sm"
                   disabled={!input.trim()}
                   onClick={handleSendMessage}
-                  className="h-8 px-2.5 text-xs cursor-pointer bg-[#0891b2] hover:bg-[#0e7490] text-white gap-1 shadow-xs"
+                  className="h-8 px-2.5 text-xs cursor-pointer bg-primary hover:bg-primary/90 text-primary-foreground gap-1 shadow-xs"
                 >
                   <Send className="w-3.5 h-3.5" />
                   Enviar

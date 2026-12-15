@@ -1,0 +1,195 @@
+# Instalação completa da plataforma.
+#
+# Quatro serviços: os dois processos da aplicação, a base de dados e a cache.
+# Não há orquestrador de contentores, nem proxy inverso obrigatório: o processo
+# da interface serve o próprio cliente web em /app e a interface de programação
+# em /api, na mesma origem.
+#
+# Arrancar:
+#
+#     cp .env.example .env.prod      # e preencher os segredos, ver abaixo
+#     docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+#     docker compose -f docker-compose.prod.yml --env-file .env.prod \
+#       exec api /app/autoyetu-migrate
+#     docker compose -f docker-compose.prod.yml --env-file .env.prod \
+#       exec -e SEED_ADMIN_EMAIL=admin@exemplo.co.ao \
+#            -e SEED_ADMIN_PASSWORD=<palavra-passe> \
+#            api /app/autoyetu-seed
+#
+# A aplicação fica em http://<servidor>/app
+#
+# Os segredos NÃO estão neste ficheiro. JWT_SECRET e ENCRYPTION_KEY assinam as
+# sessões e cifram as credenciais guardadas; são lidos do ficheiro indicado em
+# --env-file, que não deve ser versionado. Com APP_ENV=production o serviço
+# recusa arrancar se encontrarem os valores de exemplo do repositório.
+
+name: autoyetu
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: autoyetu:local
+    container_name: autoyetu-api
+    command: ["/app/autoyetu-api"]
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER:-autoyetu}:${POSTGRES_PASSWORD:?definir POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-autoyetu}?sslmode=disable
+      REDIS_URL: redis:6379
+      SPA_DIR: /app/web
+
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET com pelo menos 32 caracteres}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?definir ENCRYPTION_KEY com 32 caracteres}
+
+      # Endereço público, usado nos links que saem por correio electrónico. Tem
+      # de ser o endereço que o destinatário consegue abrir, não o interno.
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost/app}
+
+      # Modo de instalação. Ver a Secção 3.4.2 do capítulo III:
+      #   service         instalação aberta, qualquer pessoa cria conta
+      #   organizational  instalação privada, contas criadas por um administrador
+      INSTALLATION_MODE: ${INSTALLATION_MODE:-service}
+
+      # Dimensão dos pools. Ver testes/config-referencia.env para os valores
+      # usados nos ensaios e a justificação de cada um.
+      WORKER_POOL_SIZE: ${WORKER_POOL_SIZE:-10}
+      SANDBOX_POOL_SIZE: ${SANDBOX_POOL_SIZE:-4}
+
+      # Recuperação de execuções interrompidas. A detecção demora, no pior
+      # caso, a soma dos dois valores.
+      RECOVERY_STALE_AFTER: ${RECOVERY_STALE_AFTER:-2m}
+      RECOVERY_INTERVAL: ${RECOVERY_INTERVAL:-15s}
+      QUEUE_STALE_AFTER: ${QUEUE_STALE_AFTER:-10m}
+
+      # Gravação durável do resultado de cada passo. Desligado, a idempotência
+      # vive apenas no Redis; ligado, cada passo é também gravado em PostgreSQL.
+      ENGINE_DURABLE_STEPS: ${ENGINE_DURABLE_STEPS:-false}
+
+      # Limite de pedidos por minuto ao endpoint que desencadeia execuções.
+      EXECUTE_RATE_LIMIT: ${EXECUTE_RATE_LIMIT:-100}
+
+      # Correio electrónico da plataforma, distinto das integrações de correio
+      # que cada espaço de trabalho configura.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Autoyetu}
+      SMTP_TLS: ${SMTP_TLS:-false}
+
+      # Login com fornecedor externo, se aplicável ao modo escolhido.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-}
+
+      # Assistente de construção de workflows. Sem chave, a funcionalidade não
+      # é oferecida.
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+
+      # Dados binários dos workflows.
+      AUTOYETU_BLOB_DIR: /dados/blobs
+
+      # Percentagem de núcleos que o Go pode usar. Deixado explícito para o
+      # caso de a instalação partilhar a máquina com outros serviços.
+      # GOMAXPROCS: "2"
+    volumes:
+      - blobs:/dados/blobs
+    ports:
+      # Publicado apenas em localhost. Para expor à rede, trocar por "8080:8080"
+      # conscientemente, e pôr TLS à frente: a sessão viaja num cookie e não
+      # deve andar em claro.
+      - "127.0.0.1:${PORTA_PUBLICA:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks: [autoyetu]
+
+  worker:
+    image: autoyetu:local
+    container_name: autoyetu-worker
+    command: ["/app/autoyetu-worker"]
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-autoyetu}:${POSTGRES_PASSWORD:?definir POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-autoyetu}?sslmode=disable
+      REDIS_URL: redis:6379
+
+      JWT_SECRET: ${JWT_SECRET:?definir JWT_SECRET com pelo menos 32 caracteres}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?definir ENCRYPTION_KEY com 32 caracteres}
+
+      WORKER_POOL_SIZE: ${WORKER_POOL_SIZE:-10}
+      SANDBOX_POOL_SIZE: ${SANDBOX_POOL_SIZE:-4}
+      RECOVERY_STALE_AFTER: ${RECOVERY_STALE_AFTER:-2m}
+      RECOVERY_INTERVAL: ${RECOVERY_INTERVAL:-15s}
+      QUEUE_STALE_AFTER: ${QUEUE_STALE_AFTER:-10m}
+      ENGINE_DURABLE_STEPS: ${ENGINE_DURABLE_STEPS:-false}
+      AUTOYETU_BLOB_DIR: /dados/blobs
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    volumes:
+      # O mesmo volume do processo da interface: os ficheiros que um workflow
+      # produz são lidos pelo outro processo, e com volumes separados não
+      # seriam encontrados.
+      - blobs:/dados/blobs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [autoyetu]
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: autoyetu-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-autoyetu}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definir POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-autoyetu}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-autoyetu} -d ${POSTGRES_DB:-autoyetu}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks: [autoyetu]
+
+  redis:
+    image: redis:7-alpine
+    container_name: autoyetu-redis
+    restart: unless-stopped
+    # A cache guarda a fila de trabalho, os bloqueios de execução e o registo de
+    # idempotência de que depende a retoma sem repetição. O appendonly liga a
+    # persistência por registo de operações, para que um reinício não perca essa
+    # informação. É por isso que aqui não se usa a configuração predefinida.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [autoyetu]
+
+volumes:
+  pgdata:
+  redisdata:
+  blobs:
+
+networks:
+  autoyetu:
+    driver: bridge
