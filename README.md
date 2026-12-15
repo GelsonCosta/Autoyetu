@@ -45,3 +45,7 @@ ngrok http --url=lemur-communal-grossly.ngrok-free.app 8080
 https://lemur-communal-grossly.ngrok-free.app
 
 https://developers.facebook.com/apps/1605830601236072/use_cases/customize/wa-configurations-v2/?business_id=1776852406833047&use_case_enum=WHATSAPP_BUSINESS_MESSAGING&selected_tab=wa-configurations-v2&product_route=whatsapp-business
+
+## Licença
+
+Distribuído sob a Apache License 2.0. Ver o ficheiro [LICENSE](LICENSE).
