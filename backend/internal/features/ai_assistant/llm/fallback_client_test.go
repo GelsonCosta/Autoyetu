@@ -158,7 +158,7 @@ func TestExtractCredentialSecretRejectsUnrecognisedPayloads(t *testing.T) {
 
 func TestLooksLikeAPIKey(t *testing.T) {
 	cases := map[string]bool{
-		"sk-33ba82a00e5140d1927cec3dcd3d3513": true,
+		"sk-0123456789abcdef0123456789abcdef": true,
 		"":                                    false,
 		"curta":                               false,
 		`{"json":"blob"}`:                     false,

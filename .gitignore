@@ -64,3 +64,6 @@ amg/
 # Gerados pelos testes e pelo gerador do docx
 backend/internal/integrations/*/data/blobs/
 __pycache__/
+
+# Notas pessoais de desenvolvimento (fora do repositório)
+*.local.md
