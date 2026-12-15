@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -24,9 +25,11 @@ func (h *Handler) CreateSchedule(c *gin.Context) {
 		return
 	}
 
-	sched, err := h.service.CreateSchedule(workflowID, req.CronExpr)
+	sched, err := h.service.CreateSchedule(workflowID, c.GetString("workspaceID"), req.CronExpr)
 	if err != nil {
-		if err.Error() == "expressão cron inválida" {
+		if errors.Is(err, ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		} else if err.Error() == "expressão cron inválida" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		} else {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao criar agendamento"})
@@ -40,7 +43,11 @@ func (h *Handler) CreateSchedule(c *gin.Context) {
 func (h *Handler) DeleteSchedule(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.service.DeleteSchedule(id); err != nil {
+	if err := h.service.DeleteSchedule(id, c.GetString("workspaceID")); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "agendamento não encontrado"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "falha ao eliminar agendamento"})
 		return
 	}

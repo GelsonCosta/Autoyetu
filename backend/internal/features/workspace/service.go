@@ -83,6 +83,27 @@ func (s *Service) Invite(workspaceID, inviterRole string, req InviteMemberReques
 	return &member, nil
 }
 
+// RoleIn devolve o papel do utilizador no workspace indicado. As rotas
+// /workspaces/:id/... recebem o workspace no URL, que pode não ser o que o
+// middleware resolveu para o pedido; por isso o papel tem de ser lido aqui, da
+// pertença a esse workspace, e não do contexto. Um administrador de plataforma
+// é tratado como admin em qualquer workspace, como no WorkspaceResolver.
+func (s *Service) RoleIn(workspaceID string, userID uint, platformRole string) (string, error) {
+	if platformRole == "admin" {
+		var n int64
+		s.db.Model(&model.Workspace{}).Where("id = ?", workspaceID).Count(&n)
+		if n == 0 {
+			return "", errors.New("workspace não encontrado")
+		}
+		return "admin", nil
+	}
+	var member model.WorkspaceMember
+	if err := s.db.Where("workspace_id = ? AND user_id = ?", workspaceID, userID).First(&member).Error; err != nil {
+		return "", errors.New("workspace não encontrado")
+	}
+	return member.Role, nil
+}
+
 func (s *Service) ListMembers(workspaceID string) ([]model.WorkspaceMember, error) {
 	var members []model.WorkspaceMember
 	err := s.db.Preload("User").Where("workspace_id = ?", workspaceID).Find(&members).Error

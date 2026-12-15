@@ -144,7 +144,15 @@ func (s *Service) Update(id, workspaceID string, req UpdateFolderRequest) (*mode
 	return &folder, nil
 }
 
+// ErrFolderNotFound: a pasta não existe no workspace de quem pede.
+var ErrFolderNotFound = errors.New("pasta não encontrada")
+
 func (s *Service) Delete(id, workspaceID string) error {
+	var n int64
+	s.db.Model(&model.Folder{}).Where("id = ? AND workspace_id = ?", id, workspaceID).Count(&n)
+	if n == 0 {
+		return ErrFolderNotFound
+	}
 	s.db.Model(&model.Workflow{}).Where("folder_id = ? AND workspace_id = ?", id, workspaceID).Update("folder_id", nil)
 	s.db.Model(&model.CustomNode{}).Where("folder_id = ? AND workspace_id = ?", id, workspaceID).Update("folder_id", nil)
 	s.db.Model(&model.Folder{}).Where("parent_folder_id = ? AND workspace_id = ?", id, workspaceID).Update("parent_folder_id", nil)

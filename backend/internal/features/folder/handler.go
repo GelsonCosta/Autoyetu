@@ -1,6 +1,7 @@
 package folder
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -90,6 +91,10 @@ func (h *Handler) Delete(c *gin.Context) {
 	id := c.Param("id")
 
 	if err := h.service.Delete(id, workspaceID); err != nil {
+		if errors.Is(err, ErrFolderNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Pasta não encontrada"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Falha ao eliminar pasta"})
 		return
 	}

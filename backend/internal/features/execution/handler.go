@@ -667,12 +667,13 @@ func (h *Handler) TestSingleNode(c *gin.Context) {
 func (h *Handler) RetryFromNode(c *gin.Context) {
 	executionID := c.Param("id")
 	targetNodeID := c.Param("nodeId")
-	userIDVal, exists := c.Get("user_id")
-	if !exists {
+	// O middleware de autenticação guarda o utilizador em "userID". Esta função lia
+	// "user_id", que nunca existe, e respondia 401 a toda a gente.
+	userID := c.GetUint("userID")
+	if userID == 0 {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "não autorizado"})
 		return
 	}
-	userID := userIDVal.(uint)
 
 	// 1. Carrega a execução original
 	var originalExec model.Execution
@@ -682,9 +683,11 @@ func (h *Handler) RetryFromNode(c *gin.Context) {
 	}
 
 	// 2. Carrega o workflow
+	// A execução só é visível se o seu workflow pertencer ao workspace de quem pede;
+	// a mesma resposta para "não existe" e "é de outro workspace".
 	var workflow model.Workflow
-	if err := h.db.Where("id = ?", originalExec.WorkflowID).First(&workflow).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+	if err := h.db.Where("id = ? AND workspace_id = ?", originalExec.WorkflowID, c.GetString("workspaceID")).First(&workflow).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "execução original não encontrada"})
 		return
 	}
 

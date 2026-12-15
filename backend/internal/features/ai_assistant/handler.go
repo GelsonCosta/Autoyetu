@@ -66,11 +66,21 @@ func (h *Handler) ChatStream(c *gin.Context) {
 		return
 	}
 
-	if req.WorkspaceID == "" {
-		req.WorkspaceID = workspaceID
-	}
+	// O workspace vem sempre do middleware, que já verificou a pertença. Aceitar o
+	// do corpo deixava um utilizador usar as credenciais de outro workspace.
+	req.WorkspaceID = workspaceID
 	if req.WorkflowID == "" {
 		req.WorkflowID = workflowID
+	}
+	if req.WorkflowID != "" && !h.service.WorkflowInWorkspace(req.WorkflowID, workspaceID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
+	if req.ConversationID != "" {
+		if exists, ok := h.service.ConversationInWorkspace(req.ConversationID, workspaceID); exists && !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "conversa não encontrada"})
+			return
+		}
 	}
 
 	// Prepare Server-Sent Events headers
@@ -186,6 +196,10 @@ func (h *Handler) ListConversations(c *gin.Context) {
 	if workflowID == "" {
 		workflowID = c.Query("workflowId")
 	}
+	if !h.service.WorkflowInWorkspace(workflowID, c.GetString("workspaceID")) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow não encontrado"})
+		return
+	}
 
 	convs, err := h.service.conversationRepo.ListConversations(c.Request.Context(), domain.ConversationScope{
 		Kind:       model.ConversationScopeWorkflow,
@@ -201,6 +215,9 @@ func (h *Handler) ListConversations(c *gin.Context) {
 // GetConversation returns the message history of a specific session
 func (h *Handler) GetConversation(c *gin.Context) {
 	conversationID := c.Param("conversationId")
+	if !h.conversaDoWorkspace(c, conversationID) {
+		return
+	}
 	msgs, err := h.service.conversationRepo.GetConversationHistory(c.Request.Context(), conversationID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -222,6 +239,9 @@ type RewindRequest struct {
 // restore, so the editor can travel back in the conversation exactly like a chat rewind.
 func (h *Handler) RewindConversation(c *gin.Context) {
 	conversationID := c.Param("conversationId")
+	if !h.conversaDoWorkspace(c, conversationID) {
+		return
+	}
 
 	var req RewindRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -252,6 +272,17 @@ func (h *Handler) RewindConversation(c *gin.Context) {
 		"canvas":  message.Canvas,
 		"plan":    message.Plan,
 	})
+}
+
+// conversaDoWorkspace responde 404 e devolve false quando a conversa não existe ou
+// é de outro workspace: ler ou rebobinar uma conversa alheia não pode depender
+// apenas de conhecer o seu identificador.
+func (h *Handler) conversaDoWorkspace(c *gin.Context, conversationID string) bool {
+	if _, ok := h.service.ConversationInWorkspace(conversationID, c.GetString("workspaceID")); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "conversa não encontrada"})
+		return false
+	}
+	return true
 }
 
 // Metrics exposes the copilot telemetry counters.

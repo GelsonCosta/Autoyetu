@@ -3,6 +3,7 @@ package credential
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -93,7 +94,7 @@ func (h *Handler) Update(c *gin.Context) {
 		Type:  req.Type,
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(estadoDoErro(err, http.StatusInternalServerError), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -106,7 +107,7 @@ func (h *Handler) Delete(c *gin.Context) {
 
 	res, err := h.service.Delete(id, workspaceID)
 	if err != nil {
-		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		c.JSON(estadoDoErro(err, http.StatusForbidden), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -126,7 +127,7 @@ func (h *Handler) Restore(c *gin.Context) {
 	id := c.Param("id")
 
 	if err := h.service.Restore(id, workspaceID); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(estadoDoErro(err, http.StatusBadRequest), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -139,7 +140,7 @@ func (h *Handler) Reconnect(c *gin.Context) {
 
 	authURL, err := h.service.GetReconnectURL(workspaceID, id)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(estadoDoErro(err, http.StatusBadRequest), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -152,7 +153,7 @@ func (h *Handler) Test(c *gin.Context) {
 
 	valid, msg, err := h.service.Test(workspaceID, id)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(estadoDoErro(err, http.StatusBadRequest), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -160,4 +161,14 @@ func (h *Handler) Test(c *gin.Context) {
 		"valid":   valid,
 		"message": msg,
 	})
+}
+
+// estadoDoErro devolve 404 para uma credencial que não existe no workspace de quem
+// pede (o serviço filtra por workspace e responde "credencial não encontrada"), e
+// o código indicado para os restantes erros.
+func estadoDoErro(err error, padrao int) int {
+	if strings.Contains(err.Error(), "não encontrada") {
+		return http.StatusNotFound
+	}
+	return padrao
 }

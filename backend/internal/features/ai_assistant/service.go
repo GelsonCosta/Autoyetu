@@ -51,6 +51,30 @@ type Service struct {
 var _ domain.IAssistantService = (*Service)(nil)
 
 // NewService creates a new configured Service
+// WorkflowInWorkspace diz se o workflow pertence ao workspace. Sem base de dados
+// (testes unitários do copiloto) não há nada a verificar.
+func (s *Service) WorkflowInWorkspace(workflowID, workspaceID string) bool {
+	if s.db == nil {
+		return true
+	}
+	var n int64
+	s.db.Model(&model.Workflow{}).Where("id = ? AND workspace_id = ?", workflowID, workspaceID).Count(&n)
+	return n > 0
+}
+
+// ConversationInWorkspace diz se a conversa existe e pertence ao workspace.
+// Uma conversa que ainda não existe devolve (false, false): o chat pode criá-la.
+func (s *Service) ConversationInWorkspace(conversationID, workspaceID string) (exists bool, ok bool) {
+	if s.db == nil {
+		return false, true
+	}
+	var conv model.AIConversation
+	if err := s.db.Select("id", "workspace_id").Where("id = ?", conversationID).First(&conv).Error; err != nil {
+		return false, false
+	}
+	return true, conv.WorkspaceID == workspaceID
+}
+
 func NewService(db *gorm.DB) *Service {
 	catProvider := catalog.NewCatalogProvider()
 	return &Service{

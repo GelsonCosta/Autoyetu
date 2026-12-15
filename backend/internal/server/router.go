@@ -68,7 +68,7 @@ func SetupRouter(app *app.Components) *gin.Engine {
 	workflowService := workflow.NewService(app.DB, app.Scheduler, app.NodeRegistry)
 	executionService := execution.NewService(app.DB, app.WorkerPool, app.Engine)
 	webhookService := webhook.NewService(app.DB, app.Engine, app.WorkerPool, app.WsHub, app.NodeRegistry)
-	scheduleService := schedule.NewService(app.Scheduler)
+	scheduleService := schedule.NewService(app.Scheduler, app.DB)
 	credentialService := credential.NewService(app.DB)
 	oauthAppService := oauth_app.NewService(app.DB, app.WsHub)
 	customNodeService := custom_node.NewService(app.DB, app.NodeRegistry, app.Engine)

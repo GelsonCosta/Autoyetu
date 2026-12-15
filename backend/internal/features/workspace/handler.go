@@ -48,9 +48,25 @@ func (h *Handler) Create(c *gin.Context) {
 }
 
 // Invite - Convida um utilizador (por email) para um Workspace
+// papelNoWorkspace lê o papel de quem pede no workspace do URL. Responde 404, e
+// devolve false, se não for membro: o mesmo que para um workspace inexistente.
+func (h *Handler) papelNoWorkspace(c *gin.Context, workspaceID string) (string, bool) {
+	platformRole, _ := c.Get("userRole")
+	roleStr, _ := platformRole.(string)
+	role, err := h.service.RoleIn(workspaceID, c.GetUint("userID"), roleStr)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Workspace não encontrado"})
+		return "", false
+	}
+	return role, true
+}
+
 func (h *Handler) Invite(c *gin.Context) {
 	workspaceID := c.Param("id")
-	inviterRole := c.GetString("workspaceRole")
+	inviterRole, ok := h.papelNoWorkspace(c, workspaceID)
+	if !ok {
+		return
+	}
 
 	var req InviteMemberRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -78,6 +94,9 @@ func (h *Handler) Invite(c *gin.Context) {
 // ListMembers - Lista os membros de um workspace
 func (h *Handler) ListMembers(c *gin.Context) {
 	workspaceID := c.Param("id")
+	if _, ok := h.papelNoWorkspace(c, workspaceID); !ok {
+		return
+	}
 
 	members, err := h.service.ListMembers(workspaceID)
 	if err != nil {
@@ -92,7 +111,10 @@ func (h *Handler) ListMembers(c *gin.Context) {
 func (h *Handler) UpdateMemberRole(c *gin.Context) {
 	workspaceID := c.Param("id")
 	userIDStr := c.Param("userId")
-	inviterRole := c.GetString("workspaceRole")
+	inviterRole, ok := h.papelNoWorkspace(c, workspaceID)
+	if !ok {
+		return
+	}
 
 	var req UpdateMemberRoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
