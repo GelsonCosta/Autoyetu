@@ -1,0 +1,25 @@
+{
+  "id": "BenchCsvN8n0001",
+  "name": "Bench CSV n8n (nós de origem)",
+  "active": false,
+  "settings": {"executionOrder": "v1"},
+  "nodes": [
+    {"id": "6a1f0c2e-0001-4c1e-9d10-000000000001", "name": "Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2,
+     "position": [0, 0], "webhookId": "6a1f0c2e-0001-4c1e-9d10-0000000000aa",
+     "parameters": {"httpMethod": "POST", "path": "bench-csv", "responseMode": "responseNode", "options": {}}},
+    {"id": "6a1f0c2e-0001-4c1e-9d10-000000000002", "name": "Obter CSV", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2,
+     "position": [220, 0],
+     "parameters": {"url": "http://host.docker.internal:9096/vendas.csv",
+                    "options": {"response": {"response": {"responseFormat": "file"}}, "timeout": 30000}}},
+    {"id": "6a1f0c2e-0001-4c1e-9d10-000000000003", "name": "Ler CSV", "type": "n8n-nodes-base.extractFromFile", "typeVersion": 1,
+     "position": [440, 0], "parameters": {"operation": "csv", "options": {}}},
+    {"id": "6a1f0c2e-0001-4c1e-9d10-000000000004", "name": "Resposta", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1,
+     "position": [660, 0],
+     "parameters": {"respondWith": "text", "responseBody": "={\"linhas\": {{ $input.all().length }}}", "options": {}}}
+  ],
+  "connections": {
+    "Webhook": {"main": [[{"node": "Obter CSV", "type": "main", "index": 0}]]},
+    "Obter CSV": {"main": [[{"node": "Ler CSV", "type": "main", "index": 0}]]},
+    "Ler CSV": {"main": [[{"node": "Resposta", "type": "main", "index": 0}]]}
+  }
+}

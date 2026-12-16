@@ -218,7 +218,7 @@ func executeTransferList(ctx context.Context, params orchestrator.ExecutorParams
 		})
 	}
 
-	return setPathInContext(params.Context, transferVarName(params.Data, defaultVarName), map[string]any{
+	return setPathInContext(map[string]any{}, transferVarName(params.Data, defaultVarName), map[string]any{
 		"files": items,
 		"count": len(items),
 	}), nil
@@ -271,7 +271,7 @@ func executeTransferDownload(ctx context.Context, params orchestrator.ExecutorPa
 		return nil, fmt.Errorf("falha ao guardar %q no storage: %w", remotePath, err)
 	}
 
-	result := setPathInContext(params.Context, transferVarName(params.Data, defaultVarName), map[string]any{
+	result := setPathInContext(map[string]any{}, transferVarName(params.Data, defaultVarName), map[string]any{
 		"fileName":   binary.FileName,
 		"fileSize":   binary.FileSize,
 		"remotePath": remotePath,
@@ -333,7 +333,7 @@ func executeTransferUpload(ctx context.Context, params orchestrator.ExecutorPara
 		return nil, fmt.Errorf("falha ao enviar para %q em %s: %w", remotePath, cfg.address(), redactSecret(err, cfg.password))
 	}
 
-	return setPathInContext(params.Context, transferVarName(params.Data, defaultVarName), map[string]any{
+	return setPathInContext(map[string]any{}, transferVarName(params.Data, defaultVarName), map[string]any{
 		"remotePath": remotePath,
 		"fileSize":   counter.total,
 		"success":    true,

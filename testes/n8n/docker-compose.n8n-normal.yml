@@ -1,0 +1,10 @@
+# n8n em modo normal (C29): um único processo executa os fluxos, sem workers.
+# O orçamento de memória mantém-se em 2048 MiB: n8n-db 256 + n8n-redis 64 +
+# n8n-main 1728. Subir só n8n-db, n8n-redis e n8n-main.
+services:
+  n8n-main:
+    mem_limit: 1728m
+    environment:
+      EXECUTIONS_MODE: regular
+      OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS: "false"
+      NODE_OPTIONS: "--max-old-space-size=1280"

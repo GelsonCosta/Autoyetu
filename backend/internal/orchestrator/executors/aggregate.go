@@ -29,7 +29,7 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 
 	switch operation {
 	case "count":
-		return setPathInContext(params.Context, varName, map[string]any{
+		return setPathInContext(map[string]any{}, varName, map[string]any{
 			"count": count,
 		}), nil
 
@@ -70,7 +70,7 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 			resultVal = maxVal
 		}
 
-		return setPathInContext(params.Context, varName, map[string]any{
+		return setPathInContext(map[string]any{}, varName, map[string]any{
 			"value": resultVal,
 			"count": numericCount,
 			"sum":   sum,
@@ -86,7 +86,7 @@ func AggregateExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 				aggregatedList = append(aggregatedList, item)
 			}
 		}
-		return setPathInContext(params.Context, varName, map[string]any{
+		return setPathInContext(map[string]any{}, varName, map[string]any{
 			"aggregatedList": aggregatedList,
 			"count":          count,
 		}), nil

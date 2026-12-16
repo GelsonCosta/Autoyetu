@@ -1,0 +1,72 @@
+{
+ "config": "n8nq1",
+ "nome": "n8n modo fila, 1 vCPU",
+ "data": "2026-12-16 07:55",
+ "n": 50,
+ "timeout_s": 60.0,
+ "aquecimento": 5,
+ "arranques_s": [
+  76.09,
+  81.24,
+  70.62
+ ],
+ "repouso_mib": 769.8,
+ "repouso_por_contentor": {
+  "n8n-main": 262.3,
+  "n8n-worker-1": 226.0,
+  "n8n-worker-2": 246.8,
+  "n8n-db": 30.47,
+  "n8n-redis": 4.68
+ },
+ "csv": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 32.686,
+   "debito": 1.53,
+   "lat_med_s": 18.28,
+   "lat_max_s": 32.551,
+   "erros": []
+  },
+  {
+   "ok": 40,
+   "falhas": 10,
+   "total_s": 60.125,
+   "debito": 0.67,
+   "lat_med_s": 21.54,
+   "lat_max_s": 58.708,
+   "erros": [
+    "TimeoutError: timed out"
+   ]
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 47.35,
+   "debito": 1.06,
+   "lat_med_s": 31.992,
+   "lat_max_s": 47.234,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 46.431,
+   "debito": 1.08,
+   "lat_med_s": 22.205,
+   "lat_max_s": 46.327,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 38.159,
+   "debito": 1.31,
+   "lat_med_s": 18.552,
+   "lat_max_s": 38.023,
+   "erros": []
+  }
+ ],
+ "pico_csv_mib": 1156.07,
+ "amostras_csv": 116
+}

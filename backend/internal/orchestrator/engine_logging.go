@@ -142,3 +142,11 @@ func (e *Engine) persistNodeIO(execID, nodeID string, runIndex int, inputItems [
 	}
 	e.asyncLogger.EnqueueNodeIO(&ioData)
 }
+
+// lightLogDetails é o que fica no registo de um nó que correu bem numa execução leve: só a
+// indicação de que a saída não foi gravada, para o ecrã de execuções não parecer vazio por erro.
+func lightLogDetails() map[string]any {
+	return map[string]any{
+		"info": "Saída não gravada: execução leve (ENGINE_LIGHT_EXECUTIONS). Os erros são gravados por inteiro.",
+	}
+}

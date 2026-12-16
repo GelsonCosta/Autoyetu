@@ -119,7 +119,7 @@ func XMLParseExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 		varName = "xml"
 	}
 
-	return setPathInContext(params.Context, varName, map[string]any{
+	return setPathInContext(map[string]any{}, varName, map[string]any{
 		"data": parsed,
 		"root": rootName,
 	}), nil
@@ -242,7 +242,7 @@ func XMLBuildExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 		varName = "xml"
 	}
 
-	return setPathInContext(params.Context, varName, map[string]any{
+	return setPathInContext(map[string]any{}, varName, map[string]any{
 		"xml":  document,
 		"root": usedRoot,
 	}), nil

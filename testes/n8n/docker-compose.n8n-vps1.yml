@@ -1,0 +1,12 @@
+# Ensaio VPS1 (C32): toda a pilha do n8n num só processador lógico.
+services:
+  n8n-db:
+    cpuset: "0"
+  n8n-redis:
+    cpuset: "0"
+  n8n-main:
+    cpuset: "0"
+  n8n-worker-1:
+    cpuset: "0"
+  n8n-worker-2:
+    cpuset: "0"

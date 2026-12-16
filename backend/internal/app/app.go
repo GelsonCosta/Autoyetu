@@ -90,6 +90,7 @@ func Bootstrap(cfg *config.Config, isWorker bool) (*Components, func(), error) {
 	// 7. Orchestrator Engine
 	engine := orchestrator.NewEngine(db, cfg.MaxNodeRunsLogged, cfg.MaxNodeOutputsRetained)
 	engine.SetDurableSteps(cfg.DurableSteps)
+	engine.SetLightExecutions(cfg.LightExecutions)
 	engine.SetCustomExecutorFactory(func(cnType model.CustomNodeType, config []byte) orchestrator.Executor {
 		sType := strings.ToUpper(strings.TrimSpace(string(cnType)))
 		switch sType {

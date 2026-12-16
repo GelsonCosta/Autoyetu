@@ -60,10 +60,13 @@ type ExecutionOptions struct {
 	SkipTriggerCheck bool                       `json:"skip_trigger_check,omitempty"`
 	IsTest           bool                       `json:"is_test,omitempty"`
 	PersistenceMode  string                     `json:"persistence_mode,omitempty"`
-	Version          int                        `json:"version,omitempty"`
-	IsFreshJob       bool                       `json:"is_fresh_job,omitempty"`
-	StartNodeID      string                     `json:"start_node_id,omitempty"`
-	Streaming        bool                       `json:"streaming,omitempty"`
+	// LightLogs omite do registo a saída dos nós que correm bem (modo leve). Os erros continuam
+	// a ser gravados com todos os detalhes.
+	LightLogs   bool   `json:"light_logs,omitempty"`
+	Version     int    `json:"version,omitempty"`
+	IsFreshJob  bool   `json:"is_fresh_job,omitempty"`
+	StartNodeID string `json:"start_node_id,omitempty"`
+	Streaming   bool   `json:"streaming,omitempty"`
 }
 
 // ParsePinnedData converts any arbitrary JSON value into a standardized WorkflowContext map.
@@ -137,6 +140,10 @@ type Engine struct {
 	// concluído, mesmo nas execuções normais. Ver config.DurableSteps.
 	durableSteps bool
 
+	// lightExecutions troca, nas execuções normais, a persistência por passo pela execução em
+	// memória e deixa de gravar a saída dos nós que correm bem. Ver config.LightExecutions.
+	lightExecutions bool
+
 	topoCache             sync.Map
 	customExecutorFactory func(cnType model.CustomNodeType, config []byte) Executor
 	mu                    sync.RWMutex
@@ -147,6 +154,14 @@ type Engine struct {
 // é o comportamento de melhor desempenho e o predefinido.
 func (e *Engine) SetDurableSteps(on bool) {
 	e.durableSteps = on
+}
+
+// SetLightExecutions liga o modo leve nas execuções normais (fila, webhooks, agendamentos):
+// sem cache de passos nem resultados em PostgreSQL, e sem a saída dos nós que correm bem no
+// registo. Tem um preço: uma execução leve interrompida a meio é retomada desde o início e repete
+// os passos já feitos. ENGINE_DURABLE_STEPS, se também estiver ligado, prevalece.
+func (e *Engine) SetLightExecutions(on bool) {
+	e.lightExecutions = on
 }
 
 func NewEngine(db *gorm.DB, maxNodeRunsLogged, maxNodeOutputsRetained int) *Engine {
@@ -221,13 +236,7 @@ func (e *Engine) ExecuteWithOptions(
 	// consulta desse registo na retoma e a limpeza no fim. Dispersar a decisão
 	// por cada um desses pontos é como se chega a um estado em que se grava mas
 	// não se lê, ou se lê mas não se grava.
-	if e.durableSteps {
-		options.PersistenceMode = PersistencePostgres
-	}
-
-	if options.PersistenceMode == "" {
-		options.PersistenceMode = PersistencePostgres
-	}
+	e.applyPersistenceMode(&options)
 
 	if options.PinnedData == nil {
 		options.PinnedData = make(map[string]WorkflowContext)
@@ -531,6 +540,19 @@ func (e *Engine) ExecuteWithOptions(
 
 	e.updateExecutionState(execID, sm.Status, nil, outputBytes, time.Since(workflowStartTime).Milliseconds())
 
+	if execID != "" && options.Mode != "single" && options.PersistenceMode != PersistenceInMemory {
+		go func(execID string) {
+			// A cache de cada passo é escrita numa goroutine (WarmCache, até 5 s); a segunda
+			// passagem apanha uma escrita que chegue depois da primeira.
+			for _, espera := range []time.Duration{0, 6 * time.Second} {
+				time.Sleep(espera)
+				cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = state.idempotencyMgr.ClearStepCache(cacheCtx, execID)
+				cancel()
+			}
+		}(execID)
+	}
+
 	if execID != "" && options.Mode != "single" && options.PersistenceMode == PersistencePostgres {
 		go func(execID string) {
 			cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -661,4 +683,22 @@ func (e *Engine) ExecuteSubWorkflowSync(
 	})
 
 	return outCtx, nil
+}
+
+// applyPersistenceMode decide, num único ponto, onde ficam os resultados de cada passo.
+func (e *Engine) applyPersistenceMode(o *ExecutionOptions) {
+	if e.durableSteps {
+		o.PersistenceMode = PersistencePostgres
+	}
+
+	// O modo leve só se aplica a execuções completas e reais: os testes no editor (IsTest) e as
+	// execuções parciais (Mode) precisam da saída de cada nó para a mostrar.
+	if e.lightExecutions && !e.durableSteps && o.PersistenceMode == "" && !o.IsTest && o.Mode == "" {
+		o.PersistenceMode = PersistenceInMemory
+		o.LightLogs = true
+	}
+
+	if o.PersistenceMode == "" {
+		o.PersistenceMode = PersistencePostgres
+	}
 }

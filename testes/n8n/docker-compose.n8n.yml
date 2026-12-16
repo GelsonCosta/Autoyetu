@@ -35,7 +35,7 @@ services:
     networks: [n8nnet]
 
   n8n-main:
-    image: docker.n8n.io/n8nio/n8n:latest
+    image: docker.n8n.io/n8nio/n8n:2.31.6@sha256:3c07c723326dd72e46a6969181c66a75260b7a204b9b77ba1ece6d594489c684
     container_name: n8n-main
     cpuset: "0,1"
     mem_limit: 768m
@@ -76,7 +76,7 @@ services:
     networks: [n8nnet]
 
   n8n-worker-1:
-    image: docker.n8n.io/n8nio/n8n:latest
+    image: docker.n8n.io/n8nio/n8n:2.31.6@sha256:3c07c723326dd72e46a6969181c66a75260b7a204b9b77ba1ece6d594489c684
     container_name: n8n-worker-1
     command: ["worker", "--concurrency=5"]
     cpuset: "0,1"
@@ -102,7 +102,7 @@ services:
     networks: [n8nnet]
 
   n8n-worker-2:
-    image: docker.n8n.io/n8nio/n8n:latest
+    image: docker.n8n.io/n8nio/n8n:2.31.6@sha256:3c07c723326dd72e46a6969181c66a75260b7a204b9b77ba1ece6d594489c684
     container_name: n8n-worker-2
     command: ["worker", "--concurrency=5"]
     cpuset: "0,1"

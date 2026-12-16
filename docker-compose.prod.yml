@@ -67,6 +67,7 @@ services:
       # Gravação durável do resultado de cada passo. Desligado, a idempotência
       # vive apenas no Redis; ligado, cada passo é também gravado em PostgreSQL.
       ENGINE_DURABLE_STEPS: ${ENGINE_DURABLE_STEPS:-false}
+      ENGINE_LIGHT_EXECUTIONS: ${ENGINE_LIGHT_EXECUTIONS:-false}
 
       # Limite de pedidos por minuto ao endpoint que desencadeia execuções.
       EXECUTE_RATE_LIMIT: ${EXECUTE_RATE_LIMIT:-100}
@@ -135,6 +136,7 @@ services:
       RECOVERY_INTERVAL: ${RECOVERY_INTERVAL:-15s}
       QUEUE_STALE_AFTER: ${QUEUE_STALE_AFTER:-10m}
       ENGINE_DURABLE_STEPS: ${ENGINE_DURABLE_STEPS:-false}
+      ENGINE_LIGHT_EXECUTIONS: ${ENGINE_LIGHT_EXECUTIONS:-false}
       AUTOYETU_BLOB_DIR: /dados/blobs
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     volumes:

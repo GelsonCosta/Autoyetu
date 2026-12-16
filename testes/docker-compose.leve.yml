@@ -1,0 +1,9 @@
+# Modo leve do Autoyetu (ENGINE_LIGHT_EXECUTIONS): execuções normais em memória, sem cache
+# de passos, e registo só com a saída dos nós que falham. Usar sobre os limites de ensaio.
+services:
+  api:
+    environment:
+      ENGINE_LIGHT_EXECUTIONS: "true"
+  worker:
+    environment:
+      ENGINE_LIGHT_EXECUTIONS: "true"

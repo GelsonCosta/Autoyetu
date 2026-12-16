@@ -1,0 +1,89 @@
+{
+ "aut2": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 4.893,
+   "debito": 10.22,
+   "lat_med_s": 2.326,
+   "lat_max_s": 4.848,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 4.485,
+   "debito": 11.15,
+   "lat_med_s": 1.867,
+   "lat_max_s": 4.409,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 5.21,
+   "debito": 9.6,
+   "lat_med_s": 2.1,
+   "lat_max_s": 5.155,
+   "erros": []
+  }
+ ],
+ "n8nq2": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 6.644,
+   "debito": 7.53,
+   "lat_med_s": 4.446,
+   "lat_max_s": 6.554,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 7.102,
+   "debito": 7.04,
+   "lat_med_s": 5.328,
+   "lat_max_s": 6.97,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 5.156,
+   "debito": 9.7,
+   "lat_med_s": 3.598,
+   "lat_max_s": 5.027,
+   "erros": []
+  }
+ ],
+ "n8nr2": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 3.538,
+   "debito": 14.13,
+   "lat_med_s": 2.754,
+   "lat_max_s": 3.435,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 3.472,
+   "debito": 14.4,
+   "lat_med_s": 2.704,
+   "lat_max_s": 3.357,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 3.778,
+   "debito": 13.23,
+   "lat_med_s": 2.945,
+   "lat_max_s": 3.693,
+   "erros": []
+  }
+ ]
+}

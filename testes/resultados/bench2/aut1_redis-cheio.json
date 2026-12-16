@@ -1,0 +1,189 @@
+{
+ "config": "aut1",
+ "nome": "Autoyetu, 1 vCPU",
+ "data": "2026-12-16 07:21",
+ "n": 50,
+ "timeout_s": 60.0,
+ "aquecimento": 5,
+ "arranques_s": [
+  54.69,
+  28.59,
+  56.5
+ ],
+ "repouso_mib": 847.37,
+ "repouso_por_contentor": {
+  "autoyetu-api": 14.62,
+  "autoyetu-worker": 484.5,
+  "autoyetu-db": 303.5,
+  "autoyetu-redis": 254.3
+ },
+ "io": [
+  {
+   "ok": 4,
+   "falhas": 46,
+   "total_s": 38.408,
+   "debito": 0.1,
+   "lat_med_s": 20.475,
+   "lat_max_s": 29.767,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 24.371,
+   "debito": 2.05,
+   "lat_med_s": 12.759,
+   "lat_max_s": 24.362,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 28.565,
+   "debito": 1.75,
+   "lat_med_s": 12.905,
+   "lat_max_s": 28.552,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 13.373,
+   "debito": 3.74,
+   "lat_med_s": 7.314,
+   "lat_max_s": 13.367,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 14.318,
+   "debito": 3.49,
+   "lat_med_s": 13.638,
+   "lat_max_s": 14.312,
+   "erros": []
+  }
+ ],
+ "pico_io_mib": 1689.18,
+ "amostras_io": 70,
+ "cpu": [
+  {
+   "ok": 0,
+   "falhas": 50,
+   "total_s": 32.757,
+   "debito": 0.0,
+   "lat_med_s": null,
+   "lat_max_s": null,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  },
+  {
+   "ok": 8,
+   "falhas": 42,
+   "total_s": 34.148,
+   "debito": 0.23,
+   "lat_med_s": 18.927,
+   "lat_max_s": 20.839,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  },
+  {
+   "ok": 0,
+   "falhas": 50,
+   "total_s": 4.765,
+   "debito": 0.0,
+   "lat_med_s": null,
+   "lat_max_s": null,
+   "erros": [
+    "HTTPError: HTTP Error 503: Service Unavailable"
+   ]
+  },
+  {
+   "ok": 45,
+   "falhas": 5,
+   "total_s": 33.486,
+   "debito": 1.34,
+   "lat_med_s": 13.021,
+   "lat_max_s": 28.881,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  },
+  {
+   "ok": 45,
+   "falhas": 5,
+   "total_s": 30.316,
+   "debito": 1.48,
+   "lat_med_s": 17.912,
+   "lat_max_s": 28.347,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  }
+ ],
+ "pico_cpu_mib": 1587.68,
+ "amostras_cpu": 72,
+ "csv": [
+  {
+   "ok": 0,
+   "falhas": 50,
+   "total_s": 34.935,
+   "debito": 0.0,
+   "lat_med_s": null,
+   "lat_max_s": null,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  },
+  {
+   "ok": 0,
+   "falhas": 50,
+   "total_s": 14.415,
+   "debito": 0.0,
+   "lat_med_s": null,
+   "lat_max_s": null,
+   "erros": [
+    "HTTPError: HTTP Error 503: Service Unavailable"
+   ]
+  },
+  {
+   "ok": 0,
+   "falhas": 50,
+   "total_s": 10.208,
+   "debito": 0.0,
+   "lat_med_s": null,
+   "lat_max_s": null,
+   "erros": [
+    "HTTPError: HTTP Error 503: Service Unavailable"
+   ]
+  },
+  {
+   "ok": 0,
+   "falhas": 50,
+   "total_s": 33.79,
+   "debito": 0.0,
+   "lat_med_s": null,
+   "lat_max_s": null,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  },
+  {
+   "ok": 0,
+   "falhas": 50,
+   "total_s": 0.668,
+   "debito": 0.0,
+   "lat_med_s": null,
+   "lat_max_s": null,
+   "erros": [
+    "HTTPError: HTTP Error 500: Internal Server Error"
+   ]
+  }
+ ],
+ "pico_csv_mib": 1702.64,
+ "amostras_csv": 53
+}

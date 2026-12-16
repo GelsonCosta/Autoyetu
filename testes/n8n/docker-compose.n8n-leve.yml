@@ -1,0 +1,15 @@
+# Equivalente no n8n ao modo leve do Autoyetu: não guardar os dados das execuções que correm
+# bem (recomendação da documentação do n8n para desempenho). Os erros continuam a ser guardados.
+services:
+  n8n-main:
+    environment:
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_PROGRESS: "false"
+  n8n-worker-1:
+    environment:
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_PROGRESS: "false"
+  n8n-worker-2:
+    environment:
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_PROGRESS: "false"

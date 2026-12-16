@@ -1,0 +1,70 @@
+{
+ "config": "n8nr2",
+ "nome": "n8n modo normal, 2 vCPU",
+ "data": "2026-12-16 07:34",
+ "n": 50,
+ "timeout_s": 60.0,
+ "aquecimento": 5,
+ "arranques_s": [
+  72.5,
+  18.92,
+  34.29
+ ],
+ "repouso_mib": 348.18,
+ "repouso_por_contentor": {
+  "n8n-main": 317.6,
+  "n8n-db": 26.78,
+  "n8n-redis": 3.8
+ },
+ "csv": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 15.653,
+   "debito": 3.19,
+   "lat_med_s": 10.026,
+   "lat_max_s": 15.243,
+   "erros": []
+  },
+  {
+   "ok": 48,
+   "falhas": 2,
+   "total_s": 37.676,
+   "debito": 1.27,
+   "lat_med_s": 10.184,
+   "lat_max_s": 14.176,
+   "erros": [
+    "resultado inesperado: b''"
+   ]
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 9.357,
+   "debito": 5.34,
+   "lat_med_s": 6.064,
+   "lat_max_s": 9.144,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 20.239,
+   "debito": 2.47,
+   "lat_med_s": 11.393,
+   "lat_max_s": 20.146,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 16.003,
+   "debito": 3.12,
+   "lat_med_s": 12.575,
+   "lat_max_s": 15.878,
+   "erros": []
+  }
+ ],
+ "pico_csv_mib": 839.6,
+ "amostras_csv": 60
+}

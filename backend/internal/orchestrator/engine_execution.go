@@ -858,16 +858,20 @@ func (e *Engine) executeNodeSync(state *executionCtx, task ExecTask) []ExecTask 
 	}
 
 	if logEntry != nil && logEntry.Status == NodeStatusRunning {
+		var logDetails any = newContext
+		if state.options.LightLogs {
+			logDetails = lightLogDetails()
+		}
 		if fromCache {
 			e.finalizeLog(logEntry, NodeStatusSuccess, "info",
 				fmt.Sprintf("Node recuperado do cache idempotente (Run %d) — execução saltada", runIndex),
-				duration, newContext, "")
+				duration, logDetails, "")
 		} else if shouldStopHere {
-			e.finalizeLog(logEntry, NodeStatusSuccess, "info", "Execução parada aqui (modo "+state.options.Mode+")", duration, newContext, "")
+			e.finalizeLog(logEntry, NodeStatusSuccess, "info", "Execução parada aqui (modo "+state.options.Mode+")", duration, logDetails, "")
 		} else if len(activePorts) == 0 {
-			e.finalizeLog(logEntry, NodeStatusSuccess, "info", "Nenhum novo item encontrado (polling concluído sem novos eventos)", duration, newContext, "")
+			e.finalizeLog(logEntry, NodeStatusSuccess, "info", "Nenhum novo item encontrado (polling concluído sem novos eventos)", duration, logDetails, "")
 		} else {
-			e.finalizeLog(logEntry, NodeStatusSuccess, "success", "Node executado", duration, newContext, "")
+			e.finalizeLog(logEntry, NodeStatusSuccess, "success", "Node executado", duration, logDetails, "")
 		}
 	}
 

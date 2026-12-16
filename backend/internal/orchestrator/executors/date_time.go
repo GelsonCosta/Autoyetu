@@ -67,7 +67,7 @@ func DateTimeExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 		varName = "dateTime"
 	}
 
-	return setPathInContext(params.Context, varName, map[string]any{
+	return setPathInContext(map[string]any{}, varName, map[string]any{
 		"formattedDate": formatted,
 		"iso":           targetTime.Format(time.RFC3339),
 		"unix":          targetTime.Unix(),

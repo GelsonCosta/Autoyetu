@@ -1,0 +1,15 @@
+# Ensaio VPS1 (C32): toda a pilha do Autoyetu num só processador lógico.
+# Usar por cima de docker-compose.prod.yml e testes/docker-compose.limits.yml.
+services:
+  api:
+    cpuset: "0"
+    environment:
+      GOMAXPROCS: "1"
+  worker:
+    cpuset: "0"
+    environment:
+      GOMAXPROCS: "1"
+  postgres:
+    cpuset: "0"
+  redis:
+    cpuset: "0"

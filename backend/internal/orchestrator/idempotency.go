@@ -141,8 +141,33 @@ func (m *IdempotencyManager) WarmCache(ctx context.Context, execID, nodeID strin
 	}
 }
 
+// ClearStepCache apaga do Redis a cache de passos de uma execução que terminou com sucesso.
+//
+// Esta cache só serve para retomar uma execução interrompida sem repetir passos. Ficava com um
+// TTL de 7 dias mesmo depois do fim e, no modo por omissão, nada a apagava: um fluxo que mexe
+// em dados (um CSV de 5.000 linhas deixa cerca de 2 MB) enchia o Redis até o contentor ser
+// terminado por falta de memória. Depois do sucesso não há nada para retomar. As execuções que
+// falham mantêm a cache, para não mudar o que já existe à volta da repetição de nós.
+func (m *IdempotencyManager) ClearStepCache(ctx context.Context, execID string) error {
+	if redis.Client == nil || execID == "" {
+		return nil
+	}
+	iter := redis.Client.Scan(ctx, 0, "idem:"+execID+":*", 200).Iterator()
+	var keys []string
+	for iter.Next(ctx) {
+		keys = append(keys, iter.Val())
+	}
+	if err := iter.Err(); err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	return redis.Client.Del(ctx, keys...).Err()
+}
+
 // CleanupStepResults remove todos os StepResults de uma execução concluída do Postgres.
-// Não precisamos limpar o Redis manualmente, o TTL cuidará disso.
+// A cache no Redis apaga-se à parte, com ClearStepCache, e só após sucesso.
 func (m *IdempotencyManager) CleanupStepResults(ctx context.Context, execID string) error {
 	if m.db == nil {
 		return nil

@@ -1,0 +1,177 @@
+{
+ "config": "aut2",
+ "nome": "Autoyetu, 2 vCPU",
+ "data": "2026-12-16 07:11",
+ "n": 50,
+ "timeout_s": 60.0,
+ "aquecimento": 5,
+ "arranques_s": [
+  27.33,
+  17.41,
+  13.8
+ ],
+ "repouso_mib": 294.79,
+ "repouso_por_contentor": {
+  "autoyetu-api": 11.98,
+  "autoyetu-worker": 12.85,
+  "autoyetu-db": 46.06,
+  "autoyetu-redis": 223.6
+ },
+ "io": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.371,
+   "debito": 36.48,
+   "lat_med_s": 0.679,
+   "lat_max_s": 1.289,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.059,
+   "debito": 47.19,
+   "lat_med_s": 0.578,
+   "lat_max_s": 1.025,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 0.921,
+   "debito": 54.29,
+   "lat_med_s": 0.507,
+   "lat_max_s": 0.888,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.095,
+   "debito": 45.66,
+   "lat_med_s": 0.649,
+   "lat_max_s": 1.072,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.215,
+   "debito": 41.14,
+   "lat_med_s": 0.578,
+   "lat_max_s": 1.17,
+   "erros": []
+  }
+ ],
+ "pico_io_mib": 400.86,
+ "amostras_io": 16,
+ "cpu": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 6.509,
+   "debito": 7.68,
+   "lat_med_s": 3.002,
+   "lat_max_s": 6.461,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 5.142,
+   "debito": 9.72,
+   "lat_med_s": 2.791,
+   "lat_max_s": 5.114,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 6.299,
+   "debito": 7.94,
+   "lat_med_s": 3.346,
+   "lat_max_s": 6.275,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 7.707,
+   "debito": 6.49,
+   "lat_med_s": 3.507,
+   "lat_max_s": 7.675,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 6.922,
+   "debito": 7.22,
+   "lat_med_s": 4.116,
+   "lat_max_s": 6.853,
+   "erros": []
+  }
+ ],
+ "pico_cpu_mib": 428.98,
+ "amostras_cpu": 28,
+ "csv": [
+  {
+   "ok": 13,
+   "falhas": 37,
+   "total_s": 37.958,
+   "debito": 0.34,
+   "lat_med_s": 15.961,
+   "lat_max_s": 25.863,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  },
+  {
+   "ok": 0,
+   "falhas": 50,
+   "total_s": 30.682,
+   "debito": 0.0,
+   "lat_med_s": null,
+   "lat_max_s": null,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  },
+  {
+   "ok": 0,
+   "falhas": 50,
+   "total_s": 33.614,
+   "debito": 0.0,
+   "lat_med_s": null,
+   "lat_max_s": null,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  },
+  {
+   "ok": 0,
+   "falhas": 50,
+   "total_s": 31.831,
+   "debito": 0.0,
+   "lat_med_s": null,
+   "lat_max_s": null,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  },
+  {
+   "ok": 10,
+   "falhas": 40,
+   "total_s": 30.23,
+   "debito": 0.33,
+   "lat_med_s": 15.54,
+   "lat_max_s": 15.633,
+   "erros": [
+    "HTTPError: HTTP Error 504: Gateway Timeout"
+   ]
+  }
+ ],
+ "pico_csv_mib": 1503.02,
+ "amostras_csv": 81
+}

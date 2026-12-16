@@ -80,7 +80,7 @@ func RSSReadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (o
 
 	items := rssLimitItems(feed.items, maputil.GetInt(params.Data, "limit", 0))
 
-	return setPathInContext(params.Context, varName, rssOutput(feed, items)), nil
+	return setPathInContext(map[string]any{}, varName, rssOutput(feed, items)), nil
 }
 
 // rssDocument devolve o XML do feed: o que estiver no campo 'value', quando

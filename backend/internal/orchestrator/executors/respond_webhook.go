@@ -136,8 +136,15 @@ func RespondToWebhookExecutor(ctx context.Context, params orchestrator.ExecutorP
 		log.Printf("[RESPOND_TO_WEBHOOK] AVISO: redis.Client é nil, não foi possível publicar resposta!")
 	}
 
-	// 4. Retorna o contexto intacto com a porta de saída padrão ativada
-	// Isso permite que o workflow continue executando tarefas em background!
+	// 4. Passa adiante o item que recebeu, para o workflow poder continuar em background.
+	//
+	// Devolvia o contexto inteiro. Como a saída de cada nó é gravada no registo e na cache de
+	// passos, um fluxo com dados grandes gravava aqui várias cópias deles (o contexto expõe o
+	// mesmo item em json, $json, prev, $prev e items): 14 MB para um CSV de 280 KB.
+	if len(params.InputItems) > 0 && params.InputItems[0] != nil {
+		return orchestrator.WorkflowContext(params.InputItems[0]), nil
+	}
+	// Sem item de entrada (execução isolada do nó), o contexto é tudo o que há para passar.
 	if params.Context == nil {
 		return make(orchestrator.WorkflowContext), nil
 	}

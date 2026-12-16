@@ -94,7 +94,7 @@ func CryptoHashExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		varName = "hash"
 	}
 
-	return setPathInContext(params.Context, varName, map[string]any{
+	return setPathInContext(map[string]any{}, varName, map[string]any{
 		"hash":      digest,
 		"algorithm": strings.ToLower(algorithm),
 		"encoding":  strings.ToLower(encoding),
@@ -157,7 +157,7 @@ func CryptoHMACExecutor(ctx context.Context, params orchestrator.ExecutorParams)
 		varName = "hmac"
 	}
 
-	return setPathInContext(params.Context, varName, result), nil
+	return setPathInContext(map[string]any{}, varName, result), nil
 }
 
 // decodeSignature converte a assinatura recebida de volta para bytes, para que
@@ -234,7 +234,7 @@ func CryptoJWTSignExecutor(ctx context.Context, params orchestrator.ExecutorPara
 		varName = "jwt"
 	}
 
-	return setPathInContext(params.Context, varName, result), nil
+	return setPathInContext(map[string]any{}, varName, result), nil
 }
 
 // resolveSigningKey devolve a chave de assinatura: []byte para HS*, *rsa.PrivateKey para RS*.
@@ -303,7 +303,7 @@ func CryptoJWTVerifyExecutor(ctx context.Context, params orchestrator.ExecutorPa
 		}
 	}
 
-	return setPathInContext(params.Context, varName, result), nil
+	return setPathInContext(map[string]any{}, varName, result), nil
 }
 
 // resolveVerificationKey devolve a chave de verificação: []byte para HS*, *rsa.PublicKey para RS*.

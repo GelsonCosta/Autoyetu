@@ -1,0 +1,118 @@
+{
+ "config": "aut2",
+ "nome": "Autoyetu, 2 vCPU",
+ "data": "2026-12-16 01:35",
+ "n": 50,
+ "timeout_s": 60.0,
+ "aquecimento": 5,
+ "arranques_s": [
+  16.24,
+  13.15,
+  13.79
+ ],
+ "repouso_mib": 84.94,
+ "repouso_por_contentor": {
+  "autoyetu-api": 12.52,
+  "autoyetu-worker": 20.04,
+  "autoyetu-db": 47.12,
+  "autoyetu-redis": 5.26
+ },
+ "io": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.85,
+   "debito": 27.03,
+   "lat_med_s": 1.025,
+   "lat_max_s": 1.747,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.363,
+   "debito": 36.67,
+   "lat_med_s": 0.488,
+   "lat_max_s": 1.32,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.42,
+   "debito": 35.2,
+   "lat_med_s": 0.758,
+   "lat_max_s": 1.393,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.161,
+   "debito": 43.05,
+   "lat_med_s": 0.508,
+   "lat_max_s": 1.071,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.21,
+   "debito": 41.33,
+   "lat_med_s": 0.533,
+   "lat_max_s": 1.184,
+   "erros": []
+  }
+ ],
+ "pico_io_mib": 277.96,
+ "amostras_io": 16,
+ "cpu": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 5.742,
+   "debito": 8.71,
+   "lat_med_s": 2.442,
+   "lat_max_s": 5.662,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 4.99,
+   "debito": 10.02,
+   "lat_med_s": 2.323,
+   "lat_max_s": 4.952,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 4.677,
+   "debito": 10.69,
+   "lat_med_s": 1.936,
+   "lat_max_s": 4.646,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 4.497,
+   "debito": 11.12,
+   "lat_med_s": 1.956,
+   "lat_max_s": 4.46,
+   "erros": []
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 4.382,
+   "debito": 11.41,
+   "lat_med_s": 1.669,
+   "lat_max_s": 4.332,
+   "erros": []
+  }
+ ],
+ "pico_cpu_mib": 303.48,
+ "amostras_cpu": 25
+}

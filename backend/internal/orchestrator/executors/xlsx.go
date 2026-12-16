@@ -127,7 +127,7 @@ func XLSXReadExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 		varName = "xlsx"
 	}
 
-	return setPathInContext(params.Context, varName, map[string]any{
+	return setPathInContext(map[string]any{}, varName, map[string]any{
 		"rows":    rows,
 		"count":   len(rows),
 		"headers": headers,
@@ -388,7 +388,7 @@ func XLSXBuildExecutor(ctx context.Context, params orchestrator.ExecutorParams) 
 		varName = "xlsx"
 	}
 
-	result := setPathInContext(params.Context, varName, map[string]any{
+	result := setPathInContext(map[string]any{}, varName, map[string]any{
 		"fileName": binObj.FileName,
 		"fileSize": binObj.FileSize,
 		"rows":     len(rows),

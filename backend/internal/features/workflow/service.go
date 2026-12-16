@@ -578,36 +578,18 @@ func (s *Service) CacheWorkflowSnapshot(workflowID string, version int, snapshot
 	redis.Client.Set(context.Background(), key, snapshotBytes, 1*time.Hour)
 }
 
-func (s *Service) CacheWebhookConfig(workflowID string, wf model.Workflow, snapshotBytes []byte) {
+// CacheWebhookConfig invalida a configuração de webhook em cache após uma publicação.
+//
+// Antes gravava aqui uma versão reduzida da configuração, sem os caminhos nem as definições dos
+// nós. Como a entrada não expira e o serviço de webhooks a aceita tal como está, um workflow
+// acabado de publicar respondia 404 («não tem nenhum nó de Webhook Trigger») até alguém apagar a
+// chave à mão. Apagar a chave deixa o serviço de webhooks reconstruí-la, completa, no primeiro
+// pedido.
+func (s *Service) CacheWebhookConfig(workflowID string, _ model.Workflow, _ []byte) {
 	if redis.Client == nil {
 		return
 	}
-	var snapshot model.WorkflowSnapshot
-	_ = json.Unmarshal(snapshotBytes, &snapshot)
-
-	requireSig := false
-	hasRespondNode := false
-	for _, n := range snapshot.Nodes {
-		if n.Type == "WEBHOOK_TRIGGER" {
-			if val, ok := n.Data["requireSignature"].(bool); ok {
-				requireSig = val
-			}
-		}
-		if n.Type == "RESPOND_TO_WEBHOOK" {
-			hasRespondNode = true
-		}
-	}
-
-	cfg := map[string]any{
-		"active_version":     wf.ActiveVersion,
-		"webhook_secret":     wf.WebhookSecret,
-		"require_signature":  requireSig,
-		"has_respond_node":   hasRespondNode,
-		"created_by_user_id": wf.CreatedByUserID,
-		"workspace_id":       wf.WorkspaceID,
-	}
-	b, _ := json.Marshal(cfg)
-	redis.Client.Set(context.Background(), "wf:webhookcfg:v2:"+workflowID, b, 0)
+	redis.Client.Del(context.Background(), "wf:webhookcfg:v2:"+workflowID)
 }
 
 func (s *Service) SyncWorkflowScheduler(workflow model.Workflow, snapshotBytes []byte) {

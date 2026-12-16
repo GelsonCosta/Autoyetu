@@ -238,6 +238,11 @@ type Config struct {
 	// concluído não foi repetido em nenhum dos dois modos.
 	DurableSteps bool
 
+	// LightExecutions liga o modo leve (ENGINE_LIGHT_EXECUTIONS): as execuções normais correm
+	// em memória, sem cache de passos, e o registo deixa de guardar a saída dos nós que correm
+	// bem. Troca a retoma sem repetição por débito e memória. Desligado por omissão.
+	LightExecutions bool
+
 	RedisPoolSize int
 	DBPrepareStmt bool
 }
@@ -312,6 +317,7 @@ func Load() *Config {
 		RecoveryInterval:   getEnvDuration("RECOVERY_INTERVAL", 15*time.Second),
 		QueueStaleAfter:    getEnvDuration("QUEUE_STALE_AFTER", 10*time.Minute),
 		DurableSteps:       getEnvBool("ENGINE_DURABLE_STEPS", false),
+		LightExecutions:    getEnvBool("ENGINE_LIGHT_EXECUTIONS", false),
 
 		RedisPoolSize: getEnvInt("REDIS_POOL_SIZE", 25),
 		DBPrepareStmt: getEnvBool("DB_PREPARE_STMT", false),

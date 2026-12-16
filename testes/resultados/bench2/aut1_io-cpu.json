@@ -1,0 +1,130 @@
+{
+ "config": "aut1",
+ "nome": "Autoyetu, 1 vCPU",
+ "data": "2026-12-16 11:53",
+ "n": 50,
+ "timeout_s": 60.0,
+ "aquecimento": 5,
+ "arranques_s": [
+  15.42,
+  13.95,
+  15.23
+ ],
+ "repouso_mib": 75.07,
+ "repouso_por_contentor": {
+  "autoyetu-api": 12.04,
+  "autoyetu-worker": 12.42,
+  "autoyetu-db": 46.45,
+  "autoyetu-redis": 3.94
+ },
+ "io": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 3.116,
+   "debito": 16.04,
+   "lat_med_s": 1.718,
+   "lat_max_s": 3.038,
+   "erros": [],
+   "espera_ocioso_s": 12.0
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 2.47,
+   "debito": 20.24,
+   "lat_med_s": 1.351,
+   "lat_max_s": 2.427,
+   "erros": [],
+   "espera_ocioso_s": 6.2
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.875,
+   "debito": 26.67,
+   "lat_med_s": 0.9,
+   "lat_max_s": 1.838,
+   "erros": [],
+   "espera_ocioso_s": 5.4
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.454,
+   "debito": 34.38,
+   "lat_med_s": 0.869,
+   "lat_max_s": 1.442,
+   "erros": [],
+   "espera_ocioso_s": 5.8
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 1.311,
+   "debito": 38.14,
+   "lat_med_s": 0.658,
+   "lat_max_s": 1.284,
+   "erros": [],
+   "espera_ocioso_s": 10.0
+  }
+ ],
+ "espera_ocioso_io_s": 8.1,
+ "pico_io_mib": 186.51,
+ "amostras_io": 37,
+ "cpu": [
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 8.763,
+   "debito": 5.71,
+   "lat_med_s": 5.126,
+   "lat_max_s": 8.719,
+   "erros": [],
+   "espera_ocioso_s": 5.8
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 8.34,
+   "debito": 5.99,
+   "lat_med_s": 4.839,
+   "lat_max_s": 8.285,
+   "erros": [],
+   "espera_ocioso_s": 6.0
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 9.25,
+   "debito": 5.41,
+   "lat_med_s": 5.599,
+   "lat_max_s": 9.193,
+   "erros": [],
+   "espera_ocioso_s": 18.4
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 12.454,
+   "debito": 4.01,
+   "lat_med_s": 7.944,
+   "lat_max_s": 12.366,
+   "erros": [],
+   "espera_ocioso_s": 6.1
+  },
+  {
+   "ok": 50,
+   "falhas": 0,
+   "total_s": 11.151,
+   "debito": 4.48,
+   "lat_med_s": 5.658,
+   "lat_max_s": 11.114,
+   "erros": [],
+   "espera_ocioso_s": 5.9
+  }
+ ],
+ "espera_ocioso_cpu_s": 6.1,
+ "pico_cpu_mib": 198.74,
+ "amostras_cpu": 58
+}

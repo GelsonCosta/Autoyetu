@@ -88,7 +88,7 @@ func PDFGenerateExecutor(ctx context.Context, params orchestrator.ExecutorParams
 		varName = "pdf"
 	}
 
-	result := setPathInContext(params.Context, varName, map[string]any{
+	result := setPathInContext(map[string]any{}, varName, map[string]any{
 		"fileName": binObj.FileName,
 		"fileSize": binObj.FileSize,
 		"pages":    pages,

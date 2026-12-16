@@ -123,7 +123,7 @@ func CSVParseExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 		varName = "csv"
 	}
 
-	return setPathInContext(params.Context, varName, map[string]any{
+	return setPathInContext(map[string]any{}, varName, map[string]any{
 		"rows":    rows,
 		"count":   len(rows),
 		"headers": headers,
@@ -221,7 +221,7 @@ func CSVBuildExecutor(ctx context.Context, params orchestrator.ExecutorParams) (
 		varName = "csv"
 	}
 
-	return setPathInContext(params.Context, varName, map[string]any{
+	return setPathInContext(map[string]any{}, varName, map[string]any{
 		"csv":  buf.String(),
 		"rows": dataRows,
 	}), nil

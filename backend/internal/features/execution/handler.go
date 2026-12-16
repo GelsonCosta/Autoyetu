@@ -438,6 +438,13 @@ func (h *Handler) DownloadBinary(c *gin.Context) {
 
 func isTriggerNode(nodeType string) bool {
 	u := strings.ToUpper(nodeType)
+	// Acções cujo nome termina em _WEBHOOK não são gatilhos. Sem esta exclusão, o
+	// RESPOND_TO_WEBHOOK era tratado como nó de arranque, corria no primeiro passo e
+	// respondia ao cliente com os dados do pedido, antes de o resto do fluxo correr.
+	switch u {
+	case "RESPOND_TO_WEBHOOK", "RESPOND_WEBHOOK", "TELEGRAM_SET_WEBHOOK", "TELEGRAM_DELETE_WEBHOOK":
+		return false
+	}
 	if strings.Contains(u, "TRIGGER") ||
 		strings.Contains(u, "_ON_") ||
 		strings.HasPrefix(u, "ON_") ||
